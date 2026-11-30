@@ -2,6 +2,70 @@
 
 What changed in each release of Clayline, newest first. Dates are release dates.
 
+## 0.15.0 — 2026-11-30
+
+### A lead-in ring, so the piece starts at full pressure
+- Under Printer there is a new **Start** choice: **Pile at centre**, which is
+  how every print has started until now, or **Lead-in ring**. The ring is a
+  loop of clay laid on the bed around the piece, which then runs straight into
+  the piece's first line without stopping, so the clay is already flowing at
+  full pressure when the piece begins. It is there for the first lines that
+  come out thin or broken while the barrel is still building pressure.
+- With the ring, the start charge is pushed where the ring begins, outside the
+  piece, and no longer over the middle of the bed.
+- **Ring laps** sets how many times it goes round (two to start with) and
+  **Ring distance** how far it stands from the outside of the first layer,
+  measured from clay to clay (15 mm to start with).
+- The ring is used only where the piece starts on its outside edge, so that it
+  can run straight in. A piece that starts inside starts from the pile exactly
+  as before, and Clayline says so: a floor that begins in its middle, or a wall
+  with a support base round it. Nothing is laid on the way to such a start and
+  the push never stops and starts again in front of it.
+- In Draw in Clay the ring also needs **Protect the thread** set to Off. With
+  it on, and for a draped thread, the print starts from the pile wherever the
+  drawing starts.
+- If the ring doesn't fit on the bed it is pulled in closer, then laid with
+  fewer laps; if it still doesn't fit, the print starts from the pile and
+  Clayline says so.
+- It is in both Draw in Clay and Mesh Mode, shows in the preview, counts in the
+  clay, weight and time, and is saved with a project and a print file.
+- Nothing changes for a job that keeps **Pile at centre**.
+
+## 0.14.6 — 2026-11-17
+
+### A model with a hairline crack in its wall slices whole
+- Where a model's wall is cut by a crack thinner than half your coil, Clayline
+  now joins the two sides of it, as Cura does. Before, every layer above the
+  crack came apart into loose pieces, so the print stopped after the first
+  layer and Vase mode was not offered.
+- Models with no such crack slice exactly as before.
+
+## 0.14.5 — 2026-11-15
+
+### Curtains no longer loop back onto themselves
+- A curtain now leaves the line, goes out and round its end, and joins the line
+  again a ring's width further along. Before, it came back to the exact spot it
+  left, so its last bead was laid on top of its first.
+- The short piece of line between where a curtain leaves and where it comes back
+  is not laid again; the curtain's own two sides cover it.
+- A curtain that would land in the gap the base leaves for its way back to the
+  wall moves along the ring until it is clear, the same on every layer.
+
+## 0.14.4 — 2026-11-15
+
+### Supports no longer plough through their own clay
+- The base's rings are laid side by side the way a floor's are, each one a full
+  bead apart less your **Fill overlap**. Before, they were laid half a bead apart,
+  so each ring was pushed through the one before it.
+- The base's first ring now sits a whole bead out from the wall, so the wall is
+  laid beside it rather than into it.
+- The line that runs back from the edge of the base to the wall now passes the
+  ends of the rings with room to spare, instead of cutting through them.
+- A curtain's two sides are laid a ring's width apart, so the side coming back no
+  longer rides on the side going out.
+- A print file made with supports in 0.14.3 or earlier opens with its form and
+  settings; slice it again to lay its supports this way.
+
 ## 0.14.3 — 2026-11-14
 
 ### Supports are part of the one line

@@ -73,6 +73,14 @@ _DEGENERATE_OPEN_RING_LENGTH_MM = 1e-3
 # nowhere near, so no near-tie is ever settled by rounding.
 _CARRY_ON_AREA_RATIO = 2.0
 
+# Loose ends of a layer's outline this close together, in bead widths, are
+# joined into one line.  A model with a hairline crack in its wall slices
+# into open pieces on every layer the crack crosses; Pete's DripperWarp3.obj
+# (2026-11-17) has two cracks 0.1 to 0.6 mm wide from 2 mm up to its top,
+# so it stopped after its first layer and Vase mode was refused, where Cura
+# sliced it whole.  Half a bead is a gap the bead itself covers.
+_LOOSE_END_JOIN_BEADS = 0.5
+
 
 def slice_mesh_form(
     form: MeshForm,
@@ -184,6 +192,12 @@ def slice_mesh_form(
             warnings_before_top_layer = len(warnings)
         world_segments = _segments_to_world_xy(segments, transform)
         raw_paths = _assemble_section_paths(world_segments, tolerance=join_tolerance)
+        raw_paths = _join_loose_ends(
+            raw_paths,
+            max_gap=bead_width * _LOOSE_END_JOIN_BEADS,
+            min_length=bead_width,
+            tolerance=join_tolerance,
+        )
         if hollows == HOLLOWS_IGNORE:
             raw_paths = _outer_envelope_paths(
                 raw_paths, stamp_area=math.pi * (bead_width / 2.0) ** 2
@@ -574,6 +588,123 @@ def _choose_continuation(
         )
         ranked.append((-score, edge_index))
     return min(ranked)[1]
+
+
+def _join_loose_ends(
+    paths: list[tuple[np.ndarray, bool]],
+    *,
+    max_gap: float,
+    min_length: float,
+    tolerance: float,
+) -> list[tuple[np.ndarray, bool]]:
+    """Join open outlines whose loose ends lie within ``max_gap`` of each other.
+
+    The closest pair of free ends is joined first, then the next closest, so
+    each end is joined at most once and the result does not depend on the
+    order the pieces came in.  Two ends of one chain close it into a ring.
+    Only pieces at least ``min_length`` long take part: a cracked wall comes
+    apart in long pieces, while a scrap shorter than that is a tip the form
+    ends in (a pineapple's leaf points on its last layer), left as it was.
+    Closed outlines, and open ones with no end near another, come back as
+    they were, so a layer with nothing to join is returned unchanged.
+    """
+
+    open_indices = [
+        index
+        for index, (points, closed) in enumerate(paths)
+        if not closed and float(np.linalg.norm(np.diff(points, axis=0), axis=1).sum()) >= min_length
+    ]
+    if not open_indices or max_gap <= 0.0:
+        return paths
+    # End ``2 * k`` is the start of open piece ``k``, end ``2 * k + 1`` its finish.
+    ends = np.array(
+        [point for index in open_indices for point in (paths[index][0][0], paths[index][0][-1])],
+        dtype=np.float64,
+    )
+    order = np.argsort(ends[:, 0], kind="stable")
+    candidates: list[tuple[float, int, int]] = []
+    for position, first in enumerate(order):
+        first_x = ends[first, 0]
+        for second in order[position + 1 :]:
+            if ends[second, 0] - first_x > max_gap:
+                break
+            gap = float(np.hypot(*(ends[second] - ends[first])))
+            if gap <= max_gap:
+                low, high = (
+                    (int(first), int(second)) if first < second else (int(second), int(first))
+                )
+                candidates.append((gap, low, high))
+    if not candidates:
+        return paths
+    candidates.sort()
+
+    partner = [-1] * len(ends)
+    chain = list(range(len(open_indices)))
+
+    def root(piece: int) -> int:
+        while chain[piece] != piece:
+            chain[piece] = chain[chain[piece]]
+            piece = chain[piece]
+        return piece
+
+    for _gap, first, second in candidates:
+        if partner[first] >= 0 or partner[second] >= 0:
+            continue
+        # Both ends free.  In one chain they are its two loose ends, and
+        # joining them closes it; otherwise the two chains become one.
+        first_chain, second_chain = root(first // 2), root(second // 2)
+        if first_chain != second_chain:
+            chain[second_chain] = first_chain
+        partner[first] = second
+        partner[second] = first
+    if all(value < 0 for value in partner):
+        return paths
+
+    def walk(start_end: int) -> tuple[np.ndarray, bool]:
+        pieces: list[np.ndarray] = []
+        end = start_end
+        while True:
+            points = paths[open_indices[end // 2]][0]
+            pieces.append(points if end % 2 == 0 else points[::-1])
+            leaving = end ^ 1
+            following = partner[leaving]
+            if following < 0:
+                closed = False
+                break
+            if following == start_end:
+                closed = True
+                break
+            end = following
+        joined = _remove_consecutive_duplicates(np.concatenate(pieces), tolerance=tolerance)
+        if closed:
+            if float(np.linalg.norm(joined[-1] - joined[0])) <= tolerance:
+                joined[-1] = joined[0]
+            else:
+                joined = np.concatenate((joined, joined[:1]))
+        return joined, closed
+
+    groups: dict[int, list[int]] = {}
+    for piece in range(len(open_indices)):
+        groups.setdefault(root(piece), []).append(piece)
+    first_of_group = {min(members): members for members in groups.values()}
+    joined_paths: dict[int, tuple[np.ndarray, bool]] = {}
+    for lowest, members in first_of_group.items():
+        if len(members) == 1 and partner[2 * lowest] < 0 and partner[2 * lowest + 1] < 0:
+            continue
+        free = [end for piece in members for end in (2 * piece, 2 * piece + 1) if partner[end] < 0]
+        joined_paths[lowest] = walk(min(free) if free else 2 * lowest)
+
+    result: list[tuple[np.ndarray, bool]] = []
+    piece_of = {index: piece for piece, index in enumerate(open_indices)}
+    for index, path in enumerate(paths):
+        piece = piece_of.get(index)
+        if piece is None:
+            result.append(path)
+            continue
+        # A chain goes where its first piece was; its other pieces are in it.
+        if piece in first_of_group:
+            result.append(joined_paths.get(piece, path))
+    return result
 
 
 def _remove_consecutive_duplicates(points: np.ndarray, *, tolerance: float) -> np.ndarray:

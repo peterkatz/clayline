@@ -26,6 +26,7 @@ from urllib.parse import urlsplit
 from clayline import __version__
 from clayline import defaults as _defaults
 from clayline.emit import DEFAULT_WET_DENSITY_G_CM3, profile_start_charge_e
+from clayline.lead_in import LeadInError, LeadInRing, parse_lead_in
 from clayline.models import PageMode, PassModel, Point, Profile, ZMode
 from clayline.work_cancel import WorkCancelled
 
@@ -1096,6 +1097,7 @@ def _slice_payload(payload: dict[str, Any]) -> dict[str, Any]:
                 payload, "flow_multiplier", _defaults.DEFAULT_FLOW_MULTIPLIER, minimum=0.001
             ),
             start_charge_e=_optional_finite(payload, "start_charge_e", minimum=0.0),
+            lead_in=_lead_in(payload),
             page_mode=page_mode,
             page_gap=_finite(payload, "page_gap", _defaults.DEFAULT_PAGE_GAP_MM, minimum=0.0),
             page_pause_seconds=page_pause_seconds,
@@ -2086,6 +2088,7 @@ def _modulate_weave_payload(
     prime_mm = _optional_finite(payload, "prime_mm", minimum=0.0)
     end_early_mm = _optional_finite(payload, "end_early_mm", minimum=0.0)
     start_charge_e = _optional_finite(payload, "start_charge_e", minimum=0.0)
+    lead_in = _lead_in(payload)
     # The studio sends its "Keep clay flowing on crossings" switch (on by
     # default there); a request that does not say keeps the engine's off.
     keep_clay_flowing = _boolean(payload, "keep_clay_flowing", False)
@@ -2121,6 +2124,7 @@ def _modulate_weave_payload(
         layer_range=requested_range,
         keep_clay_flowing=keep_clay_flowing,
         support_settings=support_settings,
+        lead_in=lead_in,
     )
     if verify_restore is not None:
         prepared_result = replace(
@@ -2324,6 +2328,8 @@ def _weave_settings_snapshot(prepared_result: Any, payload: dict[str, Any]) -> d
             "prime_mm": settings.prime_mm,
             "end_early_mm": settings.end_early_mm,
             "start_charge_e": settings.start_charge_e,
+            # Written only for a job that asked for the ring, as the page saves it.
+            **_lead_in_payload(settings.lead_in),
             # Written the way the page saves it: only when the switch is off.
             **({} if settings.keep_clay_flowing else {"keep_clay_flowing": False}),
             "filename": payload.get("filename"),
@@ -2543,6 +2549,9 @@ def _restore_weave_gcode_payload(
             "flow_multiplier": recipe.flow_multiplier,
             # Blank in the file means the printer's own charge, and comes back blank.
             "start_charge_e": recipe.start_charge_e,
+            # A file that does not say (0.14.6 and earlier) started from the
+            # charge at the bed centre, and comes back that way.
+            "lead_in": _lead_in_payload(recipe.lead_in).get("lead_in"),
             # A file that does not say (0.7.2 and earlier) stopped the clay on
             # every crossing, and comes back with the switch off.
             "keep_clay_flowing": recipe.keep_clay_flowing,
@@ -2677,6 +2686,21 @@ def _required_id(payload: dict[str, Any], key: str) -> str:
     if not isinstance(value, str) or not value:
         raise UiRequestError(f"{key} must be a non-empty opaque id")
     return value
+
+
+def _lead_in(payload: dict[str, Any]) -> LeadInRing | None:
+    """The lead-in ring a request asks for; none keeps the charge at the bed centre."""
+
+    try:
+        return parse_lead_in(payload.get("lead_in"))
+    except LeadInError as error:
+        raise UiRequestError(f"{error}.") from error
+
+
+def _lead_in_payload(lead_in: LeadInRing | None) -> dict[str, Any]:
+    if lead_in is None:
+        return {}
+    return {"lead_in": {"laps": lead_in.laps, "clearance_mm": lead_in.clearance_mm}}
 
 
 def _form_warning_payload(warning: Any) -> dict[str, Any]:
@@ -3522,6 +3546,7 @@ _BOX_WORDS: dict[str, tuple[str, str]] = {
     "sample_spacing": ("Pattern smoothness", " mm"),
     "standoff_z": ("Nozzle height above canvas", " mm"),
     "start_charge_e": ("Start charge", ""),
+    "lead_in": ("Lead-in ring", ""),
     "target_mm": ("Size", " mm"),
     "weld_tol": ("Join ends that nearly touch", " mm"),
     "z_modulation": ("Hand ripple height", " mm"),

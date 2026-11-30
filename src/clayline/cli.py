@@ -988,6 +988,8 @@ def _weave_command(args: argparse.Namespace) -> int:
         layer_range=layer_range,
         keep_clay_flowing=keep_clay_flowing,
         support_settings=support_settings,
+        # A reprint from a print file lays the ring that file asked for.
+        lead_in=None if recipe is None else recipe.lead_in,
     )
     if recipe is not None and provided <= {
         "--from",

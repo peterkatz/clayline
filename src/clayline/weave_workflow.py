@@ -17,8 +17,17 @@ from clayline.emit import (
     prepare_emission,
 )
 from clayline.form_stack import build_form_move_stream
+from clayline.lead_in import LeadInError, LeadInRing, lay_lead_in
 from clayline.lint import LintReport, lint_gcode
-from clayline.models import Move, MoveKind, MoveStream, Profile, Warning, deposition_run_key
+from clayline.models import (
+    Move,
+    MoveKind,
+    MoveStream,
+    Profile,
+    Severity,
+    Warning,
+    deposition_run_key,
+)
 from clayline.preview import PreviewOptions, write_plan_png, write_toolpath_html
 from clayline.profiles import emission_defaults, load_profile
 from clayline.report import JobReport, build_report, write_report
@@ -142,6 +151,7 @@ class WeaveRebuildRecipe:
     top_follow_slope_headroom: float
     keep_clay_flowing: bool = False
     support_settings: SupportSettings | None = None
+    lead_in: LeadInRing | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -347,8 +357,13 @@ def prepare_weave_result(
     top_follow_slope_headroom: float = 0.0,
     keep_clay_flowing: bool = False,
     support_settings: SupportSettings | None = None,
+    lead_in: LeadInRing | None = None,
 ) -> PreparedWeaveResult:
     """Build the exact immutable export trace without serializing artifacts.
+
+    ``lead_in`` lays a ring of clay around the piece before its first line
+    (``clayline.lead_in``); ``None`` keeps the start charge at the bed centre
+    and every byte as before.
 
     ``top_follow_slope_headroom`` is climb held back from the shaped rim. It is
     zero unless :func:`finalize_weave_result` is rebuilding this trace after
@@ -705,6 +720,16 @@ def prepare_weave_result(
         chunk_parameter_value(PATTERN_PARAMETER, pattern_header_projection(resolved_pattern))
     )
     parameters.update(chunk_parameter_value(RESTORE_CAPSULE_PARAMETER, restore_capsule))
+    # Last of all, once every line of the piece and its supports is known: the
+    # ring stands clear of all of them and is no part of the form.
+    stream = _with_lead_in(
+        stream,
+        resolved_profile,
+        lead_in,
+        selected,
+        end_early_mm=end_early_mm,
+        keep_clay_flowing=keep_clay_flowing,
+    )
     settings = EmissionSettings(
         bead_width=selected.bead_width,
         layer_height=selected.layer_height,
@@ -721,6 +746,7 @@ def prepare_weave_result(
         reproducible=reproducible,
         parameters=parameters,
         keep_clay_flowing=keep_clay_flowing,
+        lead_in=lead_in,
     )
     prepared = prepare_emission(stream, resolved_profile, settings=settings)
     return PreparedWeaveResult(
@@ -758,6 +784,7 @@ def prepare_weave_result(
             top_follow_slope_headroom=top_follow_slope_headroom,
             keep_clay_flowing=keep_clay_flowing,
             support_settings=support_settings,
+            lead_in=lead_in,
         ),
     )
 
@@ -811,6 +838,55 @@ def _route_support_candidate(
         return routed, None
     except SupportRoutingError as error:
         return source.stream, str(error)
+
+
+def _with_lead_in(
+    stream: MoveStream,
+    profile: Profile,
+    lead_in: LeadInRing | None,
+    sliced: SlicedForm,
+    *,
+    end_early_mm: float | None,
+    keep_clay_flowing: bool,
+) -> MoveStream:
+    """``stream`` with its lead-in ring in front, saying so where the ring had to give."""
+
+    # Every line ends this far before its end with the push stopped, unless
+    # the clay is kept flowing, where no line does.
+    coast_mm = (
+        0.0
+        if keep_clay_flowing
+        else emission_defaults(profile).end_early_mm
+        if end_early_mm is None
+        else end_early_mm
+    )
+    try:
+        laid = lay_lead_in(
+            stream,
+            profile,
+            lead_in,
+            bead_width=sliced.bead_width,
+            layer_height=sliced.layer_height,
+            coast_mm=coast_mm,
+        )
+    except LeadInError as error:
+        raise WeaveWorkflowError(str(error)) from error
+    if laid.note is None:
+        return laid.stream
+    return replace(
+        laid.stream,
+        warnings=(
+            *laid.stream.warnings,
+            # A path warning, shaped as the form stack shapes its own: the
+            # Weave taxonomy on the shared Warning the page already reads.
+            Warning(
+                code=FormWarningCode.LEAD_IN_RING,  # type: ignore[arg-type]
+                severity=Severity.INFO if laid.laid else Severity.WARNING,
+                message=laid.note,
+                page_id="form",
+            ),
+        ),
+    )
 
 
 def _support_candidates(attempt: PreparedWeaveResult) -> Iterator[PreparedWeaveResult]:
@@ -867,6 +943,15 @@ def _rerouted(
     )
     if error is not None:
         return None
+    # The supports moved, so the ring is laid round them afresh.
+    stream = _with_lead_in(
+        stream,
+        attempt.profile,
+        attempt.settings.lead_in,
+        attempt.sliced,
+        end_early_mm=attempt.settings.end_early_mm,
+        keep_clay_flowing=attempt.settings.keep_clay_flowing,
+    )
     trace = prepare_emission(stream, attempt.profile, settings=attempt.settings)
     return replace(
         attempt,
@@ -929,6 +1014,7 @@ def _rebuild_prepared_weave_result(
         top_follow_slope_headroom=top_follow_slope_headroom,
         keep_clay_flowing=recipe.keep_clay_flowing,
         support_settings=recipe.support_settings,
+        lead_in=recipe.lead_in,
     )
 
 
@@ -1366,6 +1452,7 @@ def build_weave_result(
     layer_range: LayerRangeInput = None,
     keep_clay_flowing: bool = False,
     support_settings: SupportSettings | None = None,
+    lead_in: LeadInRing | None = None,
 ) -> WeaveResult:
     """Build and finalize one Weave form through the audited shared back half."""
 
@@ -1386,6 +1473,7 @@ def build_weave_result(
             layer_range=layer_range,
             keep_clay_flowing=keep_clay_flowing,
             support_settings=support_settings,
+            lead_in=lead_in,
         )
     )
 

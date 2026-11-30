@@ -81,6 +81,9 @@ def test_schema_v2_snapshot_uses_the_exact_prd_allowlists() -> None:
         "thread_protection_model",
         "flow_multiplier",
         "start_charge_e",
+        # Added with the lead-in ring (2026-11-29); an envelope saved before it
+        # has no such key, still opens, and is not altered by being read.
+        "lead_in",
         "reproducible",
         "filename",
     ]

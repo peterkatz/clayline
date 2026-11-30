@@ -128,6 +128,11 @@ _FOOT_ROUTE_PARAMETERS = (
 FOOT_ROUTE_VARIANT_COUNT = len(_FOOT_ROUTE_PARAMETERS)
 
 
+def foot_lane_spacing(pattern: Pattern, bead: float) -> float:
+    """How far apart two side-by-side support lanes sit: a floor's ring spacing."""
+    return bead * (1.0 - pattern.settings.overlap_fraction)
+
+
 def route_supports(
     stream: MoveStream,
     sliced: SlicedForm,
@@ -202,6 +207,21 @@ def route_supports(
         )
         if not stations:
             continue
+        # A curtain's two lanes sit a ring spacing apart, never closer: the
+        # lane coming back is laid beside the one going out, not on it.
+        lane = foot_lane_spacing(pattern, bead)
+        thickness = max(thickness, bead + lane)
+        if settings.foot.enabled and _angular_curtain(placement, settings):
+            # The base opens at the seam for its way back to the wall. A
+            # curtain there would have no ring to stand its two roots on, so
+            # it moves along the ring, the same on every layer, until clear.
+            stations, direction = _clear_of_seam(
+                courses,
+                stations,
+                direction,
+                bead + lane + (thickness - bead) / 2.0 + lane,
+                _radial_origin(reference_courses),
+            )
         curtains.append((placement, (stations, direction, reach, thickness)))
     # A curtain is part of the wall's own line: out along the curtain, round
     # its end, back beside the outgoing line, and on along the wall. It hangs
@@ -215,6 +235,9 @@ def route_supports(
     foot_tops: dict[int, float] = {}
     wall_tops = [float(np.max(course.z)) for course in courses]
     web_insertions: dict[tuple[int, int], list[Move]] = defaultdict(list)
+    # The stretch of line a curtain's two roots stand in for is not laid again.
+    stream_skips: set[int] = set()
+    foot_skips: dict[int, set[int]] = defaultdict(set)
     spacing = max(0.1, min(sliced.sample_spacing, bead / 4.0))
     # Plain annuli retain every simplified contour vertex. Subdividing their
     # straight stretches at the sculpture's artwork resolution multiplies
@@ -310,6 +333,10 @@ def route_supports(
         roots = []
         reference_course = courses[len(stations) - 1]
         reference = reference_course.xy[stations[-1]]
+        # A curtain leaves the line at one point and comes back to it one
+        # ring spacing further along; the line between is the curtain's own
+        # two roots. It never comes back onto the clay it left from.
+        jump = thickness - bead
         for course_index, (course, station) in enumerate(zip(courses, stations, strict=False)):
             anchor_index = course.indices[station]
             anchor = stream.moves[anchor_index]
@@ -325,12 +352,32 @@ def route_supports(
                 )
                 if aligned is not None:
                     foot_index = aligned
+                host = np.asarray([_xy(move) for move in foot.moves])
+                last = foot.attachable.stop - 1
+                # Centred on its place whichever way the line runs: leave half
+                # a ring spacing before it and come back half a spacing after.
+                foot_index = max(foot.attachable.start, _step_back(host, foot_index, jump / 2.0, 0))
+                rejoin = _rejoin(host, foot_index, jump, last)
+                while rejoin is None and foot_index > foot.attachable.start:
+                    foot_index -= 1
+                    rejoin = _rejoin(host, foot_index, jump, last)
                 anchor = foot.moves[foot_index]
-            roots.append((anchor_index, foot_index, anchor, station))
+            else:
+                first, last = course.indices[0], course.indices[-1]
+                host = np.asarray([_xy(move) for move in stream.moves[first : last + 1]])
+                anchor_index = first + _step_back(host, anchor_index - first, jump / 2.0, 0)
+                rejoin = _rejoin(host, anchor_index - first, jump, len(host) - 1)
+                while rejoin is None and anchor_index > first:
+                    anchor_index -= 1
+                    rejoin = _rejoin(host, anchor_index - first, jump, len(host) - 1)
+                anchor = stream.moves[anchor_index]
+                if rejoin is not None:
+                    rejoin = (first + rejoin[0], rejoin[1])
+            roots.append((anchor_index, foot_index, anchor, station, rejoin))
         axis_origin = _xy(roots[-1][2])
         perpendicular = np.array((-direction[1], direction[0]))
         root_radii = np.array(
-            [float((_xy(root) - axis_origin) @ direction) for _, _, root, _ in roots]
+            [float((_xy(root) - axis_origin) @ direction) for _, _, root, _, _ in roots]
         )
         # A curtain's outer end may lean out past its own course below by
         # this much a layer. It is the curtain's own clay standing on itself,
@@ -352,7 +399,7 @@ def route_supports(
             tip_laterals = np.full(len(roots), (radial_origin - axis_origin) @ perpendicular)
         previous_web_path = None
         previous_z = None
-        for course_index, (anchor_index, foot_index, anchor, station) in enumerate(roots):
+        for course_index, (anchor_index, foot_index, anchor, station, rejoin) in enumerate(roots):
             check_cancelled()
             course = courses[course_index]
             root_xy = _xy(anchor)
@@ -396,13 +443,34 @@ def route_supports(
                 path for index, paths in web_paths.items() if index < course_index for path in paths
             )
             prior_paths.append(stream.moves[source_starts[course_index] : anchor_index + 1])
-            following_paths = [stream.moves[anchor_index : course.indices[-1] + 1]]
+            if rejoin is None:
+                stopped.append(
+                    _curtain_stopped(
+                        placement, course_index, courses, "there is no room on the line beside it"
+                    )
+                )
+                break
+            rejoin_at, rejoin_xy = rejoin
+            onward = rejoin_xy - root_xy
+            onward = onward / max(float(np.linalg.norm(onward)), _EPS)
+            if foot_index is None:
+                resumed = replace(
+                    stream.moves[rejoin_at - 1], x=float(rejoin_xy[0]), y=float(rejoin_xy[1])
+                )
+                following_paths = [(resumed, *stream.moves[rejoin_at : course.indices[-1] + 1])]
+            else:
+                following_paths = [stream.moves[anchor_index : course.indices[-1] + 1]]
             if foot_index is not None:
                 foot_anchor, current_foot = feet[course_index]
                 prior_paths.append(
                     (stream.moves[foot_anchor], *current_foot.moves[: foot_index + 1])
                 )
-                following_paths.append((anchor, *current_foot.moves[foot_index + 1 :]))
+                resumed = replace(
+                    current_foot.moves[rejoin_at - 1],
+                    x=float(rejoin_xy[0]),
+                    y=float(rejoin_xy[1]),
+                )
+                following_paths.append((resumed, *current_foot.moves[rejoin_at:]))
                 for (index, at), inserted in web_insertions.items():
                     if index == course_index:
                         path = (current_foot.moves[at], *inserted)
@@ -477,6 +545,7 @@ def route_supports(
                             clearance=clearance,
                             artwork_gain=gain,
                             fill=min(fill, MAX_SUPPORT_FILL),
+                            onward=onward,
                         )
                     except SupportRoutingError:
                         continue
@@ -495,11 +564,16 @@ def route_supports(
             web_paths[course_index].append(previous_web_path)
             if foot_index is None:
                 additions[anchor_index].extend(route.moves)
+                stream_skips.update(range(anchor_index + 1, rejoin_at))
             else:
                 web_insertions[course_index, foot_index].extend(route.moves)
+                foot_skips[course_index].update(range(foot_index + 1, rejoin_at))
     for course_index, (anchor_index, foot) in feet.items():
         joined = []
+        skipped = foot_skips.get(course_index, set())
         for point_index, move in enumerate(foot.moves):
+            if point_index in skipped:
+                continue
             joined.append(move)
             joined.extend(web_insertions.get((course_index, point_index), ()))
         additions[anchor_index].extend(joined)
@@ -509,7 +583,8 @@ def route_supports(
         )
     moves = []
     for index, move in enumerate(stream.moves):
-        moves.append(move)
+        if index not in stream_skips:
+            moves.append(move)
         moves.extend(additions.get(index, ()))
     # Path warnings carry a page; the same adapter every other Weave warning
     # rides gives these theirs.
@@ -1033,29 +1108,31 @@ def _foot_route_at(
 ) -> _Route:
     bead = artwork.sliced.bead_width
     root = _xy(anchor)
-    count = math.ceil(width / (parameters.pitch_beads * bead))
-    first = width / count
-    if parameters.wall_bearing_margin is not None:
-        # The first lane must carry the adjacent wall by its requested bead
-        # width, even when the prior turn is too low for helical contact.
-        first = min(
-            first,
-            max(0.05, settings.base_threshold - parameters.wall_bearing_margin) * bead,
-        )
-        count = max(1, math.ceil((width - first) / (parameters.pitch_beads * bead)) + 1)
+    # No bead of the base is laid into clay already standing at its height
+    # (Pete's first supports print, 15 Nov 2026, tore up where it was). The
+    # wall turn prints after the base on its layer, so the first ring sits a
+    # whole bead out from the wall's line: the two beads touch and the wall is
+    # laid exactly as it is without a base. Each ring after it sits one Fill
+    # overlap spacing out from the one before, as a floor's rings do.
+    lane = foot_lane_spacing(artwork.pattern, bead)
+    first = bead
+    count = 1 + max(0, math.ceil((width - first) / lane - 1e-9))
     # Ring count is not a printability limit: a wide, grounded base can
     # legitimately need more than 32 lanes. Bound work by the same point
     # budget as other supports, then check the actual route against the bed.
     if count * 3 > _MAX_SUPPORT_POINTS:
         raise SupportRoutingError("The base is too large to lay. Raise Base allowable overhang.")
-    offsets = np.linspace(first, width, count)
-    pitch = width / count
+    offsets = first + lane * np.arange(count)
     segments = [root[None, :]]
     first_lane_stop = 1
     attachable = range(0)
     width_limit = (
         course.outline.buffer(
-            settings.foot.extra_width_mm if settings.foot.extent_mode == "manual" else width,
+            # Never clip the outer ring onto the one inside it.
+            max(
+                settings.foot.extra_width_mm if settings.foot.extent_mode == "manual" else width,
+                float(offsets[-1]),
+            ),
             quad_segs=4,
         )
         if parameters.rounding_beads > _FOOT_ROUTE_PARAMETERS[0].rounding_beads
@@ -1069,7 +1146,21 @@ def _foot_route_at(
         if not isinstance(offset, Polygon):
             raise SupportRoutingError("The base has no room to go round the piece here.")
         contour = offset.exterior
-        arc = _outer_arc(contour, root, outward, parameters.gate_beads * bead, spacing)
+        # The way back to the wall runs out through the middle of this
+        # opening. Each ring ends a full ring spacing either side of it, so
+        # that bead passes the ring ends as one ring passes the next.
+        half_gate = max(parameters.gate_beads * bead, lane)
+        # The first ring starts a bead to the side of the way back, so the
+        # bead out from the wall and the bead coming home meet only at the
+        # wall, the way two sides of a corner do.
+        arc = _outer_arc(
+            contour,
+            root,
+            outward,
+            half_gate,
+            spacing,
+            left_gate=max(half_gate, bead) if index == 0 else None,
+        )
         if bool(index % 2) != (footing_scale is not None):
             # Face a shaped skirt's high side on approach, so its slow
             # return follows the long contour down to the wall seam.
@@ -1107,7 +1198,8 @@ def _foot_route_at(
         fade_width = 4.5 if soften_footing else 3.0
         fade = _smoothstep((distance - 1.65 * bead) / (fade_width * bead))
         heights += footing_scale * rise * fade
-    flow = np.full(len(xy), max(parameters.minimum_flow, pitch / bead))
+    # Rings a full spacing apart take a whole bead, as a floor's do.
+    flow = np.ones(len(xy))
     if settings.style.bases_apply_weaves or settings.style.bases_apply_images:
         u, normals = _wall_coordinates(course, xy)
         displacement, effect_flow = artwork.evaluate(
@@ -1351,6 +1443,7 @@ def _outer_arc(
     outward: np.ndarray,
     half_gate: float,
     spacing: float,
+    left_gate: float | None = None,
 ) -> np.ndarray:
     # Keep the openings on fixed rays through every nested contour. Taking
     # the nearest points on independent rings can put their gates on opposite
@@ -1360,7 +1453,8 @@ def _outer_arc(
         raise SupportRoutingError("The base has no room to leave the wall and come back here.")
     tangent = np.array((-outward[1], outward[0]))
     middle = _gate_station(contour, root, outward, half_gate)
-    left = _gate_station(contour, root + half_gate * tangent, outward, half_gate)
+    left_gate = half_gate if left_gate is None else left_gate
+    left = _gate_station(contour, root + left_gate * tangent, outward, half_gate)
     right = _gate_station(contour, root - half_gate * tangent, outward, half_gate)
     if (middle - left) % length < (right - left) % length:
         start, stop, reverse = right, left, True
@@ -1644,6 +1738,7 @@ def _clear_curtain_route(
     clearance: SupportRouteClearance | None = None,
     artwork_gain: float = 1.0,
     fill: float = 1.0,
+    onward: np.ndarray | None = None,
 ) -> _Route:
     """Lay one curtain course: the first shape the nozzle can make without touching clay.
 
@@ -1684,6 +1779,7 @@ def _clear_curtain_route(
                 artwork_obstacles=earlier,
                 artwork_gain=artwork_gain,
                 fill=fill,
+                onward=onward,
             )
             if footing is not None:
                 _check_crossing(route.line, [footing], root, bead, identifier, joint_beads=1.15)
@@ -1721,8 +1817,12 @@ def _curtain_route(
     artwork_obstacles: Sequence[LineString] = (),
     artwork_gain: float = 1.0,
     fill: float = 1.0,
+    onward: np.ndarray | None = None,
 ) -> _Route:
-    """One course of a curtain: out from ``anchor``, round its end, and back to it.
+    """One course of a curtain: out from ``anchor``, round its end, and back beside it.
+
+    The lane coming back meets the line one ring spacing further along
+    ``forward`` (the way the line runs on), never at ``anchor`` itself.
 
     The course lies level at its attachment's own height. On a climbing wall
     that is one layer above the same curtain's course below, so the nozzle
@@ -1751,7 +1851,15 @@ def _curtain_route(
         web=True,
     )
     lateral_path = lateral * axis_blend
-    midsurface = root + d[:, None] * direction + lateral_path[:, None] * perpendicular
+    # Which side of the curtain the lane out runs on: the lane back must
+    # land ahead of it on the line.
+    side = -1.0 if onward is not None and float(perpendicular @ onward) > 0 else 1.0
+    midsurface = (
+        root
+        - side * radius * perpendicular
+        + d[:, None] * direction
+        + lateral_path[:, None] * perpendicular
+    )
     if entry_direction is not None:
         departure = d * (1.0 - _smoothstep(d / (2.25 * bead)))
         midsurface += departure[:, None] * (entry_direction - direction)
@@ -1776,18 +1884,22 @@ def _curtain_route(
     normal /= np.linalg.norm(normal, axis=1)[:, None]
     if blend_root and artwork_gain * amplitude <= _EPS:
         normal[-1] = perpendicular
+    # Both lanes start on the line itself, a lane spacing apart along it,
+    # whichever way the course leaves.
+    normal[0] = perpendicular
     # Open the neighboring lanes gradually enough to pass over the previous
     # turn's narrower junction when a patterned wall steps inward or outward.
     # A one-bead-long flare otherwise puts a full-width lane over empty space
     # beside that junction even though the rest of the curtain is aligned.
-    spread_length = root_spread_mm or 2.25 * bead
-    spread_blend = _smoothstep(d / min(spread_length, leg)) if blend_root else root_blend
-    spread = (radius * spread_blend)[:, None] * normal
+    # The two lanes stand a ring spacing apart from the line on: neither is
+    # laid over the other, and neither over the line it leaves.
+    spread_blend = np.ones_like(d)
+    spread = (side * radius * spread_blend)[:, None] * normal
     outbound = midsurface + spread
     inbound = midsurface - spread
     angles = np.linspace(0.0, math.pi, max(5, math.ceil(math.pi * radius / spacing) + 1))
-    tip_normal = normal[-1]
-    tip_direction = np.array((tip_normal[1], -tip_normal[0]))
+    tip_normal = side * normal[-1]
+    tip_direction = tangent[-1] / max(float(np.linalg.norm(tangent[-1])), _EPS)
     turn = midsurface[-1] + radius * (
         np.cos(angles)[:, None] * tip_normal + np.sin(angles)[:, None] * tip_direction
     )
@@ -1800,22 +1912,12 @@ def _curtain_route(
     # What the automatic curtains used at the default 40%; it no longer moves
     # with the allowable overhang, which only says how high a curtain goes.
     root_flow = min(1.0, max(0.50, 1.0 - 2.0 * (0.40 - lane_offset - 0.05)))
-    clay = (root_flow + (1.0 - root_flow) * root_blend) * (
-        1.0 + artwork_gain * artwork_blend * (flow - 1.0)
-    )
-    if blend_root:
-        # A repaired root may cross the seam of the same wall or footing.
-        # Its strands merge within one bounded root envelope; the contact
-        # requirement determines how much flow that shared junction needs.
-        cap = max(0.55, root_flow)
-        root_cap = cap + (1.0 - cap) * _smoothstep((d - 1.15 * bead) / (0.75 * bead))
-        clay = np.minimum(clay, root_cap * (1.0 + artwork_gain * artwork_blend * (flow - 1.0)))
+    del root_flow
+    # Two separate lanes each take a whole bead.
+    clay = 1.0 + artwork_gain * artwork_blend * (flow - 1.0)
     if not LineString(xy).is_simple:
-        xy, z, clay = _curtain_corridor(
-            midsurface, radius * spread_blend, heights, clay, spacing, identifier
-        )
-    else:
-        clay = np.concatenate((clay, np.full(len(turn) - 2, clay[-1]), clay[::-1]))
+        raise SupportRoutingError(f"{_curtain_label(identifier)} would cross its own lane here.")
+    clay = np.concatenate((clay, np.full(len(turn) - 2, clay[-1]), clay[::-1]))
     route = _emit_route(
         anchor, xy, z, clay * fill, profile, bead, "support_curtain", identifier, fill=fill
     )
@@ -1829,6 +1931,72 @@ def _curtain_route(
     )
     _check_exterior(route.line, course, root, bead, identifier)
     return route
+
+
+def _clear_of_seam(
+    courses: tuple[_Course, ...],
+    stations: list[int],
+    direction: np.ndarray,
+    clearance: float,
+    axis: np.ndarray,
+) -> tuple[list[int], np.ndarray]:
+    """Move a curtain along the wall until it is ``clearance`` from every seam."""
+    # Judged on the first course, where the base is, so how tall the curtain
+    # is never moves where it stands.
+    needed = 0.0
+    for course, station in zip(courses[:1], stations[:1], strict=False):
+        along = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(course.xy, axis=0), axis=1))]
+        at = float(along[station])
+        total = float(along[-1])
+        if at < clearance:
+            needed = max(needed, clearance - at)
+        elif total - at < clearance:
+            needed = max(needed, total - at + clearance)
+    if needed <= 0.0:
+        return stations, direction
+    moved = []
+    for course, station in zip(courses, stations, strict=False):
+        along = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(course.xy, axis=0), axis=1))]
+        target = (float(along[station]) + needed) % float(along[-1])
+        moved.append(int(np.searchsorted(along, target)) % len(course.xy))
+    before = courses[0].xy[stations[0]] - axis
+    after = courses[0].xy[moved[0]] - axis
+    turn = math.atan2(after[1], after[0]) - math.atan2(before[1], before[0])
+    cosine, sine = math.cos(turn), math.sin(turn)
+    rotated = np.array(
+        (direction[0] * cosine - direction[1] * sine, direction[0] * sine + direction[1] * cosine)
+    )
+    return moved, rotated
+
+
+def _step_back(points: np.ndarray, index: int, distance: float, first: int) -> int:
+    """The point about ``distance`` back along a line from ``points[index]``."""
+    travelled = 0.0
+    while index > first and travelled < distance - 1e-9:
+        step = float(np.linalg.norm(points[index] - points[index - 1]))
+        if travelled + step / 2.0 > distance:
+            break
+        travelled += step
+        index -= 1
+    return index
+
+
+def _rejoin(
+    points: np.ndarray, start: int, jump: float, last: int
+) -> tuple[int, np.ndarray] | None:
+    """Where a line comes back ``jump`` along from ``points[start]``.
+
+    Returns the first point index at or past that distance and the exact
+    point there; ``None`` when the line ends at ``last`` before it.
+    """
+    travelled = 0.0
+    for index in range(start + 1, last + 1):
+        step = float(np.linalg.norm(points[index] - points[index - 1]))
+        if travelled + step >= jump - 1e-9:
+            fraction = (jump - travelled) / step if step > _EPS else 1.0
+            return index, points[index - 1] + fraction * (points[index] - points[index - 1])
+        travelled += step
+    return None
 
 
 def _curtain_corridor(

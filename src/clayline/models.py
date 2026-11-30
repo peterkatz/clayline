@@ -62,6 +62,9 @@ class WarningCode(StrEnum):
     # Raised on a plan of the lines alone (clayline.api), which holds no fill:
     # only the slice lays them, and it answers this note when it does.
     FILL_UNLAID = "fill_unlaid"
+    # The lead-in ring was pulled in, laid with fewer laps, or left out
+    # (clayline.lead_in): the job prints, and this says what became of it.
+    LEAD_IN_RING = "lead_in_ring"
 
 
 @dataclass(frozen=True, slots=True)

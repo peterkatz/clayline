@@ -520,9 +520,10 @@ def test_curtain_overhang_number_changes_height_not_the_bottom_width(bowl) -> No
         return MultiPoint([(m.x, m.y) for m in moves if m.layer_index == low])
 
     # The curtain's plane follows its top attachment, so the first course may
-    # shift by a hair; its size and shape do not follow the overhang number.
+    # shift by a hair (it leaves the wall at a wall sample half a lane spacing
+    # before its place); its size and shape do not follow the overhang number.
     loose_first, strict_first = first_course(loose), first_course(strict)
-    assert strict_first.hausdorff_distance(loose_first) < 0.05
+    assert strict_first.hausdorff_distance(loose_first) < 0.25
     assert strict_first.convex_hull.area == pytest.approx(loose_first.convex_hull.area, rel=0.01)
 
 

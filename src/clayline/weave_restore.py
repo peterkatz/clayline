@@ -12,6 +12,7 @@ from clayline.emit import (
     project_header_value,
     sanitize_header_value,
 )
+from clayline.lead_in import LeadInError, LeadInRing
 from clayline.mesh import mesh_content_sha256
 from clayline.models import Bounds, Point, Profile
 from clayline.profiles import load_profile_unregistered
@@ -83,6 +84,9 @@ class WeaveRestoreRecipe:
     keep_clay_flowing: bool = False
     support_settings: SupportSettings | None = None
     supported_body_sha256: str | None = None
+    # The lead-in ring the job asked for.  Files 0.14.6 and earlier saved have
+    # none, and started from the charge at the bed centre.
+    lead_in: LeadInRing | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -109,7 +113,11 @@ def parse_weave_gcode(value: str | bytes | Path) -> WeaveRestoreRecipe:
     if capsule is not None:
         decoded = decode_restore_capsule(capsule)
         _validate_capsule_projection(facts, decoded, pattern_text=pattern_text)
-        recipe = replace(_recipe_from_decoded(decoded), start_charge_e=_optional_charge(facts))
+        recipe = replace(
+            _recipe_from_decoded(decoded),
+            start_charge_e=_optional_charge(facts),
+            lead_in=_optional_lead_in(facts),
+        )
         if recipe.support_settings is not None and recipe.support_settings.enabled:
             from clayline.lint import lint_gcode
 
@@ -187,6 +195,7 @@ def parse_weave_gcode(value: str | bytes | Path) -> WeaveRestoreRecipe:
         source_layer_total=total,
         flow_multiplier=_number(facts, "flow_multiplier", minimum=0.0, exclusive=True),
         start_charge_e=_optional_charge(facts),
+        lead_in=_optional_lead_in(facts),
         keep_clay_flowing=_keep_clay_flowing(facts),
         wet_density_g_cm3=_number(
             facts,
@@ -453,6 +462,7 @@ def restore_weave_result(
         end_early_mm=recipe.end_early_mm,
         keep_clay_flowing=recipe.keep_clay_flowing,
         support_settings=recipe.support_settings,
+        lead_in=recipe.lead_in,
         job_id=recipe.job_id,
     )
     verify_supported_restore(recipe, result.emission.gcode)
@@ -519,6 +529,25 @@ def _optional_charge(facts: dict[str, str]) -> float | None:
     if "start_charge_e" not in facts:
         return None
     return _number(facts, "start_charge_e", minimum=0.0)
+
+
+def _optional_lead_in(facts: dict[str, str]) -> LeadInRing | None:
+    """The lead-in ring the job asked for, or None when it started from the charge alone."""
+
+    if "lead_in" not in facts:
+        return None
+    if facts["lead_in"] != "ring":
+        raise ValueError("G-code header lead_in must be ring when present")
+    laps = _number(facts, "lead_in_laps", minimum=1.0)
+    if not laps.is_integer():
+        raise ValueError("G-code header lead_in_laps must be a whole number")
+    try:
+        return LeadInRing(
+            laps=int(laps),
+            clearance_mm=_number(facts, "lead_in_clearance_mm", minimum=0.0, exclusive=True),
+        )
+    except LeadInError as error:
+        raise ValueError(f"G-code header lead-in is not usable: {error}") from error
 
 
 def _keep_clay_flowing(facts: dict[str, str]) -> bool:

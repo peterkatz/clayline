@@ -74,7 +74,7 @@ The Form box also takes print files. One Clayline saved brings back every settin
 
 ### 02 Printer and coil
 
-**Printer**, **Clay flow** and **Start charge** work exactly as in Draw in Clay. See [Printing](printing.md). **Keep clay flowing on crossings**, right under Start charge and on by default, keeps the printer pushing clay at the print rate while the nozzle lifts, crosses and comes back down, so the next line starts at full pressure instead of thin. It lays a little clay along each crossing; switch it off to stop the push on every crossing.
+**Printer**, **Clay flow** and **Start charge** work exactly as in Draw in Clay, and **Start** chooses between the pile and a lead-in ring. See [Printing](printing.md). **Keep clay flowing on crossings**, right under Start charge and on by default, keeps the printer pushing clay at the print rate while the nozzle lifts, crosses and comes back down, so the next line starts at full pressure instead of thin. It lays a little clay along each crossing; switch it off to stop the push on every crossing.
 
 | Setting | What it does |
 |---|---|

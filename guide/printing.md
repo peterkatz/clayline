@@ -1,6 +1,6 @@
 # Printing
 
-What the printer does with a Clayline file, and the three settings that decide how the first layer lands. Written for the PotterBot 10 XL, the printer Clayline is verified on. Other printers run their own start and end routines from their profiles.
+What the printer does with a Clayline file, and the four settings that decide how the first layer lands. Written for the PotterBot 10 XL, the printer Clayline is verified on. Other printers run their own start and end routines from their profiles.
 
 <figure class="cl-photo cl-photo--tall" markdown>
 
@@ -17,17 +17,19 @@ What the printer does with a Clayline file, and the three settings that decide h
 4. **Print.** The first layer runs at 30 mm per second, everything after it at 40. Travels between strokes run at the same 40, because faster travels tear the thread.
 5. **Finish.** The nozzle lifts 150 mm, the extruder backs off a little to stop oozing, and the head parks at the front of the bed.
 
-The blob and the lifted finish are part of every file. Plan a spot for the blob, or turn it off with the start charge setting below.
+The blob and the lifted finish are part of every file. Plan a spot for the blob, turn it off with the start charge setting below, or choose a **lead-in ring** under Start, which, where a ring can be laid, moves the blob out beside the piece and lays a ring of clay around the piece before it begins.
 
-## The three first-layer settings
+## The four first-layer settings
 
-All three live in the workflow. In Draw in Clay they're under 03 Layers and 06 Printer; in Mesh Mode under 02 Printer and coil.
+All four live in the workflow. In Draw in Clay they're under 03 Layers and 06 Printer; in Mesh Mode under 02 Printer and coil.
 
 **Work surface above Z zero.** If you print on a board, a canvas, or a slab rather than the bare bed, tell Clayline how high that surface sits above the printer's zero. Every height in the file is raised by this amount. Leave it at 0 for the bare bed. If your first layer scrapes or ploughs into the surface no matter what else you change, this is usually the setting that was missing.
 
 **First layer height.** The nozzle height for the first pass only, above the work surface. It sets how hard the first coil is pressed down. Clayline starts it equal to the layer height, 1.5 mm for a 5 mm nozzle, which presses the coil to less than a third of its width. That grips well on a clean bed. On a soft canvas or with a stiff clay, a higher first layer, 3 or 4 mm, lets the coil sit up instead of smearing. It never changes the spacing of later layers.
 
 **Start charge.** How much clay the printer pushes out over the bed centre before the first line, in the printer's own units. Blank uses the printer's normal amount, 3000 for the PotterBot. A smaller number makes a smaller blob. 0 skips it entirely, which is right when the barrel is already primed from the previous print. The setting is separate for the two modes.
+
+**Start.** How the print begins. **Pile at centre** is the blob described above. **Lead-in ring** lays a loop of clay on the bed around the piece first and runs straight into the piece's first line without stopping, so the clay is flowing at full pressure when the piece starts; use it when your first lines come out thin or broken. The start charge is then pushed where the ring begins, outside the piece. **Ring laps** is how many times it goes round, and **Ring distance** how far it stands from the outside of the first layer, clay to clay. The ring is used only where the piece starts on its outside edge, so that it can run straight in. A piece that starts inside, such as a floor that begins in its middle or a wall with a support base round it, starts from the pile as before, and Clayline tells you. So does a draped thread, and any drawing with **Protect the thread** on, wherever it starts: set Protect the thread to Off to use the ring in Draw in Clay. If the bed is too small the ring is pulled in closer or laid with fewer laps, and Clayline tells you that too. Cut the ring away when the piece is firm.
 
 ## Building height
 

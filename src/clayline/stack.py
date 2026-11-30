@@ -30,6 +30,7 @@ from clayline.emit import (
     emit_gcode_with_motion_lines,
     prepare_emission,
 )
+from clayline.lead_in import LEAD_IN_ROLE, LeadInError, LeadInRing, lay_lead_in
 from clayline.lint import (
     CLEARANCE_REPLAY_TOLERANCE_MM,
     LintReport,
@@ -1278,6 +1279,7 @@ def emit_job(
     end_early_mm: float | None = None,
     stem: str | None = None,
     start_charge_e: float | None = None,
+    lead_in: LeadInRing | None = None,
     clearance_repairs: Mapping[_RunKey, tuple[_ArcSpan, ...]] | None = None,
 ) -> JobEmission:
     """Emit a job, dropping optional valley settlement if it cannot stay safe.
@@ -1314,6 +1316,7 @@ def emit_job(
                 prime_mm=prime_mm,
                 end_early_mm=end_early_mm,
                 start_charge_e=start_charge_e,
+                lead_in=lead_in,
                 stem=stem,
                 settle_exclusions=exclusions,
                 clearance_repairs=clearance_repairs,
@@ -1376,6 +1379,7 @@ def emit_job(
         prime_mm=prime_mm,
         end_early_mm=end_early_mm,
         start_charge_e=start_charge_e,
+        lead_in=lead_in,
         stem=stem,
         clearance_repairs=clearance_repairs,
     )
@@ -1589,6 +1593,7 @@ def _emit_job_once(
     stem: str | None = None,
     settle_exclusions: frozenset[tuple[int, int, str, int]] = frozenset(),
     start_charge_e: float | None = None,
+    lead_in: LeadInRing | None = None,
     clearance_repairs: Mapping[_RunKey, tuple[_ArcSpan, ...]] | None = None,
 ) -> tuple[JobEmission, _SettleEvidence]:
     """Lay out, stack, emit, and independently lint one exact geometry choice."""
@@ -1613,6 +1618,7 @@ def _emit_job_once(
         settle_ledger=ledger,
         clearance_repairs=clearance_repairs,
     )
+    stream = _with_lead_in(stream, profile, lead_in, laid_out, end_early_mm)
     evidence = _SettleEvidence(tuple(ledger), {}, {})
     try:
         settings = _emission_settings(
@@ -1626,6 +1632,7 @@ def _emit_job_once(
             end_early_mm=end_early_mm,
             stream=stream,
             start_charge_e=start_charge_e,
+            lead_in=lead_in,
         )
         settings, prepared = _prepare_with_actual_first_z(stream, profile, settings)
         gcode, motion_lines = emit_gcode_with_motion_lines(
@@ -1676,11 +1683,17 @@ def _emit_job_once(
                 z_mode=job.z_mode,
                 pass_model=job.pass_model,
             )
-            page_stream = _stack_laid_out_job(
-                page_job,
+            page_stream = _with_lead_in(
+                _stack_laid_out_job(
+                    page_job,
+                    profile,
+                    boost_prime_mm=boost_prime_mm,
+                    end_early_mm=end_early_mm,
+                ),
                 profile,
-                boost_prime_mm=boost_prime_mm,
-                end_early_mm=end_early_mm,
+                lead_in,
+                page_job,
+                end_early_mm,
             )
             page_settings = _emission_settings(
                 page_job,
@@ -1694,6 +1707,7 @@ def _emit_job_once(
                 stream=page_stream,
                 extra_parameters={"split_source_page": source_index + 1},
                 start_charge_e=start_charge_e,
+                lead_in=lead_in,
             )
             page_settings, page_prepared = _prepare_with_actual_first_z(
                 page_stream,
@@ -1791,6 +1805,7 @@ def write_job_gcode(
     prime_mm: float | None = None,
     end_early_mm: float | None = None,
     start_charge_e: float | None = None,
+    lead_in: LeadInRing | None = None,
 ) -> JobExport:
     """Write a lint-clean combined file and optional standalone page files."""
 
@@ -1813,6 +1828,7 @@ def write_job_gcode(
         prime_mm=prime_mm,
         end_early_mm=end_early_mm,
         start_charge_e=start_charge_e,
+        lead_in=lead_in,
         stem=output.stem,
     )
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -2293,6 +2309,16 @@ def _stack_laid_out_job(
         nominal,
         intersections,
         settle_outcome,
+    )
+
+
+def _no_terrain_fact(
+    metadata: tuple[tuple[str, object], ...],
+) -> tuple[tuple[str, object], ...]:
+    """``metadata`` without a segment fact or the settlement it was recorded for."""
+
+    return tuple(
+        item for item in metadata if item[0] not in ("terrain_segment_kind", "settle_spec_id")
     )
 
 
@@ -4252,6 +4278,7 @@ def _emission_settings(
     stream: MoveStream | None = None,
     extra_parameters: dict[str, object] | None = None,
     start_charge_e: float | None = None,
+    lead_in: LeadInRing | None = None,
 ) -> EmissionSettings:
     settings = job.settings
     first_z = settings.bed_offset + (
@@ -4406,6 +4433,67 @@ def _emission_settings(
         parameters=parameters,
         pass_model=job.pass_model.value,
         start_charge_e=start_charge_e,
+        lead_in=lead_in,
+    )
+
+
+def _with_lead_in(
+    stream: MoveStream,
+    profile: Profile,
+    lead_in: LeadInRing | None,
+    job: Job,
+    end_early_mm: float | None = None,
+) -> MoveStream:
+    """``stream`` with its lead-in ring in front, saying so where the ring had to give."""
+
+    try:
+        laid = lay_lead_in(
+            stream,
+            profile,
+            lead_in,
+            bead_width=_job_bead_width(job),
+            layer_height=job.settings.layer_height,
+            # Every line ends this far before its end with the push stopped.
+            coast_mm=(
+                emission_defaults(profile).end_early_mm if end_early_mm is None else end_early_mm
+            ),
+            draped=job.z_mode is ZMode.DRAPE,
+            # A reinforced start carries extra clay to make up for its own
+            # ramp.  A ring joined to that line would take the ramp and leave
+            # the extra clay, so such a job has no ring: it starts from the pile.
+            may_join=job.settings.joint_boost <= 0.0,
+        )
+    except LeadInError as error:
+        raise StackError(str(error)) from error
+    ringed = laid.stream
+    settled = ringed.settle_outcome
+    if laid.laid and settled is not None and settled.effective:
+        # A job that settled into its valleys says of every stretch it lays
+        # what ground that stretch runs over, and the final check holds it to
+        # that.  The ring runs over the bare bed: ordinary ground.  Without
+        # this the check refuses every ring stretch and the whole job falls
+        # back to no settling at all.
+        ringed = replace(
+            ringed,
+            moves=tuple(
+                replace(move, metadata=_with_terrain_fact(_no_terrain_fact(move.metadata), ""))
+                if move.role == LEAD_IN_ROLE
+                else move
+                for move in ringed.moves
+            ),
+        )
+    if laid.note is None:
+        return ringed
+    return replace(
+        ringed,
+        warnings=(
+            *ringed.warnings,
+            Warning(
+                code=WarningCode.LEAD_IN_RING,
+                severity=Severity.INFO if laid.laid else Severity.WARNING,
+                message=laid.note,
+            ),
+        ),
     )
 
 

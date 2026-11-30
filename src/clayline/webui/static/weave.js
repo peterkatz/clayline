@@ -411,6 +411,37 @@
     return Number.isFinite(value) && value >= 0 ? value : null;
   }
 
+  // The lead-in ring as a request and the saved settings carry it: null while
+  // Start is the pile at the bed centre, so a job without a ring says nothing
+  // and every project saved before the ring existed reads exactly as it did.
+  function leadInValue() {
+    if ($("#weaveStartStyle")?.value !== "ring") return null;
+    const laps = Math.round(Number($("#weaveLeadInLaps").value));
+    const distance = Number($("#weaveLeadInDistance").value);
+    return {
+      laps: Number.isFinite(laps) ? Math.min(10, Math.max(1, laps)) : 2,
+      clearance_mm: Number.isFinite(distance) && distance > 0 ? Math.min(100, distance) : 15,
+    };
+  }
+
+  function syncLeadInFields() {
+    const ring = $("#weaveStartStyle").value === "ring";
+    $("#weaveLeadInLapsField").hidden = !ring;
+    $("#weaveLeadInDistanceField").hidden = !ring;
+  }
+
+  function setLeadIn(value) {
+    const ring = value && typeof value === "object" ? value : null;
+    $("#weaveStartStyle").value = ring ? "ring" : "pile";
+    if (ring && Number.isFinite(Number(ring.laps))) {
+      $("#weaveLeadInLaps").value = String(ring.laps);
+    }
+    if (ring && Number.isFinite(Number(ring.clearance_mm))) {
+      $("#weaveLeadInDistance").value = String(ring.clearance_mm);
+    }
+    syncLeadInFields();
+  }
+
   function checkedValue(name, fallback = "chained") {
     return $(`input[name='${name}']:checked`)?.value || fallback;
   }
@@ -632,6 +663,7 @@
     setControlValue("#weaveBottomLayers", root.bottom_layers);
     $("#weaveBottomAlternate").checked = root.bottom_alternate === true;
     $("#weaveKeepFlowing").checked = root.keep_clay_flowing !== false;
+    setLeadIn(root.lead_in);
     setStackControls(root);
     setInteriorControls(root);
     $("#weaveLayerSkipEnabled").checked = Boolean(root.layer_skip_enabled);
@@ -911,6 +943,7 @@
       profile: $("#weaveProfile").value,
       flow_multiplier: numberValue("#weaveFlow", 1),
       start_charge_e: optionalNumberValue("#weaveStartCharge"),
+      ...(leadInValue() ? { lead_in: leadInValue() } : {}),
       keep_clay_flowing: $("#weaveKeepFlowing").checked,
       // The print file carries no timestamp, ever: the same job writes the
       // same file, so two prints of one form can be compared byte for byte.
@@ -1219,6 +1252,8 @@
       export: {
         flow_multiplier: numberValue("#weaveFlow", 1),
         start_charge_e: optionalNumberValue("#weaveStartCharge"),
+        // Saved only for a job that starts from a lead-in ring.
+        ...(leadInValue() ? { lead_in: leadInValue() } : {}),
         // Saved only when it is off: on is the studio's way, so every project
         // and snapshot saved before the switch existed reopens with it on.
         ...($("#weaveKeepFlowing").checked ? {} : { keep_clay_flowing: false }),
@@ -1499,6 +1534,7 @@
     $("#weaveStartCharge").value = Number.isFinite(exportSettings.start_charge_e)
       ? String(exportSettings.start_charge_e)
       : "";
+    setLeadIn(exportSettings.lead_in);
     $("#weaveKeepFlowing").checked = exportSettings.keep_clay_flowing !== false;
     syncControls();
     syncProfileFacts();
@@ -6880,6 +6916,8 @@
         ...exportWithoutFlowing(current.export),
         flow_multiplier: number(saved.flow_multiplier, current.export.flow_multiplier),
         start_charge_e: Number.isFinite(saved.start_charge_e) ? saved.start_charge_e : null,
+        // The same record: a file with no lead-in ring started from the pile.
+        ...(saved.lead_in ? { lead_in: saved.lead_in } : {}),
         // A print file is a record of what printed: one that does not say
         // (0.7.2 and earlier) stopped the clay on every crossing, so it comes
         // back with the switch off and rebuilds the file it is.
@@ -6889,7 +6927,7 @@
   }
 
   function exportWithoutFlowing(exportSettings) {
-    const { keep_clay_flowing: _ignored, ...rest } = exportSettings || {};
+    const { keep_clay_flowing: _ignored, lead_in: _ring, ...rest } = exportSettings || {};
     return rest;
   }
 
@@ -8136,6 +8174,13 @@
     // the final path is rebuilt.
     $("#weaveKeepFlowing").addEventListener("change", () => {
       beginMetric(); syncControls(); scheduleModulation("settle");
+    });
+    // The same again for how the print begins: the ring is laid round the
+    // path as it stands, so only the final path is rebuilt.
+    ["#weaveStartStyle", "#weaveLeadInLaps", "#weaveLeadInDistance"].forEach((selector) => {
+      $(selector).addEventListener("change", () => {
+        syncLeadInFields(); beginMetric(); syncControls(); scheduleModulation("settle");
+      });
     });
     $("#weaveLayerSkipEnabled").addEventListener("change", () => {
       writeChosenWeaveSwitches();

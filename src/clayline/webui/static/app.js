@@ -165,6 +165,16 @@ const WARNING_COPY = {
     title: "Valley settling was kept at the safe height",
     hint: "Clayline rejected the optional descent but kept the printable toolpath. The slice itself is still usable.",
   },
+  lead_in_ring: {
+    warning: {
+      title: "Lead-in ring left out",
+      hint: "This job starts as it would with Pile at centre. Open it to see why.",
+    },
+    info: {
+      title: "Lead-in ring fitted to the bed",
+      hint: "The ring was pulled in closer or laid with fewer laps. Open it to see which.",
+    },
+  },
   fill_waiting: {
     title: "A fill is waiting",
     hint: "The area this fill was set in isn't closed any more, so it was left out. Close the gap and it comes back.",
@@ -229,6 +239,34 @@ function optionalNumberValue(id) {
   if (raw === "") return null;
   const value = Number(raw);
   return Number.isFinite(value) && value >= 0 ? value : null;
+}
+
+// The lead-in ring as a job carries it: null while Start is the pile at the
+// bed centre.
+function drawLeadInValue() {
+  if ($("#drawStartStyle")?.value !== "ring") return null;
+  const laps = Math.round(Number($("#drawLeadInLaps").value));
+  const distance = Number($("#drawLeadInDistance").value);
+  return {
+    laps: Number.isFinite(laps) ? Math.min(10, Math.max(1, laps)) : 2,
+    clearance_mm: Number.isFinite(distance) && distance > 0 ? Math.min(100, distance) : 15,
+  };
+}
+
+function syncDrawLeadInFields() {
+  const ring = $("#drawStartStyle").value === "ring";
+  $("#drawLeadInLapsField").hidden = !ring;
+  $("#drawLeadInDistanceField").hidden = !ring;
+}
+
+function setDrawLeadIn(value) {
+  const ring = value && typeof value === "object" ? value : null;
+  $("#drawStartStyle").value = ring ? "ring" : "pile";
+  if (ring && Number.isFinite(Number(ring.laps))) $("#drawLeadInLaps").value = String(ring.laps);
+  if (ring && Number.isFinite(Number(ring.clearance_mm))) {
+    $("#drawLeadInDistance").value = String(ring.clearance_mm);
+  }
+  syncDrawLeadInFields();
 }
 
 function nonnegativeNumberValue(id, fallback = 0) {
@@ -609,6 +647,7 @@ function applyDefaults(d) {
   setMmField("#wavelength", d.modulation_wavelength);
   $("#flow").value = String(d.flow_multiplier);
   $("#startCharge").value = Number.isFinite(d.start_charge_e) ? String(d.start_charge_e) : "";
+  setDrawLeadIn(d.lead_in);
 }
 
 function updateProfileFacts() {
@@ -3372,7 +3411,8 @@ const DRAW_JOB_KEYS = Object.freeze([
   "first_layer_follows_coil_height", "z_mode", "standoff_z", "z_step_per_layer",
   "z_step_follows_layer_height", "bed_offset", "alternate", "helical", "settle_valleys",
   "flow_modulation", "z_modulation", "modulation_wavelength", "joint_boost",
-  "thread_protection_model", "flow_multiplier", "start_charge_e", "reproducible", "filename",
+  "thread_protection_model", "flow_multiplier", "start_charge_e", "lead_in", "reproducible",
+  "filename",
 ]);
 
 function drawSettingsSnapshot() {
@@ -3417,6 +3457,9 @@ function drawSettingsSnapshot() {
       thread_protection_model: selectedThreadProtectionModel(),
       flow_multiplier: numberValue("#flow"),
       start_charge_e: optionalNumberValue("#startCharge"),
+      // Written only for a job that starts from a lead-in ring, so a project
+      // without one is the same file it was before the ring existed.
+      ...(drawLeadInValue() ? { lead_in: drawLeadInValue() } : {}),
       // Both are constants now that the studio names the file after the
       // design and never stamps it with the hour. They stay in the envelope so
       // every project file and stored snapshot still opens unchanged.
@@ -3446,6 +3489,14 @@ function normalizeDrawSettings(snapshot) {
   return snapshot;
 }
 
+// A job names its lead-in ring only when it starts from one, so a job without
+// that entry is whole: it starts from the pile. Read here and never written
+// back, because a saved entry and a fresh one are compared as they stand.
+function hasDrawJobKeys(job) {
+  if (!job || typeof job !== "object" || Array.isArray(job)) return false;
+  return sameKeys("lead_in" in job ? job : { ...job, lead_in: null }, DRAW_JOB_KEYS);
+}
+
 function validDrawSettings(snapshot) {
   return Boolean(
     snapshot
@@ -3453,7 +3504,7 @@ function validDrawSettings(snapshot) {
     && sameKeys(snapshot, DRAW_ROOT_KEYS)
     && Array.isArray(snapshot.passes)
     && snapshot.passes.every((pass) => sameKeys(pass, DRAW_PASS_KEYS))
-    && sameKeys(snapshot.job, DRAW_JOB_KEYS)
+    && hasDrawJobKeys(snapshot.job)
     && Number.isFinite(snapshot.job.pause_between_passes_seconds)
     && snapshot.job.pause_between_passes_seconds >= 0,
   );
@@ -3516,6 +3567,7 @@ function requestPayload(snapshot = drawSettingsSnapshot()) {
     joint_boost: job.joint_boost,
     flow_multiplier: job.flow_multiplier,
     start_charge_e: Number.isFinite(job.start_charge_e) ? job.start_charge_e : null,
+    ...(job.lead_in ? { lead_in: job.lead_in } : {}),
     split_pages: false,
     // The print file carries no timestamp, ever: the same job writes the same
     // file. The name comes from the design, which is what the backend falls
@@ -3573,6 +3625,7 @@ function applyDrawSettings(snapshot) {
   if (joint) joint.checked = true;
   setValue("#flow", job.flow_multiplier);
   $("#startCharge").value = Number.isFinite(job.start_charge_e) ? String(job.start_charge_e) : "";
+  setDrawLeadIn(job.lead_in);
 
   const files = snapshot.passes.map((pass) => hydratePassMeasurement(pendingPassFile({
     name: pass.name,
@@ -4353,7 +4406,9 @@ const WARNINGS_SAID_IN_THE_HINT = new Set([
 function warningCopyFor(warning) {
   const entry = WARNING_COPY[warning.code];
   if (!entry) return { title: String(warning.code || "note").replaceAll("_", " "), hint: "" };
-  if (warning.code === "crossing") return entry[warning.severity === "info" ? "info" : "warning"];
+  if (warning.code === "crossing" || warning.code === "lead_in_ring") {
+    return entry[warning.severity === "info" ? "info" : "warning"];
+  }
   return entry;
 }
 
@@ -5323,6 +5378,8 @@ function bindEvents() {
   $$(`#tilesWorkspace input:not(#fileInput):not(#drawArrangeFade):not(#drawSmooth):not([data-scrub-navigation]), #tilesWorkspace select`).forEach((control) => {
     control.addEventListener("input", () => markDirty("Settings changed. Slice again before export."));
   });
+  // Ring laps and Ring distance show only while Start is the lead-in ring.
+  $("#drawStartStyle").addEventListener("change", syncDrawLeadInFields);
   $$("#tilesWorkspace input[type='range']:not(#drawArrangeFade):not(#drawSmooth)").forEach((control) => {
     control.addEventListener("pointerdown", () => { drawHistoryGestureActive = true; });
     const release = () => {

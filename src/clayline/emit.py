@@ -14,10 +14,12 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from itertools import pairwise
 from pathlib import Path
+from types import EllipsisType
 from typing import Any
 
 from clayline import __version__
 from clayline.emit_core import EmissionStats, render_body
+from clayline.lead_in import LeadInRing, lead_in_start
 from clayline.models import (
     ExtrusionMode,
     Move,
@@ -76,10 +78,17 @@ class EmissionSettings:
     # bead on the first layer), so E per second equals printing.  Off (the
     # engine default) keeps every byte as before.
     keep_clay_flowing: bool = False
+    # The lead-in ring the job asked for (Pete, 2026-11-29), recorded so the
+    # file says how it was started and a reprint asks for the same.  The ring
+    # itself is in the move stream (``clayline.lead_in``); ``None`` is the
+    # start charge at the bed centre and keeps every byte as before.
+    lead_in: LeadInRing | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.keep_clay_flowing, bool):
             raise EmissionError("keep_clay_flowing must be true or false")
+        if self.lead_in is not None and not isinstance(self.lead_in, LeadInRing):
+            raise EmissionError("lead_in must be a LeadInRing or None")
         if self.start_charge_e is not None and (
             not math.isfinite(self.start_charge_e) or self.start_charge_e < 0
         ):
@@ -302,15 +311,66 @@ def profile_start_charge_e(profile: Profile) -> float | None:
     return None
 
 
-def render_start_block(profile: Profile, start_charge_e: float | None) -> tuple[str, ...]:
+def charge_position_line_index(profile: Profile) -> int | None:
+    """Index of the start block line that puts the nozzle where the charge is pushed.
+
+    The last ``G0``/``G1`` before the charge line that names both ``X`` and
+    ``Y`` (the PotterBot reference's move to the bed centre).  ``None`` when the
+    block has no single charge line, or nothing positions the nozzle before it:
+    such a profile pushes no charge that a lead-in ring could move.
+    """
+
+    charge = start_charge_line_index(profile)
+    if charge is None:
+        return None
+    for index in range(charge - 1, -1, -1):
+        code = profile.start_gcode[index].split(";", 1)[0].split()
+        if not code or code[0] not in {"G0", "G1"}:
+            continue
+        letters = {word[0] for word in code[1:] if word}
+        if {"X", "Y"} <= letters:
+            return index
+    return None
+
+
+def _moved_charge_line(line: str, charge_xy: tuple[float, float]) -> str:
+    """``line`` with its X and Y words set to ``charge_xy``; every other word kept."""
+
+    words = []
+    for word in line.split(";", 1)[0].split():
+        if word[0] == "X":
+            words.append(f"X{_format_number(charge_xy[0])}")
+        elif word[0] == "Y":
+            words.append(f"Y{_format_number(charge_xy[1])}")
+        else:
+            words.append(word)
+    return " ".join(words) + " ; clayline: over the start of the lead-in ring"
+
+
+def render_start_block(
+    profile: Profile,
+    start_charge_e: float | None,
+    charge_xy: tuple[float, float] | None = None,
+) -> tuple[str, ...]:
     """The profile start block, with its charge line replaced when the job asks.
 
     ``None`` returns the profile's lines verbatim so every existing job stays
     byte-identical. A positive amount rewrites the charge line's ``E`` word and
     keeps its feed; ``0`` turns the line into a comment so no charge move is
     emitted. The line count never changes, so motion line numbers stay honest.
+
+    ``charge_xy`` is where a lead-in ring begins: the line that positions the
+    nozzle for the charge is sent there instead of to the bed centre, so the
+    pile lands outside the piece.  Only its X and Y words change.  A profile
+    with no such line keeps its block as it is.
     """
 
+    if charge_xy is not None:
+        position = charge_position_line_index(profile)
+        if position is not None:
+            moved = list(render_start_block(profile, start_charge_e))
+            moved[position] = _moved_charge_line(profile.start_gcode[position], charge_xy)
+            return tuple(moved)
     if start_charge_e is None:
         return profile.start_gcode
     if not math.isfinite(start_charge_e) or start_charge_e < 0:
@@ -390,7 +450,7 @@ def emit_gcode_with_motion_lines(
         prepared_trace_sha256(trace),
         body_sha256,
     )
-    start_block = render_start_block(profile, settings.start_charge_e)
+    start_block = render_start_block(profile, settings.start_charge_e, lead_in_start(stream))
     lines = [
         *header,
         "; CLAYLINE_PROFILE_START_BEGIN",
@@ -439,7 +499,7 @@ def prepare_emission(
         profile=profile,
         settings=settings,
         generated_utc=_resolve_generated_utc(settings, generated_utc),
-        initial_point=_profile_start_point(profile),
+        initial_point=_profile_start_point(profile, lead_in_start(stream)),
         prime_mm=prime_mm,
         end_early_mm=end_early_mm,
         events=tuple(_prepare_events(stream, profile, settings, prime_mm, end_early_mm)),
@@ -680,7 +740,8 @@ def _prepare_events(
     # machine before the owned body begins.  Seed modal preparation from its
     # parsed endpoint so the first body approach can separate safe-Z XY from
     # vertical descent instead of pretending the nozzle has no position.
-    current: EmissionPoint | None = _profile_start_point(profile)
+    start_point = _profile_start_point(profile, lead_in_start(stream))
+    current: EmissionPoint | None = start_point
     current_page: int | None = None
     pending_reprime_source: Move | None = None
     moves = stream.moves
@@ -893,7 +954,7 @@ def _prepare_events(
     if not any(isinstance(event, EmissionMotion) for event in events):
         raise EmissionError("move stream contains no motion")
     if _corrected_thread_protection_ratio(settings) is not None:
-        events = _finish_corrected_thread_runs(events, profile, settings)
+        events = _finish_corrected_thread_runs(events, profile, settings, start_point)
     return events
 
 
@@ -950,7 +1011,13 @@ def _finish_corrected_thread_runs(
     events: list[EmissionEvent],
     profile: Profile,
     settings: EmissionSettings,
+    start_point: EmissionPoint | None | EllipsisType = ...,
 ) -> list[EmissionEvent]:
+    # ``start_point`` is where the start block leaves the nozzle for THIS job.
+    # A lead-in ring would move it; no job has both today, because a job that
+    # protects its thread is given no ring.  Left out, it is the profile's own.
+    if start_point is ...:
+        start_point = _profile_start_point(profile)
     ratio = _corrected_thread_protection_ratio(settings)
     assert ratio is not None
     lift = profile.travel_policy.lift
@@ -1126,7 +1193,7 @@ def _finish_corrected_thread_runs(
     return _annotate_corrected_release_ledgers(
         output,
         profile,
-        initial_point=_profile_start_point(profile),
+        initial_point=start_point,
         remedy=remedy,
     )
 
@@ -1730,6 +1797,11 @@ def _header(
         # Written only when clay keeps flowing on crossings, so every other
         # file's header stays byte-identical to the ones before it existed.
         *(["; keep_clay_flowing=true"] if settings.keep_clay_flowing else []),
+        # Written only for a job that asked for a lead-in ring, so every other
+        # file's header keeps its bytes.  The laps and distance are the
+        # request; the start is where the ring really begins, which is where
+        # the start block pushes its charge.
+        *_lead_in_header(stream, profile, settings),
         f"; first_layer_z_mm={_format_number(stats.first_layer_z)}",
         f"; speed_default_mm_s={_format_number(profile.speed_default)}",
         f"; speed_first_layer_mm_s={_format_number(profile.first_layer_speed())}",
@@ -1782,6 +1854,27 @@ def _header(
         ]
     )
     return _bounded_header_lines(lines)
+
+
+def _lead_in_header(stream: MoveStream, profile: Profile, settings: EmissionSettings) -> list[str]:
+    lines: list[str] = []
+    if settings.lead_in is not None:
+        lines.extend(
+            [
+                "; lead_in=ring",
+                f"; lead_in_laps={settings.lead_in.laps}",
+                f"; lead_in_clearance_mm={_format_number(settings.lead_in.clearance_mm)}",
+            ]
+        )
+    start = lead_in_start(stream)
+    if start is not None and charge_position_line_index(profile) is not None:
+        lines.extend(
+            [
+                f"; lead_in_start_x_mm={_format_number(start[0])}",
+                f"; lead_in_start_y_mm={_format_number(start[1])}",
+            ]
+        )
+    return lines
 
 
 def project_header_value(key: str, value: str) -> str:
@@ -1854,17 +1947,22 @@ def _validate_move(move: Move) -> None:
         raise EmissionError("body move E values cannot be negative")
 
 
-def _profile_start_point(profile: Profile) -> EmissionPoint | None:
+def _profile_start_point(
+    profile: Profile, charge_xy: tuple[float, float] | None = None
+) -> EmissionPoint | None:
     """Resolve the modal XYZ left by ``start_gcode`` when it is knowable.
 
     Unknown axes remain unknown.  This lets a verified profile such as the
     PotterBot contribute its real start-to-body travel to the shared trace,
     while generic profiles without a declared start position remain honest.
+
+    ``charge_xy`` is where a lead-in ring begins: the block is read as it is
+    written for that job, with its charge pushed there.
     """
 
     absolute = True
     coordinates: dict[str, float | None] = {axis: None for axis in "XYZ"}
-    for raw_line in profile.start_gcode:
+    for raw_line in render_start_block(profile, None, charge_xy):
         code = raw_line.partition(";")[0].strip()
         if not code:
             continue

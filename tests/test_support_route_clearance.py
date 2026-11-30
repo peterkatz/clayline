@@ -91,7 +91,11 @@ def test_curtain_search_rejects_a_colliding_heading_and_selects_a_clear_one():
 
     artwork = SimpleNamespace(sliced=SimpleNamespace(bead_width=4.13), evaluate=neutral_artwork)
     anchor = _path(((100, 100, 2.48),))[0]
-    prior = _path(((106, 93.8, 3), (107, 93.8, 3)), role="support_foot")
+    # The wall runs on toward +y, so the lane coming back lies on that side
+    # of the lane going out; the obstacle sits as far below their middle as
+    # it did below a curtain that came back to its own root.
+    radius = (1.72 * 4.13 - 4.13) / 2
+    prior = _path(((106, 93.8 + radius, 3), (107, 93.8 + radius, 3)), role="support_foot")
     checker = _checker((prior,))
     args = (
         course,
@@ -109,17 +113,17 @@ def test_curtain_search_rejects_a_colliding_heading_and_selects_a_clear_one():
         [],
     )
     # Without anything to clear, the course leaves straight along the curtain.
-    ordinary = _clear_curtain_route(*args, footing=None)
+    onward = np.array((0.0, 1.0))
+    ordinary = _clear_curtain_route(*args, footing=None, onward=onward)
     assert checker.check((anchor, *ordinary.moves)) is not None
 
-    adapted = _clear_curtain_route(*args, footing=None, clearance=checker)
+    adapted = _clear_curtain_route(*args, footing=None, clearance=checker, onward=onward)
 
     assert checker.check((anchor, *adapted.moves)) is None
-    assert adapted.line.is_simple and adapted.line.is_closed
+    assert adapted.line.is_simple
     assert adapted.line.hausdorff_distance(ordinary.line) > 0.1
-    assert (adapted.moves[-1].x, adapted.moves[-1].y, adapted.moves[-1].z) == (
-        anchor.x,
-        anchor.y,
-        anchor.z,
-    )
+    # It comes back to the wall a lane spacing on, never onto its own start.
+    end = adapted.moves[-1]
+    assert end.x == pytest.approx(anchor.x, abs=0.05)
+    assert end.y - anchor.y == pytest.approx(2 * radius, abs=0.05)
     assert adapted.line.intersection(course.outline.buffer(-4.13 / 2)).is_empty

@@ -16,6 +16,7 @@ from clayline.emit import (
     EmissionPoint,
     PreparedEmission,
 )
+from clayline.lead_in import LEAD_IN_ROLE
 from clayline.models import MoveKind, MoveStream
 from clayline.weave_models import SlicedForm
 from clayline.work_cancel import check_cancelled
@@ -850,6 +851,10 @@ def _deposits(
         start, end = previous, event.point
         previous = end
         if start is None or event.kind is MoveKind.THREAD_RELEASE:
+            continue
+        if event.source_move.role == LEAD_IN_ROLE:
+            # A lead-in ring lies on the bed beside the piece and carries
+            # nothing: it is no part of what the supports hold up.
             continue
         role = deposition_role(event)
         generated = role in _GENERATED_ROLES

@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 
 from clayline import defaults as _defaults
 from clayline.emit import DEFAULT_WET_DENSITY_G_CM3
+from clayline.lead_in import LeadInRing
 from clayline.mesh import load_mesh_form
 from clayline.models import Point, Profile
 from clayline.slice_form import slice_mesh_form
@@ -91,6 +92,7 @@ class SlicedFormFacade(SlicedForm):
         layer_range: tuple[int, int] | None = None,
         keep_clay_flowing: bool = False,
         support_settings: SupportSettings | None = None,
+        lead_in: LeadInRing | None = None,
     ) -> WeaveResult:
         """Modulate this cached slice and finalize its exact audited output.
 
@@ -192,6 +194,7 @@ class SlicedFormFacade(SlicedForm):
             layer_range=layer_range,
             keep_clay_flowing=keep_clay_flowing,
             support_settings=support_settings,
+            lead_in=lead_in,
         )
 
 

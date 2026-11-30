@@ -8,8 +8,11 @@ You're printing on something above the bare bed. Set **Work surface above Z zero
 **The first layer prints dry, or nothing comes out for the first while.**
 The barrel wasn't under pressure when the first line started. Leave **Start charge** blank so the printer's full charge runs, and check that the previous print didn't leave the barrel empty. The PotterBot's normal charge is 3000; a much smaller number starts most jobs dry.
 
+**The first lines of the piece are thin or broken, then it comes right.**
+The barrel is still building pressure when the piece starts. Under Printer, set **Start** to **Lead-in ring**. The printer lays a loop of clay around the piece first and runs straight into the piece once the clay is flowing. Add **Ring laps** if two aren't enough for your barrel. The ring is only laid where the piece starts on its outside edge and the ring fits on the bed. In Draw in Clay it also needs **Protect the thread** set to Off: with that on, every line has its own reinforced start and no ring is laid. Where the ring is left out the print starts from the pile, and Clayline says why. In Mesh Mode that is most often a piece that starts inside, as a floor that begins in its middle does, or a wall with a support base round it.
+
 **The blob at the start is huge, or it's in the way.**
-That's the start charge. Type a smaller number under Printer, the last section of the workflow, or 0 to skip it when the barrel is already primed from the last print.
+That's the start charge. Type a smaller number under Printer, the last section of the workflow, or 0 to skip it when the barrel is already primed from the last print. To move it out from under the piece instead, set **Start** to **Lead-in ring**; that works where the ring is laid, as described above.
 
 **The thread tears or breaks between strokes.**
 Every travel is a stop and restart. Fewer travels is the real fix: draw joins as real overlaps, keep gaps under about 0.8 mm, and turn on **Draw touching rings in one stroke**. **Protect the thread** under 04 Path adds clay where the thread starts, ends, and bridges. Check **Travels** in Before you print after each change.

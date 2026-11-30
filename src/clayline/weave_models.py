@@ -76,6 +76,9 @@ class FormWarningCode(StrEnum):
     OVERHANG = "overhang"
     PINCH = "pinch"
     ISLAND_CHANGE = "island_change"
+    # The lead-in ring was pulled in, laid with fewer laps, or left out
+    # (clayline.lead_in): the job prints, and this says what became of it.
+    LEAD_IN_RING = "lead_in_ring"
     # 2026-07-18 (Pete chased a moiré at 0.05 mm wavelength): the wave can be
     # requested finer than the sampling can draw or the bead can show; the
     # app must say so instead of previewing an interference pattern silently.

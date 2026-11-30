@@ -83,6 +83,7 @@ from typing import Any
 
 import numpy as np
 
+from clayline.lead_in import LEAD_IN_ROLE
 from clayline.models import Point
 
 _LOG = logging.getLogger(__name__)
@@ -144,6 +145,11 @@ _MOTION_TAG = " ; clayline "
 # Two points this close are one point: the file's coordinates carry six
 # decimals, so anything nearer is rounding.
 _SAME_POINT_MM = 1e-5
+# A lead-in ring is clay beside the piece, not the piece.  Its motions are read
+# as the way the nozzle reached the first line, which is all they are to the
+# form: a ring that runs into the wall unbroken leaves the same form as the
+# crossing a job without one arrives by.
+_LEAD_IN_KIND = "travel_xy"
 # Vase-mode rings are solved with this much smoothing up the form.  It only
 # settles what the laps barely see (the end of the first lap, a wave that
 # would alternate from ring to ring).  On the cupping cup 0.003 to 0.02 lay
@@ -506,6 +512,8 @@ def _motions_from_gcode(body: list[str]) -> list[_Motion]:
         kind = facts.get("kind", "")
         if kind == "thread_launch":
             continue
+        if kind == "print" and facts.get("role") == LEAD_IN_ROLE:
+            kind = _LEAD_IN_KIND
         motions.append(
             _Motion(
                 x=float(words[1][1:]),
@@ -532,7 +540,11 @@ def _motions_from_prepared(prepared: Any) -> list[_Motion]:
                 x=float(event.point.x),
                 y=float(event.point.y),
                 z=float(event.point.z),
-                kind=event.kind.value,
+                kind=(
+                    _LEAD_IN_KIND
+                    if event.kind.value == "print" and event.source_move.role == LEAD_IN_ROLE
+                    else event.kind.value
+                ),
                 layer=int(event.layer),
                 stroke=event.stroke or "none",
                 note=event.comment or None,
@@ -1418,6 +1430,7 @@ def _check(
             layer_range=None,
             start_charge_e=recipe.start_charge_e,
             keep_clay_flowing=recipe.keep_clay_flowing,
+            lead_in=recipe.lead_in,
         )
         again = _read_wall(_motions_from_prepared(prepared.prepared), recipe, spiral=spiral)
         if again.layer_count != printed.layer_count:

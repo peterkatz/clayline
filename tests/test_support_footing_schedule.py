@@ -209,22 +209,24 @@ def test_footing_schedule_propagates_cancellation_after_real_contact_query(
     np.testing.assert_array_equal(z, original)
 
 
-@pytest.mark.parametrize("threshold", (0.4, 0.2))
-def test_first_footing_lane_carries_the_later_wall_at_its_requested_overlap(
-    threshold: float,
-) -> None:
+@pytest.mark.parametrize("overlap", (0.2, 0.4))
+def test_base_rings_are_never_laid_into_the_wall_or_each_other(overlap: float) -> None:
+    """Pete's first supports print (15 Nov 2026) tore up: the base's rings sat
+    half a bead apart and the wall was then laid into its first ring. The
+    first ring now touches the wall line a bead out, and each ring sits one
+    Fill-overlap spacing out from the one before."""
     from dataclasses import replace
     from types import SimpleNamespace
 
-    from shapely.geometry import LineString, Polygon
+    from shapely.geometry import LineString, Point, Polygon
 
     from clayline.models import Move, MoveKind
     from clayline.profiles import load_profile
     from clayline.support_geometry import _FOOT_ROUTE_PARAMETERS, _foot_route_at
     from clayline.support_models import SupportSettings
-    from clayline.support_route_scoring import SupportRouteScorer
     from clayline.weave_models import RingProvenance
 
+    bead = 4.13
     original = _flaring_courses()[0]
     xy = original.xy + np.array((205, 205))
     line = LineString(xy)
@@ -238,24 +240,33 @@ def test_first_footing_lane_carries_the_later_wall_at_its_requested_overlap(
         z=np.full(len(xy), 6.2),
     )
     anchor = Move(MoveKind.PRINT, 0, 4, "wall", x=xy[0, 0], y=xy[0, 1], z=6.2)
-    artwork = SimpleNamespace(sliced=SimpleNamespace(bead_width=4.13, layer_height=1.24))
-    route = _foot_route_at(
-        course,
-        anchor,
-        course.outline,
-        np.array((1.0, 0.0)),
-        8.0,
-        artwork,
-        SupportSettings(enabled=True, max_unsupported_fraction=threshold),
-        load_profile("potterbot-xl"),
-        0.5,
-        0.0,
-        _FOOT_ROUTE_PARAMETERS[4],
+    artwork = SimpleNamespace(
+        sliced=SimpleNamespace(bead_width=bead, layer_height=1.24),
+        pattern=SimpleNamespace(settings=SimpleNamespace(overlap_fraction=overlap)),
     )
-    # At this phase of a helical wall, the preceding flat course is too
-    # low. The current footing must itself supply the requested contact.
-    later_wall = tuple(replace(anchor, x=x, y=y, z=6.2 + 0.4 * 1.24) for x, y in xy)
-    scorer = SupportRouteScorer(((anchor, *route.moves),), 4.13, 1.24)
-    unsupported, _ = scorer.score(later_wall, target_center=(185, 205), target_radius=2.065)
-
-    assert unsupported <= threshold
+    for parameters in _FOOT_ROUTE_PARAMETERS:
+        route = _foot_route_at(
+            course,
+            anchor,
+            course.outline,
+            np.array((1.0, 0.0)),
+            12.0,
+            artwork,
+            SupportSettings(enabled=True),
+            load_profile("potterbot-xl"),
+            0.5,
+            None,
+            parameters,
+        )
+        root = np.array((anchor.x, anchor.y))
+        rings = [
+            np.array((move.x, move.y))
+            for move in route.moves
+            if move.role == "support_foot" and np.linalg.norm((move.x, move.y) - root) > 2 * bead
+        ]
+        distances = sorted({round(line.distance(Point(p)), 1) for p in rings})
+        # Rings stand at a bead, then a bead plus each spacing; never between.
+        spacing = bead * (1 - overlap)
+        assert distances[0] >= bead - 0.05
+        steps = [distances[0] + k * spacing for k in range(40)]
+        assert all(min(abs(d - s) for s in steps) < 0.35 for d in distances), distances

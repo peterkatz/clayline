@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import math
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import pairwise
 from pathlib import Path
 from typing import Any
@@ -40,6 +40,8 @@ _SECONDS = re.compile(r"(?:^|\s)S(-?(?:\d+(?:\.\d*)?|\.\d+))(?=\s|$)", re.IGNORE
 _PAGE = re.compile(r"\bpage=(\d+)\b")
 _LAYER = re.compile(r"\blayer=(\d+)\b")
 _SUPPORT_ROLE = re.compile(r"(?:^| )role=(support_foot|support_curtain|support_root)(?= |$)")
+# A motion that belongs to a lead-in ring: the ring itself and its run-in.
+_LEAD_IN_ROLE = re.compile(r"(?:^| )role=lead_in(?= |$)")
 _SUPPORT_ID = re.compile(r"(?:^| )support_id=[A-Za-z0-9_-]{1,64}(?= |$)")
 _LOCAL_SUPPORT_TRAVEL = re.compile(r"(?:^| )support_local_travel=([^ ]+)(?= |$)")
 _PAGE_MARKER = re.compile(r"^; CLAYLINE_PAGE index=(\d+)$")
@@ -325,6 +327,17 @@ def lint_gcode(
     top_follow_sequence: list[tuple[str, float, float, float, int]] = []
     top_follow_columns: dict[int, dict[int, tuple[float, float, float, int]]] = {}
     seen_deposition = False
+    # Set by the first clay that is the piece's own.  A lead-in ring comes
+    # before it and never after.
+    piece_begun = False
+    # Set by the ring's first clay: (page, layer, stroke) of the line it is laid
+    # on.  Until the piece begins, nothing but the ring may be written: a ring
+    # runs into the piece as one line or is not laid at all (Pete, 2026-11-29).
+    ring_line: tuple[int | None, int, str] | None = None
+    # How far along its line each ring ran before the piece began.  The ring
+    # shares its line with the piece's first stroke, and every position this
+    # check reports along a stroke is measured from where the PIECE starts.
+    lead_in_arcs: dict[tuple[int, int, str], float] = {}
     current_page: int | None = None
     seen_pages: list[int] = []
     extrusion_page: int | None = None
@@ -422,6 +435,12 @@ def lint_gcode(
         if stripped.startswith("; CLAYLINE_STROKE_BEGIN "):
             if active_stroke:
                 issue("stroke_marker", "stroke markers cannot nest", line_number)
+            if ring_line is not None and not piece_begun:
+                issue(
+                    "lead_in",
+                    "a lead-in ring stops before the piece instead of running into it",
+                    line_number,
+                )
             if cone_replay is not None:
                 # Each line climbs on its own; the next may start on a lower
                 # piece, once the crossing before it has cleared all the clay.
@@ -437,6 +456,12 @@ def lint_gcode(
         if stripped.startswith("; CLAYLINE_STROKE_END "):
             if not active_stroke:
                 issue("stroke_marker", "stroke ended without a begin", line_number)
+            if ring_line is not None and not piece_begun:
+                issue(
+                    "lead_in",
+                    "a lead-in ring stops before the piece instead of running into it",
+                    line_number,
+                )
             if (
                 header_end_early > 0
                 and not corrected_thread_protection
@@ -944,6 +969,46 @@ def lint_gcode(
                     "a line starts on a prime ramp although keep_clay_flowing=true",
                     line_number,
                 )
+        leads_in = block == "body" and _LEAD_IN_ROLE.search(comment) is not None
+        if block == "body" and kind is not None:
+            line_key = _line_key(line_page, comment)
+            # A stretch too short to move the E word by its last decimal is
+            # written without one and marked; it lays clay all the same.
+            lays_clay = kind in ("print", "carry") and (
+                delta_e is not None or "e_deferred=true" in comment
+            )
+            if leads_in and piece_begun:
+                issue(
+                    "lead_in",
+                    "a lead-in motion follows the piece's own first line",
+                    line_number,
+                )
+            elif leads_in and kind == "print" and lays_clay:
+                if ring_line is None:
+                    ring_line = line_key
+                    _check_ring_start(header, profile, old, issue, line_number)
+            elif ring_line is not None and not piece_begun:
+                # A ring is laid only where it runs into the piece as one line
+                # (Pete, 2026-11-29).  Whatever comes between the ring's clay
+                # and the piece's is a stop or a crossing, with the ram stopped
+                # or pushing: the thing a ring is left out for.  The crossing
+                # need not say it belongs to the ring to be one.
+                if not (lays_clay and not leads_in):
+                    issue(
+                        "lead_in",
+                        "a lead-in ring crosses to the piece instead of running into it",
+                        line_number,
+                    )
+                elif kind != "print" or line_key != ring_line:
+                    # (A long opening ramp may still be running here; that is
+                    # the same line.  A line begun afresh has its own markers.)
+                    issue(
+                        "lead_in",
+                        "a lead-in ring stops before the piece instead of running into it",
+                        line_number,
+                    )
+            if not leads_in and lays_clay:
+                piece_begun = True
         if keep_clay_flowing and block == "body" and delta_e is not None and delta_e > 1e-9:
             for dry_line in dry_crossing_lines:
                 issue(
@@ -1134,6 +1199,8 @@ def lint_gcode(
             arc_start = replay_stroke_arcs.get(replay_key, 0.0)
             arc_end = arc_start + xy_length
             replay_stroke_arcs[replay_key] = arc_end
+            if leads_in:
+                lead_in_arcs[replay_key] = arc_end
             # Coordinate-quantized microsegments are continuity points, not
             # an additional topological edge.  Recording one between a hop
             # peak and its descent makes those two real neighbors appear
@@ -1250,6 +1317,11 @@ def lint_gcode(
             "pressure_accounting",
             f"marked pressure E {pressure_e:.6g} != header {header_pressure:.6g}",
         )
+    if ring_line is None and "lead_in_start_x_mm" in header:
+        issue(
+            "lead_in",
+            "the header moves the start charge to a lead-in ring and the body lays none",
+        )
     expected_pages = _header_int(header, "stats.page_count")
     if expected_pages is not None and expected_pages != len(seen_pages):
         issue("page_count", f"header declares {expected_pages} pages; found {len(seen_pages)}")
@@ -1257,7 +1329,9 @@ def lint_gcode(
         "segment-exact-v1",
         "bounded-clearance-v1",
     }:
-        _validate_segment_clearance(replay_deposits, header, issue)
+        _validate_segment_clearance(
+            _measured_from_the_piece(replay_deposits, lead_in_arcs), header, issue
+        )
     if header.get("parameter.page_mode") == "stack":
         page_z_aggregates: dict[int, PageZAggregate] = {}
         try:
@@ -2279,6 +2353,77 @@ def _validate_body_hash(
         issue("body_hash", f"body_sha256={expected!r}; calculated {actual!r}")
 
 
+def _line_key(page: int | None, comment: str) -> tuple[int | None, int, str]:
+    """The (page, layer, stroke) a body motion says it belongs to."""
+
+    layer = _LAYER.search(comment)
+    stroke = _STROKE.search(comment)
+    return (
+        page,
+        0 if layer is None else int(layer.group(1)),
+        "none" if stroke is None else stroke.group(1),
+    )
+
+
+def _check_ring_start(
+    header: dict[str, str],
+    profile: Profile,
+    position: tuple[float | None, float | None, float | None],
+    issue: Any,
+    line_number: int,
+) -> None:
+    """A ring begins under the start charge: where the header says it was pushed.
+
+    A printer whose start pushes no charge has none to move, and its header
+    says nothing of where the ring starts.
+    """
+
+    if _charge_position_index(tuple(profile.start_gcode)) is None:
+        return
+    declared = (
+        _header_float(header, "lead_in_start_x_mm"),
+        _header_float(header, "lead_in_start_y_mm"),
+    )
+    if None in declared:
+        issue(
+            "lead_in",
+            "the body lays a lead-in ring and the header does not say where it starts",
+            line_number,
+        )
+        return
+    if position[0] is None or position[1] is None:
+        return
+    if math.dist((float(position[0]), float(position[1])), declared) > 2e-6:  # type: ignore[arg-type]
+        issue(
+            "lead_in",
+            "the lead-in ring does not begin where the header says the start charge is pushed",
+            line_number,
+        )
+
+
+def _measured_from_the_piece(
+    deposits: list[_ReplayDeposit], lead_in_arcs: dict[tuple[int, int, str], float]
+) -> list[_ReplayDeposit]:
+    """``deposits`` with each ringed line measured from where the piece starts.
+
+    A ring's own stretches come out before zero.  Whoever repairs a named
+    stretch measures along the stroke as the potter drew it, without the ring.
+    """
+
+    if not lead_in_arcs:
+        return deposits
+    return [
+        replace(
+            deposit,
+            arc_start=deposit.arc_start - ring,
+            arc_end=deposit.arc_end - ring,
+        )
+        if (ring := lead_in_arcs.get((deposit.page, deposit.layer, deposit.stroke), 0.0))
+        else deposit
+        for deposit in deposits
+    ]
+
+
 def _validate_profile_blocks(
     lines: list[str],
     positions: dict[str, int],
@@ -2287,6 +2432,15 @@ def _validate_profile_blocks(
     issue: Any,
 ) -> None:
     declared_charge = _header_float(header, "start_charge_e")
+    declared_start = (
+        _header_float(header, "lead_in_start_x_mm"),
+        _header_float(header, "lead_in_start_y_mm"),
+    )
+    if ("lead_in_start_x_mm" in header) != ("lead_in_start_y_mm" in header) or (
+        "lead_in_start_x_mm" in header and None in declared_start
+    ):
+        issue("profile_block", "header lead_in_start_x_mm and _y_mm must both be numbers")
+    moved_charge = None if None in declared_start else declared_start
     pairs = (
         (
             "; CLAYLINE_PROFILE_START_BEGIN",
@@ -2302,6 +2456,14 @@ def _validate_profile_blocks(
         if begin is None or end is None or begin >= end:
             continue
         actual = tuple(lines[begin + 1 : end])
+        if is_start and moved_charge is not None:
+            # A lead-in ring moves the charge to its own start.  That one line
+            # is checked on its own and then read as the profile wrote it, so
+            # everything else is held to the profile exactly as before.
+            problem, actual = _moved_charge_mismatch(actual, expected, moved_charge, profile)
+            if problem is not None:
+                issue("profile_block", f"{begin_marker} lead-in start is wrong: {problem}")
+                continue
         if actual == expected:
             continue
         if is_start and declared_charge is not None:
@@ -2311,6 +2473,73 @@ def _validate_profile_blocks(
             issue("profile_block", f"{begin_marker} start charge override is wrong: {problem}")
             continue
         issue("profile_block", f"{begin_marker} block differs from loaded profile")
+
+
+def _charge_position_index(start_block: tuple[str, ...]) -> int | None:
+    """The start-block line that puts the nozzle where the charge is pushed.
+
+    ``None`` on a printer whose start pushes no charge, or pushes it without
+    first moving in X and Y: there a ring has nothing to move.
+    """
+
+    charge = _start_charge_line_index(start_block)
+    if charge is None:
+        return None
+    for index in range(charge - 1, -1, -1):
+        code = start_block[index].split(";", 1)[0].split()
+        if code and code[0] in {"G0", "G1"}:
+            letters = {word[0] for word in code[1:] if word}
+            if {"X", "Y"} <= letters:
+                return index
+    return None
+
+
+def _moved_charge_mismatch(
+    actual: tuple[str, ...],
+    expected: tuple[str, ...],
+    declared: tuple[float, float],
+    profile: Profile,
+) -> tuple[str | None, tuple[str, ...]]:
+    """Check the one line a lead-in ring moves, and hand the block back without the move.
+
+    The line that positions the nozzle before the charge may differ from the
+    profile's in its ``X`` and ``Y`` words alone, and those must be the start
+    the header declares, on the bed.
+    """
+
+    if len(actual) != len(expected):
+        return "line count differs from the loaded profile", actual
+    position = _charge_position_index(expected)
+    if position is None:
+        return "the loaded profile has no line that positions the nozzle for its charge", actual
+    got = actual[position].split(";", 1)[0].split()
+    want = expected[position].split(";", 1)[0].split()
+    if len(got) != len(want) or not got or got[0] != want[0]:
+        return "the positioning line is not the profile's own move", actual
+    found: dict[str, float] = {}
+    for got_word, want_word in zip(got[1:], want[1:], strict=True):
+        if not got_word or got_word[0] != want_word[0]:
+            return "the positioning line's words differ from the profile's", actual
+        if got_word[0] in "XY":
+            try:
+                found[got_word[0]] = float(got_word[1:])
+            except ValueError:
+                return "the positioning line has a non-numeric X or Y", actual
+        elif got_word != want_word:
+            return "the positioning line changes more than X and Y", actual
+    for axis, value in zip("XY", declared, strict=True):
+        if not math.isfinite(value) or not math.isclose(
+            found.get(axis, math.nan), value, rel_tol=0.0, abs_tol=1e-6
+        ):
+            return f"positioning {axis} != header lead_in_start_{axis.lower()}_mm={value:g}", actual
+    bounds = profile.work_bounds
+    if not (
+        bounds.min_x <= declared[0] <= bounds.max_x and bounds.min_y <= declared[1] <= bounds.max_y
+    ):
+        return "the lead-in start is outside the profile work bounds", actual
+    restored = list(actual)
+    restored[position] = expected[position]
+    return None, tuple(restored)
 
 
 def _start_charge_line_index(block: tuple[str, ...]) -> int | None:

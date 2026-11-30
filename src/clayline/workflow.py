@@ -17,6 +17,7 @@ from clayline import defaults as _defaults
 from clayline.api import DesignFacade, PlanFacade, load_svg
 from clayline.draw_fill import FillMemo, FillPassSettings, fill_pass, fill_seed_index
 from clayline.emit import DEFAULT_WET_DENSITY_G_CM3, EmissionError
+from clayline.lead_in import LeadInRing
 from clayline.models import (
     Design,
     Job,
@@ -108,6 +109,7 @@ class PipelineRequest:
     # Barrel charge before the first line: None keeps the profile's start block
     # verbatim, a number replaces its E amount, 0 skips the charge.
     start_charge_e: float | None = None
+    lead_in: LeadInRing | None = None
     page_gap: float = 30.0
     page_pause_seconds: float | None = None
     wet_density_g_cm3: float = DEFAULT_WET_DENSITY_G_CM3
@@ -204,6 +206,8 @@ class PipelineRequest:
         _boolean(self.settle_valleys, "settle_valleys")
         _positive(self.flow_multiplier, "flow_multiplier")
         _optional_nonnegative(self.start_charge_e, "start_charge_e")
+        if self.lead_in is not None and not isinstance(self.lead_in, LeadInRing):
+            raise WorkflowError("lead_in must be a LeadInRing or None")
         object.__setattr__(self, "page_mode", _page_mode(self.page_mode))
         if self.draw_schema_version == 2 and self.page_mode is not PageMode.STACK:
             raise WorkflowError("draw_schema_version 2 pass rows require page_mode='stack'")
@@ -494,6 +498,7 @@ def _pipeline_from_plans(
         end_early_mm=request.end_early_mm,
         artifact_stem=request.artifact_stem,
         start_charge_e=request.start_charge_e,
+        lead_in=request.lead_in,
         repair_clearance=repair_clearance,
     )
 
@@ -518,6 +523,7 @@ def build_plan_pipeline(
     thread_protection_model: ThreadProtectionModel | None = None,
     flow_multiplier: float = PROVISIONAL_FLOW_MULTIPLIER,
     start_charge_e: float | None = None,
+    lead_in: LeadInRing | None = None,
     page_mode: PageMode = _DEFAULT_PAGE_MODE_ENUM,
     page_gap: float = 30.0,
     page_pause_seconds: float | None = None,
@@ -596,6 +602,7 @@ def build_plan_pipeline(
         end_early_mm=end_early_mm,
         artifact_stem=None,
         start_charge_e=start_charge_e,
+        lead_in=lead_in,
     )
 
 
@@ -666,6 +673,7 @@ def _finish_pipeline(
     end_early_mm: float | None,
     artifact_stem: str | None,
     start_charge_e: float | None = None,
+    lead_in: LeadInRing | None = None,
     repair_clearance: bool = True,
 ) -> PipelineResult:
     emit = emit_job_with_clearance_repair if repair_clearance else emit_job
@@ -679,6 +687,7 @@ def _finish_pipeline(
         prime_mm=prime_mm,
         end_early_mm=end_early_mm,
         start_charge_e=start_charge_e,
+        lead_in=lead_in,
         stem=artifact_stem,
     )
     try:
@@ -711,6 +720,7 @@ def _finish_pipeline(
             prime_mm=prime_mm,
             end_early_mm=end_early_mm,
             start_charge_e=start_charge_e,
+            lead_in=lead_in,
             stem=artifact_stem,
         )
         outcome = SettleOutcome(

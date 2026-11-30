@@ -141,7 +141,7 @@ A gentle hand-made rhythm, off by default. **Hand ripple · flow** pulses how mu
 
 ### 06 Printer
 
-Choose your printer. **Clay flow** scales how much clay is pushed per millimetre: above 1.00 lays a fatter coil, below it a leaner one. **Start charge** is the push of clay the printer makes over the bed centre before the first line. Leave it blank for the printer's normal amount, type a smaller number, or type 0 to skip it. See [Printing](printing.md) for how these three work together at the start of a print.
+Choose your printer. **Clay flow** scales how much clay is pushed per millimetre: above 1.00 lays a fatter coil, below it a leaner one. **Start charge** is the push of clay the printer makes over the bed centre before the first line. Leave it blank for the printer's normal amount, type a smaller number, or type 0 to skip it. **Start** chooses how the print begins: from that pile, or with a lead-in ring laid round the piece first. See [Printing](printing.md) for how these work together at the start of a print.
 
 ### Slice job
 

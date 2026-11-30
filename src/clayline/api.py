@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 from clayline import defaults as _defaults
 from clayline.draw_fill import unlaid_fill_warnings
 from clayline.ingest import ingest_svg
+from clayline.lead_in import LeadInRing
 from clayline.models import (
     Bounds,
     Design,
@@ -110,6 +111,7 @@ class PlanFacade(Plan):
         thread_protection_model: ThreadProtectionModel | None = None,
         flow: float = 1.0,
         start_charge: float | None = None,
+        lead_in: LeadInRing | None = None,
         page_mode: PageMode = _DEFAULT_PAGE_MODE_ENUM,
         page_gap: float = 30.0,
         page_pause: float | None = None,
@@ -138,6 +140,7 @@ class PlanFacade(Plan):
             thread_protection_model=thread_protection_model,
             flow_multiplier=flow,
             start_charge_e=start_charge,
+            lead_in=lead_in,
             page_mode=page_mode,
             page_gap=page_gap,
             page_pause_seconds=page_pause,

@@ -19,7 +19,7 @@ plain language; this README is the developer's view.
 won't slice or a print that went wrong belongs under [Issues](https://github.com/peterkatz/clayline/issues), with the
 drawing or model and the settings you used.
 
-This is release `0.14.3`; [CHANGELOG.md](CHANGELOG.md) lists what each release
+This is release `0.15.0`; [CHANGELOG.md](CHANGELOG.md) lists what each release
 changed. The software pipeline has substantial local verification, and full
 tiles and Weave forms have been printed and accepted on the PotterBot. It is not
 on PyPI.
@@ -56,11 +56,16 @@ Status is based on committed evidence bundles under `docs/verification/` in the
 maintainer's development repository. They are not part of this public snapshot
 because they were built from the maintainer's own print jobs.
 
-The 0.14.3 support changes pass their own tests and the regular suite, apart
-from one long-standing comparison with a historical Grasshopper reference that
-is outside tolerance and has nothing to do with supports. The public snapshot
-omits private job and reference fixtures. Supports have been checked in
-software only; they have not yet been through a print.
+The 0.15.0 lead-in ring passes its own tests and adds no failure to the regular
+suite. Fourteen support tests fail in this release: three since 0.14.4 and
+eleven more since 0.14.5, the two releases that changed how supports are laid
+after prints showed them ploughing through their own clay. The jobs those tests
+build are now refused, laid differently, or no longer meet the numbers the tests
+ask for; neither the tests nor the behaviour has been settled yet. One
+long-standing comparison with a historical Grasshopper reference is also outside
+tolerance. The public snapshot omits private job and reference fixtures. The
+lead-in ring has not yet been through a print, and no print of the supports as
+laid since 0.14.5 is recorded here.
 
 | Milestone | Current verdict | Evidence / remaining gate |
 |---|---|---|
