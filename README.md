@@ -57,11 +57,13 @@ maintainer's development repository. They are not part of this public snapshot
 because they were built from the maintainer's own print jobs.
 
 The 0.15.0 lead-in ring passes its own tests and adds no failure to the regular
-suite. Fourteen support tests fail in this release: three since 0.14.4 and
-eleven more since 0.14.5, the two releases that changed how supports are laid
-after prints showed them ploughing through their own clay. The jobs those tests
-build are now refused, laid differently, or no longer meet the numbers the tests
-ask for; neither the tests nor the behaviour has been settled yet. One
+suite. Fourteen support tests fail in the maintainer's checkout: three since
+0.14.4 and eleven more since 0.14.5, the two releases that changed how supports
+are laid after prints showed them ploughing through their own clay. In this
+public snapshot five of them fail and the other nine are skipped, because they
+need a private saved job. The jobs those tests build are now refused, laid
+differently, or no longer meet the numbers the tests ask for; neither the tests
+nor the behaviour has been settled yet. One
 long-standing comparison with a historical Grasshopper reference is also outside
 tolerance. The public snapshot omits private job and reference fixtures. The
 lead-in ring has not yet been through a print, and no print of the supports as
