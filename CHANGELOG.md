@@ -2,6 +2,19 @@
 
 What changed in each release of Clayline, newest first. Dates are release dates.
 
+## 0.15.2 — 2026-11-30
+
+### A curtain moved off the base's opening stays one flat curtain
+- A curtain that has to move along the wall to clear the base's opening is
+  now placed again, whole, that far round, as if you had set it there. Before,
+  it was turned by the angle it moved on the first layer but moved the same
+  distance along the wall on every layer. On a piece with a narrow foot those
+  disagree: the curtain kinked where it left the base, and its first course
+  above the base hung partly over nothing (on one piece, 3.4 mm with 81% of
+  the coil over nothing).
+- Jobs without supports, and curtains that did not need to move, are
+  unchanged.
+
 ## 0.15.1 — 2026-11-30
 
 ### Supports stand within your numbers

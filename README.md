@@ -19,7 +19,7 @@ plain language; this README is the developer's view.
 won't slice or a print that went wrong belongs under [Issues](https://github.com/peterkatz/clayline/issues), with the
 drawing or model and the settings you used.
 
-This is release `0.15.1`; [CHANGELOG.md](CHANGELOG.md) lists what each release
+This is release `0.15.2`; [CHANGELOG.md](CHANGELOG.md) lists what each release
 changed. The software pipeline has substantial local verification, and full
 tiles and Weave forms have been printed and accepted on the PotterBot. It is not
 on PyPI.
@@ -56,7 +56,7 @@ Status is based on committed evidence bundles under `docs/verification/` in the
 maintainer's development repository. They are not part of this public snapshot
 because they were built from the maintainer's own print jobs.
 
-The 0.15.1 supports pass their own tests again: the base's rings stand within
+Since 0.15.1 the supports pass their own tests again: the base's rings stand within
 Base allowable overhang, and curtains are no longer reported short when they
 reach everything they were placed for. The regular suite has one long-standing
 failure here, a comparison with a historical Grasshopper reference that is

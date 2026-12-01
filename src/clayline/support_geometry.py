@@ -8,9 +8,10 @@ The preexisting wall, floor, artwork, and continuous Z edges stay in order.
 
 from __future__ import annotations
 
+import contextlib
 import math
 from collections import defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from itertools import pairwise
 
@@ -202,6 +203,7 @@ def route_supports(
     curtains = []
     for placement, fraction in placements:
         check_cancelled()
+        lane = foot_lane_spacing(pattern, bead)
         stations, direction, reach, thickness = _curtain_placement(
             placement,
             fraction,
@@ -211,26 +213,63 @@ def route_supports(
             settings,
             reference_courses=reference_courses,
         )
+        if bool(widths) and widths[0] > _EPS:
+            # Whether it must move off the base's opening is judged at full
+            # height, the same way the targets judge it; then it is placed
+            # again, whole, where it stands, and its height judged there.
+            probe = (
+                replace(placement, top_height_mm=courses[-1].ring.z)
+                if _automatic_repeated_height(placement, settings)
+                else placement
+            )
+
+            def full_height(at: float, probe: CurtainPlacement = probe) -> tuple[list[int], float]:
+                laid, _, _, laid_thickness = _curtain_placement(
+                    probe,
+                    at,
+                    courses,
+                    sliced,
+                    profile,
+                    settings,
+                    reference_courses=reference_courses,
+                )
+                return laid, laid_thickness
+
+            probe_stations, probe_thickness = stations, thickness
+            if probe is not placement:
+                with contextlib.suppress(SupportRoutingError):
+                    probe_stations, probe_thickness = full_height(fraction)
+            moved = _clear_fraction(
+                placement,
+                settings,
+                probe_stations,
+                probe_thickness,
+                courses,
+                reference_courses,
+                bead,
+                lane,
+                math.radians(sliced.rotation_deg),
+                full_height,
+            )
+            if moved is not None:
+                # Where it cannot be placed there, it stays where it was put.
+                with contextlib.suppress(SupportRoutingError):
+                    stations, direction, reach, thickness = _curtain_placement(
+                        placement,
+                        moved,
+                        courses,
+                        sliced,
+                        profile,
+                        settings,
+                        reference_courses=reference_courses,
+                    )
         if not stations:
             continue
         # A curtain's two lanes sit a ring spacing apart, never closer: the
         # lane coming back is laid beside the one going out, not on it. Nor
         # farther than touching: the stretch of wall between the two roots is
         # left to them, and lanes more than a bead apart would leave it bare.
-        lane = foot_lane_spacing(pattern, bead)
         thickness = _curtain_thickness(thickness, bead, lane)
-        stations, direction = _off_the_base_seam(
-            placement,
-            settings,
-            courses,
-            stations,
-            direction,
-            thickness,
-            bead,
-            lane,
-            _radial_origin(reference_courses),
-            base_laid=bool(widths) and widths[0] > _EPS,
-        )
         curtains.append((placement, (stations, direction, reach, thickness)))
     # A curtain is part of the wall's own line: out along the curtain, round
     # its end, back beside the outgoing line, and on along the wall. It hangs
@@ -692,10 +731,9 @@ def curtain_targets(
     """Keep each requested wall target independent of generated route fallbacks.
 
     With ``pattern`` given, a curtain the base's opening moves along the wall
-    answers for the place it is moved to, by the same move the route makes:
-    on ``actual_stream``, the decorated wall the route lays curtains on, when
-    given. How far up it answers is still judged where it was placed, as the
-    route judges its height there.
+    answers for the place it is moved to, by the same move the route makes
+    (judged on ``actual_stream``, the decorated wall the route lays curtains
+    on, when given): it is placed again, whole, at that place.
     """
 
     if any(sum(not ring.is_hole for ring in layer.rings) > 1 for layer in sliced.layers):
@@ -722,45 +760,58 @@ def curtain_targets(
         target_placement = (
             replace(placement, top_height_mm=courses[-1].ring.z) if automatic else placement
         )
-        stations, direction, _, thickness = _curtain_placement(
+        stations, _, _, thickness = _curtain_placement(
             target_placement, fraction, courses, sliced, profile, settings
         )
-        points = [course.xy[station] for course, station in zip(courses, stations, strict=False)]
         if lane is not None and base_laid and stations:
+            # Judged on the wall the route lays the curtain on, where given
+            # and where the curtain can be placed on it; else on the plain one.
+            wall, laid, laid_thickness = courses, stations, thickness
             if actual_courses is not None:
-                laid, laid_direction, _, laid_thickness = _curtain_placement(
+                with contextlib.suppress(SupportRoutingError):
+                    laid, _, _, laid_thickness = _curtain_placement(
+                        target_placement,
+                        fraction,
+                        actual_courses,
+                        sliced,
+                        profile,
+                        settings,
+                        reference_courses=courses,
+                    )
+                    wall = actual_courses
+
+            def full_height(
+                at: float, target_placement: CurtainPlacement = target_placement, wall=wall
+            ) -> tuple[list[int], float]:
+                laid, _, _, laid_thickness = _curtain_placement(
                     target_placement,
-                    fraction,
-                    actual_courses,
+                    at,
+                    wall,
                     sliced,
                     profile,
                     settings,
-                    reference_courses=courses,
+                    reference_courses=courses if wall is not courses else None,
                 )
-                wall = actual_courses
-            else:
-                laid, laid_direction, laid_thickness, wall = (
-                    stations,
-                    direction,
-                    thickness,
-                    courses,
-                )
-            if laid:
-                moved, _ = _off_the_base_seam(
-                    placement,
-                    settings,
-                    wall,
-                    laid,
-                    laid_direction,
-                    _curtain_thickness(laid_thickness, bead, lane),
-                    bead,
-                    lane,
-                    _radial_origin(courses),
-                    base_laid=base_laid,
-                )
-                if moved != laid:
-                    for index, station in enumerate(moved[: len(points)]):
-                        points[index] = wall[index].xy[station]
+                return laid, laid_thickness
+
+            moved = _clear_fraction(
+                placement,
+                settings,
+                laid,
+                laid_thickness,
+                wall,
+                courses,
+                bead,
+                lane,
+                math.radians(sliced.rotation_deg),
+                full_height,
+            )
+            if moved is not None:
+                # As the route does: where it cannot be placed there, it stays.
+                with contextlib.suppress(SupportRoutingError):
+                    stations, _, _, _ = _curtain_placement(
+                        target_placement, moved, courses, sliced, profile, settings
+                    )
         # An automatic curtain answers for the same stretch of lean it is
         # built under, no more: a lean further up the piece is shown as a
         # place that still leans out, not as this curtain falling short.
@@ -785,10 +836,12 @@ def curtain_targets(
                         float(point.y),
                         course.ring.z,
                     )
-                    for index, (course, at) in enumerate(zip(courses, points, strict=False))
+                    for index, (course, station) in enumerate(zip(courses, stations, strict=False))
                     if index in needed
                     for point in (
-                        course.original.interpolate(course.original.project(ShapelyPoint(at))),
+                        course.original.interpolate(
+                            course.original.project(ShapelyPoint(course.xy[station]))
+                        ),
                     )
                 ),
                 radius_mm=bead / 2,
@@ -2126,81 +2179,114 @@ def _curtain_thickness(thickness: float, bead: float, lane: float) -> float:
     return min(max(thickness, bead + lane), 2.0 * bead)
 
 
-def _off_the_base_seam(
+def _clear_fraction(
     placement: CurtainPlacement,
     settings: SupportSettings,
-    courses: tuple[_Course, ...],
     stations: list[int],
-    direction: np.ndarray,
     thickness: float,
+    wall: tuple[_Course, ...],
+    basis: tuple[_Course, ...],
     bead: float,
     lane: float,
-    axis: np.ndarray,
-    *,
-    base_laid: bool,
-) -> tuple[list[int], np.ndarray]:
-    """Move a spread curtain clear of the base's opening at the seam.
+    yaw: float,
+    full_height: Callable[[float], tuple[list[int], float]],
+) -> float | None:
+    """Where a spread curtain must be placed to clear the base's opening at the seam.
 
     The base opens at the seam for its way back to the wall. A curtain there
-    would have no ring to stand its two roots on, so it moves along the ring,
-    the same on every layer, until clear. This holds for curtains spread by
-    angle and along the perimeter alike, and only where a base is laid on the
-    first layer; a curtain the potter placed by hand stays where it was put.
-    A curtain spread by angle keeps pointing out from the piece's axis; one
-    spread along the perimeter stands square to the wall where it moved to;
-    a direction typed by hand is kept.
+    would have no ring to stand its two roots on, so it moves along the wall,
+    judged on the first layer, until clear. The answer is a new placement
+    (an angle round the piece for a radial curtain, a share of the perimeter
+    for one spread along it): the caller places the curtain again, whole,
+    there. Moving each layer's attachment the same distance along the wall
+    instead, while turning the curtain's direction by the first layer's
+    angle, made the layers disagree on a flaring piece, and the first course
+    hung from the wall above the base stood beside the one below it.
+
+    ``wall`` is the wall the curtain is laid on and ``stations`` its places
+    there at full height; ``basis`` is the plain form's courses, which
+    _curtain_placement reads to choose how it finds a radial curtain's places;
+    ``full_height`` places it at a new placement the same way. Each new place
+    is laid out and judged again: where it lands short of clear (a direction
+    typed by hand on a woven wall shifts it a little), the aim moves on by
+    what it fell short, always round the piece, away from the opening.
+
+    ``None`` where there is nothing to clear: a curtain placed by hand, or
+    one already clear. A direction typed by hand is kept by the new placement.
     """
     anchor = placement.anchor
     spread = placement.origin == "repeated" and (
         anchor is None or (anchor.fraction is None and anchor.x_mm is None)
     )
-    if not (settings.foot.enabled and base_laid and spread):
-        return stations, direction
-    moved, turned = _clear_of_seam(
-        courses, stations, direction, bead + lane + (thickness - bead) / 2.0 + lane, axis
-    )
-    if moved == stations or placement.direction_deg is not None:
-        return moved, direction
-    if _angular_curtain(placement, settings):
-        return moved, turned
-    _, normals = _wall_coordinates(courses[0], courses[0].xy[moved[0]][None, :])
-    return moved, normals[0]
+    if not (settings.foot.enabled and spread and stations):
+        return None
+    clearance = _seam_clearance(_curtain_thickness(thickness, bead, lane), bead, lane)
+    course = wall[0]
+    along = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(course.xy, axis=0), axis=1))]
+    total = float(along[-1])
+    if total <= 2.0 * clearance:
+        return None
 
-
-def _clear_of_seam(
-    courses: tuple[_Course, ...],
-    stations: list[int],
-    direction: np.ndarray,
-    clearance: float,
-    axis: np.ndarray,
-) -> tuple[list[int], np.ndarray]:
-    """Move a curtain along the wall until it is ``clearance`` from every seam."""
-    # Judged on the first course, where the base is, so how tall the curtain
-    # is never moves where it stands.
-    needed = 0.0
-    for course, station in zip(courses[:1], stations[:1], strict=False):
-        along = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(course.xy, axis=0), axis=1))]
+    def short_of_clear(station: int) -> float:
         at = float(along[station])
-        total = float(along[-1])
         if at < clearance:
-            needed = max(needed, clearance - at)
-        elif total - at < clearance:
-            needed = max(needed, total - at + clearance)
-    if needed <= 0.0:
-        return stations, direction
-    moved = []
-    for course, station in zip(courses, stations, strict=False):
-        along = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(course.xy, axis=0), axis=1))]
-        target = (float(along[station]) + needed) % float(along[-1])
-        moved.append(int(np.searchsorted(along, target)) % len(course.xy))
-    before = courses[0].xy[stations[0]] - axis
-    after = courses[0].xy[moved[0]] - axis
-    turn = math.atan2(after[1], after[0]) - math.atan2(before[1], before[0])
-    cosine, sine = math.cos(turn), math.sin(turn)
-    rotated = np.array(
-        (direction[0] * cosine - direction[1] * sine, direction[0] * sine + direction[1] * cosine)
-    )
-    return moved, rotated
+            return clearance - at
+        if total - at < clearance:
+            # Just before the seam, at the end of the turn.
+            return total - at + clearance
+        return 0.0
+
+    if short_of_clear(stations[0]) <= 0.0:
+        return None
+    # A quarter bead past the edge, so placing it again on a sampled wall
+    # does not land it a sample short of clear.
+    aim = clearance + bead / 4.0
+    moved = None
+    for _ in range(4):
+        point = course.xy[int(np.searchsorted(along, min(aim, total - clearance))) % len(course.xy)]
+        moved = _placement_at(placement, settings, course, basis, point, yaw)
+        try:
+            stations, _ = full_height(moved)
+        except SupportRoutingError:
+            break
+        if not stations:
+            break
+        short = short_of_clear(stations[0])
+        if short <= 0.0:
+            break
+        # Landed short of clear: aim on by what it fell short.
+        aim += min(short, clearance) + bead / 8.0
+    return moved
+
+
+def _seam_clearance(thickness: float, bead: float, lane: float) -> float:
+    """How far along the wall a curtain must stand from the seam to clear the base's opening."""
+    return bead + lane + (thickness - bead) / 2.0 + lane
+
+
+def _placement_at(
+    placement: CurtainPlacement,
+    settings: SupportSettings,
+    course: _Course,
+    basis: tuple[_Course, ...],
+    point: np.ndarray,
+    yaw: float,
+) -> float:
+    """The placement (fraction) whose first-layer place is ``point``.
+
+    An angle round the piece for a radial curtain, about the centre
+    _curtain_placement casts its ray from (the plain first layer's centroid
+    when every layer is flat, otherwise the point _ray_station uses); a share
+    of the perimeter for a curtain spread along it.
+    """
+    if _angular_curtain(placement, settings):
+        if all(np.ptp(layer.z) <= _EPS for layer in basis):
+            center = _radial_origin(basis)
+        else:
+            center = np.asarray(Polygon(course.ring.points).representative_point().coords[0])
+        angle = math.atan2(point[1] - center[1], point[0] - center[0])
+        return ((angle - yaw) / (2.0 * math.pi)) % 1.0
+    return _perimeter_fraction(course, point, np.array((math.cos(yaw), math.sin(yaw))))
 
 
 def _step_back(points: np.ndarray, index: int, distance: float, first: int) -> int:
