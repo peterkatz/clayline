@@ -84,7 +84,9 @@ def test_large_tilted_foot_keeps_its_fill_and_artwork_without_crossings(
         joint = shapely.Point(anchor.x, anchor.y).buffer(0.65 * sliced.bead_width)
         assert joint.covers(route.line.intersection(course.wall))
         if layer == 0:
-            assert len(route.moves) > 10_000
+            # Since 0.15.1 rings sit up to a bead apart (a spacing at least),
+            # so a base this wide has fewer of them than at a spacing each.
+            assert len(route.moves) > 8_000
         routes.append(route.line)
     assert routes[0].hausdorff_distance(routes[1]) > 0.1
 

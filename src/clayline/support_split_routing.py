@@ -63,7 +63,12 @@ class _Curtain:
 
 
 def split_curtain_targets(
-    stream: MoveStream, sliced: SlicedForm, profile: Profile, settings: SupportSettings
+    stream: MoveStream,
+    sliced: SlicedForm,
+    profile: Profile,
+    settings: SupportSettings,
+    *,
+    pattern: Pattern | None = None,
 ) -> tuple[SupportTarget, ...]:
     """Inspect the selected handle's actual wall, not just its connecting root."""
     circuits = _layer_circuits(stream, sliced)
@@ -107,7 +112,9 @@ def split_curtain_targets(
                 for item in settings.placements
             ),
         )
-        targets.extend(curtain_targets(body, primary_sliced, profile, main_settings))
+        targets.extend(
+            curtain_targets(body, primary_sliced, profile, main_settings, pattern=pattern)
+        )
     return tuple(targets)
 
 

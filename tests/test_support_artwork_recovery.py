@@ -12,6 +12,10 @@ from clayline.support_geometry import _clear_curtain_route
 from clayline.support_models import SupportSettings, SupportStyle
 
 BEAD, RADIUS, REACH, AMPLITUDE = 4.0, 1.44, 24.0, 3.6
+# A curtain's two lanes stand a ring spacing apart (default Fill overlap 20%),
+# so the course is never thinner than a bead plus that spacing.
+LANE = BEAD * 0.8
+THICKNESS = max(BEAD + 2 * RADIUS, BEAD + LANE)
 
 
 def _route(gain: float, *, styled: bool = True):
@@ -39,7 +43,7 @@ def _route(gain: float, *, styled: bool = True):
         np.array((1.0, 0.0)),
         REACH,
         0.0,
-        BEAD + 2 * RADIUS,
+        THICKNESS,
         artwork,
         settings,
         load_profile("potterbot-xl"),
@@ -49,19 +53,23 @@ def _route(gain: float, *, styled: bool = True):
         footing=None,
         lateral_blend_mm=2.25 * BEAD,
         artwork_gain=gain,
+        # The way the wall runs on from the anchor, as route_supports passes it.
+        onward=np.array((0.0, 1.0)),
     )
     return anchor, route
 
 
 @pytest.mark.parametrize("gain", (1.0, 0.6, 0.25, 0.0))
-def test_every_eased_course_is_one_closed_loop_back_to_the_wall(gain: float) -> None:
+def test_every_eased_course_comes_back_to_the_wall_a_ring_spacing_along(gain: float) -> None:
+    """Since 0.14.5 a course comes back beside where it left, never onto it."""
     anchor, route = _route(gain)
     assert route.line.is_simple
-    assert (route.moves[-1].x, route.moves[-1].y, route.moves[-1].z) == (
-        anchor.x,
-        anchor.y,
-        anchor.z,
-    )
+    end = route.moves[-1]
+    # Back on the wall, ahead of the anchor the way the wall runs, one lane on.
+    assert end.z == anchor.z
+    assert end.x == pytest.approx(anchor.x, abs=1e-9)
+    assert end.y - anchor.y == pytest.approx(THICKNESS - BEAD, abs=1e-6)
+    assert end.y - anchor.y >= LANE - 1e-6
     assert all(move.kind is MoveKind.PRINT for move in route.moves)
     assert {move.role for move in route.moves} <= {"support_curtain", "support_root"}
 

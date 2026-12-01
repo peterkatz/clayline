@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -18,6 +19,7 @@ from test_support_analysis import saw_vase_plain_case as saw_vase_plain_case
 from test_support_integration import (
     _assert_curtain_roots_fuse_before_the_wall_continues,
     _assert_external_support_routes,
+    _assert_original_wall_edges_preserved,
     _job,
     _point_anchor,
     _slice_support_fixture,
@@ -252,6 +254,10 @@ def test_tilted_saw_curtain_styles_clear_the_sculpture_before_full_artwork(
     routes = {}
     lines = {}
     root = shapely.Point(anchor.x, anchor.y)
+    # The way the wall runs on from the anchor, as route_supports passes it.
+    ahead = course.xy[min(station + 3, len(course.xy) - 1)] - course.xy[station]
+    onward = ahead / np.linalg.norm(ahead)
+    lane = sliced.bead_width * (1.0 - pattern.settings.overlap_fraction)
     for weaves, images in ((False, False), (True, False), (False, True), (True, True)):
         style = SupportStyle(curtains_apply_weaves=weaves, curtains_apply_images=images)
         route = _clear_curtain_route(
@@ -270,13 +276,13 @@ def test_tilted_saw_curtain_styles_clear_the_sculpture_before_full_artwork(
             [],
             footing=None,
             lateral_blend_mm=2.25 * sliced.bead_width,
+            onward=onward,
         )
         assert route.line.is_simple
-        assert (route.moves[-1].x, route.moves[-1].y, route.moves[-1].z) == (
-            anchor.x,
-            anchor.y,
-            anchor.z,
-        )
+        # Since 0.14.5 the course comes back beside where it left, not onto it.
+        back = math.dist((route.moves[-1].x, route.moves[-1].y), (anchor.x, anchor.y))
+        assert lane - 0.1 <= back <= 2.5 * sliced.bead_width
+        assert route.moves[-1].z == anchor.z
         assert route.line.intersection(course.outline.buffer(-0.65 * sliced.bead_width)).is_empty
         assert root.buffer(1.15 * sliced.bead_width).covers(route.line.intersection(course.wall))
         routes[weaves, images] = tuple((move.x, move.y, move.z) for move in route.moves)
@@ -324,9 +330,11 @@ def test_sharp_saw_curtain_offset_keeps_one_closed_exterior_corridor(
     anchor = stream.moves[course.indices[station]]
     origin = np.asarray(Polygon(reference[0].ring.points).centroid.coords[0])
     lateral = float((origin - course.xy[station]) @ np.array((-direction[1], direction[0])))
-    paths = []
-    for decorated in (False, True):
-        route = _curtain_route(
+    lane = sliced.bead_width * (1.0 - pattern.settings.overlap_fraction)
+    thickness = max(thickness, sliced.bead_width + lane)
+
+    def lay(decorated: bool, gain: float = 1.0):
+        return _curtain_route(
             course,
             anchor,
             station,
@@ -344,20 +352,29 @@ def test_sharp_saw_curtain_offset_keeps_one_closed_exterior_corridor(
             placement.id,
             root_spread_mm=2.25 * sliced.bead_width,
             lateral_blend_mm=2.25 * sliced.bead_width,
+            artwork_gain=gain,
         )
+
+    # Since 0.14.5 the two lanes never cross or merge: at full strength this
+    # woven course would cross its own lane, so it is refused there and the
+    # app lays it eased instead.
+    with pytest.raises(SupportRoutingError, match="cross its own lane"):
+        lay(True)
+    paths = []
+    for decorated, gain in ((False, 1.0), (True, 0.6)):
+        route = lay(decorated, gain)
         assert route.line.is_simple
-        assert route.line.is_closed
-        assert (route.moves[-1].x, route.moves[-1].y, route.moves[-1].z) == (
-            anchor.x,
-            anchor.y,
-            anchor.z,
-        )
+        assert not route.line.is_closed
+        back = math.dist((route.moves[-1].x, route.moves[-1].y), (anchor.x, anchor.y))
+        assert lane - 0.1 <= back <= 2.5 * sliced.bead_width
+        assert route.moves[-1].z == anchor.z
         assert route.line.intersection(course.outline.buffer(-0.65 * sliced.bead_width)).is_empty
         root = shapely.Point(anchor.x, anchor.y)
         assert root.buffer(1.15 * sliced.bead_width).covers(route.line.intersection(course.wall))
         wrapper = SimpleNamespace(
             emission=SimpleNamespace(stream=replace(stream, moves=(anchor, *route.moves))),
             sliced=sliced,
+            pattern=pattern,
         )
         _assert_curtain_roots_fuse_before_the_wall_continues(wrapper)
         paths.append(route.line.difference(root.buffer(4 * sliced.bead_width)))
@@ -422,9 +439,9 @@ def test_support_control_boundaries_keep_closed_external_branches(
     )
     assert prepared.support_error is None
     assert prepared.support_source is not None
-    assert tuple(move for move in prepared.stream.moves if not move.support_id) == (
-        prepared.support_source.stream.moves
-    )
+    # Every wall move is laid as without supports, but for the short stretch
+    # each curtain's two roots stand in for (0.14.5).
+    _assert_original_wall_edges_preserved(prepared.support_source.stream, prepared.stream)
     identifiers = {move.support_id for move in prepared.stream.moves if move.support_id}
     expected = {f"repeated-{index}" for index in range(1, count + 1)}
     if local:
@@ -433,7 +450,9 @@ def test_support_control_boundaries_keep_closed_external_branches(
         expected.add("foot")
     assert expected <= identifiers
     result = SimpleNamespace(
-        emission=SimpleNamespace(stream=prepared.stream), sliced=prepared.sliced
+        emission=SimpleNamespace(stream=prepared.stream),
+        sliced=prepared.sliced,
+        pattern=prepared.pattern,
     )
     _assert_curtain_roots_fuse_before_the_wall_continues(result)
     _assert_external_support_routes(result)
@@ -630,8 +649,15 @@ def test_stricter_automatic_threshold_grows_the_printed_foundation() -> None:
     assert tuple(
         move for move in permissive.emission.stream.moves if move.support_id is None
     ) == tuple(move for move in stricter.emission.stream.moves if move.support_id is None)
-    assert not stricter.report().support_analysis.generated_without_foundation
-    assert stricter.report().support_analysis.generated_max_unsupported_fraction <= 0.15
+    analysis = stricter.report().support_analysis
+    assert not analysis.generated_without_foundation
+    # Every ring stands within 15% of the base below (0.15.1: before it the
+    # outer ring stepped out with the wall, 41%). What may lean past it is the
+    # short way out from the wall to the first ring at the seam: the wall's own
+    # flare moves it sideways a little each layer, a spot at a time.
+    over = [d for d in analysis.actual_generated_diagnostics if d.max_unsupported_fraction > 0.15]
+    assert all(d.length_mm <= sliced.bead_width / 4 for d in over), over
+    assert analysis.generated_max_unsupported_fraction <= 0.3
 
 
 def test_saw_automatic_extent_uses_the_same_base_form_with_weaves_on_or_off(

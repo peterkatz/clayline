@@ -1329,6 +1329,13 @@ def _finalize_once(prepared_result: PreparedWeaveResult) -> WeaveResult:
                     prepared_result.sliced,
                     profile,
                     supports,
+                    pattern=prepared_result.pattern,
+                    actual_stream=(
+                        prepared_result.support_source.stream
+                        if prepared_result.support_source is not None
+                        and prepared_result.support_source.vase_wall is None
+                        else None
+                    ),
                 )
             except SupportRoutingError:
                 # A missing target is an unresolved request, never vacuous
@@ -1345,6 +1352,11 @@ def _finalize_once(prepared_result: PreparedWeaveResult) -> WeaveResult:
             prepared=prepared,
             reference_wall=(
                 prepared_result.support_source.reference_stream
+                if prepared_result.support_source is not None
+                else None
+            ),
+            actual_wall=(
+                prepared_result.support_source.stream
                 if prepared_result.support_source is not None
                 else None
             ),

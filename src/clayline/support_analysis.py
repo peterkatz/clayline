@@ -246,6 +246,7 @@ def analyze_mesh_support(
     targets: tuple[SupportTarget, ...] = (),
     prepared: PreparedEmission | None = None,
     reference_wall: MoveStream | None = None,
+    actual_wall: MoveStream | None = None,
     target_threshold: float | None = None,
     base_threshold: float | None = None,
     curtain_threshold: float | None = None,
@@ -263,7 +264,12 @@ def analyze_mesh_support(
     cost, and a separate ordered foundation audit. Its original wall is never
     used to determine the mesh's overhang demand. ``reference_wall`` maps
     curtain contact back from its decorated wall attachment into source-mesh
-    coordinates without generating a second support route.
+    coordinates without generating a second support route. ``actual_wall``
+    is the decorated wall as it was before the supports went in; it is what
+    the curtains were placed on, so contact is lined up against it. The
+    supported line leaves out the short stretch of wall each curtain's two
+    roots stand in for, and lining up against that would slide every curtain
+    along the wall by what was left out before crediting it.
     """
     for value in (threshold, target_threshold, base_threshold, curtain_threshold):
         if value is not None and (not math.isfinite(value) or not 0 <= value <= 0.95):
@@ -315,7 +321,11 @@ def analyze_mesh_support(
         ]
         if prepared is not None and reference_wall is not None and support_deposits:
             support_deposits = _align_support_contacts(
-                support_deposits, prepared.source_stream, reference_wall, sliced, targets
+                support_deposits,
+                actual_wall if actual_wall is not None else prepared.source_stream,
+                reference_wall,
+                sliced,
+                targets,
             )
         footprints = _footprints(support_deposits, model) if support_deposits else None
         analysis = _inspect_mesh(

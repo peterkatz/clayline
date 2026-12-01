@@ -11,7 +11,7 @@
 [Read the guide](install.md){ .cl-quiet }
 </div>
 
-<p class="cl-fineprint">Version 0.15.0. For Apple silicon Macs running macOS 14 or later. Free and open source.</p>
+<p class="cl-fineprint">Version 0.15.1. For Apple silicon Macs running macOS 14 or later. Free and open source.</p>
 
 </div>
 

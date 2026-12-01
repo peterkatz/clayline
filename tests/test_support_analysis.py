@@ -452,9 +452,9 @@ def test_saw_curtains_follow_only_external_base_form_needs(
         assert supported.report().totals.stroke_count == 1
         _assert_original_wall_edges_preserved(baseline.emission.stream, supported.emission.stream)
         if base_enabled:
-            assert tuple(m for m in supported.emission.stream.moves if m.support_id is None) == (
-                baseline.emission.stream.moves
-            )
+            # The wall is laid as without supports but for the short stretch
+            # each curtain's two roots stand in for (0.14.5), checked above.
+            assert any(m.role == "support_foot" for m in supported.emission.stream.moves)
         else:
             assert not any(m.role == "support_foot" for m in supported.emission.stream.moves)
         curtains = [m for m in supported.emission.stream.moves if m.role == "support_curtain"]

@@ -192,7 +192,13 @@ def route_supports(
     artwork = SupportArtwork(sliced, pattern)
     bead = sliced.bead_width
     foot_parameters = _FOOT_ROUTE_PARAMETERS[foot_variant]
-    widths = _foot_widths(reference_courses, settings, bead, foot_parameters)
+    widths = _foot_widths(
+        reference_courses,
+        settings,
+        bead,
+        foot_parameters,
+        lane=foot_lane_spacing(pattern, bead),
+    )
     curtains = []
     for placement, fraction in placements:
         check_cancelled()
@@ -208,20 +214,23 @@ def route_supports(
         if not stations:
             continue
         # A curtain's two lanes sit a ring spacing apart, never closer: the
-        # lane coming back is laid beside the one going out, not on it.
+        # lane coming back is laid beside the one going out, not on it. Nor
+        # farther than touching: the stretch of wall between the two roots is
+        # left to them, and lanes more than a bead apart would leave it bare.
         lane = foot_lane_spacing(pattern, bead)
-        thickness = max(thickness, bead + lane)
-        if settings.foot.enabled and _angular_curtain(placement, settings):
-            # The base opens at the seam for its way back to the wall. A
-            # curtain there would have no ring to stand its two roots on, so
-            # it moves along the ring, the same on every layer, until clear.
-            stations, direction = _clear_of_seam(
-                courses,
-                stations,
-                direction,
-                bead + lane + (thickness - bead) / 2.0 + lane,
-                _radial_origin(reference_courses),
-            )
+        thickness = _curtain_thickness(thickness, bead, lane)
+        stations, direction = _off_the_base_seam(
+            placement,
+            settings,
+            courses,
+            stations,
+            direction,
+            thickness,
+            bead,
+            lane,
+            _radial_origin(reference_courses),
+            base_laid=bool(widths) and widths[0] > _EPS,
+        )
         curtains.append((placement, (stations, direction, reach, thickness)))
     # A curtain is part of the wall's own line: out along the curtain, round
     # its end, back beside the outgoing line, and on along the wall. It hangs
@@ -300,6 +309,10 @@ def route_supports(
                 limit_footing_descent=bool(curtains),
                 lower_segments=lower_foot,
                 bearing=foot_bearing,
+                # Curtains stand on the outer ring: sample it as finely as the
+                # wall, so each curtain leaves it at its own place, not at the
+                # nearest of points half a bead apart.
+                outer_spacing=spacing if curtains else None,
             )
         except SupportRoutingError as error:
             if not base_may_stop or course_index == 0:
@@ -343,7 +356,13 @@ def route_supports(
             foot_index = None
             if course_index in feet:
                 anchor_index, foot = feet[course_index]
-                desired = _xy(anchor) + widths[course_index] * direction
+                # The outer ring as laid, which is never closer than a bead.
+                outer = float(
+                    _foot_ring_offsets(
+                        widths[course_index], bead, foot_lane_spacing(pattern, bead)
+                    )[-1]
+                )
+                desired = _xy(anchor) + outer * direction
                 foot_index = min(
                     foot.attachable, key=lambda i: np.linalg.norm(_xy(foot.moves[i]) - desired)
                 )
@@ -662,15 +681,39 @@ def curtain_guides(
 
 
 def curtain_targets(
-    stream: MoveStream, sliced: SlicedForm, profile: Profile, settings: SupportSettings
+    stream: MoveStream,
+    sliced: SlicedForm,
+    profile: Profile,
+    settings: SupportSettings,
+    *,
+    pattern: Pattern | None = None,
+    actual_stream: MoveStream | None = None,
 ) -> tuple[SupportTarget, ...]:
-    """Keep each requested wall target independent of generated route fallbacks."""
+    """Keep each requested wall target independent of generated route fallbacks.
+
+    With ``pattern`` given, a curtain the base's opening moves along the wall
+    answers for the place it is moved to, by the same move the route makes:
+    on ``actual_stream``, the decorated wall the route lays curtains on, when
+    given. How far up it answers is still judged where it was placed, as the
+    route judges its height there.
+    """
 
     if any(sum(not ring.is_hole for ring in layer.rings) > 1 for layer in sliced.layers):
         from clayline.support_split_routing import split_curtain_targets
 
-        return split_curtain_targets(stream, sliced, profile, settings)
+        return split_curtain_targets(stream, sliced, profile, settings, pattern=pattern)
     courses = _wall_courses(stream, sliced)
+    bead = sliced.bead_width
+    lane = None if pattern is None else foot_lane_spacing(pattern, bead)
+    actual_courses = None
+    base_laid = False
+    if lane is not None and settings.foot.enabled:
+        widths = _foot_widths(courses, settings, bead, _FOOT_ROUTE_PARAMETERS[0], lane=lane)
+        base_laid = bool(widths) and widths[0] > _EPS
+        if base_laid and actual_stream is not None:
+            actual_courses = _wall_courses(actual_stream, sliced)
+            if len(actual_courses) != len(courses):
+                actual_courses = None
     targets = []
     for placement, fraction in _placements(settings):
         automatic = _automatic_repeated_height(placement, settings)
@@ -679,18 +722,52 @@ def curtain_targets(
         target_placement = (
             replace(placement, top_height_mm=courses[-1].ring.z) if automatic else placement
         )
-        stations, _, _, _ = _curtain_placement(
+        stations, direction, _, thickness = _curtain_placement(
             target_placement, fraction, courses, sliced, profile, settings
         )
+        points = [course.xy[station] for course, station in zip(courses, stations, strict=False)]
+        if lane is not None and base_laid and stations:
+            if actual_courses is not None:
+                laid, laid_direction, _, laid_thickness = _curtain_placement(
+                    target_placement,
+                    fraction,
+                    actual_courses,
+                    sliced,
+                    profile,
+                    settings,
+                    reference_courses=courses,
+                )
+                wall = actual_courses
+            else:
+                laid, laid_direction, laid_thickness, wall = (
+                    stations,
+                    direction,
+                    thickness,
+                    courses,
+                )
+            if laid:
+                moved, _ = _off_the_base_seam(
+                    placement,
+                    settings,
+                    wall,
+                    laid,
+                    laid_direction,
+                    _curtain_thickness(laid_thickness, bead, lane),
+                    bead,
+                    lane,
+                    _radial_origin(courses),
+                    base_laid=base_laid,
+                )
+                if moved != laid:
+                    for index, station in enumerate(moved[: len(points)]):
+                        points[index] = wall[index].xy[station]
         # An automatic curtain answers for the same stretch of lean it is
         # built under, no more: a lean further up the piece is shown as a
         # place that still leans out, not as this curtain falling short.
         needed = (
             set(
                 _first_lean_stretch(
-                    _external_curtain_needs(
-                        courses, stations, sliced.bead_width, settings.curtain_threshold
-                    )
+                    _external_curtain_needs(courses, stations, bead, settings.curtain_threshold)
                 )
             )
             if automatic
@@ -708,15 +785,13 @@ def curtain_targets(
                         float(point.y),
                         course.ring.z,
                     )
-                    for index, (course, station) in enumerate(zip(courses, stations, strict=False))
+                    for index, (course, at) in enumerate(zip(courses, points, strict=False))
                     if index in needed
                     for point in (
-                        course.original.interpolate(
-                            course.original.project(ShapelyPoint(course.xy[station]))
-                        ),
+                        course.original.interpolate(course.original.project(ShapelyPoint(at))),
                     )
                 ),
-                radius_mm=sliced.bead_width / 2,
+                radius_mm=bead / 2,
                 automatic=automatic,
             )
         )
@@ -902,7 +977,17 @@ def _foot_widths(
     parameters: _FootRouteParameters,
     *,
     maximum_height_mm: float | None = None,
+    lane: float | None = None,
 ) -> list[float]:
+    """How far out from the wall line the base reaches on each layer.
+
+    With ``lane`` (the ring spacing) given, an automatic base also ends below
+    the first layer whose rings could not stand within Base allowable
+    overhang of the base below. Its outer ring sits on the width itself
+    (:func:`_foot_ring_offsets`), except where the base is narrower than one
+    ring a bead out from the wall: that ring cannot come in closer without
+    being laid into the wall.
+    """
     foot = settings.foot
     widths = [0.0] * len(courses)
     if not foot.enabled:
@@ -945,9 +1030,17 @@ def _foot_widths(
         )
         advance = float(outside.max())
         advances[index + 1] = advance
-        requested = max(0.0, widths[index + 1] + advance - allowed_shift)
+        upper = widths[index + 1]
+        if lane is not None and upper > _EPS:
+            # What this layer must carry is the ring the layer above lays,
+            # and that ring is never closer than a bead to the wall.
+            upper = float(_foot_ring_offsets(upper, bead, lane)[-1])
+        requested = max(0.0, upper + advance - allowed_shift)
         if requested > _EPS:
             width = max(minimum, requested)
+            if lane is not None:
+                # Wide enough that this layer's rings, at their spacing, reach it.
+                width = max(minimum, _foot_width_reaching(width, bead, lane))
             if foot.outline == "stepped":
                 width = math.ceil(width / pitch) * pitch
             widths[index] = width
@@ -960,8 +1053,63 @@ def _foot_widths(
         width = min(widths[index], bearing_limit)
         if foot.outline == "stepped" and width < widths[index] - _EPS:
             width = math.floor(width / pitch) * pitch
-        widths[index] = width if width >= minimum else 0.0
+        # A rounding hair must not drop a ring the limit allows.
+        widths[index] = width if width >= minimum - 1e-9 else 0.0
+    if lane is None:
+        return widths
+    # No ring of the base hangs further past the base below than Base
+    # allowable overhang allows (tests pinned it; 0.14.4 let the outer ring
+    # step out with the wall). Where the rings cannot stand, the base ends.
+    allowed = settings.base_threshold * bead + 1e-6
+    below = None
+    for index, width in enumerate(widths):
+        if width <= _EPS:
+            below = None
+            continue
+        outer = float(_foot_ring_offsets(width, bead, lane)[-1])
+        if below is not None and outer > below - advances[index] + allowed:
+            for later in range(index, len(widths)):
+                widths[later] = 0.0
+            break
+        below = outer
     return widths
+
+
+def _foot_ring_offsets(width: float, bead: float, lane: float) -> np.ndarray:
+    """Where the base's rings sit, out from the wall line, every one at full clay.
+
+    The first ring sits a whole bead out, so the wall is laid beside it, not
+    into it (Pete's first supports print, 15 Nov 2026, tore up where it was).
+    Each ring after it sits between a floor's ring spacing and a bead out
+    from the one before: never closer, so no ring is laid into the one beside
+    it, and never farther, so they always touch. The outer ring sits on the
+    base's width where those spacings can reach it, and otherwise as far out
+    as they reach short of it, so the edge never stands further out than
+    Base allowable overhang allows.
+    """
+    span = width - bead
+    if span < lane - 1e-9:
+        return np.array((bead,))
+    gaps = max(1, math.ceil(span / bead - 1e-9))
+    if gaps * lane > span + 1e-9:
+        # No even spacing in reach: the rings sit a bead apart and stop short.
+        gaps -= 1
+        pitch = bead
+    else:
+        pitch = span / gaps
+    return bead + pitch * np.arange(gaps + 1)
+
+
+def _foot_width_reaching(outer: float, bead: float, lane: float) -> float:
+    """The least base width whose outer ring reaches ``outer`` (see _foot_ring_offsets)."""
+    span = outer - bead
+    if span <= 1e-9:
+        return min(outer, bead)
+    gaps = math.floor(span / lane + 1e-9)
+    if gaps < 1 or gaps * bead < span - 1e-9:
+        # No even spacing lands on it: one ring more, each a spacing apart.
+        return bead + (gaps + 1) * lane
+    return outer
 
 
 def _automatic_foot_height(courses: tuple[_Course, ...], allowed_shift: float) -> float:
@@ -1001,6 +1149,7 @@ def _foot_route(
     limit_footing_descent: bool = False,
     lower_segments: np.ndarray | None = None,
     bearing: SupportRouteScorer | None = None,
+    outer_spacing: float | None = None,
 ) -> _Route:
     bead = artwork.sliced.bead_width
     root = _xy(anchor)
@@ -1070,6 +1219,7 @@ def _foot_route(
                             limit_footing_descent=limit_footing_descent,
                             lower_segments=lower_segments,
                             artwork_gain=artwork_gain,
+                            outer_spacing=outer_spacing,
                         )
                         if bearing is None or bearing.score((anchor, *route.moves))[0] < 0.98:
                             return route
@@ -1105,6 +1255,7 @@ def _foot_route_at(
     limit_footing_descent: bool = False,
     lower_segments: np.ndarray | None = None,
     artwork_gain: float = 1.0,
+    outer_spacing: float | None = None,
 ) -> _Route:
     bead = artwork.sliced.bead_width
     root = _xy(anchor)
@@ -1115,14 +1266,13 @@ def _foot_route_at(
     # laid exactly as it is without a base. Each ring after it sits one Fill
     # overlap spacing out from the one before, as a floor's rings do.
     lane = foot_lane_spacing(artwork.pattern, bead)
-    first = bead
-    count = 1 + max(0, math.ceil((width - first) / lane - 1e-9))
+    offsets = _foot_ring_offsets(width, bead, lane)
+    count = len(offsets)
     # Ring count is not a printability limit: a wide, grounded base can
     # legitimately need more than 32 lanes. Bound work by the same point
     # budget as other supports, then check the actual route against the bed.
     if count * 3 > _MAX_SUPPORT_POINTS:
         raise SupportRoutingError("The base is too large to lay. Raise Base allowable overhang.")
-    offsets = first + lane * np.arange(count)
     segments = [root[None, :]]
     first_lane_stop = 1
     attachable = range(0)
@@ -1150,21 +1300,35 @@ def _foot_route_at(
         # opening. Each ring ends a full ring spacing either side of it, so
         # that bead passes the ring ends as one ring passes the next.
         half_gate = max(parameters.gate_beads * bead, lane)
-        # The first ring starts a bead to the side of the way back, so the
-        # bead out from the wall and the bead coming home meet only at the
-        # wall, the way two sides of a corner do.
+        # Rings alternate direction, counted from the outer ring, so the
+        # outer ring (the one curtains stand on) runs the same way on every
+        # layer however many rings are inside it. A curtain comes back to it
+        # ahead of where it left; were the ring to run the other way on the
+        # next layer, that layer's curtain would stand to the other side.
+        reverse = bool((count - 1 - index) % 2) != (footing_scale is not None)
+        # The first ring starts a bead to the side of the way back, on
+        # whichever side it is entered from, so the bead out from the wall and
+        # the bead coming home meet only at the wall, the way two sides of a
+        # corner do.
+        wide = max(half_gate, bead) if index == 0 else None
         arc = _outer_arc(
             contour,
             root,
             outward,
             half_gate,
-            spacing,
-            left_gate=max(half_gate, bead) if index == 0 else None,
+            outer_spacing if outer_spacing is not None and index == count - 1 else spacing,
+            left_gate=None if reverse else wide,
+            right_gate=wide if reverse else None,
         )
-        if bool(index % 2) != (footing_scale is not None):
+        if reverse:
             # Face a shaped skirt's high side on approach, so its slow
             # return follows the long contour down to the wall seam.
             arc = arc[::-1]
+        if index == 0:
+            # Only the half bead where the line leaves the wall is laid thin;
+            # the rest of the way out to the first ring takes a whole bead, so
+            # the same stretch on the layer above has full clay under it.
+            segments.append(_near(root, arc[0], bead / 2.0)[None, :])
         if index == count - 1:
             size = sum(len(part) for part in segments)
             attachable = range(size - 1, size + len(arc) - 1)
@@ -1174,12 +1338,14 @@ def _foot_route_at(
                 "The base is too large to lay. Raise Base allowable overhang."
             )
         if index == 0:
-            first_lane_stop += len(arc)
+            first_lane_stop += 1 + len(arc)
     # Fill the outer gate back to its middle, then return along the same
     # radial center at every course. This leaves a deposited spoke under
     # the next wall/foot junction even as the wall itself flares outward.
     midpoint = contour.interpolate(_gate_station(contour, root, outward, bead))
-    segments.extend((np.asarray(midpoint.coords), root[None, :]))
+    gate = np.asarray(midpoint.coords)
+    # Likewise only the last half bead home to the wall is laid thin.
+    segments.extend((gate, _near(root, gate[-1], bead / 2.0)[None, :], root[None, :]))
     if footing_scale is not None:
         attachable = range(attachable.start, attachable.stop + 1)
     xy = np.concatenate(segments)
@@ -1188,6 +1354,13 @@ def _foot_route_at(
     heights = np.full(len(xy), course.ring.z)
     assert anchor.z is not None
     heights[[0, -1]] = anchor.z
+    # The two points half a bead from the wall sit part way between the
+    # wall's height and the ring's, as far along as they are.
+    for near, toward in ((1, 2), (len(xy) - 2, len(xy) - 3)):
+        whole = float(np.linalg.norm(xy[toward] - root))
+        if whole > _EPS:
+            share = float(np.linalg.norm(xy[near] - root)) / whole
+            heights[near] = anchor.z + share * (course.ring.z - anchor.z)
     if footing_scale is not None and footing_scale > 0:
         station = shapely.line_locate_point(course.wall, shapely.points(xy))
         along = np.r_[0, np.cumsum(np.linalg.norm(np.diff(course.xy, axis=0), axis=1))]
@@ -1198,7 +1371,7 @@ def _foot_route_at(
         fade_width = 4.5 if soften_footing else 3.0
         fade = _smoothstep((distance - 1.65 * bead) / (fade_width * bead))
         heights += footing_scale * rise * fade
-    # Rings a full spacing apart take a whole bead, as a floor's do.
+    # Rings a floor's spacing or more apart take a whole bead, as a floor's do.
     flow = np.ones(len(xy))
     if settings.style.bases_apply_weaves or settings.style.bases_apply_images:
         u, normals = _wall_coordinates(course, xy)
@@ -1260,7 +1433,9 @@ def _foot_route_at(
             allow_raise=not parameters.preserve_lower_contact,
             lower_segments=lower_segments,
         )
-    flow[[1, -1]] *= 0.70
+    # Moves take the mean of their two ends: thinning the root point thins
+    # only the half bead out from the wall and the half bead back to it.
+    flow[[0, -1]] *= 0.70
     route = _emit_route(
         anchor,
         xy,
@@ -1273,6 +1448,15 @@ def _foot_route_at(
         attachable=attachable,
     )
     return route
+
+
+def _near(origin: np.ndarray, toward: np.ndarray, distance: float) -> np.ndarray:
+    """The point ``distance`` from ``origin`` toward ``toward``, at most half way."""
+    step = toward - origin
+    length = float(np.linalg.norm(step))
+    if length <= _EPS:
+        return origin.copy()
+    return origin + step * min(0.5, distance / length)
 
 
 def _limit_footing_descent(
@@ -1444,6 +1628,7 @@ def _outer_arc(
     half_gate: float,
     spacing: float,
     left_gate: float | None = None,
+    right_gate: float | None = None,
 ) -> np.ndarray:
     # Keep the openings on fixed rays through every nested contour. Taking
     # the nearest points on independent rings can put their gates on opposite
@@ -1455,7 +1640,8 @@ def _outer_arc(
     middle = _gate_station(contour, root, outward, half_gate)
     left_gate = half_gate if left_gate is None else left_gate
     left = _gate_station(contour, root + left_gate * tangent, outward, half_gate)
-    right = _gate_station(contour, root - half_gate * tangent, outward, half_gate)
+    right_gate = half_gate if right_gate is None else right_gate
+    right = _gate_station(contour, root - right_gate * tangent, outward, half_gate)
     if (middle - left) % length < (right - left) % length:
         start, stop, reverse = right, left, True
     else:
@@ -1648,6 +1834,8 @@ def _curtain_placement(
                 f"{_curtain_label(placement)} needs a thickness of at least {minimum:.2f} mm."
             )
         thickness = minimum
+    # A curtain is laid no thicker than two touching lanes (_curtain_thickness).
+    thickness = min(thickness, 2.0 * bead)
     minimum_reach = 1.15 * bead + (thickness - bead) / 2
     auto_reach = "reach_mm" in placement.automatic_fields or (
         placement.reach_mm is None
@@ -1931,6 +2119,52 @@ def _curtain_route(
     )
     _check_exterior(route.line, course, root, bead, identifier)
     return route
+
+
+def _curtain_thickness(thickness: float, bead: float, lane: float) -> float:
+    """A curtain's two lanes: a ring spacing apart at least, touching at most."""
+    return min(max(thickness, bead + lane), 2.0 * bead)
+
+
+def _off_the_base_seam(
+    placement: CurtainPlacement,
+    settings: SupportSettings,
+    courses: tuple[_Course, ...],
+    stations: list[int],
+    direction: np.ndarray,
+    thickness: float,
+    bead: float,
+    lane: float,
+    axis: np.ndarray,
+    *,
+    base_laid: bool,
+) -> tuple[list[int], np.ndarray]:
+    """Move a spread curtain clear of the base's opening at the seam.
+
+    The base opens at the seam for its way back to the wall. A curtain there
+    would have no ring to stand its two roots on, so it moves along the ring,
+    the same on every layer, until clear. This holds for curtains spread by
+    angle and along the perimeter alike, and only where a base is laid on the
+    first layer; a curtain the potter placed by hand stays where it was put.
+    A curtain spread by angle keeps pointing out from the piece's axis; one
+    spread along the perimeter stands square to the wall where it moved to;
+    a direction typed by hand is kept.
+    """
+    anchor = placement.anchor
+    spread = placement.origin == "repeated" and (
+        anchor is None or (anchor.fraction is None and anchor.x_mm is None)
+    )
+    if not (settings.foot.enabled and base_laid and spread):
+        return stations, direction
+    moved, turned = _clear_of_seam(
+        courses, stations, direction, bead + lane + (thickness - bead) / 2.0 + lane, axis
+    )
+    if moved == stations or placement.direction_deg is not None:
+        return moved, direction
+    if _angular_curtain(placement, settings):
+        return moved, turned
+    _, normals = _wall_coordinates(courses[0], courses[0].xy[moved[0]][None, :])
+    return moved, normals[0]
 
 
 def _clear_of_seam(

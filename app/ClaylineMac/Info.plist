@@ -73,9 +73,9 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.15.0</string>
+	<string>0.15.1</string>
 	<key>CFBundleVersion</key>
-	<string>52</string>
+	<string>53</string>
 	<key>ClaylineEngineExecutable</key>
 	<string>Resources/Engine/ClaylineEngine</string>
 	<key>LSApplicationCategoryType</key>

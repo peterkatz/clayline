@@ -213,8 +213,10 @@ def test_footing_schedule_propagates_cancellation_after_real_contact_query(
 def test_base_rings_are_never_laid_into_the_wall_or_each_other(overlap: float) -> None:
     """Pete's first supports print (15 Nov 2026) tore up: the base's rings sat
     half a bead apart and the wall was then laid into its first ring. The
-    first ring now touches the wall line a bead out, and each ring sits one
-    Fill-overlap spacing out from the one before."""
+    first ring now touches the wall line a bead out, and each ring sits
+    between one Fill-overlap spacing and one bead out from the one before,
+    the outer one on the base's width (0.15.1: before, at a spacing each, the
+    outer ring overshot the width and leaned past Base allowable overhang)."""
     from dataclasses import replace
     from types import SimpleNamespace
 
@@ -265,8 +267,15 @@ def test_base_rings_are_never_laid_into_the_wall_or_each_other(overlap: float) -
             if move.role == "support_foot" and np.linalg.norm((move.x, move.y) - root) > 2 * bead
         ]
         distances = sorted({round(line.distance(Point(p)), 1) for p in rings})
-        # Rings stand at a bead, then a bead plus each spacing; never between.
+        # The first ring a bead out; rings a spacing to a bead apart, never
+        # closer and never farther; the outer one on the width asked (12 mm).
         spacing = bead * (1 - overlap)
         assert distances[0] >= bead - 0.05
-        steps = [distances[0] + k * spacing for k in range(40)]
-        assert all(min(abs(d - s) for s in steps) < 0.35 for d in distances), distances
+        levels = [distances[0]]
+        for distance in distances[1:]:
+            if distance - levels[-1] > 0.35:
+                levels.append(distance)
+        steps = np.diff(levels)
+        assert len(levels) >= 2
+        assert all(spacing - 0.35 <= step <= bead + 0.35 for step in steps), levels
+        assert levels[-1] == pytest.approx(12.0, abs=0.35)

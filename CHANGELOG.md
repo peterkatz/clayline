@@ -2,6 +2,35 @@
 
 What changed in each release of Clayline, newest first. Dates are release dates.
 
+## 0.15.1 — 2026-11-30
+
+### Supports stand within your numbers
+- Curtains are no longer reported as falling short when they reach everything
+  they were placed for. Since 0.14.5 Clayline measured them a little along the
+  wall from where they stand, so most curtains read as short.
+- A curtain that moves along the wall to clear the base's opening now answers
+  for the place it stands. This happens for curtains spread **Along
+  perimeter** as well as **Radial**, so the first curtain is no longer cut
+  short or left out there with the base on.
+- The base's rings are held to **Base allowable overhang**: every ring stands
+  no further out past the base below than your number, so the base is widest
+  at the bottom. Since 0.14.4 its outer ring stepped out with the wall and
+  could lean far past the number, and on some pieces the base stopped after
+  two layers.
+- Each ring still takes a whole coil and sits between a floor's ring spacing
+  and one coil from the next, so no ring is pushed into another, and the first
+  ring is still a coil out from the wall.
+- The base's outer ring runs the same way round on every layer, so the
+  curtains standing on it stack one over another instead of shifting sideways.
+- Only the half coil where the base leaves the wall and comes back to it is
+  laid thin, not the whole way out to the first ring.
+- A curtain **Thickness** set by hand is laid between a coil and a ring spacing
+  and two coils. Thicker left the wall bare between the curtain's two sides.
+- A print file with supports made in 0.15.0 or earlier still opens for its
+  form and settings. Change any Supports setting and its supports are laid the
+  new way.
+- Jobs without supports are unchanged.
+
 ## 0.15.0 — 2026-11-30
 
 ### A lead-in ring, so the piece starts at full pressure

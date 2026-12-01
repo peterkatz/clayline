@@ -19,7 +19,7 @@ plain language; this README is the developer's view.
 won't slice or a print that went wrong belongs under [Issues](https://github.com/peterkatz/clayline/issues), with the
 drawing or model and the settings you used.
 
-This is release `0.15.0`; [CHANGELOG.md](CHANGELOG.md) lists what each release
+This is release `0.15.1`; [CHANGELOG.md](CHANGELOG.md) lists what each release
 changed. The software pipeline has substantial local verification, and full
 tiles and Weave forms have been printed and accepted on the PotterBot. It is not
 on PyPI.
@@ -56,18 +56,14 @@ Status is based on committed evidence bundles under `docs/verification/` in the
 maintainer's development repository. They are not part of this public snapshot
 because they were built from the maintainer's own print jobs.
 
-The 0.15.0 lead-in ring passes its own tests and adds no failure to the regular
-suite. Fourteen support tests fail in the maintainer's checkout: three since
-0.14.4 and eleven more since 0.14.5, the two releases that changed how supports
-are laid after prints showed them ploughing through their own clay. In this
-public snapshot five of them fail and the other nine are skipped, because they
-need a private saved job. The jobs those tests build are now refused, laid
-differently, or no longer meet the numbers the tests ask for; neither the tests
-nor the behaviour has been settled yet. One
-long-standing comparison with a historical Grasshopper reference is also outside
-tolerance. The public snapshot omits private job and reference fixtures. The
-lead-in ring has not yet been through a print, and no print of the supports as
-laid since 0.14.5 is recorded here.
+The 0.15.1 supports pass their own tests again: the base's rings stand within
+Base allowable overhang, and curtains are no longer reported short when they
+reach everything they were placed for. The regular suite has one long-standing
+failure here, a comparison with a historical Grasshopper reference that is
+outside tolerance; two more tests that need private saved jobs fail in the
+maintainer's checkout and are skipped in this public snapshot, which omits
+private job and reference fixtures. Neither the lead-in ring from 0.15.0 nor
+the supports as laid since 0.14.5 has a print recorded here.
 
 | Milestone | Current verdict | Evidence / remaining gate |
 |---|---|---|
