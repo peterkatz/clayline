@@ -348,6 +348,19 @@ def one_layer_at_a_time(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture
+def floors_laid_before_their_walls(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Never lay a floor off its wall, so a step refused costs what it always cost.
+
+    Since 2026-12-01 a layer whose floor cannot join its wall in one line has
+    its floor laid off the wall where the wall comes near it instead
+    (form_stack._floor_from_its_wall).  The lift and the warning these tests
+    measure are what a layer falls back to when that too finds no place.
+    """
+
+    monkeypatch.setattr(form_stack, "_floor_from_its_wall", lambda *_args, **_kwargs: None)
+
+
+@pytest.fixture
 def floors_on_the_outline(monkeypatch: pytest.MonkeyPatch) -> None:
     """Fill every floor to the sliced outline, as before floors followed their walls.
 
@@ -1331,24 +1344,23 @@ def test_a_vase_mode_base_stays_one_run_with_the_clay_kept_flowing() -> None:
 
 
 @pytest.mark.usefixtures("one_layer_at_a_time")
-def test_a_wall_laid_flat_is_reached_by_one_lift_in_place_per_layer() -> None:
+def test_a_wall_laid_flat_steps_up_as_a_wall_and_its_floor_is_laid_off_it() -> None:
     # With Vase mode off a wall ends a whole layer below the next bottom, so
-    # the nozzle still lifts to step up — beside the wall, not across the floor.
+    # the floor cannot carry on from it.  The wall steps up as it does between
+    # any two of its turns, and the floor is laid off it beside the wall's
+    # start, going in and coming back out: no lift (Pete's mug, 2026-12-01;
+    # before, the nozzle lifted once a layer to step up).
     sliced = _slice()
     result = _build(sliced, _half(z_blend=False))
-    moves = result.emission.stream.moves
 
     assert result.emission.lint_report.ok
     assert not _unwelded(result)
     assert len(_joins(result)) == 3
-    assert not _steps_in(result)
-    lifts = _base_lifts(result, 3)
-    assert [move.layer_index for move in lifts] == [1, 2]
-    for lift in lifts:
-        index = moves.index(lift)
-        traverse = moves[index + 1]
-        assert traverse.kind is MoveKind.TRAVEL_XY
-        assert math.hypot(traverse.x - lift.x, traverse.y - lift.y) <= 3.0 * sliced.bead_width
+    assert not _base_lifts(result, 3)
+    steps = _steps_in(result)
+    assert len(steps) == 2  # the two layers above the first
+    assert max(steps) <= sliced.bead_width
+    assert not _steps_through_their_own_floor(result)
 
 
 @pytest.mark.parametrize(
@@ -1415,20 +1427,23 @@ def test_an_outward_bottom_passes_the_final_check_on_the_profiles_own_ramp_and_t
         # Round floors go in and come back out: with a climbing wall, no lift.
         ("cylinder.obj", True, 0, 0),
         # This bowl's second floor, filled inside its woven wall, leaves more
-        # floor bare going in and back out than its spiral laid the old way
-        # does, so it is laid from the middle, reached by one lifted crossing.
-        ("bowl.obj", True, 1, 0),
-        # With a flat wall, the one lift in place per layer to step up.
-        ("cylinder.obj", False, 2, 0),
-        ("bowl.obj", False, 2, 0),
+        # floor bare going in and back out beside the wall's start than its
+        # spiral laid the old way does.  It is laid off its wall where it can
+        # go in and come back out instead, the turn held level up to there:
+        # no lift (2026-12-01; before, one lifted crossing).
+        ("bowl.obj", True, 0, 0),
+        # With a flat wall the wall steps up as it does between any two of its
+        # turns, and each floor is laid off it, going in and coming back out
+        # beside it: no lift (2026-12-01).
+        ("cylinder.obj", False, 0, 0),
+        ("bowl.obj", False, 0, 0),
         # This tumbler's wall starts in the hollow between two lobes, where its
-        # rings come to a point; its floors are laid from the middle instead,
-        # each reached by one lifted crossing made before the layer.  With the
-        # wall flat, the weave there makes a slot too narrow for the floor to
-        # fill, and one layer's wall starts too far up it to be joined by a
-        # short step: one more lift, and it says so.
-        ("lobed-tumbler.obj", True, 2, 0),
-        ("lobed-tumbler.obj", False, 3, 1),
+        # rings come to a point.  Each floor is laid off its wall where a
+        # spiral can go in and come back out beside it, flat wall or climbing,
+        # so nothing lifts and nothing is too far (2026-12-01; before, each
+        # was laid from the middle, reached by one lifted crossing).
+        ("lobed-tumbler.obj", True, 0, 0),
+        ("lobed-tumbler.obj", False, 0, 0),
     ],
 )
 def test_every_layer_joins_its_wall_whether_the_wall_swings_in_or_out(
@@ -1590,6 +1605,7 @@ def test_rows_that_end_far_from_the_seam_lift_and_say_nothing() -> None:
 
 @pytest.mark.usefixtures("floors_on_the_outline")
 @pytest.mark.usefixtures("one_layer_at_a_time")
+@pytest.mark.usefixtures("floors_laid_before_their_walls")
 def test_a_wall_swung_too_far_from_its_spiral_is_reached_by_a_lift_that_says_so() -> None:
     sliced = _slice()
     result = _build(sliced, _pattern(amplitude=8.0))
@@ -1608,6 +1624,26 @@ def test_a_wall_swung_too_far_from_its_spiral_is_reached_by_a_lift_that_says_so(
     )
     assert "to be joined by a short step" in warning.message
     assert "Expect one extra lift and a start mark where the wall begins." in warning.message
+
+
+@pytest.mark.usefixtures("floors_on_the_outline")
+@pytest.mark.usefixtures("one_layer_at_a_time")
+def test_a_wall_swung_too_far_from_its_spiral_has_its_floor_laid_where_it_comes_near() -> None:
+    # The same wall, swung out too far beside its start for the floor to end
+    # there: the floor is laid off the wall where the wall comes near it, the
+    # turn held level up to there, and nothing lifts (2026-12-01).
+    sliced = _slice()
+    result = _build(sliced, _pattern(amplitude=8.0))
+    spacing = sliced.bead_width * (1.0 - _pattern().settings.overlap_fraction)
+
+    assert result.emission.lint_report.ok
+    assert not _unwelded(result)
+    assert not _base_lifts(result, 3)
+    assert all(
+        length <= math.hypot(2.0 * sliced.bead_width, 2.0 * spacing) for length in _joins(result)
+    )
+    assert all(step <= 2.0 * sliced.bead_width for step in _steps_in(result))
+    assert not _steps_through_their_own_floor(result)
 
 
 def test_a_straight_sided_floor_is_cut_beside_the_wall_and_not_at_a_corner() -> None:
@@ -1669,7 +1705,11 @@ def test_a_box_with_its_seam_mid_side_still_ends_each_bottom_at_its_wall(
     # The wall starts in the middle of a side.  The bottom ends there too.
     assert len(_joins(result)) == 3
     assert max(_joins(result)) <= 2.0 * sliced.bead_width
-    assert len(_base_lifts(result, 3)) == 2
+    # Each floor is laid off its wall, going in and coming back out, its rings
+    # packed a little closer where they would leave too wide a middle: nothing
+    # lifts (2026-12-01; before, the nozzle lifted on two of the three layers).
+    assert not _base_lifts(result, 3)
+    assert not _steps_through_their_own_floor(result)
 
 
 @pytest.mark.usefixtures("floors_on_the_outline")
@@ -1775,6 +1815,7 @@ def test_a_short_join_the_proof_refuses_lifts_and_says_so_in_its_own_words(
 
 
 @pytest.mark.usefixtures("one_layer_at_a_time")
+@pytest.mark.usefixtures("floors_laid_before_their_walls")
 def test_a_returning_spiral_whose_step_out_is_refused_is_not_laid_at_all(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1812,6 +1853,7 @@ def test_a_returning_spiral_whose_step_out_is_refused_is_not_laid_at_all(
 
 
 @pytest.mark.usefixtures("one_layer_at_a_time")
+@pytest.mark.usefixtures("floors_laid_before_their_walls")
 def test_a_refused_step_in_is_a_lift_in_place_and_nothing_to_report(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1863,10 +1905,19 @@ def test_a_small_floor_laid_from_the_middle_is_reached_by_a_lift_and_never_carri
         layer_height=2.0, sample_spacing=1.0, bead_width=5.0
     )
     result = _build(sliced, _pattern(overlap_fraction=0.05, amplitude=1.0))
+    moves = result.emission.stream.moves
 
     assert result.emission.lint_report.ok
-    assert not _steps_in(result)
-    assert [move.layer_index for move in _base_lifts(result, 3)] == [1, 2]
+    # Layer 2's floor has room for one ring, and is laid off its wall as that
+    # ring left open beside it (2026-12-01): its step in lands on the ring,
+    # never in the middle.  Layer 3's, laid from the middle, is still reached
+    # by a lift.
+    (step,) = _steps_in(result)
+    assert step <= 2.0 * sliced.bead_width
+    centre = sliced.layers[1].rings[0].centroid
+    first = next(move for move in moves if _is_bottom(move) and move.layer_index == 1)
+    assert math.hypot(first.x - centre.x, first.y - centre.y) > sliced.bead_width
+    assert [move.layer_index for move in _base_lifts(result, 3)] == [2]
     assert not _steps_through_their_own_floor(result)
 
 

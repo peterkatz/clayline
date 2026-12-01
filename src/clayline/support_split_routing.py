@@ -373,11 +373,40 @@ def _layer_circuits(stream: MoveStream, sliced: SlicedForm) -> tuple[tuple[_Circ
     def path_key(move: Move) -> tuple[int, str | None, MoveKind, str | None]:
         return move.layer_index, move.stroke_id, move.kind, move.comment
 
-    for (layer, _, kind, comment), group in groupby(stream.moves, path_key):
+    # A bottom layer's wall turn can reach here in pieces with its floor laid
+    # between them, all one run on one layer: the floor goes in and comes back
+    # out where the wall reaches it (form_stack._floor_from_its_wall, Pete's
+    # mug, 2026-12-01).  Those pieces are one closed course.
+    pending: list[Move] = []
+    pending_key: tuple[int, str | None] | None = None
+    bridged = False
+
+    def flush() -> None:
+        nonlocal pending, pending_key, bridged
+        if pending_key is not None and len(pending) > 2:
+            paths[pending_key[0]].append(tuple(pending))
+        pending, pending_key, bridged = [], None, False
+
+    for (layer, stroke, kind, comment), group in groupby(stream.moves, path_key):
+        moves = tuple(group)
         if kind == MoveKind.PRINT and comment in _WALL_COMMENTS:
-            wall = tuple(group)
-            if len(wall) > 2:
-                paths[layer].append(wall)
+            if bridged and pending_key == (layer, stroke):
+                again = np.allclose(_xy(moves[0]), _xy(pending[-1]), atol=_EPS, rtol=0)
+                pending.extend(moves[1:] if again else moves)
+                bridged = False
+                continue
+            flush()
+            pending, pending_key = list(moves), (layer, stroke)
+            continue
+        if (
+            kind == MoveKind.PRINT
+            and pending_key == (layer, stroke)
+            and (comment or "").startswith("bottom")
+        ):
+            bridged = True
+            continue
+        flush()
+    flush()
     result = []
     for layer in sliced.layers:
         ring_paths = paths[layer.index].copy()

@@ -22,7 +22,7 @@ use the same immutable points without creating an alternate toolpath.
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 
 import numpy as np
@@ -39,8 +39,11 @@ from clayline.weave_fill import (
     FillError,
     FloatArray,
     fill_region,
+    one_ring_from_the_wall,
+    pinched_lobes,
     readonly_points,
 )
+from clayline.weave_fill import _inset as _fill_inset
 from clayline.weave_fill import lowest_slice_regions as _fill_lowest_slice_regions
 from clayline.weave_fill import slice_fill_regions as _fill_slice_fill_regions
 from clayline.weave_fill import slice_regions as _fill_slice_regions
@@ -152,6 +155,13 @@ class BottomStroke:
     region_count: int
     # Filled inside its own wall as laid, with rounded insets (``fill_region``).
     rounded: bool = False
+    # Where a pinch splits the floor into lobes (``pinched_lobes``), the lobe
+    # this stroke fills; ``None`` fills the whole region.  ``region`` stays the
+    # whole floor either way: it is what every step on or off is proved in.
+    area: Polygon | None = None
+    # A lobe laid on its own before the floor's main lobe, which is the one
+    # that ends beside the wall: a mug handle's foot beside its floor.
+    side_lobe: bool = False
 
     def __post_init__(self) -> None:
         if self.region_count < 1 or not 0 <= self.region_ordinal < self.region_count:
@@ -160,8 +170,18 @@ class BottomStroke:
             raise BottomSpiralError("a bottom region must own its own outer wall ring")
         if self.region.is_empty or not self.region.is_valid:
             raise BottomSpiralError("a bottom region polygon must be a valid non-empty area")
+        if self.area is not None and (self.area.is_empty or not self.area.is_valid):
+            raise BottomSpiralError("a bottom lobe polygon must be a valid non-empty area")
+        if self.side_lobe and self.area is None:
+            raise BottomSpiralError("a side lobe must name the lobe it fills")
         if self.tolerance is not None and not math.isfinite(self.tolerance):
             raise BottomSpiralError("a bottom region tolerance must be finite or None")
+
+    @property
+    def filled(self) -> Polygon:
+        """The polygon this stroke fills: its lobe, or the whole region."""
+
+        return self.region if self.area is None else self.area
 
 
 @dataclass(frozen=True, slots=True)
@@ -289,12 +309,16 @@ def _region_strokes(
     region_ordinal: int,
     region_count: int,
     rounded: bool = False,
+    lobes: bool = True,
 ) -> tuple[BottomStroke, ...]:
     """Every stroke of one material region on one base layer, filling ``polygon``.
 
     The plan fills the sliced outline; a floor laid inside its own wall fills
-    the area that wall encloses, by exactly the same rule.  Raises
-    :class:`FillError` where the region cannot be filled.
+    the area that wall encloses, by exactly the same rule.  Where a pinch
+    splits it so no one spiral (or one set of rows) can fill it, each lobe is
+    filled on its own, smaller lobes first (``_lobe_fills``); ``lobes=False``
+    refuses instead.  Raises :class:`FillError` where the region cannot be
+    filled.
     """
 
     spacing = sliced.bead_width * (1.0 - overlap_fraction)
@@ -305,27 +329,49 @@ def _region_strokes(
     # out here means a change to the neutral default cannot move
     # golden bottom bytes without this line changing too.
     tolerance = None if fill_kind == "spiral" else CONTAINMENT_TOLERANCE
-    strokes = fill_region(
-        polygon,
-        fill_kind=fill_kind,
-        first_inset=sliced.bead_width / 2.0,
-        spacing=spacing,
-        angle_degrees=angle,
-        island_index=region_ordinal,
-        tolerance=tolerance,
-        rounded=rounded,
-    )
-    if fill_kind == "spiral":
-        strokes = _ending_at_the_rim(
-            polygon,
+    first_inset = sliced.bead_width / 2.0
+
+    def fill(area: Polygon) -> tuple[FloatArray, ...]:
+        return fill_region(
+            area,
+            fill_kind=fill_kind,
+            first_inset=first_inset,
+            spacing=spacing,
+            angle_degrees=angle,
+            island_index=region_ordinal,
+            tolerance=tolerance,
+            rounded=rounded,
+        )
+
+    def ending_at_the_rim(area: Polygon, strokes: tuple[FloatArray, ...]) -> tuple[FloatArray, ...]:
+        if fill_kind != "spiral":
+            return strokes
+        return _ending_at_the_rim(
+            area,
             strokes,
-            first_inset=sliced.bead_width / 2.0,
+            first_inset=first_inset,
             spacing=spacing,
             island_index=region_ordinal,
             tolerance=tolerance,
             returning=overlap_fraction >= _RETURNING_LEAST_OVERLAP,
             rounded=rounded,
         )
+
+    # (points, the lobe it fills or None for the whole region, laid before the main lobe)
+    laid: list[tuple[FloatArray, Polygon | None, bool]]
+    try:
+        laid = [(points, None, False) for points in ending_at_the_rim(polygon, fill(polygon))]
+    except FillError:
+        if not lobes:
+            raise
+        pieces = _lobe_fills(
+            polygon, fill, first_inset=first_inset, spacing=spacing, rounded=rounded
+        )
+        if not pieces:
+            raise
+        *sides, (main, main_strokes) = pieces
+        laid = [(points, lobe, True) for lobe, strokes in sides for points in strokes]
+        laid.extend((points, main, False) for points in ending_at_the_rim(main, main_strokes))
     return tuple(
         BottomStroke(
             spiral=BottomSpiral(
@@ -340,7 +386,7 @@ def _region_strokes(
                 points=points,
                 fill_kind=fill_kind,
                 segment_index=segment_index,
-                segment_count=len(strokes),
+                segment_count=len(laid),
             ),
             region=polygon,
             tolerance=tolerance,
@@ -349,9 +395,60 @@ def _region_strokes(
             region_ordinal=region_ordinal,
             region_count=region_count,
             rounded=rounded,
+            area=area,
+            side_lobe=side_lobe,
         )
-        for segment_index, points in enumerate(strokes)
+        for segment_index, (points, area, side_lobe) in enumerate(laid)
     )
+
+
+# How many times a lobe may itself be found pinched and cut again.
+_LOBE_DEPTH = 3
+
+
+def _lobe_fills(
+    polygon: Polygon,
+    fill: Callable[[Polygon], tuple[FloatArray, ...]],
+    *,
+    first_inset: float,
+    spacing: float,
+    rounded: bool,
+    depth: int = 0,
+) -> list[tuple[Polygon, tuple[FloatArray, ...]]]:
+    """A pinched floor filled lobe by lobe, largest last; empty where it is not pinched.
+
+    A floor that comes apart where it narrows (``pinched_lobes``) cannot be
+    one spiral, so each lobe is filled on its own, and a lobe that pinches
+    again is cut again.  A lobe too thin to take a coil at all is left to the
+    wall laid round its edge, as every narrow part of a wall is; the largest
+    lobe never is.  Raises :class:`FillError` where a lobe that takes a coil
+    still cannot be filled.
+    """
+
+    lobes = pinched_lobes(polygon, first_inset=first_inset, spacing=spacing, rounded=rounded)
+    if len(lobes) < 2:
+        return []
+    filled: list[tuple[Polygon, tuple[FloatArray, ...]]] = []
+    for position, lobe in enumerate(lobes):
+        try:
+            filled.append((lobe, fill(lobe)))
+            continue
+        except FillError:
+            if (
+                position < len(lobes) - 1
+                and _fill_inset(lobe, first_inset, rounded=rounded).is_empty
+            ):
+                continue
+            if depth >= _LOBE_DEPTH:
+                raise
+        deeper = _lobe_fills(
+            lobe, fill, first_inset=first_inset, spacing=spacing, rounded=rounded, depth=depth + 1
+        )
+        if not deeper:
+            raise FillError("a pinched bottom lobe could not be filled")
+        filled.extend(deeper)
+    filled.sort(key=lambda item: item[0].area)
+    return filled
 
 
 def takes_turns(
@@ -359,13 +456,17 @@ def takes_turns(
     *,
     bottom_layers: int,
     bottom_alternate: bool,
+    overlap_fraction: float | None = None,
 ) -> bool:
     """Whether the base is laid taking turns: rim to centre, then centre to rim.
 
     Every base is laid that way where every base layer is one plain spiral:
-    one piece, one closed wall ring, no hole, and no rows — Alternate bottom
-    direction lays rows on every layer above the first.
+    one piece, one closed wall ring, no hole, no pinch that splits the floor
+    into lobes, and no rows — Alternate bottom direction lays rows on every
+    layer above the first.
     Anywhere else each layer is laid on its own and ends beside its own wall.
+    ``overlap_fraction`` sets the spacing a pinch is looked for at, as the
+    floor will be laid; ``None`` looks one coil apart.
 
     The answer is read from the slice and the settings alone, so the wall, the
     floors and the preview all ask the same question and get the same answer.
@@ -384,6 +485,12 @@ def takes_turns(
         except (FillError, ShapelyError):
             return False
         if len(regions) != 1 or regions[0].hole_island_indices or regions[0].polygon.interiors:
+            return False
+        if pinched_lobes(
+            regions[0].polygon,
+            first_inset=sliced.bead_width / 2.0,
+            spacing=sliced.bead_width * (1.0 - (overlap_fraction or 0.0)),
+        ):
             return False
     return True
 
@@ -457,6 +564,8 @@ def seat_inside_walls(
     region, failed = wall_floor_region(sliced, first, walls=walls)
     if region is None:
         return plan, failed
+    # Only as one spiral, as it always was: a floor the plan had to lay in
+    # lobes keeps the plan's lobes where its wall leaves no one area to fill.
     for area in floor_areas(first, region):
         for rounded in _INSETS_TO_TRY:
             try:
@@ -472,6 +581,7 @@ def seat_inside_walls(
                     region_ordinal=first.region_ordinal,
                     region_count=first.region_count,
                     rounded=rounded,
+                    lobes=False,
                 )
             except (FillError, ShapelyError, ValueError):
                 continue
@@ -707,7 +817,7 @@ def lay_in_and_back_out(
         return None
     try:
         (points,) = fill_region(
-            stroke.region,
+            stroke.filled,
             fill_kind="spiral",
             first_inset=sliced.bead_width / 2.0,
             spacing=sliced.bead_width * (1.0 - overlap_fraction),
@@ -723,6 +833,119 @@ def lay_in_and_back_out(
     except (FillError, ShapelyError):
         return None
     return points
+
+
+# The most a floor laid off its wall packs its rings closer than its own
+# spacing so they come out even at the middle, as a share of that spacing.
+_EVEN_RINGS_MOST = 0.1
+
+
+def _evened_overlap(area: Polygon, *, bead_width: float, overlap_fraction: float) -> float | None:
+    """A slightly tighter overlap at which ``area``'s rings come out even at its middle.
+
+    A spiral that goes in and comes back out cannot close a middle where its
+    last ring is a sliver (its two ends lie too close, and without it the
+    middle is bare), nor one where the last ring leaves more than half a line
+    inside it.  Which of those a floor meets is only its size against the
+    spacing: Pete's mug (2026-12-01) left 15 mm² bare at the middle of
+    one floor and none on the next, a few millimetres wider.  Packing the
+    rings up to ``_EVEN_RINGS_MOST`` of a spacing closer, so the last ring
+    sits half a spacing from the middle, lets such a floor go in and come
+    back out; it is proved exactly as any other.  ``None`` where the rings
+    already come out even, or evening them would take more than that.
+    """
+
+    spacing = bead_width * (1.0 - overlap_fraction)
+    if not (math.isfinite(spacing) and spacing > 0.0):
+        return None
+    try:
+        depth = float(shapely.maximum_inscribed_circle(area).length)
+    except (ShapelyError, ValueError):
+        return None
+    span = depth - bead_width / 2.0
+    if not math.isfinite(span) or span <= spacing:
+        return None
+    rings = math.floor(span / spacing) + 1
+    left = span - (rings - 1) * spacing
+    if left < spacing / 2.0:
+        evened = span / (rings - 0.5)
+    elif left > bead_width / 2.0:
+        evened = span / (rings + 0.5)
+    else:
+        return None
+    if not (1.0 - _EVEN_RINGS_MOST) * spacing <= evened < spacing:
+        return None
+    return 1.0 - evened / bead_width
+
+
+def lay_from_the_wall(
+    sliced: SlicedForm,
+    stroke: BottomStroke,
+    *,
+    overlap_fraction: float,
+    seat: tuple[float, float],
+    onward: tuple[float, float] | None = None,
+    wall: FloatArray | None = None,
+) -> FloatArray | None:
+    """One floor stroke laid as a turn off its wall at ``seat``, beginning and ending there.
+
+    The wall is laid up to ``seat``, the floor goes in and comes back out
+    beside it (:func:`lay_in_and_back_out`), and the wall carries on from
+    ``seat`` — ``onward`` is a point a little farther along it and ``wall``
+    the wall as it runs from there.  Where the rings would end in a sliver at
+    the middle, or leave too wide a one, they are packed up to a tenth closer
+    so they come out even (:func:`_evened_overlap`).  A floor with room for
+    one ring only, as a mug handle's foot can be, is that ring laid open beside
+    ``seat`` (:func:`clayline.weave_fill.one_ring_from_the_wall`).  ``None``
+    where none of these can be laid there.
+    """
+
+    returned = lay_in_and_back_out(
+        sliced,
+        stroke,
+        overlap_fraction=overlap_fraction,
+        toward=seat,
+        onward=onward,
+        wall=wall,
+    )
+    if returned is not None:
+        return returned
+    if stroke.spiral.fill_kind != "spiral":
+        return None
+    # Never past the least overlap a spiral may go in and come back out at:
+    # lines laid farther apart than that leave its seams open by design.
+    evened = (
+        _evened_overlap(
+            stroke.filled, bead_width=sliced.bead_width, overlap_fraction=overlap_fraction
+        )
+        if overlap_fraction >= _RETURNING_LEAST_OVERLAP
+        else None
+    )
+    if evened is not None:
+        returned = lay_in_and_back_out(
+            sliced,
+            stroke,
+            overlap_fraction=evened,
+            toward=seat,
+            onward=onward,
+            wall=wall,
+        )
+        if returned is not None:
+            return returned
+    try:
+        return one_ring_from_the_wall(
+            stroke.filled,
+            first_inset=sliced.bead_width / 2.0,
+            spacing=sliced.bead_width * (1.0 - overlap_fraction),
+            island_index=stroke.region_ordinal,
+            tolerance=stroke.tolerance,
+            seat=(float(seat[0]), float(seat[1])),
+            onward=None if onward is None else (float(onward[0]), float(onward[1])),
+            wall=wall,
+            rounded=stroke.rounded,
+        )
+    except (FillError, ShapelyError, ValueError):
+        return None
 
 
 def lay_toward(
@@ -778,17 +1001,22 @@ def lay_toward(
     ):
         raise BottomSpiralError("lay_toward needs a finite (x, y) bed point to run on toward")
     if first.spiral.fill_kind == "spiral":
-        if len(strokes) != 1:
+        # A pinched floor's side lobes are laid as planned, before the main
+        # lobe, which is the one spiral that ends beside the wall.
+        sides = tuple(item.spiral.points for item in strokes if item.side_lobe)
+        mains = [item for item in strokes if not item.side_lobe]
+        if len(mains) != 1:
             raise BottomSpiralError("a bottom spiral is one stroke; lay_toward was given several")
+        first = mains[0]
         if returning:
             there_and_back = lay_in_and_back_out(
                 sliced, first, overlap_fraction=overlap_fraction, toward=toward, onward=onward
             )
             if there_and_back is not None:
-                return (there_and_back,)
+                return (*sides, there_and_back)
         try:
             (points,) = fill_region(
-                first.region,
+                first.filled,
                 fill_kind="spiral",
                 first_inset=sliced.bead_width / 2.0,
                 spacing=sliced.bead_width * (1.0 - overlap_fraction),
@@ -798,8 +1026,8 @@ def lay_toward(
                 rounded=first.rounded,
             )
         except (FillError, ShapelyError):
-            return (first.spiral.points,)
-        return (readonly_points(points[::-1]),)
+            return (*sides, first.spiral.points)
+        return (*sides, readonly_points(points[::-1]))
     planned = tuple(item.spiral.points for item in strokes)
     backwards = tuple(readonly_points(points[::-1]) for points in reversed(planned))
 
@@ -836,6 +1064,7 @@ __all__ = [
     "build_bottom_spirals",
     "floor_areas",
     "floor_inside_walls",
+    "lay_from_the_wall",
     "lay_in_and_back_out",
     "lay_toward",
     "lowest_slice_regions",

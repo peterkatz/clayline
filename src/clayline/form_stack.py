@@ -8,7 +8,9 @@ MoveStream consumed by preview, report, lint, and emission.
 from __future__ import annotations
 
 import math
-from collections.abc import Iterable, Sequence
+import threading
+from collections import OrderedDict
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, replace
 from functools import partial
 from itertools import pairwise
@@ -18,6 +20,7 @@ import shapely
 from shapely.errors import ShapelyError
 from shapely.geometry import LineString, Polygon
 from shapely.geometry import Point as ShapelyPoint
+from shapely.ops import substring
 
 from clayline.models import (
     JobSettings,
@@ -48,6 +51,7 @@ from clayline.weave_analysis import analyze_weave_geometry, weave_rhythm
 from clayline.weave_bottom import (
     BottomStroke,
     build_bottom_plan,
+    lay_from_the_wall,
     lay_in_and_back_out,
     lay_toward,
     one_way_spiral,
@@ -64,6 +68,7 @@ from clayline.weave_continuity import (
 from clayline.weave_entry import LayerEntry, choose_layer_entry
 from clayline.weave_fill import (
     RETURNING_SPIRAL_LEAD_SPACINGS,
+    FillError,
     contained_connector,
     reaching_connector,
 )
@@ -862,7 +867,10 @@ def build_form_move_stream(
                         bottom_warnings.append(_bottom_outline_warning(layer_index, plan))
                     if seated is not region_strokes:
                         region_strokes = seated
-                        plan = seated[0].plan
+                        plan = next(
+                            (item.plan for item in seated if not item.plan.side_lobe),
+                            seated[0].plan,
+                        )
                         region_fills = tuple(item.path for item in seated)
                         seated_inside = True
                 # The layer may be laid twice over: first as a spiral
@@ -914,6 +922,67 @@ def build_form_move_stream(
                         leads=position == 0,
                         inside_wall=seated_inside,
                     )
+                # Where the floor laid before its wall would cost a lift — the
+                # step up a Layered bottom cannot carry on through, a pinched
+                # floor's pieces, a wall that starts where no spiral sits
+                # beside it — the floor is laid off its wall instead, each
+                # piece where the wall first comes to it, and the layer stays
+                # one line (Pete's mug, 2026-12-01).  Everywhere the floor
+                # already joins its wall in one line nothing here runs.
+                one_line = (
+                    route is not None and len(region_fills) == 1 and (carries_on or current is None)
+                )
+                if (
+                    not one_line
+                    and group
+                    and walls_are_one_run
+                    and len(regions) == 1
+                    and plan.spiral.fill_kind == "spiral"
+                ):
+                    from_wall = _floor_from_its_wall(
+                        sliced,
+                        region_strokes,
+                        group,
+                        overlap_fraction=pattern.settings.overlap_fraction,
+                        inside_wall=seated_inside,
+                    )
+                    # A wall's layer change, printed as it always is between
+                    # two turns of one wall.
+                    steps_up = (
+                        from_wall is not None
+                        and current is not None
+                        and current is bottom_wall_end
+                        and math.hypot(
+                            from_wall[0].points[0].x - current.x,
+                            from_wall[0].points[0].y - current.y,
+                        )
+                        <= _BOTTOM_OUTWARD_SPIRAL_REACH_COILS * sliced.bead_width
+                    )
+                    if from_wall is not None and (steps_up or current is None):
+                        add_run(from_wall, label=label, carry_on=steps_up)
+                        # The last point laid: a turn held level for its floor
+                        # is new points, not the ones ``group`` holds.
+                        bottom_wall_end = from_wall[-1].points[-1]
+                        continue
+                    first = (
+                        _first_floor_reaching_out(
+                            sliced,
+                            region_fills[-1],
+                            plan,
+                            group,
+                            overlap_fraction=pattern.settings.overlap_fraction,
+                            inside_wall=seated_inside,
+                        )
+                        if current is None
+                        and len(region_strokes) == 1
+                        and len(region_fills) == 1
+                        and not returns
+                        else None
+                    )
+                    if first is not None:
+                        add_run(first, label=label)
+                        bottom_wall_end = group[-1].points[-1]
+                        continue
                 # The route is measured, then discarded: its two points ARE the
                 # two the run already joins, so a proved junction injects
                 # nothing and emits exactly the moves it always did.
@@ -1044,6 +1113,7 @@ def build_form_move_stream(
             sliced,
             bottom_layers=bottom_layers,
             bottom_alternate=pattern.settings.bottom_alternate,
+            overlap_fraction=pattern.settings.overlap_fraction,
         ):
             return False
         for layer_index, walls in enumerate(walls_by_layer):
@@ -1091,6 +1161,7 @@ def build_form_move_stream(
         plans: list[BottomStroke] = []
         areas: list[Polygon] = []
         lines: list[np.ndarray] = []
+        floor_regions: list[Polygon | None] = []
         inward = [(count - 1 - layer_index) % 2 == 1 for layer_index in range(count)]
         for layer_index, walls in enumerate(walls_by_layer):
             (item,) = bottom_fills_by_layer[layer_index]
@@ -1109,6 +1180,7 @@ def build_form_move_stream(
                 seat=(seat.x, seat.y),
                 overlap_fraction=pattern.settings.overlap_fraction,
             )
+            floor_regions.append(region)
             if kept_outline or (region is not None and area is plan.region):
                 bottom_warnings.append(_bottom_outline_warning(layer_index, plan))
             if not inward[layer_index]:
@@ -1223,6 +1295,38 @@ def build_form_move_stream(
                             # bead where the floor kept the outline.
                             edge_is_wall=areas[before_layer] is not plans[before_layer].region,
                         )
+                        if not joined and before_layer == 0 and len(calls) == 1 and current is None:
+                            # The print's first floor, with its wall starting
+                            # out on a sliver too thin for a ring (one bottom
+                            # layer on Pete's mug, 2026-12-01).
+
+                            def again(toward: tuple[float, float]) -> np.ndarray | None:
+                                points, filled = _one_way_spiral(
+                                    sliced,
+                                    plans[0],
+                                    floor_regions[0],
+                                    seat=toward,
+                                    overlap_fraction=pattern.settings.overlap_fraction,
+                                )
+                                # The same floor, filled anew: the area is
+                                # rebuilt each time, so compare it by shape.
+                                same = filled is areas[0] or filled.equals(areas[0])
+                                return points[::-1] if same else None
+
+                            reached = _first_floor_reaching_out(
+                                sliced,
+                                floors[0],
+                                plans[0],
+                                walls_by_layer[0],
+                                overlap_fraction=pattern.settings.overlap_fraction,
+                                inside_wall=areas[0] is not plans[0].region,
+                                area=areas[0],
+                                reseat=again,
+                            )
+                            if reached is not None:
+                                floors[0] = reached[0]
+                                calls[-1] = ((reached[0],), calls[-1][1])
+                                joined = True
                         if not joined:
                             warning = _bottom_unwelded_wall_warning(
                                 before_layer, plans[before_layer]
@@ -1432,6 +1536,7 @@ def build_form_move_stream(
                 sliced,
                 bottom_layers=bottom_layers,
                 bottom_alternate=pattern.settings.bottom_alternate,
+                overlap_fraction=pattern.settings.overlap_fraction,
             ):
                 if blended.top_follow is not None:
                     bottom_warnings.append(_bottom_layer_by_layer_warning("split_top"))
@@ -2724,6 +2829,7 @@ def build_form_move_stream(
                         sliced,
                         bottom_layers=bottom_layers,
                         bottom_alternate=pattern.settings.bottom_alternate,
+                        overlap_fraction=pattern.settings.overlap_fraction,
                     )
                     and _base_turns_lifted(sliced, in_turns)
                 ):
@@ -3370,6 +3476,10 @@ def _bottom_regions(
     for item in fills:
         if not groups or groups[-1][0].outer_island_index != item.plan.outer_island_index:
             groups.append((item.plan, []))
+        elif groups[-1][0].side_lobe and not item.plan.side_lobe:
+            # A pinched floor's main lobe stands for it: the one stroke that
+            # ends beside the wall, with the whole floor to prove steps in.
+            groups[-1] = (item.plan, groups[-1][1])
         groups[-1][1].append(item.path)
     return tuple((plan, tuple(paths)) for plan, paths in groups)
 
@@ -3402,20 +3512,24 @@ def _bottom_fills_toward(
     template = fills[0].path.points[0]
     ring = fills[0].path.ring
     strokes = tuple(item.plan for item in fills)
+    # A pinched floor's side lobes go down first, as planned; the main lobe is
+    # the spiral asked to go in and come back out.
+    sides = tuple(item.spiral.points for item in strokes if item.side_lobe)
+    mains = tuple(item for item in strokes if not item.side_lobe)
     there_and_back = (
         lay_in_and_back_out(
             sliced,
-            strokes[0],
+            mains[0],
             overlap_fraction=overlap_fraction,
             toward=toward,
             onward=onward,
             wall=wall,
         )
-        if returning and len(strokes) == 1
+        if returning and len(mains) == 1 and mains[0].spiral.fill_kind == "spiral"
         else None
     )
     laid = (
-        (there_and_back,)
+        (*sides, there_and_back)
         if there_and_back is not None
         else lay_toward(
             sliced,
@@ -3436,6 +3550,401 @@ def _bottom_fills_toward(
         ),
         there_and_back is not None,
     )
+
+
+# How many places along its wall each piece of a floor is tried from, about a
+# coil apart, starting where the wall first comes to that piece.  Each try is a
+# whole floor built and proved, so few: on a floor that refuses everywhere,
+# 24 tries per piece made one job with supports run for minutes and lock up
+# Pete's laptop (2026-12-01).
+_FROM_THE_WALL_TRIES = 4
+# The floors already laid off a wall, by everything they were laid from.  A
+# job with supports builds its path several times over and asks again each
+# time; the answer never changes, so it is worked out once.
+_FROM_THE_WALL_MEMO: OrderedDict[tuple[object, ...], np.ndarray | None] = OrderedDict()
+_FROM_THE_WALL_MEMO_SIZE = 256
+_FROM_THE_WALL_LOCK = threading.Lock()
+# How far a wall turn's points may stand from its floor's height and still be
+# a level turn the floor can be laid off.
+_LEVEL_TURN_MM = 1e-6
+
+
+def _laid_from_the_wall(
+    sliced: SlicedForm,
+    plan: BottomStroke,
+    *,
+    overlap_fraction: float,
+    seat: tuple[float, float],
+    onward: tuple[float, float] | None,
+    wall: np.ndarray,
+) -> np.ndarray | None:
+    """:func:`clayline.weave_bottom.lay_from_the_wall`, worked out once per question."""
+
+    key = (
+        plan.filled.wkb,
+        plan.spiral.fill_kind,
+        plan.region_ordinal,
+        plan.tolerance,
+        plan.rounded,
+        float(sliced.bead_width),
+        float(overlap_fraction),
+        seat,
+        onward,
+        np.ascontiguousarray(wall, dtype=np.float64).tobytes(),
+    )
+    with _FROM_THE_WALL_LOCK:
+        if key in _FROM_THE_WALL_MEMO:
+            _FROM_THE_WALL_MEMO.move_to_end(key)
+            return _FROM_THE_WALL_MEMO[key]
+    points = lay_from_the_wall(
+        sliced, plan, overlap_fraction=overlap_fraction, seat=seat, onward=onward, wall=wall
+    )
+    with _FROM_THE_WALL_LOCK:
+        _FROM_THE_WALL_MEMO[key] = points
+        _FROM_THE_WALL_MEMO.move_to_end(key)
+        while len(_FROM_THE_WALL_MEMO) > _FROM_THE_WALL_MEMO_SIZE:
+            _FROM_THE_WALL_MEMO.popitem(last=False)
+    return points
+
+
+def _touches_only_at(step: LineString, laid: LineString, ends: Sequence[np.ndarray]) -> bool:
+    """Whether ``step`` meets ``laid`` nowhere but at one of the points ``ends``."""
+
+    met = step.intersection(laid)
+    if met.is_empty:
+        return True
+    return all(
+        part.geom_type == "Point"
+        and min(part.distance(ShapelyPoint(float(end[0]), float(end[1]))) for end in ends) <= 1e-6
+        for part in getattr(met, "geoms", (met,))
+        if not part.is_empty
+    )
+
+
+def _floor_from_its_wall(
+    sliced: SlicedForm,
+    fills: tuple[_BottomFill, ...],
+    group: tuple[_RingPath, ...],
+    *,
+    overlap_fraction: float,
+    inside_wall: bool,
+) -> tuple[_RingPath, ...] | None:
+    """One layer's floor laid as turns off its own wall, as one run; ``None`` where it cannot.
+
+    Asked only where the floor laid before its wall would cost a lift: on a
+    Layered bottom the step up from the wall below can only be a wall's own
+    layer change, and a pinched floor's pieces, or a floor whose wall starts
+    where no spiral can be seated beside it (a mug's handle, Pete's mug,
+    2026-12-01), cannot all end beside the wall's start.  So the wall is laid
+    from its start, and each piece of the floor — each lobe of a pinched
+    floor, or the whole floor — is laid where the wall first comes to it: the
+    floor goes in and comes back out beside that point of the wall
+    (:func:`clayline.weave_bottom.lay_from_the_wall`), and the wall carries on
+    from the very point it left.  Nothing crosses from one piece to another;
+    the wall itself is the way between them.
+
+    Each piece is tried from up to ``_FROM_THE_WALL_TRIES`` points of its
+    wall, about a coil apart, and every step on and off is held to the proofs
+    a floor's steps to its wall always are: short, inside the floor or over
+    the wall's own bead, and through none of the floor just laid.
+
+    A turn that climbs as it goes round (Vase mode) is held at the floor's
+    height from its start to the last place a piece is laid off it, and then
+    makes its whole climb over the rest of its lap, in the same shape it had
+    (Pete asked for Vase mode too, 2026-12-01).  ``None`` where the turn does
+    not start at the floor's height or ever goes down, or any piece finds no
+    such point.
+    """
+
+    if not group or not fills:
+        return None
+    wall = group[0]
+    turn = _first_turn(wall)
+    count = len(turn)
+    if count < 4:
+        return None
+    level = fills[0].path.points[0].z
+    heights = np.asarray([point.z for point in wall.points[:count]], dtype=np.float64)
+    # A turn that climbs as it goes round (Vase mode) starts at the floor's
+    # height; it is held there up to the last place a piece of floor is laid
+    # off it, and makes its whole climb over the rest of its lap.
+    climbing = bool(np.any(np.abs(heights - level) > _LEVEL_TURN_MM))
+    if climbing and (
+        abs(float(heights[0]) - level) > _LEVEL_TURN_MM
+        or bool(np.any(np.diff(heights) < -_LEVEL_TURN_MM))
+        or float(heights[-1]) - level <= _LEVEL_TURN_MM
+    ):
+        return None
+    bead = sliced.bead_width
+    spacing = bead * (1.0 - overlap_fraction)
+    reach = _BOTTOM_OUTWARD_SPIRAL_REACH_COILS * bead
+    reach_out = math.hypot(reach, RETURNING_SPIRAL_LEAD_SPACINGS * spacing)
+    closed = bool(np.hypot(*(turn[-1] - turn[0])) <= 1e-6)
+    steps = np.hypot(*np.diff(turn, axis=0).T)
+    along = np.concatenate(([0.0], np.cumsum(steps)))
+    lobes = [item.plan.filled for item in fills]
+    try:
+        distances = np.asarray(
+            [[lobe.distance(ShapelyPoint(x, y)) for lobe in lobes] for x, y in turn],
+            dtype=np.float64,
+        )
+    except ShapelyError:
+        return None
+    owner = distances.argmin(axis=1)
+    laid_lines: list[LineString] = []
+    excursions: list[tuple[int, _RingPath]] = []
+    for position, item in enumerate(fills):
+        plan = item.plan
+        others = [index for index in range(len(lobes)) if index != position]
+        # The wall's points at this piece, clear of every other piece by half
+        # a coil; the last point of a closed turn is its first again.
+        candidates = [
+            index
+            for index in range(count - 1 if closed else count)
+            if owner[index] == position
+            and (not others or float(distances[index, others].min()) >= bead / 2.0)
+        ]
+        tried: list[int] = []
+        for index in candidates:
+            if tried and along[index] - along[tried[-1]] < bead:
+                continue
+            tried.append(index)
+            if len(tried) >= _FROM_THE_WALL_TRIES:
+                break
+        found: tuple[int, _RingPath] | None = None
+        for index in tried:
+            seat = (float(turn[index][0]), float(turn[index][1]))
+            onward_line = (
+                np.vstack((turn[index:], turn[1 : index + 1]))
+                if closed
+                else np.vstack((turn[index:], turn[:index]))
+            )
+            onward_along = np.concatenate(
+                ([0.0], np.cumsum(np.hypot(*np.diff(onward_line, axis=0).T)))
+            )
+            ahead = int(np.searchsorted(onward_along, 2.0 * bead))
+            onward = (
+                None
+                if ahead >= len(onward_line)
+                else (float(onward_line[ahead][0]), float(onward_line[ahead][1]))
+            )
+            points = _laid_from_the_wall(
+                sliced,
+                plan,
+                overlap_fraction=overlap_fraction,
+                seat=seat,
+                onward=onward,
+                wall=onward_line,
+            )
+            if points is None or len(points) < 2:
+                continue
+            start = np.asarray(points[0], dtype=np.float64)
+            end = np.asarray(points[-1], dtype=np.float64)
+            here = np.asarray(seat, dtype=np.float64)
+            if (
+                float(np.hypot(*(start - here))) > reach
+                or float(np.hypot(*(end - here))) > reach_out
+            ):
+                continue
+            try:
+                if inside_wall:
+                    held = all(
+                        _inside_its_wall(
+                            plan.region,
+                            (float(point[0]), float(point[1])),
+                            seat,
+                            bead_width=bead,
+                            tolerance=plan.tolerance,
+                        )
+                        is not None
+                        for point in (start, end)
+                    )
+                else:
+                    held = all(
+                        reaching_connector(
+                            plan.region,
+                            (float(point[0]), float(point[1])),
+                            seat,
+                            tolerance=plan.tolerance,
+                        )
+                        is not None
+                        for point in (start, end)
+                    )
+                if not held:
+                    continue
+                floor_line = LineString(points)
+                step_in = LineString((seat, (float(start[0]), float(start[1]))))
+                step_out = LineString(((float(end[0]), float(end[1])), seat))
+                if step_in.length > 0.0 and not _touches_only_at(step_in, floor_line, (start, end)):
+                    continue
+                if step_out.length > 0.0 and not _touches_only_at(
+                    step_out, floor_line, (start, end)
+                ):
+                    continue
+                # No piece is laid within half a line of another piece's
+                # floor, nor stepped onto across one.
+                pieces = [floor_line, step_in, step_out]
+                if any(
+                    piece.length > 0.0 and piece.distance(other) < spacing / 2.0
+                    for piece in pieces
+                    for other in laid_lines
+                ):
+                    continue
+            except ShapelyError:
+                continue
+            template = item.path.points[0]
+            found = (
+                index,
+                _RingPath(
+                    item.path.ring,
+                    tuple(replace(template, x=float(x), y=float(y)) for x, y in points),
+                ),
+            )
+            laid_lines.append(floor_line)
+            break
+        if found is None:
+            return None
+        excursions.append(found)
+    excursions.sort(key=lambda entry: entry[0])
+    if climbing:
+        last = excursions[-1][0]
+        rise = float(heights[-1]) - level
+        reached = (float(heights[last]) - level) / rise
+        if reached >= 1.0 - 1e-9:
+            return None
+        held = list(wall.points)
+        for position in range(count):
+            share = (float(heights[position]) - level) / rise
+            climbed = 0.0 if position <= last else max(0.0, (share - reached) / (1.0 - reached))
+            held[position] = replace(held[position], z=level + rise * climbed)
+        wall = _RingPath(wall.ring, tuple(held))
+    run: list[_RingPath] = []
+    begin = 0
+    for index, floor in excursions:
+        run.append(_RingPath(wall.ring, wall.points[begin : index + 1]))
+        run.append(floor)
+        begin = index
+    run.append(_RingPath(wall.ring, wall.points[begin:]))
+    return (*run, *group[1:])
+
+
+# The longest step the print's first floor may take out to its wall's start,
+# in coils, where the part beyond an ordinary step runs through floor too
+# narrow for a ring.
+_FIRST_STEP_LONGEST_COILS = 4.0
+
+
+def _first_floor_reaching_out(
+    sliced: SlicedForm,
+    floor: _RingPath,
+    plan: BottomStroke,
+    group: tuple[_RingPath, ...],
+    *,
+    overlap_fraction: float,
+    inside_wall: bool,
+    area: Polygon | None = None,
+    reseat: Callable[[tuple[float, float]], np.ndarray] | None = None,
+) -> tuple[_RingPath, ...] | None:
+    """The print's first floor joined to its wall by a longer step out; or ``None``.
+
+    The very first thing printed may begin anywhere, so a first floor that
+    cannot go in and come back out is laid from its middle out.  Where its
+    wall starts out at the tip of a part of the floor narrower than a coil —
+    the root of a mug's handle, where no ring fits and the wall's own bead
+    lays all the clay (Pete's mug, 2026-12-01) — the floor ends on its
+    rim where a straight step from there to the wall's start runs down the
+    middle of that narrow part, farthest from the wall's line, and the step
+    runs on to it, up to ``_FIRST_STEP_LONGEST_COILS`` coils, instead of
+    lifting.
+
+    Every proof of an ordinary step out holds, and beyond the reach of one the
+    bead runs only where no ring of this floor fits and keeps half a line clear
+    of the floor laid.  ``area`` is what the floor was filled in, the plan's
+    outline by default, and ``reseat`` lays it again from its middle out to
+    end beside a given point, by default as the plan would.  ``None``
+    otherwise.
+    """
+
+    if not group:
+        return None
+    bead = sliced.bead_width
+    spacing = bead * (1.0 - overlap_fraction)
+    reach = _BOTTOM_OUTWARD_SPIRAL_REACH_COILS * bead
+    longest = _FIRST_STEP_LONGEST_COILS * bead
+    seat = (group[0].points[0].x, group[0].points[0].y)
+    here = ShapelyPoint(seat)
+    region = plan.region if area is None else area
+    try:
+        narrow = region.difference(region.buffer(-bead / 2.0).buffer(bead / 2.0))
+        # The step may stray from the floor no farther than the wall's start
+        # itself stands from it.
+        slack = float(region.distance(here)) * 1.01 + 1e-3
+        if narrow.is_empty or narrow.distance(here) > slack:
+            return None
+        edge = region.boundary
+        room = region.buffer(slack)
+        rim = (plan.filled if area is None else area).buffer(-bead / 2.0)
+        best: tuple[tuple[float, float], tuple[float, float]] | None = None
+        for part in getattr(rim, "geoms", (rim,)):
+            if part.is_empty or part.geom_type != "Polygon":
+                continue
+            ring = part.exterior
+            for along in np.arange(0.0, ring.length, 0.5):
+                foot = ring.interpolate(float(along))
+                length = foot.distance(here)
+                if not reach < length <= longest:
+                    continue
+                chord = LineString(((foot.x, foot.y), seat))
+                if not room.covers(chord):
+                    continue
+                clearance = min(
+                    edge.distance(chord.interpolate(float(t)))
+                    for t in np.arange(0.0, max(length - bead / 2.0, 0.5), 0.5)
+                )
+                key = (round(float(clearance), 6), -float(length))
+                if best is None or key > best[0]:
+                    best = (key, (foot.x, foot.y))
+        if best is None:
+            return None
+        if reseat is None:
+            (points,) = lay_toward(
+                sliced,
+                (plan,),
+                overlap_fraction=overlap_fraction,
+                toward=best[1],
+                returning=False,
+            )
+        else:
+            points = reseat(best[1])
+    except (ShapelyError, ValueError, FillError):
+        return None
+    if points is None or len(points) < 2:
+        return None
+    template = floor.points[0]
+    floor = _RingPath(
+        floor.ring, tuple(replace(template, x=float(x), y=float(y)) for x, y in points)
+    )
+    end = (floor.points[-1].x, floor.points[-1].y)
+    length = math.hypot(seat[0] - end[0], seat[1] - end[1])
+    if length <= reach or length > longest:
+        return None
+    try:
+        route = (
+            _inside_its_wall(region, end, seat, bead_width=bead, tolerance=plan.tolerance)
+            if inside_wall
+            else reaching_connector(region, end, seat, tolerance=plan.tolerance)
+        )
+        if route is None or _crosses_its_own_fill(floor, np.asarray((end, seat))):
+            return None
+        beyond = substring(LineString((end, seat)), reach, length)
+        if beyond.difference(narrow.buffer(slack)).length > 1e-6:
+            return None
+        laid = LineString([(point.x, point.y) for point in floor.points])
+        if beyond.distance(laid) < spacing / 2.0:
+            return None
+    except (ShapelyError, ValueError):
+        return None
+    return (floor, *group)
 
 
 def _seated_fills(

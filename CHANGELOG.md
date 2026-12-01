@@ -2,6 +2,51 @@
 
 What changed in each release of Clayline, newest first. Dates are release dates.
 
+## 0.15.5 — 2026-12-01
+
+### The mug's floor is one line in Vase mode too
+- In Vase mode each bottom wall turn now stays level until the floor has been
+  laid off it, then makes its whole climb over the rest of the lap. So the
+  same mug prints its floor as one line, with no lifts, and supports build
+  on it, at any number of bottom layers. Before, the nozzle lifted two or
+  three times a layer there.
+- With one bottom layer, in Vase mode as in Layered, the floor's last bead
+  runs on to a wall that starts out at the tip of a thin handle stub.
+- Jobs whose floor already joined its wall in one line come out exactly as
+  before.
+
+## 0.15.4 — 2026-12-01
+
+### A mug's floor is one line again, and supports build on it
+- A floor beside a handle's foot now goes in and comes back out like every
+  other floor, and the foot gets its own ring. Each is laid where the wall
+  reaches it, so the nozzle never lifts or crosses the bottom. Before, the
+  floor started from the middle and the nozzle lifted and crossed the bottom
+  to reach it, two or three times a layer.
+- A Layered bottom that could not carry on from the wall below now steps up
+  with the wall and lays its floor from there, so the print stays one line.
+- A floor whose rings would end in a sliver at the middle packs them up to a
+  tenth closer, so it can still go in and come back out instead of lifting.
+- Where the first layer's wall starts at the tip of a sliver too thin for a
+  floor ring, such as the end of a handle, the floor's last bead runs on out
+  to it down the middle of the sliver instead of lifting.
+- Supports now build on such a mug. If supports cannot be added because the
+  nozzle lifts, the message now says on which layer.
+- Jobs whose floor already joined its wall in one line come out exactly as
+  before.
+
+## 0.15.3 — 2026-12-01
+
+### A mug with a handle slices
+- A model file that holds the same clay twice, such as a handle left on top
+  of the mug it was already joined to, or a handle made as its own piece and
+  pushed into the wall, is now read as one piece. Before, the handle was laid
+  twice, or the slice stopped.
+- A floor that narrows to less than one coil, like a handle's foot joined to
+  the base, now fills each part on its own: the foot first, then the floor.
+  Before, the whole job stopped with "splits after a … inset".
+- Jobs that sliced before come out exactly as before.
+
 ## 0.15.2 — 2026-11-30
 
 ### A curtain moved off the base's opening stays one flat curtain

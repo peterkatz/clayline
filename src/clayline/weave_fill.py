@@ -42,6 +42,7 @@ from shapely.geometry import (
     GeometryCollection,
     LineString,
     MultiLineString,
+    MultiPoint,
     MultiPolygon,
     Point,
     Polygon,
@@ -1487,6 +1488,82 @@ def _geometry_covers(geometry: BaseGeometry, line: LineString, tolerance: float 
     return bool(geometry.buffer(tolerance).covers(line))
 
 
+def pinched_lobes(
+    region: Polygon,
+    *,
+    first_inset: float,
+    spacing: float,
+    rounded: bool = False,
+) -> tuple[Polygon, ...]:
+    """``region`` cut into the lobes a pinch splits it into, largest last.
+
+    Walks the insets a spiral takes, ``first_inset`` then every ``spacing``
+    deeper.  At the first one that comes apart, every point of ``region`` goes
+    to the piece of that inset it lies nearest, so the lobes together are the
+    whole region and meet along the line midway between the pieces: across the
+    pinch.  A mug's handle meeting the base through a neck narrower than a
+    coil is two lobes, the floor and the handle's foot (Pete's mug,
+    2026-12-01).  Each lobe is a region a spiral can fill on its own, unless it
+    pinches again further in.
+
+    ``()`` where the region never comes apart, or cannot be measured.
+    """
+
+    if not (math.isfinite(spacing) and spacing > 0.0 and math.isfinite(first_inset)):
+        return ()
+    if first_inset < 0.0:
+        return ()
+    try:
+        span = max(region.bounds[2] - region.bounds[0], region.bounds[3] - region.bounds[1])
+        steps = math.ceil(span / spacing) + 2
+        if not math.isfinite(span) or steps > _MAX_RASTER_ROWS:
+            return ()
+        parts: tuple[Polygon, ...] = ()
+        for step in range(steps):
+            inset = _inset(region, first_inset + step * spacing, rounded=rounded)
+            if inset.is_empty:
+                return ()
+            parts = _positive_polygon_parts(inset)
+            if len(parts) >= 2:
+                break
+        else:
+            return ()
+        # Each piece's edges, finely enough that the line between two lobes
+        # lies within a fraction of a coil of the true midway line.
+        sample = max(min(spacing, first_inset if first_inset > 0.0 else spacing) / 4.0, 0.05)
+        points: list[FloatArray] = []
+        owners: list[NDArray[np.int64]] = []
+        for index, part in enumerate(parts):
+            for edge in (part.exterior, *part.interiors):
+                coords = np.asarray(shapely.segmentize(edge, sample).coords, dtype=np.float64)
+                coords = coords[:-1, :2]
+                points.append(coords)
+                owners.append(np.full(len(coords), index, dtype=np.int64))
+        cells = shapely.voronoi_polygons(
+            MultiPoint(np.concatenate(points)),
+            extend_to=region.envelope,
+            ordered=True,
+        )
+        owner = np.concatenate(owners)
+        cell_list = list(cells.geoms)
+        if len(cell_list) != len(owner):
+            return ()
+        lobes: list[Polygon] = []
+        for index, part in enumerate(parts):
+            near = shapely.union_all([cell_list[at] for at in np.flatnonzero(owner == index)])
+            pieces = _positive_polygon_parts(region.intersection(near))
+            if not pieces:
+                return ()
+            piece = max(pieces, key=lambda item: item.intersection(part).area)
+            if not piece.is_valid:
+                return ()
+            lobes.append(orient(piece, sign=1.0))
+    except (ShapelyError, ValueError):
+        return ()
+    lobes.sort(key=lambda lobe: (lobe.area, _point_key(np.asarray(lobe.centroid.coords[0]))))
+    return tuple(lobes)
+
+
 def _positive_polygon_parts(geometry: BaseGeometry) -> tuple[Polygon, ...]:
     """Flatten positive-area polygon parts from an intersection result."""
 
@@ -2129,6 +2206,128 @@ def _return_spiral_for_region(
     )
 
 
+# How wide a lone ring laid off its wall is left open, as shares of the
+# opening a returning spiral's outermost ring leaves; 0 shuts it.
+_ONE_RING_OPENINGS = (1.0, 0.5, 0.25, 0.0)
+
+
+def one_ring_from_the_wall(
+    region: Polygon,
+    *,
+    first_inset: float,
+    spacing: float,
+    island_index: int,
+    tolerance: float | None,
+    seat: tuple[float, float],
+    onward: tuple[float, float] | None = None,
+    wall: FloatArray | None = None,
+    rounded: bool = False,
+) -> FloatArray:
+    """A floor with room for one ring only, laid as a turn off its wall at ``seat``.
+
+    A mug handle's foot on a bottom layer is such a floor (Pete's mug,
+    2026-12-01).  A spiral that goes in and comes back out needs two rings, so
+    the one ring is laid on its own: from its point nearest ``seat``, round
+    the way the wall runs (``onward``), stopping short of closing by the lead
+    a returning spiral's outermost ring leaves.  The step in from the wall and
+    the step back out to it then meet at ``seat`` like the two sides of a V,
+    and between them they lay the bead over the ring's opening.  On a floor
+    too thin for the two steps to cover that much the opening is narrowed
+    (``_ONE_RING_OPENINGS``), and at the last shut: the ring closes and its
+    step in and back out are one short bead laid twice.
+
+    Refused where the region has room for no ring or for more than one, where
+    ``seat`` lies inside the ring, where the ring leaves the region, where
+    either step would run through the ring anywhere but its own end, or where
+    the opening would leave more floor bare than the ring laid closed would,
+    by more than about a square millimetre (``_RETURN_BARE_SHARE``); ``wall``,
+    the wall as laid, counts as cover.
+    """
+
+    subject = "bottom island"
+    rings = _nested_rings(
+        region,
+        first_inset=first_inset,
+        spacing=spacing,
+        island_index=island_index,
+        subject=subject,
+        rounded=rounded,
+    )
+    if len(rings) != 1:
+        raise FillError(f"{subject} {island_index} does not have room for exactly one ring")
+    ring = rings[0]
+    target = np.asarray(seat, dtype=np.float64)
+    if not np.isfinite(target).all():
+        raise FillError(f"{subject} {island_index} needs a finite point on its wall to start from")
+    if Polygon(ring).contains(Point(target)):
+        raise FillError(f"{subject} {island_index} has its wall starting inside its only ring")
+    lengths = _arc_lengths(ring)
+    around = float(lengths[-1])
+    foot, _ = _nearest_arc_position(ring, lengths, target)
+    if onward is not None:
+        ahead, _ = _nearest_arc_position(ring, lengths, np.asarray(onward, dtype=np.float64))
+        if (ahead - foot + around / 2.0) % around - around / 2.0 < 0.0:
+            # The wall runs clockwise: so does the ring.
+            ring = np.ascontiguousarray(ring[::-1])
+            lengths = _arc_lengths(ring)
+            foot, _ = _nearest_arc_position(ring, lengths, target)
+    seam = min(_RETURN_SEAM_SPACINGS * spacing, _RETURN_SEAM_SHARE * around)
+    widest = min(RETURNING_SPIRAL_LEAD_SPACINGS * spacing, seam / 2.0)
+    cover = first_inset
+    wall_bead = (
+        LineString(np.asarray(wall, dtype=np.float64)[:, :2]).buffer(cover)
+        if wall is not None and len(wall) >= 2
+        else None
+    )
+    refusal = f"{subject} {island_index} would be left with bare floor where its ring opens"
+    # Open as wide as a returning spiral's outermost ring, and narrower where
+    # the two steps cannot cover that much on a thin floor; shut at the last,
+    # its step in and back out then one short bead laid twice.
+    for share in _ONE_RING_OPENINGS:
+        lead = share * widest
+        points = (
+            _ring_arc(ring, lengths, foot, around - lead)
+            if lead > _EPSILON
+            else _ring_arc(ring, lengths, foot, around)
+        )
+        line = LineString(points)
+        if not _covers(region, line, tolerance):
+            raise FillError(f"{subject} {island_index} has a ring that leaves its floor")
+        start, end = points[0], points[-1]
+        steps = (LineString((target, start)), LineString((end, target)))
+        crossed = False
+        for step, joined in zip(steps, (start, end), strict=True):
+            if step.length <= _EPSILON:
+                continue
+            met = step.intersection(line)
+            if any(
+                part.geom_type != "Point"
+                or min(part.distance(Point(joined)), part.distance(Point(start))) > 1e-6
+                for part in getattr(met, "geoms", (met,))
+                if not part.is_empty
+            ):
+                crossed = True
+        if crossed:
+            refusal = (
+                f"{subject} {island_index} cannot be stepped into from its wall without "
+                "crossing its own ring"
+            )
+            continue
+        laid = [
+            line.buffer(cover),
+            *(step.buffer(cover) for step in steps if step.length > _EPSILON),
+        ]
+        if wall_bead is not None:
+            laid.append(wall_bead)
+        try:
+            bare = LineString(ring).buffer(cover).intersection(region).difference(unary_union(laid))
+        except ShapelyError as error:
+            raise FillError(f"{subject} {island_index} could not be measured for cover") from error
+        if bare.area <= _RETURN_BARE_SHARE * (2.0 * cover) ** 2:
+            return readonly_points(points)
+    raise FillError(refusal)
+
+
 def _seam_shortfall(
     region: Polygon,
     rings: list[FloatArray],
@@ -2619,6 +2818,8 @@ __all__ = [
     "fill_region",
     "lowest_slice_fill_regions",
     "lowest_slice_regions",
+    "one_ring_from_the_wall",
+    "pinched_lobes",
     "reaching_connector",
     "readonly_points",
     "slice_fill_regions",

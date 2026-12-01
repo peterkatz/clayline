@@ -261,10 +261,20 @@ class MeshForm:
     scale_x: float = 1.0
     scale_y: float = 1.0
     scale_z: float = 1.0
+    # Which of the file's objects each face came from, by its place in the
+    # file, when the file has more than one; ``None`` for a file of one.  The
+    # slicer joins objects that overlap into one piece of clay on a layer.
+    face_bodies: IntArray | None = field(default=None, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         vertices = _readonly_float_array(self.vertices, columns=3, label="vertices")
         faces = _readonly_int_array(self.faces, columns=3, label="faces")
+        if self.face_bodies is not None:
+            bodies = np.array(self.face_bodies, dtype=np.int64, copy=True)
+            if bodies.shape != (len(faces),) or (len(bodies) and int(bodies.min()) < 0):
+                raise ValueError("mesh face_bodies must give one object number per face")
+            bodies.setflags(write=False)
+            object.__setattr__(self, "face_bodies", bodies)
         if len(vertices) == 0 or len(faces) == 0:
             raise ValueError("a mesh form needs vertices and triangle faces")
         if int(faces.min()) < 0 or int(faces.max()) >= len(vertices):

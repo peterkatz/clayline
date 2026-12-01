@@ -968,9 +968,12 @@ def _require_continuous(stream: MoveStream) -> None:
     run = deposition_run_key(stream.moves[active[0]])
     for move in stream.moves[active[0] : active[-1] + 1]:
         if move.kind != MoveKind.PRINT or deposition_run_key(move) != run:
+            # Say where: "between parts of it" read as a piece in two parts
+            # to Pete on a mug that is one piece all the way up (2026-12-01).
             raise SupportRoutingError(
-                "Supports join a wall and floor laid as one unbroken line. This job "
-                "lifts the nozzle between parts of it, so supports cannot be added to it."
+                "Supports hang off a piece laid as one unbroken line, and this job "
+                f"lifts the nozzle on layer {move.layer_index + 1}, so supports cannot be "
+                "added to it."
             )
 
 

@@ -1,6 +1,6 @@
 """Clayline's stable public contracts and one-true-pipeline facade."""
 
-__version__ = "0.15.2"
+__version__ = "0.15.5"
 
 from clayline.api import (
     DesignFacade,

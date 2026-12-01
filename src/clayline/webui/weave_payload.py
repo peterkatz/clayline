@@ -1963,6 +1963,7 @@ def drag_trace_payload(
             sliced,
             bottom_layers=count,
             bottom_alternate=pattern.settings.bottom_alternate,
+            overlap_fraction=pattern.settings.overlap_fraction,
         )
         and laid_as_one_coil()
     )

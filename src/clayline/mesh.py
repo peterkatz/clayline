@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
@@ -91,7 +92,10 @@ def load_mesh_form(
         # Slicing never uses appearance, so drop visuals before merging.
         for geometry in scene.geometry.values():
             geometry.visual = trimesh.visual.color.ColorVisuals(mesh=geometry)
-        mesh = scene.to_mesh()
+        # ``Scene.to_mesh`` spelled out, so each face can keep the object it
+        # came from: objects that overlap are one piece of clay to the slicer.
+        parts = [part for part in scene.dump() if isinstance(part, trimesh.Trimesh)]
+        mesh = trimesh.util.concatenate(parts)
     except Exception as exc:
         raise ValueError(
             f"could not parse {source.name} as {source_format.upper()}: {exc}"
@@ -109,6 +113,7 @@ def load_mesh_form(
             "sets printed detail, not mesh density."
         )
 
+    face_bodies = _face_objects(source, source_format, mesh, parts)
     vertex_count_before = len(mesh.vertices)
     mesh.merge_vertices()
     vertex_count = len(mesh.vertices)
@@ -118,6 +123,8 @@ def load_mesh_form(
 
     vertices = np.asarray(mesh.vertices, dtype=np.float64).copy()
     faces = np.asarray(mesh.faces, dtype=np.int64).copy()
+    if face_bodies is not None and len(face_bodies) != len(faces):
+        face_bodies = None
     if not np.isfinite(vertices).all():
         raise ValueError("mesh contains NaN or infinite vertex coordinates")
     if up_axis is UpAxis.Y:
@@ -211,7 +218,88 @@ def load_mesh_form(
         work_bounds=resolved_profile.work_bounds,
         warnings=warnings,
         source_sha256=source_sha256,
+        face_bodies=face_bodies,
     )
+
+
+def _face_objects(
+    source: Path, source_format: str, mesh: Any, parts: list[Any]
+) -> np.ndarray | None:
+    """Which of the file's objects each face of ``mesh`` came from, or ``None``.
+
+    ``None`` for a file of one object, and wherever the answer cannot be had
+    for certain: the slicer then cuts the faces together, as it always has.
+    An OBJ keeps every object in one mesh per material, so its objects are
+    read again, split, and each face is found in them by its corners; a face
+    the file holds twice is the same face whichever copy it is given to.
+    Objects are numbered in the order the faces first meet them.
+    """
+
+    import trimesh
+
+    try:
+        if source_format == "obj":
+            with source.open("rb") as handle:
+                text = handle.read()
+            if text.count(b"\no ") + text.startswith(b"o ") < 2:
+                return None
+            split = trimesh.load_scene(
+                source,
+                process=False,
+                split_objects=True,
+                group_material=False,
+                skip_materials=True,
+            )
+            objects = [part for part in split.dump() if isinstance(part, trimesh.Trimesh)]
+        else:
+            objects = parts
+        if len(objects) < 2:
+            return None
+        if objects is parts:
+            labels = np.repeat(
+                np.arange(len(parts), dtype=np.int64), [len(part.faces) for part in parts]
+            )
+        else:
+            labels = _match_faces(mesh, objects)
+            if labels is None:
+                return None
+        _values, first_seen = np.unique(labels, return_index=True)
+        order = np.argsort(np.argsort(first_seen))
+        renumbered = order[np.searchsorted(_values, labels)]
+        return renumbered.astype(np.int64)
+    except Exception:
+        return None
+
+
+def _match_faces(mesh: Any, objects: list[Any]) -> np.ndarray | None:
+    """The object each face of ``mesh`` is, matched by its corners, or ``None``."""
+
+    main = _corner_keys(mesh.vertices, mesh.faces)
+    keys = [_corner_keys(part.vertices, part.faces) for part in objects]
+    owner = np.concatenate(
+        [np.full(len(key), index, dtype=np.int64) for index, key in enumerate(keys)]
+    )
+    pooled = np.concatenate(keys)
+    if len(pooled) != len(main):
+        return None
+    _rows, ids = np.unique(np.concatenate((main, pooled)), axis=0, return_inverse=True)
+    ids = ids.reshape(-1)
+    main_ids, pooled_ids = ids[: len(main)], ids[len(main) :]
+    by_main = np.lexsort((np.arange(len(main)), main_ids))
+    by_pooled = np.lexsort((owner, pooled_ids))
+    if not np.array_equal(main_ids[by_main], pooled_ids[by_pooled]):
+        return None
+    labels = np.empty(len(main), dtype=np.int64)
+    labels[by_main] = owner[by_pooled]
+    return labels
+
+
+def _corner_keys(vertices: Any, faces: Any) -> np.ndarray:
+    """Each triangle's three corners in one fixed order, as one row of nine numbers."""
+
+    corners = np.asarray(vertices, dtype=np.float64)[np.asarray(faces, dtype=np.int64)]
+    order = np.lexsort((corners[:, :, 2], corners[:, :, 1], corners[:, :, 0]), axis=-1)
+    return np.take_along_axis(corners, order[:, :, np.newaxis], axis=1).reshape(-1, 9)
 
 
 def _coerce_up_axis(value: str | UpAxis) -> UpAxis:

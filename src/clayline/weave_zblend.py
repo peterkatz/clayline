@@ -1227,6 +1227,7 @@ def _with_level_base(
         sliced,
         bottom_layers=settings.bottom_layers,
         bottom_alternate=settings.bottom_alternate,
+        overlap_fraction=settings.overlap_fraction,
     ):
         return revolutions
     if any(

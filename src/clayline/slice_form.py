@@ -11,7 +11,7 @@ from dataclasses import dataclass
 
 import numpy as np
 import shapely
-from shapely.errors import GEOSException
+from shapely.errors import GEOSException, ShapelyError
 from shapely.geometry import LineString, Polygon
 from shapely.geometry import Point as ShapelyPoint
 from shapely.geometry.base import BaseGeometry
@@ -80,6 +80,13 @@ _CARRY_ON_AREA_RATIO = 2.0
 # so it stopped after its first layer and Vase mode was refused, where Cura
 # sliced it whole.  Half a bead is a gap the bead itself covers.
 _LOOSE_END_JOIN_BEADS = 0.5
+# Two objects of one file overlap on a layer when the clay they enclose there
+# shares more than this, in square millimetres; touching along an edge is not
+# overlapping, and each keeps its own outline.
+_OBJECT_OVERLAP_MM2 = 1e-6
+# A joined edge keeps an object's own outline when the two enclose the same
+# area to within this share of it: the same edge, cut from the same faces.
+_OWN_OUTLINE_SHARE = 1e-6
 
 
 def slice_mesh_form(
@@ -166,7 +173,7 @@ def slice_mesh_form(
         process=False,
         validate=False,
     )
-    segments_2d, transforms, _face_indices = trimesh.intersections.mesh_multiplane(
+    segments_2d, transforms, face_indices = trimesh.intersections.mesh_multiplane(
         mesh,
         plane_origin=np.array([0.0, 0.0, 0.0]),
         plane_normal=np.array([0.0, 0.0, 1.0]),
@@ -185,19 +192,32 @@ def slice_mesh_form(
     warnings = list(form.warnings)
     top_layer_index = len(heights)
     warnings_before_top_layer = 0
-    for layer_index, (z, segments, transform) in enumerate(
-        zip(print_heights, segments_2d, transforms, strict=True)
+    for layer_index, (z, segments, transform, layer_faces) in enumerate(
+        zip(print_heights, segments_2d, transforms, face_indices, strict=True)
     ):
         if top_layer_planes is not None and layer_index == top_layer_index:
             warnings_before_top_layer = len(warnings)
         world_segments = _segments_to_world_xy(segments, transform)
-        raw_paths = _assemble_section_paths(world_segments, tolerance=join_tolerance)
-        raw_paths = _join_loose_ends(
-            raw_paths,
-            max_gap=bead_width * _LOOSE_END_JOIN_BEADS,
-            min_length=bead_width,
-            tolerance=join_tolerance,
+        joined_paths = (
+            None
+            if form.face_bodies is None or len(world_segments) == 0
+            else _overlapping_objects_joined(
+                world_segments,
+                np.asarray(form.face_bodies)[np.asarray(layer_faces, dtype=np.int64)],
+                tolerance=join_tolerance,
+                bead_width=bead_width,
+            )
         )
+        if joined_paths is not None:
+            raw_paths = joined_paths
+        else:
+            raw_paths = _assemble_section_paths(world_segments, tolerance=join_tolerance)
+            raw_paths = _join_loose_ends(
+                raw_paths,
+                max_gap=bead_width * _LOOSE_END_JOIN_BEADS,
+                min_length=bead_width,
+                tolerance=join_tolerance,
+            )
         if hollows == HOLLOWS_IGNORE:
             raw_paths = _outer_envelope_paths(
                 raw_paths, stamp_area=math.pi * (bead_width / 2.0) ** 2
@@ -890,6 +910,124 @@ def _outer_envelope_paths(
         if not inside:
             kept.append((points, closed))
     return kept
+
+
+def _overlapping_objects_joined(
+    segments: np.ndarray,
+    bodies: np.ndarray,
+    *,
+    tolerance: float,
+    bead_width: float,
+) -> list[tuple[np.ndarray, bool]] | None:
+    """One layer's outlines with the file's overlapping objects joined as one piece.
+
+    A file can hold the same clay twice: a handle left in the export on top of
+    the mug it was already joined to (Pete's mug, 2026-12-01), or a handle
+    made as its own object and pushed into the mug's wall.  Cut together, the
+    two outlines cross and touch, and the layer read as a second handle laid
+    on top of the first, or as one outline doubling back on itself.  Here each
+    object is cut on its own and, where the clay of two of them overlaps, the
+    layer's outlines are the edges of all that clay joined.  An edge an object
+    already had keeps that outline's own points, so an object lying wholly
+    inside another adds nothing at all.
+
+    ``None`` when no two objects overlap on this layer: the layer is then cut
+    exactly as it always was, point for point.  Geometry that cannot be
+    measured is no join either.
+    """
+
+    labels = [int(label) for label in np.unique(bodies)]
+    if len(labels) < 2:
+        return None
+    try:
+        per_object: list[list[tuple[np.ndarray, bool]]] = []
+        for label in labels:
+            paths = _assemble_section_paths(segments[bodies == label], tolerance=tolerance)
+            per_object.append(
+                _join_loose_ends(
+                    paths,
+                    max_gap=bead_width * _LOOSE_END_JOIN_BEADS,
+                    min_length=bead_width,
+                    tolerance=tolerance,
+                )
+            )
+        clay = [_object_clay(paths) for paths in per_object]
+        if not any(
+            first is not None
+            and second is not None
+            and first.intersection(second).area > _OBJECT_OVERLAP_MM2
+            for first, second in itertools.combinations(clay, 2)
+        ):
+            return None
+        joined = shapely.union_all([area for area in clay if area is not None])
+        own: list[tuple[np.ndarray, Polygon]] = []
+        for paths in per_object:
+            for points, closed in paths:
+                area = _enclosed_area(points) if closed else None
+                if isinstance(area, Polygon) and not area.interiors:
+                    own.append((points, area))
+        # A piece the join alone made, smaller than one bead's stamp, is a
+        # crumb of two outlines crossing, never clay the model has.
+        stamp = math.pi * (bead_width / 2.0) ** 2
+        kept: list[tuple[np.ndarray, bool]] = []
+        for piece in _polygon_parts(joined):
+            for edge in (piece.exterior, *piece.interiors):
+                outline = Polygon(edge)
+                points = _own_outline(outline, own)
+                if points is not None:
+                    kept.append((points, True))
+                elif outline.area >= stamp:
+                    kept.append((np.asarray(edge.coords, dtype=np.float64)[:, :2].copy(), True))
+        for index, paths in enumerate(per_object):
+            others = [
+                area for other, area in enumerate(clay) if other != index and area is not None
+            ]
+            elsewhere = shapely.union_all(others) if others else None
+            for points, closed in paths:
+                if closed and _enclosed_area(points) is not None:
+                    continue
+                # An open edge buried in another object's clay is that
+                # object's inside, not an outline of this layer.
+                if elsewhere is None or not _mostly_inside(points, elsewhere):
+                    kept.append((points, closed))
+        return kept
+    except (ShapelyError, ValueError):
+        return None
+
+
+def _object_clay(paths: list[tuple[np.ndarray, bool]]) -> BaseGeometry | None:
+    """The clay one object's closed outlines enclose on a layer, hollows left out."""
+
+    clay: BaseGeometry | None = None
+    for points, closed in paths:
+        area = _enclosed_area(points) if closed else None
+        if area is None:
+            continue
+        clay = area if clay is None else clay.symmetric_difference(area)
+    return None if clay is None or clay.is_empty else clay
+
+
+def _own_outline(outline: Polygon, own: list[tuple[np.ndarray, Polygon]]) -> np.ndarray | None:
+    """The points of an object's own outline that encloses ``outline``'s area, if one does."""
+
+    allowance = max(_OWN_OUTLINE_SHARE * outline.area, _OBJECT_OVERLAP_MM2)
+    for points, area in own:
+        if abs(area.area - outline.area) > allowance:
+            continue
+        if area.symmetric_difference(outline).area <= allowance:
+            return points
+    return None
+
+
+def _mostly_inside(points: np.ndarray, region: BaseGeometry) -> bool:
+    """Whether at least half of an open edge lies inside ``region``."""
+
+    if len(points) < 2:
+        return bool(region.covers(ShapelyPoint(points[0])))
+    line = LineString(points)
+    if line.length <= 0.0:
+        return bool(region.covers(ShapelyPoint(points[0])))
+    return bool(line.intersection(region).length >= 0.5 * line.length)
 
 
 def _filled_pieces(areas: list[BaseGeometry]) -> list[Polygon]:
