@@ -5,5 +5,41 @@
     <link>https://peterkatz.github.io/clayline/whats-new/</link>
     <description>New versions of Clayline.</description>
     <language>en</language>
+    <item>
+      <title>Clayline 0.17.4</title>
+      <link>https://github.com/peterkatz/clayline/releases/tag/v0.17.4</link>
+      <sparkle:version>63</sparkle:version>
+      <sparkle:shortVersionString>0.17.4</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0.0</sparkle:minimumSystemVersion>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+      <sparkle:fullReleaseNotesLink>https://peterkatz.github.io/clayline/whats-new/</sparkle:fullReleaseNotesLink>
+      <pubDate>Thu, 03 Dec 2026 12:00:00 +0000</pubDate>
+      <description sparkle:format="markdown">## 0.17.4
+
+### Mesh Mode: a cup's floor is one smooth spiral
+- The floor used to be laid as rings, one inside the other, with a short step
+  in from each ring to the next. All the steps fell in one line, and on a
+  finished cup that line showed across the floor from the middle to the rim.
+- Now the outermost ring goes once round beside the wall, and inside it the
+  line turns gradually inward as it goes round, by the same spacing the
+  rings had, until it reaches the middle. It never steps across, so there is
+  no line.
+- Next to the outermost ring the spiral eases in over its first two turns:
+  they start a little closer than the usual spacing and widen to it, so the
+  coils overlap more there. Those are the only uneven turns.
+- Floors take a little more clay than before (about 2 to 3 percent on the
+  cups tried, 4 to 5 percent on the vases) and a moment longer to
+  work out.
+- Near the middle the spiral stops as soon as the floor is covered, so a
+  small or narrow floor gets no extra turn laid on top of clay already there.
+  A round floor then finishes with one short move into the very middle, so
+  the layers of the base still meet there.
+- A floor with a hole in it, or one pinched into two lobes, is laid as rings
+  as before. So is a floor with Fill overlap 0, where the coils only touch.
+  A floor that goes in and comes back out to finish beside its own wall is
+  also laid as before.
+- Draw is unchanged.</description>
+      <enclosure url="https://github.com/peterkatz/clayline/releases/download/v0.17.4/Clayline-0.17.4.zip" length="99179205" type="application/octet-stream" sparkle:edSignature="aVhEwR2kOr1QvTWt/jm0pkXPZkRh2Do+If1usrO9UldMUm20KZbLjBHF1Rydb+1Csy9KkCmMvV8D2LVLhub0AQ==" />
+    </item>
   </channel>
 </rss>
