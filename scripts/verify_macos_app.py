@@ -159,6 +159,22 @@ def _audit_plist(info: dict[str, Any], resources: Path, audit: Audit) -> Path | 
         "LSMinimumSystemVersion must be declared",
     )
     audit.require(not info.get("LSBackgroundOnly", False), "Clayline must not be background-only")
+    # Updates (0.16.0): Sparkle reads its update list from SUFeedURL and only
+    # installs an archive signed with the key matching SUPublicEDKey.
+    feed = info.get("SUFeedURL")
+    audit.require(
+        isinstance(feed, str) and feed.startswith("https://"),
+        "SUFeedURL must name the update list over https",
+    )
+    public_key = info.get("SUPublicEDKey")
+    audit.require(
+        isinstance(public_key, str) and re.fullmatch(r"[A-Za-z0-9+/]{43}=", public_key) is not None,
+        "SUPublicEDKey must hold a base64 Ed25519 public key",
+    )
+    audit.require(
+        info.get("SUVerifyUpdateBeforeExtraction") is True,
+        "SUVerifyUpdateBeforeExtraction must be on",
+    )
     audit.require(not info.get("LSUIElement", False), "Clayline must be a normal Dock application")
 
     document_types = info.get("CFBundleDocumentTypes", [])
@@ -323,6 +339,17 @@ def _audit_resources(app: Path, resources: Path, audit: Audit) -> None:
             continue
         gpl_found = gpl_found or "GNU GENERAL PUBLIC LICENSE" in license_text
     audit.require(gpl_found, "bundle does not contain the Clayline GPL license text")
+    sparkle = app / "Contents" / "Frameworks" / "Sparkle.framework" / "Versions" / "B"
+    audit.require((sparkle / "Sparkle").is_file(), "bundle is missing the updater framework")
+    audit.require((sparkle / "Autoupdate").is_file(), "updater framework is missing Autoupdate")
+    audit.require(
+        not (sparkle / "XPCServices").exists(),
+        "updater XPC services are for sandboxed apps and must not ship",
+    )
+    audit.require(
+        (resources / "Legal" / "Sparkle-LICENSE.txt").is_file(),
+        "bundle is missing the updater's license text",
+    )
 
 
 def _audit_static_asset_parity(

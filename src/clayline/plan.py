@@ -11,11 +11,13 @@ import heapq
 import math
 from bisect import bisect_right
 from collections import defaultdict
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, replace
 from itertools import pairwise
 
+import networkx as nx
 import numpy as np
+import shapely
 from shapely import LineString, STRtree, box
 from shapely import distance as shapely_distance
 from shapely import points as shapely_points
@@ -81,12 +83,20 @@ class _PlannedStroke:
     provenance: tuple[Provenance, ...]
     source_edge_ids: tuple[str, ...]
     closed: bool
+    # One count per segment, empty when every segment is laid once (Pete,
+    # 2026-12-03: lines drawn on top of each other become one line, and the
+    # way back over a shared stretch is laid twice).
+    times_laid: tuple[int, ...] = ()
+    # True when this line was routed through a drawing with shared stretches.
+    merged: bool = False
 
     def __post_init__(self) -> None:
         if len(self.points) < 2:
             raise PlanningError("a planned stroke needs at least two points")
         if len(self.segment_provenance) != len(self.points) - 1:
             raise PlanningError("segment provenance must align with stroke segments")
+        if self.times_laid and len(self.times_laid) != len(self.points) - 1:
+            raise PlanningError("times laid must align with stroke segments")
 
     @property
     def length(self) -> float:
@@ -102,6 +112,11 @@ class _Segment:
     provenance: Provenance
     stroke_closed: bool
     stroke_segment_count: int
+    times_laid: int = 1
+    # Where the stretch this segment belongs to is first laid in its stroke,
+    # for a stretch laid more than once; -1 for every other segment.
+    repeat_slot: int = -1
+    repeat_along: float = 0.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -322,6 +337,7 @@ class _WeldIndex:
 
     def __init__(self, welds: tuple[_Weld, ...], weld_tol: float) -> None:
         self.radius = weld_tol + _EPSILON
+        self.welds = welds
         buckets: dict[tuple[int, int], list[_Weld]] = defaultdict(list)
         for weld in welds:
             buckets[self._bucket(weld.point)].append(weld)
@@ -344,6 +360,24 @@ class _WeldIndex:
             for dx in (-1, 0, 1)
             for dy in (-1, 0, 1)
             for weld in self.buckets.get((bucket_x + dx, bucket_y + dy), ())
+        )
+
+    def near_both(
+        self,
+        left_point: Point,
+        right_point: Point,
+        left_key: _ProvenanceKey,
+        right_key: _ProvenanceKey,
+        radius: float,
+    ) -> bool:
+        """Return whether one authored weld lies within ``radius`` of both points."""
+
+        return any(
+            left_point.distance_to(weld.point) <= radius
+            and right_point.distance_to(weld.point) <= radius
+            and left_key in weld.provenance_keys
+            and right_key in weld.provenance_keys
+            for weld in self.welds
         )
 
     def contains_both(
@@ -443,8 +477,9 @@ def plan_design(
     except ValueError as exc:
         raise PlanningError(f"unsupported z_mode: {z_mode!r}") from exc
 
-    edges, node_points, weld_points = _build_weld_graph(design.polylines, weld_tol)
-    strokes = _chain_components(edges, node_points)
+    polylines, shared_polylines = _merge_shared_lines(design.polylines, resolved_bead_width)
+    edges, node_points, weld_points = _build_weld_graph(polylines, weld_tol)
+    strokes = _chain_components(edges, node_points, shared_polylines)
     translation = _placement_translation(strokes, work_bounds, auto_center, offset)
     strokes = tuple(_translate_stroke(stroke, translation) for stroke in strokes)
     weld_points = tuple(
@@ -509,6 +544,7 @@ def plan_design(
             provenance=stroke.provenance,
             closed=stroke.closed,
             source_edge_ids=stroke.source_edge_ids,
+            times_laid=stroke.times_laid,
         )
         for index, stroke in enumerate(ordered)
     )
@@ -637,8 +673,642 @@ def _build_weld_graph(
     return tuple(edges), node_points, weld_points
 
 
+# ---------------------------------------------------------------------------
+# Lines drawn on top of each other become one line (Pete, 2026-12-03)
+# ---------------------------------------------------------------------------
+
+_SHARE_STEP = 0.5
+_SHARE_ALIGN = 0.5
+_SHARE_STUB = 1.0
+_SHARE_MAX_PASSES = 400
+
+
+@dataclass(slots=True)
+class _Piece:
+    """One drawn line, or part of one, while shared stretches are being found."""
+
+    points: tuple[Point, ...]
+    provenance: Provenance
+    closed: bool
+    owner: int
+    shared: bool
+    source: Polyline | None
+
+
+class _PieceGeometry:
+    """A piece sampled along its length, vertices included."""
+
+    def __init__(self, piece: _Piece) -> None:
+        xy = np.array([(p.x, p.y) for p in piece.points], dtype=float)
+        if piece.closed and np.hypot(*(xy[0] - xy[-1])) > _EPSILON:
+            xy = np.vstack([xy, xy[:1]])
+        steps = np.hypot(*np.diff(xy, axis=0).T)
+        cum = np.concatenate([[0.0], np.cumsum(steps)])
+        self.xy = xy
+        self.cum = cum
+        self.total = float(cum[-1])
+        self.closed = piece.closed
+        if self.total <= _EPSILON:
+            self.s = np.zeros(0)
+            self.dense = np.zeros((0, 2))
+            self.leaving = np.zeros((0, 2))
+            self.arriving = np.zeros((0, 2))
+            return
+        grid = np.arange(0.0, self.total, _SHARE_STEP)
+        arcs = np.sort(np.concatenate([grid, cum[:-1] if piece.closed else cum]))
+        keep = np.concatenate([[True], np.diff(arcs) > 1e-9])
+        arcs = arcs[keep]
+        if piece.closed:
+            arcs = arcs[arcs < self.total - 1e-9]
+        self.s = arcs
+        self.dense = self.at(arcs)
+        ahead = np.roll(self.dense, -1, axis=0)
+        behind = np.roll(self.dense, 1, axis=0)
+        if not piece.closed:
+            ahead[-1] = self.dense[-1]
+            behind[0] = self.dense[0]
+        # The direction the line leaves each sample, and the one it arrived by:
+        # at a corner they differ, and either may run alongside a neighbour.
+        self.leaving = self._unit(ahead - self.dense, self.dense - behind)
+        self.arriving = self._unit(self.dense - behind, ahead - self.dense)
+
+    @staticmethod
+    def _unit(vector: np.ndarray, fallback: np.ndarray) -> np.ndarray:
+        norm = np.hypot(vector[:, 0], vector[:, 1])
+        empty = norm <= _EPSILON
+        vector = np.where(empty[:, None], fallback, vector)
+        norm = np.hypot(vector[:, 0], vector[:, 1])
+        norm[norm <= _EPSILON] = 1.0
+        return vector / norm[:, None]
+
+    def at(self, arcs: np.ndarray) -> np.ndarray:
+        if self.closed:
+            arcs = np.mod(arcs, self.total)
+        return np.column_stack(
+            [np.interp(arcs, self.cum, self.xy[:, 0]), np.interp(arcs, self.cum, self.xy[:, 1])]
+        )
+
+    def path(self, start: float, end: float) -> list[Point]:
+        """The line between two arc positions, original vertices kept."""
+
+        if self.closed:
+            laps = (0.0, self.total)
+            vertex_arcs, vertex_xy = self.cum[:-1], self.xy[:-1]
+        else:
+            laps = (0.0,)
+            vertex_arcs, vertex_xy = self.cum[1:-1], self.xy[1:-1]
+        inside = sorted(
+            (float(arc + lap), index)
+            for lap in laps
+            for index, arc in enumerate(vertex_arcs)
+            if start + 1e-9 < arc + lap < end - 1e-9
+        )
+        points = [self.at(np.array([start]))[0]]
+        last = start
+        for arc, index in inside:
+            if arc - last > 1e-9:
+                points.append(vertex_xy[index])
+                last = arc
+        points.append(self.at(np.array([end]))[0])
+        return [Point(float(x), float(y)) for x, y in points]
+
+
+def _merge_shared_lines(
+    polylines: tuple[Polyline, ...], bead_width: float
+) -> tuple[tuple[Polyline, ...], frozenset[int]]:
+    """Make lines drawn on top of each other one line.
+
+    A shared stretch is a run where one line's centre stays within half a bead
+    of another line (or of itself, more than three beads away along the line)
+    for at least three beads of length. One copy is kept, halfway between the
+    two, both lines are cut at the ends of the stretch, and every remaining
+    piece ends exactly on the shared piece's end points so they weld into
+    three-way meetings (Pete, 2026-12-03).
+
+    Returns the lines to plan and the indexes of the shared pieces among them.
+    A drawing with no shared stretch comes back unchanged, the same objects.
+    """
+
+    near = bead_width / 2.0
+    least = 3.0 * bead_width
+    if not polylines or sum(line.length for line in polylines) < least:
+        return polylines, frozenset()
+    if any(
+        not math.isfinite(value) for line in polylines for p in line.points for value in (p.x, p.y)
+    ):
+        return polylines, frozenset()
+    pieces = [
+        _Piece(line.points, line.provenance, line.closed, index, False, line)
+        for index, line in enumerate(polylines)
+    ]
+    changed = False
+    for _ in range(_SHARE_MAX_PASSES):
+        stretches = _find_shared_stretches(pieces, near, least)
+        if not stretches:
+            break
+        pieces, applied = _apply_shared_stretches(pieces, stretches)
+        if not applied:
+            break
+        changed = True
+    if not changed:
+        return polylines, frozenset()
+    pieces = _drop_leftover_crumbs(pieces, near, least)
+    output: list[Polyline] = []
+    shared: set[int] = set()
+    for piece in pieces:
+        if piece.shared:
+            shared.add(len(output))
+        output.append(
+            piece.source
+            if piece.source is not None
+            else Polyline(piece.points, piece.provenance, piece.closed)
+        )
+    return tuple(output), frozenset(shared)
+
+
+def _drop_leftover_crumbs(pieces: list[_Piece], near: float, least: float) -> list[_Piece]:
+    """Leave out the crumbs that cutting two lines apart leaves behind.
+
+    Where both lines turn a corner a little apart, each leaves a short piece
+    joining the same two points.  Two such pieces lying within half a bead of
+    each other are one stretch, too short for the three-bead rule only because
+    they are short, and they cannot be a crossing since they share both ends;
+    one is kept.  A leftover shorter than a millimetre that runs off a shared
+    end to nothing is the two lines' ends a fraction apart; it is left out.
+    Pieces as drawn are never touched (Pete, 2026-12-03).
+    """
+
+    def key(point: Point) -> tuple[float, float]:
+        return (round(point.x, 6), round(point.y, 6))
+
+    ends: dict[tuple[float, float], int] = defaultdict(int)
+    for piece in pieces:
+        if not piece.closed:
+            ends[key(piece.points[0])] += 1
+            ends[key(piece.points[-1])] += 1
+    kept: list[_Piece] = []
+    seen: list[_Piece] = []
+    for piece in pieces:
+        leftover = piece.source is None and not piece.shared and not piece.closed
+        length = sum(a.distance_to(b) for a, b in pairwise(piece.points))
+        if leftover and length < least:
+            first, last = key(piece.points[0]), key(piece.points[-1])
+            line = LineString([(point.x, point.y) for point in piece.points])
+            if any(
+                {first, last} == {key(other.points[0]), key(other.points[-1])}
+                and line.hausdorff_distance(
+                    LineString([(point.x, point.y) for point in other.points])
+                )
+                <= near + 1e-9
+                for other in seen
+            ):
+                continue
+            if length < _SHARE_STUB and min(ends[first], ends[last]) == 1 < max(
+                ends[first], ends[last]
+            ):
+                continue
+            seen.append(piece)
+        kept.append(piece)
+    return kept
+
+
+@dataclass(slots=True)
+class _Stretch:
+    piece: int
+    other: int
+    start: float
+    length: float
+    mids: np.ndarray
+    first_match: float
+    last_match: float
+    full_loop: bool
+    # How far, and which way, the match moves along the other line from the
+    # stretch's first sample to its last.  On a closed line the two end
+    # positions alone cannot say which way round it ran, and a match longer
+    # than half the loop would be read the short way round, cutting the
+    # wrong part of the loop away.
+    match_travel: float
+
+
+def _possibly_shared(
+    pieces: list[_Piece], near: float, least: float
+) -> tuple[list[int], list[int]]:
+    """The pieces that could take part in a shared stretch, found cheaply.
+
+    A run of ``least`` along another line needs that much of the line inside
+    the other's band, so most drawings are ruled out without sampling anything.
+    Returns the pieces worth searching from, and the pieces a search may land
+    on: every piece long enough to fold back is one of the latter, so the
+    nearest line found beside a searched one is the same as when every such
+    piece is searched.
+    """
+
+    if not pieces:
+        return [], []
+    lines = np.empty(len(pieces), dtype=object)
+    for index, piece in enumerate(pieces):
+        ring = (*piece.points, piece.points[0]) if piece.closed else piece.points
+        lines[index] = shapely.linestrings([(p.x, p.y) for p in ring])
+    lengths = shapely.length(lines)
+    # A line can only run alongside itself when it is long enough to fold back,
+    # and then its own band overlaps itself: two runs of it within ``near`` of
+    # each other for ``least`` share a strip at least ``near`` wide and
+    # ``least`` long, so its band falls short of a plain band (length x 2 near,
+    # plus round end caps on an open line) by at least near x least.  Corners
+    # lose a little too, so anything short by half that is looked at closely;
+    # a line short by less cannot run along itself and is left out here.
+    long_enough = np.flatnonzero(lengths >= 2.0 * least - 1e-6)
+    chosen: set[int] = set()
+    landing: set[int] = {int(i) for i in long_enough}
+    if len(long_enough):
+        bands = shapely.area(shapely.buffer(lines[long_enough], near))
+        caps = np.array([0.0 if pieces[i].closed else math.pi * near * near for i in long_enough])
+        short_by = lengths[long_enough] * 2.0 * near + caps - bands
+        chosen = {
+            int(i)
+            for i, lost in zip(long_enough, short_by, strict=True)
+            if lost >= 0.5 * near * least
+        }
+    sources = np.flatnonzero(lengths >= least - 1e-6)
+    if len(sources) and len(pieces) > 1:
+        hits = STRtree(lines).query(lines[sources], predicate="dwithin", distance=near)
+        first = sources[hits[0]]
+        second = hits[1]
+        apart = first != second
+        first, second = first[apart], second[apart]
+        if len(first):
+            overlap = shapely.length(
+                shapely.intersection(lines[first], shapely.buffer(lines[second], near))
+            )
+            for one, other in zip(
+                first[overlap >= least - 1e-6], second[overlap >= least - 1e-6], strict=True
+            ):
+                chosen.update((int(one), int(other)))
+                landing.update((int(one), int(other)))
+    if not chosen:
+        return [], []
+    # Only a piece within reach of a searched one can be landed on.
+    searched = np.array(sorted(chosen))
+    candidates = np.array(sorted(landing | chosen))
+    reach = STRtree(lines[candidates]).query(lines[searched], predicate="dwithin", distance=near)
+    landing = {int(i) for i in candidates[reach[1]]} | chosen
+    return sorted(chosen), sorted(landing)
+
+
+def _find_shared_stretches(pieces: list[_Piece], near: float, least: float) -> list[_Stretch]:
+    searched, active = _possibly_shared(pieces, near, least)
+    if not searched:
+        return []
+    geoms = {index: _PieceGeometry(pieces[index]) for index in active}
+    seg_start: list[np.ndarray] = []
+    seg_end: list[np.ndarray] = []
+    seg_arc0: list[np.ndarray] = []
+    seg_arc1: list[np.ndarray] = []
+    seg_piece: list[np.ndarray] = []
+    for index, geom in geoms.items():
+        count = len(geom.s)
+        if count < 2:
+            continue
+        ends = np.roll(geom.dense, -1, axis=0) if geom.closed else geom.dense[1:]
+        starts = geom.dense if geom.closed else geom.dense[:-1]
+        arcs_end = np.append(geom.s[1:], geom.total) if geom.closed else geom.s[1:]
+        arcs_start = geom.s if geom.closed else geom.s[:-1]
+        seg_start.append(starts)
+        seg_end.append(ends)
+        seg_arc0.append(arcs_start)
+        seg_arc1.append(arcs_end)
+        seg_piece.append(np.full(len(starts), index))
+    if not seg_start:
+        return []
+    p0 = np.vstack(seg_start)
+    p1 = np.vstack(seg_end)
+    arc0 = np.concatenate(seg_arc0)
+    arc1 = np.concatenate(seg_arc1)
+    owner_of = np.concatenate(seg_piece)
+    tree = STRtree(shapely.linestrings(np.stack([p0, p1], axis=1)))
+
+    wanted = set(searched)
+    sources = [i for i, g in geoms.items() if i in wanted and g.total >= least and len(g.s)]
+    if not sources:
+        return []
+    src_xy = np.vstack([geoms[i].dense for i in sources])
+    src_piece = np.concatenate([np.full(len(geoms[i].s), i) for i in sources])
+    src_arc = np.concatenate([geoms[i].s for i in sources])
+    src_leaving = np.vstack([geoms[i].leaving for i in sources])
+    src_arriving = np.vstack([geoms[i].arriving for i in sources])
+    totals = np.zeros(len(pieces))
+    closed = np.zeros(len(pieces), dtype=bool)
+    for index, geom in geoms.items():
+        totals[index] = geom.total
+        closed[index] = geom.closed
+
+    hits = tree.query(shapely.points(src_xy), predicate="dwithin", distance=near)
+    if hits.shape[1] == 0:
+        return []
+    si, gi = hits[0], hits[1]
+    origin = p0[gi]
+    delta = p1[gi] - origin
+    length_sq = (delta * delta).sum(axis=1)
+    u = np.where(
+        length_sq > 0,
+        ((src_xy[si] - origin) * delta).sum(axis=1) / np.where(length_sq > 0, length_sq, 1.0),
+        0.0,
+    )
+    u = np.clip(u, 0.0, 1.0)
+    foot = origin + u[:, None] * delta
+    offset = foot - src_xy[si]
+    dist = np.hypot(offset[:, 0], offset[:, 1])
+    match_arc = arc0[gi] + u * (arc1[gi] - arc0[gi])
+    match_piece = owner_of[gi]
+    keep = dist <= near + 1e-9
+    same = src_piece[si] == match_piece
+    gap = np.abs(src_arc[si] - match_arc)
+    gap = np.where(closed[match_piece], np.minimum(gap, totals[match_piece] - gap), gap)
+    keep &= ~(same & (gap <= least + 1e-9))
+    si, gi, offset, dist, match_arc, match_piece, foot = (
+        si[keep],
+        gi[keep],
+        offset[keep],
+        dist[keep],
+        match_arc[keep],
+        match_piece[keep],
+        foot[keep],
+    )
+    if not len(si):
+        return []
+    order = np.lexsort((match_arc, match_piece, np.round(dist, 9), si))
+    si, offset, dist, match_arc, match_piece, foot = (
+        si[order],
+        offset[order],
+        dist[order],
+        match_arc[order],
+        match_piece[order],
+        foot[order],
+    )
+    first = np.concatenate([[True], si[1:] != si[:-1]])
+    si, offset, dist, match_arc, match_piece, foot = (
+        si[first],
+        offset[first],
+        dist[first],
+        match_arc[first],
+        match_piece[first],
+        foot[first],
+    )
+    # Only a neighbour alongside counts, not one the line merely runs up to.
+    along = np.minimum(
+        np.abs((offset * src_leaving[si]).sum(axis=1)),
+        np.abs((offset * src_arriving[si]).sum(axis=1)),
+    )
+    side_by_side = (dist <= 0.05) | (along <= _SHARE_ALIGN * dist)
+    si, dist, match_arc, match_piece, foot = (
+        si[side_by_side],
+        dist[side_by_side],
+        match_arc[side_by_side],
+        match_piece[side_by_side],
+        foot[side_by_side],
+    )
+
+    matched = np.full(len(src_xy), False)
+    other = np.full(len(src_xy), -1)
+    where = np.zeros(len(src_xy))
+    foot_all = np.zeros((len(src_xy), 2))
+    matched[si] = True
+    other[si] = match_piece
+    where[si] = match_arc
+    foot_all[si] = foot
+
+    stretches: list[_Stretch] = []
+    cursor = 0
+    for piece_index in sources:
+        geom = geoms[piece_index]
+        count = len(geom.s)
+        block = slice(cursor, cursor + count)
+        cursor += count
+        ok = matched[block]
+        if not ok.any():
+            continue
+        own = other[block]
+        arcs_b = where[block]
+        feet = foot_all[block]
+        jump_limit = 2.0 * near + 2.0 * _SHARE_STEP
+        move = np.abs(np.roll(arcs_b, -1) - arcs_b)
+        safe = np.where(own >= 0, own, 0)
+        move = np.where(closed[safe], np.minimum(move, totals[safe] - move), move)
+        link = ok & np.roll(ok, -1) & (own == np.roll(own, -1)) & (move <= jump_limit)
+        if not geom.closed:
+            link[-1] = False
+        if geom.closed and link.all():
+            runs = [(list(range(count)), True)]
+        else:
+            if geom.closed:
+                broken = np.flatnonzero(~link)
+                begin = (int(broken[0]) + 1) % count
+                sequence = [(begin + k) % count for k in range(count)]
+            else:
+                sequence = list(range(count))
+            runs = []
+            current: list[int] = []
+            for k in sequence:
+                if not ok[k]:
+                    if current:
+                        runs.append((current, False))
+                    current = []
+                    continue
+                if current and not link[current[-1]]:
+                    runs.append((current, False))
+                    current = []
+                current.append(k)
+            if current:
+                runs.append((current, False))
+        for members, full in runs:
+            members_arr = np.array(members)
+            if full:
+                span = geom.total
+                start = float(geom.s[0])
+            else:
+                arcs = geom.s[members_arr].copy()
+                arcs[arcs < arcs[0] - 1e-9] += geom.total
+                span = float(arcs[-1] - arcs[0])
+                start = float(geom.s[members_arr[0]])
+            if not full and span < least - 1e-9:
+                continue
+            mids = (geom.dense[members_arr] + feet[members_arr]) / 2.0
+            other_index = int(own[members_arr[0]])
+            steps = np.diff(arcs_b[members_arr])
+            if closed[other_index]:
+                loop = totals[other_index]
+                steps = (steps + loop / 2.0) % loop - loop / 2.0
+            stretches.append(
+                _Stretch(
+                    piece=piece_index,
+                    other=other_index,
+                    start=start,
+                    length=span,
+                    mids=mids,
+                    first_match=float(arcs_b[members_arr[0]]),
+                    last_match=float(arcs_b[members_arr[-1]]),
+                    full_loop=full,
+                    match_travel=float(steps.sum()),
+                )
+            )
+    return stretches
+
+
+def _cut_piece(
+    piece: _Piece,
+    geom: _PieceGeometry,
+    intervals: list[tuple[float, float, Point, Point]],
+) -> list[_Piece] | None:
+    """What is left of a piece once the given stretches are taken out.
+
+    Each interval is ``(start, end, point_at_start, point_at_end)`` in arc
+    length; the first and last points of a remaining piece are moved onto the
+    shared piece's end points. Returns ``None`` when the intervals overlap.
+    """
+
+    ordered = sorted(intervals, key=lambda item: item[0])
+    for earlier, later in pairwise(ordered):
+        if earlier[1] > later[0] + 1e-9:
+            return None
+    pieces: list[_Piece] = []
+
+    def keep(path: list[Point], first: Point | None, last: Point | None) -> None:
+        if first is not None:
+            path[0] = first
+        if last is not None:
+            path[-1] = last
+        # A corner of the drawn line left right beside the shared piece's end
+        # would be a stub of a fraction of a millimetre: leave it out.
+        while len(path) > 2 and path[0].distance_to(path[1]) < _SHARE_STUB:
+            del path[1]
+        while len(path) > 2 and path[-1].distance_to(path[-2]) < _SHARE_STUB:
+            del path[-2]
+        pieces.append(_Piece(tuple(path), piece.provenance, False, piece.owner, piece.shared, None))
+
+    if geom.closed:
+        count = len(ordered)
+        if ordered[-1][1] > ordered[0][0] + geom.total + 1e-9:
+            return None
+        for index, (_, end, _, end_point) in enumerate(ordered):
+            following = ordered[(index + 1) % count]
+            begin = following[0] + (geom.total if index == count - 1 else 0.0)
+            if begin - end > 1e-6:
+                keep(geom.path(end, begin), end_point, following[2])
+        return pieces
+    if ordered[0][0] > 1e-6:
+        keep(geom.path(0.0, ordered[0][0]), None, ordered[0][2])
+    for (_, end, _, end_point), following in pairwise(ordered):
+        if following[0] - end > 1e-6:
+            keep(geom.path(end, following[0]), end_point, following[2])
+    if geom.total - ordered[-1][1] > 1e-6:
+        keep(geom.path(ordered[-1][1], geom.total), ordered[-1][3], None)
+    return pieces
+
+
+def _apply_shared_stretches(
+    pieces: list[_Piece], stretches: list[_Stretch]
+) -> tuple[list[_Piece], int]:
+    """Replace the stretches found in one pass by shared pieces; each line once."""
+
+    replacement: dict[int, list[_Piece]] = {}
+    applied = 0
+    for stretch in sorted(
+        stretches,
+        key=lambda item: (
+            min(item.piece, item.other),
+            max(item.piece, item.other),
+            item.start,
+        ),
+    ):
+        a, b = stretch.piece, stretch.other
+        if a in replacement or b in replacement:
+            continue
+        mids = stretch.mids
+        keep_rows = np.concatenate([[True], np.hypot(*np.diff(mids, axis=0).T) > 1e-9])
+        mids = mids[keep_rows]
+        if len(mids) < 2:
+            continue
+        # The samples are only there to place the line halfway; drop the ones
+        # that sit on a straight run so the shared piece is no denser than need be.
+        trimmed = shapely.get_coordinates(LineString(mids).simplify(0.05, preserve_topology=False))
+        shared_points = [Point(float(x), float(y)) for x, y in trimmed]
+        geom_a = _PieceGeometry(pieces[a])
+        lower = min(a, b)
+        if stretch.full_loop:
+            other_piece = pieces[b]
+            geom_b = _PieceGeometry(other_piece)
+            if (
+                a == b
+                or not geom_b.closed
+                or not 0.5 * geom_a.total <= geom_b.total <= (1.5 * geom_a.total)
+            ):
+                continue
+            body = _Piece(
+                tuple(shared_points),
+                pieces[lower].provenance,
+                True,
+                pieces[lower].owner,
+                True,
+                None,
+            )
+            replacement[lower] = [body]
+            replacement[max(a, b)] = []
+            applied += 1
+            continue
+        start_point, end_point = shared_points[0], shared_points[-1]
+        interval_a = (stretch.start, stretch.start + stretch.length, start_point, end_point)
+        geom_b = geom_a if a == b else _PieceGeometry(pieces[b])
+        first, last = stretch.first_match, stretch.last_match
+        if geom_b.closed:
+            forward = stretch.match_travel >= 0
+            span = min(abs(stretch.match_travel), geom_b.total)
+            low = first if forward else last
+        else:
+            forward = last >= first
+            span = abs(last - first)
+            low = min(first, last)
+        if span < 0.25 * stretch.length or span > 4.0 * stretch.length + 10.0:
+            continue
+        interval_b = (
+            low % geom_b.total if geom_b.closed else low,
+            (low % geom_b.total if geom_b.closed else low) + span,
+            start_point if forward else end_point,
+            end_point if forward else start_point,
+        )
+        if a == b:
+            left = _cut_piece(pieces[a], geom_a, [interval_a, interval_b])
+            right: list[_Piece] | None = []
+        else:
+            left = _cut_piece(pieces[a], geom_a, [interval_a])
+            right = _cut_piece(pieces[b], geom_b, [interval_b])
+        if left is None or right is None:
+            continue
+        if lower == b and not forward:
+            shared_points = shared_points[::-1]
+        body = _Piece(
+            tuple(shared_points), pieces[lower].provenance, False, pieces[lower].owner, True, None
+        )
+        if a == b:
+            replacement[a] = [body, *left]
+        elif lower == a:
+            replacement[a] = [body, *left]
+            replacement[b] = right
+        else:
+            replacement[b] = [body, *right]
+            replacement[a] = left
+        applied += 1
+    if not applied:
+        return pieces, 0
+    output: list[_Piece] = []
+    for index, piece in enumerate(pieces):
+        output.extend(replacement.get(index, [piece]))
+    return output, applied
+
+
 def _chain_components(
-    edges: tuple[_Edge, ...], node_points: dict[int, Point]
+    edges: tuple[_Edge, ...],
+    node_points: dict[int, Point],
+    shared_edges: frozenset[int] = frozenset(),
 ) -> tuple[_PlannedStroke, ...]:
     if not edges:
         return ()
@@ -662,8 +1332,9 @@ def _chain_components(
             for node in (edge.start_node, edge.end_node):
                 pending.extend(other for other in incident[node] if other not in component_edges)
         unassigned.difference_update(component_edges)
-        for route in _component_routes(component_edges, edges, node_points):
-            output.append(_route_to_stroke(route, edges, node_points))
+        merged = not shared_edges.isdisjoint(component_edges)
+        for route in _component_routes(component_edges, edges, node_points, merged=merged):
+            output.append(_route_to_stroke(route, edges, node_points, merged=merged))
     return tuple(output)
 
 
@@ -672,20 +1343,30 @@ def _kiss_hop_strokes(
 ) -> tuple[tuple[_PlannedStroke, ...], frozenset[_ProvenancePair]]:
     """Merge each connected closed-loop kiss cluster through a deterministic MST."""
 
-    if sum(stroke.closed for stroke in strokes) < 2:
+    closed_count = sum(stroke.closed for stroke in strokes)
+    open_parents = {index for index, stroke in enumerate(strokes) if _is_open_parent(stroke)}
+    if closed_count < 2 and not (closed_count and open_parents):
         return strokes, frozenset()
     kiss_edges, merged_pairs = _detect_kiss_edges(strokes, kiss_tol)
     if not kiss_edges:
         return strokes, frozenset()
 
     spanning_union = _UnionFind(len(strokes))
+    # A routed shared-line drawing can only be a parent, so no cluster may
+    # hold two of them: neither could be the one that is hopped into.
+    has_open_parent = {index: index in open_parents for index in range(len(strokes))}
     tree_edges: list[_KissEdge] = []
     for edge in sorted(kiss_edges, key=_kiss_edge_key):
         left_root = spanning_union.find(edge.left_stroke)
         right_root = spanning_union.find(edge.right_stroke)
         if left_root == right_root:
             continue
+        if has_open_parent[left_root] and has_open_parent[right_root]:
+            continue
         spanning_union.union(left_root, right_root)
+        has_open_parent[spanning_union.find(left_root)] = (
+            has_open_parent[left_root] or has_open_parent[right_root]
+        )
         tree_edges.append(edge)
 
     adjacency: dict[int, list[_KissEdge]] = defaultdict(list)
@@ -701,13 +1382,13 @@ def _kiss_hop_strokes(
     for stroke_index in sorted(adjacency):
         components[spanning_union.find(stroke_index)].append(stroke_index)
 
-    merged_by_root: dict[int, _PlannedStroke] = {}
-    member_root: dict[int, int] = {}
+    merged_at: dict[int, _PlannedStroke] = {}
+    clustered: set[int] = set()
     for members in components.values():
-        root = min(members)
-        for member in members:
-            member_root[member] = root
-        merged_by_root[root] = _splice_kiss_tree(
+        parents = [member for member in members if member in open_parents]
+        root = parents[0] if parents else min(members)
+        clustered.update(members)
+        merged_at[min(members)] = _splice_kiss_tree(
             root,
             parent=None,
             entry=_LoopLocation(0, strokes[root].points[0]),
@@ -717,24 +1398,33 @@ def _kiss_hop_strokes(
 
     output: list[_PlannedStroke] = []
     for stroke_index, stroke in enumerate(strokes):
-        root = member_root.get(stroke_index)
-        if root is None:
+        if stroke_index not in clustered:
             output.append(stroke)
-        elif stroke_index == root:
-            output.append(merged_by_root[root])
+        elif stroke_index in merged_at:
+            output.append(merged_at[stroke_index])
     return tuple(output), merged_pairs
+
+
+def _is_open_parent(stroke: _PlannedStroke) -> bool:
+    """Whether an open line may be hopped into: only a routed shared-line drawing."""
+
+    return stroke.merged and not stroke.closed
 
 
 def _detect_kiss_edges(
     strokes: tuple[_PlannedStroke, ...], kiss_tol: float
 ) -> tuple[tuple[_KissEdge, ...], frozenset[_ProvenancePair]]:
     closed_segments = tuple(
-        segment for segment in _segments(strokes) if strokes[segment.stroke_index].closed
+        segment
+        for segment in _segments(strokes)
+        if strokes[segment.stroke_index].closed or _is_open_parent(strokes[segment.stroke_index])
     )
     best: dict[tuple[int, int], tuple[tuple[object, ...], _KissEdge]] = {}
     merged_pairs: set[_ProvenancePair] = set()
     for first, second in _nearby_segment_pairs(closed_segments, kiss_tol + _EPSILON):
         if first.stroke_index == second.stroke_index:
+            continue
+        if not (strokes[first.stroke_index].closed or strokes[second.stroke_index].closed):
             continue
         distance, on_first, on_second = _segment_distance(
             first.start,
@@ -805,7 +1495,16 @@ def _splice_kiss_tree(
     total = cumulative[-1]
     if total <= _EPSILON:
         raise PlanningError("a kiss-merged closed loop must have positive length")
-    entry_offset = _loop_location_offset(stroke, entry, cumulative)
+    # Only a routed shared-line drawing can be entered at its start and left
+    # at its far end; every other parent is a loop (Pete, 2026-12-03).
+    open_root = not stroke.closed
+    if open_root:
+        if parent is not None:
+            raise PlanningError("an open line can only be the parent of a kiss hop")
+        entry = _LoopLocation(0, stroke.points[0])
+        entry_offset = 0.0
+    else:
+        entry_offset = _loop_location_offset(stroke, entry, cumulative)
 
     events: list[tuple[tuple[object, ...], _LoopLocation, _LoopLocation, int, _KissEdge]] = []
     for edge in tree.get(stroke_index, ()):
@@ -818,16 +1517,25 @@ def _splice_kiss_tree(
         else:
             parent_location = edge.right_location
             child_location = edge.left_location
-        parent_offset = _loop_location_offset(stroke, parent_location, cumulative)
-        delta = (parent_offset - entry_offset) % total
-        if delta <= _EPSILON or total - delta <= _EPSILON:
-            delta = 0.0
+        if open_root:
+            parent_offset = min(
+                total,
+                cumulative[parent_location.segment_index]
+                + stroke.points[parent_location.segment_index].distance_to(parent_location.point),
+            )
+            delta = parent_offset
+        else:
+            parent_offset = _loop_location_offset(stroke, parent_location, cumulative)
+            delta = (parent_offset - entry_offset) % total
+            if delta <= _EPSILON or total - delta <= _EPSILON:
+                delta = 0.0
         event_key = (delta, *_kiss_edge_key(edge), child)
         events.append((event_key, parent_location, child_location, child, edge))
     events.sort(key=lambda event: event[0])
 
     points: list[Point] = [entry.point]
     segment_provenance: list[Provenance] = []
+    times: list[int] = []
     provenance: list[Provenance] = list(stroke.provenance)
     source_edge_ids: list[str] = list(stroke.source_edge_ids)
     cursor = entry_offset
@@ -836,6 +1544,7 @@ def _splice_kiss_tree(
         _append_loop_arc(
             points,
             segment_provenance,
+            times,
             stroke,
             cumulative,
             total,
@@ -859,22 +1568,26 @@ def _splice_kiss_tree(
             _append_planned_segment(
                 points,
                 segment_provenance,
+                times,
                 child_location.point,
                 strokes[child].segment_provenance[child_location.segment_index],
             )
-        for child_point, child_provenance in zip(
-            child_stroke.points[1:], child_stroke.segment_provenance, strict=True
+        for child_index, (child_point, child_provenance) in enumerate(
+            zip(child_stroke.points[1:], child_stroke.segment_provenance, strict=True)
         ):
             _append_planned_segment(
                 points,
                 segment_provenance,
+                times,
                 child_point,
                 child_provenance,
+                _times_at(child_stroke, child_index),
             )
         if hop_distance > _EPSILON:
             _append_planned_segment(
                 points,
                 segment_provenance,
+                times,
                 parent_location.point,
                 stroke.segment_provenance[parent_location.segment_index],
             )
@@ -885,22 +1598,26 @@ def _splice_kiss_tree(
     _append_loop_arc(
         points,
         segment_provenance,
+        times,
         stroke,
         cumulative,
         total,
         cursor,
-        entry_offset + total,
-        entry.point,
+        total if open_root else entry_offset + total,
+        stroke.points[-1] if open_root else entry.point,
     )
-    if points[-1].distance_to(points[0]) > _EPSILON:
-        raise PlanningError("kiss tree splice did not return to its root entry")
-    points[-1] = points[0]
+    if not open_root:
+        if points[-1].distance_to(points[0]) > _EPSILON:
+            raise PlanningError("kiss tree splice did not return to its root entry")
+        points[-1] = points[0]
     return _PlannedStroke(
         tuple(points),
         tuple(segment_provenance),
         tuple(provenance),
         tuple(source_edge_ids),
-        True,
+        not open_root,
+        times_laid=_times_tuple(times),
+        merged=stroke.merged,
     )
 
 
@@ -926,6 +1643,7 @@ def _loop_location_offset(
 def _append_loop_arc(
     points: list[Point],
     segment_provenance: list[Provenance],
+    times: list[int],
     stroke: _PlannedStroke,
     cumulative: tuple[float, ...],
     total: float,
@@ -962,8 +1680,10 @@ def _append_loop_arc(
         _append_planned_segment(
             points,
             segment_provenance,
+            times,
             target,
             stroke.segment_provenance[segment_index],
+            _times_at(stroke, segment_index),
         )
         cursor = target_offset
 
@@ -971,17 +1691,24 @@ def _append_loop_arc(
 def _append_planned_segment(
     points: list[Point],
     segment_provenance: list[Provenance],
+    times: list[int],
     end: Point,
     provenance: Provenance,
+    times_laid: int = 1,
 ) -> None:
     if points[-1].distance_to(end) <= _EPSILON:
         return
     points.append(end)
     segment_provenance.append(provenance)
+    times.append(times_laid)
 
 
 def _component_routes(
-    component: set[int], edges: tuple[_Edge, ...], node_points: dict[int, Point]
+    component: set[int],
+    edges: tuple[_Edge, ...],
+    node_points: dict[int, Point],
+    *,
+    merged: bool = False,
 ) -> tuple[tuple[_Traversal, ...], ...]:
     degree: dict[int, int] = defaultdict(int)
     adjacency: dict[int, list[_Traversal]] = defaultdict(list)
@@ -999,12 +1726,26 @@ def _component_routes(
     odd = sorted(node for node, value in degree.items() if value % 2)
     virtual: list[_Traversal] = []
     virtual_index = len(edges)
-    for left, right in _greedy_odd_node_pairs(tuple(odd), node_points):
-        traversal = _Traversal(None, left, right, virtual_index)
-        virtual_index += 1
-        virtual.append(traversal)
-        adjacency[left].append(traversal)
-        adjacency[right].append(traversal)
+    open_ends: tuple[int, ...] = ()
+    if merged:
+        # A drawing with a shared stretch is laid as one unbroken line that
+        # goes back over as little as possible (Pete, 2026-12-03): the way
+        # back is laid again, never cut.
+        repeats, open_ends = _shared_component_repeats(component, edges, odd)
+        for edge_index, left, right in repeats:
+            traversal = _Traversal(edge_index, left, right, virtual_index)
+            virtual_index += 1
+            virtual.append(traversal)
+            adjacency[left].append(traversal)
+            if right != left:
+                adjacency[right].append(traversal)
+    else:
+        for left, right in _greedy_odd_node_pairs(tuple(odd), node_points):
+            traversal = _Traversal(None, left, right, virtual_index)
+            virtual_index += 1
+            virtual.append(traversal)
+            adjacency[left].append(traversal)
+            adjacency[right].append(traversal)
 
     for node in adjacency:
         adjacency[node].sort(
@@ -1016,7 +1757,7 @@ def _component_routes(
             ),
             reverse=True,
         )
-    start = min(adjacency)
+    start = min(open_ends) if open_ends else min(adjacency)
     used: set[int] = set()
     vertex_stack = [start]
     edge_stack: list[_Traversal] = []
@@ -1040,7 +1781,7 @@ def _component_routes(
     circuit.reverse()
     if len(used) != len(component) + len(virtual):
         raise PlanningError("Euler traversal failed to cover a connected component")
-    if not virtual:
+    if merged or not virtual:
         return (tuple(circuit),)
 
     first_virtual = next(index for index, item in enumerate(circuit) if item.edge_index is None)
@@ -1059,6 +1800,78 @@ def _component_routes(
     if sum(len(route) for route in routes) != len(component):
         raise PlanningError("Euler splitting dropped an authored edge")
     return tuple(routes)
+
+
+def _shared_component_repeats(
+    component: set[int], edges: tuple[_Edge, ...], odd: list[int]
+) -> tuple[tuple[tuple[int, int, int], ...], tuple[int, ...]]:
+    """The stretches to lay a second time so one unbroken line covers the drawing.
+
+    Pairs the odd meeting points by the least total length along the lines,
+    leaving exactly two unpaired: they become the start and the end of the
+    route. Returns ``(edge_index, from_node, to_node)`` per stretch to lay
+    again, and the two nodes the route starts and ends at (empty when the
+    drawing closes on itself).
+    """
+
+    if not odd:
+        return (), ()
+    best_edge: dict[tuple[int, int], int] = {}
+    graph = nx.Graph()
+    for node in sorted({n for i in component for n in (edges[i].start_node, edges[i].end_node)}):
+        graph.add_node(node)
+    for edge_index in sorted(component):
+        edge = edges[edge_index]
+        if edge.start_node == edge.end_node:
+            continue
+        key = (min(edge.start_node, edge.end_node), max(edge.start_node, edge.end_node))
+        length = _points_length(edge.points)
+        if key not in best_edge or length < graph[key[0]][key[1]]["length"] - _EPSILON:
+            best_edge[key] = edge_index
+            graph.add_edge(key[0], key[1], length=length)
+    total = sum(_points_length(edges[index].points) for index in component)
+    far = 2.0 * total + 1.0
+    distances: dict[int, dict[int, float]] = {}
+    paths: dict[int, dict[int, list[int]]] = {}
+    for node in odd:
+        distances[node], paths[node] = nx.single_source_dijkstra(graph, node, weight="length")
+    # Two stand-in nodes join every odd node for free, so the matching leaves
+    # exactly two of them unpaired; joining the stand-ins to each other costs
+    # more than any saving, so they never pair together.
+    dummies = (-1, -2)
+    pairing = nx.Graph()
+    members = (*odd, *dummies)
+    pairing.add_nodes_from(members)
+    for left_position, left in enumerate(members):
+        for right in members[left_position + 1 :]:
+            if left in dummies and right in dummies:
+                cost = far
+            elif left in dummies or right in dummies:
+                cost = 0.0
+            else:
+                cost = distances[left][right]
+            pairing.add_edge(left, right, weight=far + 1.0 - cost)
+    matching = nx.max_weight_matching(pairing, maxcardinality=True)
+    repeats: list[tuple[int, int, int]] = []
+    open_ends: list[int] = []
+    for pair in sorted(tuple(sorted(item)) for item in matching):
+        left, right = pair
+        if left in dummies and right in dummies:
+            raise PlanningError("shared-line matching paired its stand-in nodes")
+        if left in dummies or right in dummies:
+            open_ends.append(right if left in dummies else left)
+            continue
+        path = paths[left][right]
+        for from_node, to_node in pairwise(path):
+            key = (min(from_node, to_node), max(from_node, to_node))
+            repeats.append((best_edge[key], from_node, to_node))
+    if len(open_ends) != 2:
+        raise PlanningError("shared-line matching did not leave exactly two open ends")
+    return tuple(repeats), tuple(sorted(open_ends))
+
+
+def _points_length(points: tuple[Point, ...]) -> float:
+    return sum(a.distance_to(b) for a, b in pairwise(points))
 
 
 def _greedy_odd_node_pairs(
@@ -1119,10 +1932,19 @@ def _greedy_odd_node_pairs(
 
 
 def _route_to_stroke(
-    route: tuple[_Traversal, ...], edges: tuple[_Edge, ...], node_points: dict[int, Point]
+    route: tuple[_Traversal, ...],
+    edges: tuple[_Edge, ...],
+    node_points: dict[int, Point],
+    *,
+    merged: bool = False,
 ) -> _PlannedStroke:
     points: list[Point] = []
     segment_provenance: list[Provenance] = []
+    times: list[int] = []
+    walked: dict[int, int] = defaultdict(int)
+    for traversal in route:
+        assert traversal.edge_index is not None
+        walked[traversal.edge_index] += 1
     provenance: list[Provenance] = []
     source_edge_ids: list[str] = []
     for traversal in route:
@@ -1140,6 +1962,7 @@ def _route_to_stroke(
                 raise PlanningError("welded Euler edges do not share their snapped node")
             points.extend(oriented[1:])
         segment_provenance.extend([edge.polyline.provenance] * (len(oriented) - 1))
+        times.extend([walked[traversal.edge_index]] * (len(oriented) - 1))
         provenance.append(edge.polyline.provenance)
         source_edge_ids.append(edge.edge_id)
     closed = route[0].start_node == route[-1].end_node
@@ -1152,7 +1975,20 @@ def _route_to_stroke(
         provenance=tuple(provenance),
         source_edge_ids=tuple(source_edge_ids),
         closed=closed,
+        times_laid=_times_tuple(times),
+        merged=merged,
     )
+
+
+def _times_tuple(times: Iterable[int]) -> tuple[int, ...]:
+    """The per-segment counts, or empty when every segment is laid once."""
+
+    counts = tuple(times)
+    return counts if any(count != 1 for count in counts) else ()
+
+
+def _times_at(stroke: _PlannedStroke, segment_index: int) -> int:
+    return stroke.times_laid[segment_index] if stroke.times_laid else 1
 
 
 def _placement_translation(
@@ -1506,6 +2342,7 @@ def _reverse_stroke(stroke: _PlannedStroke) -> _PlannedStroke:
         segment_provenance=tuple(reversed(stroke.segment_provenance)),
         provenance=tuple(reversed(stroke.provenance)),
         source_edge_ids=tuple(reversed(stroke.source_edge_ids)),
+        times_laid=tuple(reversed(stroke.times_laid)),
     )
 
 
@@ -1514,7 +2351,10 @@ def _rotate_closed_vertex(stroke: _PlannedStroke, vertex_index: int) -> _Planned
     vertex_index %= len(unique)
     points = unique[vertex_index:] + unique[:vertex_index]
     provenance = stroke.segment_provenance[vertex_index:] + stroke.segment_provenance[:vertex_index]
-    return replace(stroke, points=(*points, points[0]), segment_provenance=provenance)
+    times = stroke.times_laid[vertex_index:] + stroke.times_laid[:vertex_index]
+    return replace(
+        stroke, points=(*points, points[0]), segment_provenance=provenance, times_laid=times
+    )
 
 
 def _rotate_closed_projection(
@@ -1539,7 +2379,15 @@ def _rotate_closed_projection(
         *stroke.segment_provenance[:segment_index],
         stroke.segment_provenance[segment_index],
     )
-    return replace(stroke, points=points, segment_provenance=segment_provenance)
+    times = stroke.times_laid
+    if times:
+        times = (
+            times[segment_index],
+            *times[segment_index + 1 :],
+            *times[:segment_index],
+            times[segment_index],
+        )
+    return replace(stroke, points=points, segment_provenance=segment_provenance, times_laid=times)
 
 
 def _nearest_point_on_stroke(stroke: _PlannedStroke, target: Point) -> tuple[int, Point, float]:
@@ -1612,9 +2460,23 @@ def _geometry_warnings(
 def _segments(strokes: tuple[_PlannedStroke, ...]) -> tuple[_Segment, ...]:
     output: list[_Segment] = []
     for stroke_index, stroke in enumerate(strokes):
+        first_laid: dict[tuple[tuple[float, float], tuple[float, float]], tuple[int, float]] = {}
+        travelled = 0.0
         for segment_index, (start, end) in enumerate(pairwise(stroke.points)):
-            if start.distance_to(end) <= _EPSILON:
+            length = start.distance_to(end)
+            here = travelled
+            travelled += length
+            if length <= _EPSILON:
                 continue
+            count = _times_at(stroke, segment_index)
+            slot, along = -1, 0.0
+            if count > 1:
+                ends = sorted(
+                    ((round(start.x, 6), round(start.y, 6)), (round(end.x, 6), round(end.y, 6)))
+                )
+                slot, along = first_laid.setdefault(
+                    (ends[0], ends[1]), (segment_index, here + length / 2.0)
+                )
             output.append(
                 _Segment(
                     stroke_index,
@@ -1624,6 +2486,9 @@ def _segments(strokes: tuple[_PlannedStroke, ...]) -> tuple[_Segment, ...]:
                     stroke.segment_provenance[segment_index],
                     stroke.closed,
                     len(stroke.points) - 1,
+                    count,
+                    slot,
+                    along,
                 )
             )
     return tuple(output)
@@ -1649,6 +2514,24 @@ def _segments_are_local(left: _Segment, right: _Segment, *, neighborhood: int = 
     if left.stroke_closed:
         delta = min(delta, left.stroke_segment_count - delta)
     return delta <= neighborhood
+
+
+def _planned_repeat(left: _Segment, right: _Segment, gap: float) -> bool:
+    """Whether two segments belong to a stretch the route deliberately lays twice.
+
+    The two times over one stretch are the same piece of line walked twice, so
+    they are no crossing and no crowding, and neither are pieces of it whose
+    ends lie within ``gap`` of each other along it: they are judged as one pass
+    over the stretch (Pete, 2026-12-03). The gap is measured end to end, not
+    middle to middle, so two long pieces either side of a short one still
+    count as neighbours. A stretch laid once never counts, so a real crossing
+    with it is still found.
+    """
+
+    if left.repeat_slot < 0 or right.repeat_slot < 0 or left.stroke_index != right.stroke_index:
+        return False
+    half_lengths = (left.start.distance_to(left.end) + right.start.distance_to(right.end)) / 2.0
+    return abs(left.repeat_along - right.repeat_along) - half_lengths <= gap + _EPSILON
 
 
 # Artist-language primary text for a calibrated-mode lap warning (F3.5/F9.6).
@@ -1688,7 +2571,7 @@ def _classified_intersections(
     seen: set[tuple[object, ...]] = set()
     crossing_locations: dict[_ProvenancePair, list[Point]] = defaultdict(list)
     for left, right in _nearby_segment_pairs(segments):
-        if _segments_are_local(left, right):
+        if _segments_are_local(left, right) or _planned_repeat(left, right, 0.0):
             continue
         result = _proper_intersection(left.start, left.end, right.start, right.end)
         if result is None:
@@ -2095,9 +2978,10 @@ def _under_spaced_warnings(
         tuple[tuple[str, str, int, int], tuple[str, str, int, int]],
         tuple[float, Point, Provenance, Provenance],
     ] = {}
-    del strokes
     for left, right in _nearby_segment_pairs(segments, threshold):
-        if _segments_are_local(left, right, neighborhood=2):
+        if _segments_are_local(left, right, neighborhood=2) or _planned_repeat(
+            left, right, 3.0 * threshold
+        ):
             continue
         pair = tuple(sorted((_provenance_key(left.provenance), _provenance_key(right.provenance))))
         if pair in kiss_merged_pairs:
@@ -2118,6 +3002,23 @@ def _under_spaced_warnings(
             on_right,
             _provenance_key(left.provenance),
             _provenance_key(right.provenance),
+        ):
+            continue
+        # Lines cut apart where a shared stretch ends meet there and then run on
+        # side by side for a moment, as any lines do at a junction (Pete,
+        # 2026-12-03); that is no crowding. Where they part at a shallow angle
+        # they can stay close for nearly a whole stretch length (three coils)
+        # before they are a full coil apart, so that is the reach.
+        if (
+            strokes[left.stroke_index].merged
+            and strokes[right.stroke_index].merged
+            and weld_index.near_both(
+                on_left,
+                on_right,
+                _provenance_key(left.provenance),
+                _provenance_key(right.provenance),
+                5.0 * threshold,  # threshold is 0.6 coil, so this is 3 coils
+            )
         ):
             continue
         if pair not in best or distance < best[pair][0]:

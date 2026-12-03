@@ -1299,6 +1299,10 @@
     // has nothing to say about a drawing, and the header has no room to spare.
     const chip = $("#nominalChip");
     if (chip) chip.hidden = open;
+    // The laid-twice legend rides beside the chip: only for a result that has
+    // such stretches, and not over the drawing surface.
+    const twiceLegend = $("#laidTwiceLegend");
+    if (twiceLegend) twiceLegend.hidden = open || twiceLegend.dataset.has !== "1";
     // Neither does the pair of preview tabs: while the drawing surface is over
     // the stage, 2D plan and 3D toolpath change nothing at all — the surface
     // hides both panels whatever showState was asked for.  A control that

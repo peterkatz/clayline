@@ -13,7 +13,8 @@ struct ClaylineApp: App {
         .commands {
             ClaylineCommands(
                 actions: appDelegate.coordinator.webActions,
-                recentFiles: appDelegate.coordinator.webActions.recentFiles
+                recentFiles: appDelegate.coordinator.webActions.recentFiles,
+                updater: appDelegate.updater
             )
         }
     }

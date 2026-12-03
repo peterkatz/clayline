@@ -260,12 +260,18 @@ def _bare_floor(
 
 
 def _one_way(
-    sliced: cl.SlicedFormFacade, stroke: weave_bottom.BottomStroke, overlap_fraction: float
+    sliced: cl.SlicedFormFacade,
+    stroke: weave_bottom.BottomStroke,
+    overlap_fraction: float,
+    *,
+    smooth: bool = False,
 ) -> np.ndarray:
     """The spiral of closed rings that fills a planned floor, from its rim to its middle.
 
     The plan's own rings, laid the way the old order laid them, before any was
     cut beside a wall: what a floor that refuses the in-and-out lays backwards.
+    ``smooth`` asks for the one smooth spiral laid in their place since 0.17.4
+    wherever the floor takes one.
     """
 
     (points,) = fill_region(
@@ -274,6 +280,7 @@ def _one_way(
         first_inset=sliced.bead_width / 2.0,
         spacing=sliced.bead_width * (1.0 - overlap_fraction),
         island_index=stroke.region_ordinal,
+        smooth=smooth,
     )
     return points
 
@@ -911,7 +918,7 @@ def test_a_floor_the_cover_proof_cannot_measure_is_refused_and_never_an_error(
     assert math.hypot(first.x - centre.x, first.y - centre.y) < sliced.bead_width
 
 
-def test_lines_that_barely_overlap_keep_the_spiral_that_closes_every_ring() -> None:
+def test_lines_that_barely_overlap_keep_the_one_way_spiral() -> None:
     sliced = _slice()
 
     def plan(overlap: float) -> weave_bottom.BottomStroke:
@@ -924,9 +931,9 @@ def test_lines_that_barely_overlap_keep_the_spiral_that_closes_every_ring() -> N
     assert math.dist(enough[0], enough[-1]) <= 2.0 * sliced.bead_width
     # Under a tenth the lines only just touch and nothing would cover the
     # openings a returning spiral leaves, so it is not even tried: the one-way
-    # spiral stays.
+    # spiral stays, laid smooth (since 0.17.4).
     under = plan(0.09)
-    assert np.array_equal(under.spiral.points, _one_way(sliced, under, 0.09)[::-1])
+    assert np.array_equal(under.spiral.points, _one_way(sliced, under, 0.09, smooth=True)[::-1])
     centre = under.region.centroid
     (laid,) = lay_toward(
         sliced, (under,), overlap_fraction=0.09, toward=(centre.x + 40.0, centre.y)
@@ -1078,8 +1085,9 @@ def test_the_planner_says_whether_a_spiral_goes_in_and_comes_back_out() -> None:
 def test_lay_toward_ends_a_one_way_spiral_on_the_ring_point_nearest_the_wall(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # What is laid where a floor refuses the in-and-out: the spiral it always
-    # had, from the middle, cut to end where the ring comes nearest the wall.
+    # What is laid where a floor refuses the in-and-out: one smooth spiral
+    # (since 0.17.4), from the middle, ending where its outermost ring comes
+    # nearest the wall.
     sliced = _slice()
     (stroke,) = build_bottom_plan(sliced, bottom_layers=1, overlap_fraction=0.2).strokes
     centre = stroke.region.centroid
@@ -1098,10 +1106,21 @@ def test_lay_toward_ends_a_one_way_spiral_on_the_ring_point_nearest_the_wall(
     assert math.dist(points[0], (centre.x, centre.y)) < math.dist(points[-1], (centre.x, centre.y))
     assert stroke.region.covers(LineString(points))
     assert not points.flags.writeable
-    # The same rings as the one-way spiral over that floor, cut somewhere else.
-    assert {tuple(point) for point in points} == {
-        tuple(point) for point in _one_way(sliced, stroke, 0.2)
-    }
+    # The smooth floor laid from beside the wall, run backwards, and not the
+    # closed rings.
+    smooth = dict(
+        fill_kind="spiral",
+        first_inset=sliced.bead_width / 2.0,
+        spacing=sliced.bead_width * 0.8,
+        island_index=stroke.region_ordinal,
+        tolerance=stroke.tolerance,
+        start_near=toward,
+        rounded=stroke.rounded,
+    )
+    (laid,) = fill_region(stroke.filled, smooth=True, **smooth)
+    (rings,) = fill_region(stroke.filled, **smooth)
+    assert np.array_equal(points, laid[::-1])
+    assert not np.array_equal(laid, rings)
 
 
 def test_lay_toward_ends_on_the_ring_round_the_hole_when_the_holes_wall_leads() -> None:

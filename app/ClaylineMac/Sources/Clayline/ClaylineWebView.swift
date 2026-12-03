@@ -26,7 +26,7 @@ struct ClaylineWebView: NSViewRepresentable {
         configuration.defaultWebpagePreferences.allowsContentJavaScript = true
         context.coordinator.installSettingsBridge(in: configuration.userContentController)
 
-        let webView = WKWebView(frame: .zero, configuration: configuration)
+        let webView = StudioWebView(frame: .zero, configuration: configuration)
         webView.navigationDelegate = context.coordinator
         webView.uiDelegate = context.coordinator
         webView.allowsBackForwardNavigationGestures = false
@@ -97,6 +97,9 @@ struct ClaylineWebView: NSViewRepresentable {
             // The Edit menu owns Command-Z and Shift-Command-Z; the page is told
             // before it loads, so its own key handler stands aside.
             userContentController.addUserScript(HistoryMenuBridge.userScript())
+            // Copy Image and Open Image in New Window read the right-clicked
+            // picture through this.
+            userContentController.addUserScript(ImageMenuBridge.userScript())
             userContentController.add(self, name: StudioSettingsStore.messageHandlerName)
             userContentController.add(self, name: Self.saveSVGHandlerName)
             userContentController.add(self, name: Self.projectOpenedHandlerName)

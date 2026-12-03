@@ -1760,6 +1760,20 @@ def _render_emission_body(
     return list(rendered.body), rendered.stats, rendered.motion_offsets
 
 
+def _shared_line_header(stream: MoveStream, profile: Profile) -> list[str]:
+    repeats = [
+        value
+        for move in stream.moves
+        if move.kind is MoveKind.PRINT
+        for key, value in move.metadata
+        if key == "times_laid" and isinstance(value, int) and value > 1
+    ]
+    if not repeats:
+        return []
+    speed = max(1.0, min(float(max(repeats)), profile.repeat_speed_factor))
+    return [f"; shared_line_speed={_format_number(speed)}"]
+
+
 def _header(
     stream: MoveStream,
     profile: Profile,
@@ -1797,6 +1811,11 @@ def _header(
         # Written only when clay keeps flowing on crossings, so every other
         # file's header stays byte-identical to the ones before it existed.
         *(["; keep_clay_flowing=true"] if settings.keep_clay_flowing else []),
+        # Written only when the drawing lays some stretch more than once (Pete,
+        # 2026-12-03), so every other file's header keeps its bytes.  It is
+        # the speed multiple those stretches run at, which is also how thin
+        # their clay is.
+        *_shared_line_header(stream, profile),
         # Written only for a job that asked for a lead-in ring, so every other
         # file's header keeps its bytes.  The laps and distance are the
         # request; the start is where the ring really begins, which is where

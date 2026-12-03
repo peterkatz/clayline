@@ -57,7 +57,7 @@ wheels = [
 
 [[package]]
 name = "clayline"
-version = "0.15.5"
+version = "0.17.4"
 source = { editable = "." }
 dependencies = [
     { name = "lxml" },

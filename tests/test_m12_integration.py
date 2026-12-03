@@ -254,9 +254,12 @@ def test_multiple_bottom_islands_are_ordered_layer_first() -> None:
 
 # Recaptured 2026-10-02 when the 30 mm top got its own layer (15 layers, not 14),
 # and 2026-11-11 when every base came to be laid taking turns (Pete asked that
-# it be how a bottom is laid, not a switch beside the old order).
+# it be how a bottom is laid, not a switch beside the old order), and
+# 2026-12-03 when its first and third floor layers came to be laid as one
+# smooth spiral (asked 2026-12-03); the middle one, pinched by its wall,
+# keeps its rings.
 LOBED_ZBLEND_BOTTOM3_BODY_SHA256 = (
-    "523b3c1c6a054a5f99d45aa3d258ca7cddcae120a0c5e81955f338565f8753d9"
+    "718dd6dcd9719c4ce3259106c94d59a56fef08253a57ef8e4a7d9398732203d4"
 )
 
 

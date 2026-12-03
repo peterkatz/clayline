@@ -220,6 +220,9 @@ def _parse_profile(data: dict[str, Any], source: Path) -> tuple[Profile, Profile
                 word.upper()
                 for word in _string_tuple(_required(data, "gcode_whitelist"), "gcode_whitelist")
             ),
+            repeat_speed_factor=_number(
+                data.get("repeat_speed_factor", 2.0), "repeat_speed_factor"
+            ),
         )
         defaults = ProfileEmissionDefaults(
             prime_mm=_number(emission_data.get("prime_mm", 15.0), "emission.prime_mm"),

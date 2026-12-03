@@ -46,6 +46,7 @@ nav:
   - Troubleshooting: troubleshooting.md
   - Safety: safety.md
   - Glossary: glossary.md
+  - What's new: whats-new.md
 
 markdown_extensions:
   - admonition
@@ -54,6 +55,10 @@ markdown_extensions:
   - tables
   - toc:
       permalink: true
+  # What's new is CHANGELOG.md itself, pulled in at build time, so there is
+  # one list of changes to keep.
+  - pymdownx.snippets:
+      check_paths: true
 
 plugins:
   - search

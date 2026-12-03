@@ -5,12 +5,14 @@ from itertools import pairwise
 from pathlib import Path
 
 import pytest
-from hypothesis import given, settings
+from hypothesis import assume, given, settings
 from hypothesis import strategies as st
 
 from clayline.models import Design, Point, Polyline, Provenance, WarningCode
 from clayline.plan import (
+    DEFAULT_NOZZLE_DIAMETER,
     _greedy_odd_node_pairs,
+    _merge_shared_lines,
     _nearest_point_on_stroke,
     _nearest_start_on_stroke,
     _order_strokes,
@@ -79,6 +81,9 @@ def test_euler_property_covers_every_input_edge_once_and_preserves_length(
     polylines: tuple[Polyline, ...],
 ) -> None:
     design = Design("property", Path("property.svg"), polylines)
+    # Lines on top of each other become one line since 0.17.0 (Pete, 2026-12-03),
+    # so this holds for drawings with no shared stretch.
+    assume(_merge_shared_lines(design.polylines, DEFAULT_NOZZLE_DIAMETER)[0] is design.polylines)
     plan = plan_design(design, weld_tol=0)
 
     source_edges = [edge for stroke in plan.strokes for edge in stroke.source_edge_ids]
@@ -108,7 +113,11 @@ def test_single_polyline_never_gains_or_loses_length(
     if any(a.distance_to(b) <= 1e-12 for a, b in pairwise(points)):
         return
     polyline = Polyline(points, Provenance("property.svg", "line", 0))
-    plan = plan_design(Design("line", Path("property.svg"), (polyline,)), weld_tol=0)
+    design = Design("line", Path("property.svg"), (polyline,))
+    # A line that runs back along itself is merged since 0.17.0 (Pete, 2026-12-03),
+    # so this holds for lines with no stretch laid twice.
+    assume(_merge_shared_lines(design.polylines, DEFAULT_NOZZLE_DIAMETER)[0] is design.polylines)
+    plan = plan_design(design, weld_tol=0)
 
     assert len(plan.strokes) == 1
     assert plan.strokes[0].length == pytest.approx(polyline.length, rel=1e-12, abs=1e-9)

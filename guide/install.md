@@ -6,18 +6,33 @@
 - macOS 14 or later.
 - A clay paste printer that takes standard print files. Clayline is verified on the PotterBot 10 XL and ships starting settings for several other machines.
 
-Clayline does not need an internet connection, an account, or anything else installed.
+Clayline does not need an account or anything else installed. It goes online only to look for a newer version of itself, and asks you before it starts doing that.
 
 ## Get it running
 
 1. Download the latest version from the [Releases page](https://github.com/peterkatz/clayline/releases/latest). It arrives as a zip file.
 2. Double-click the zip. A **Clayline** app appears next to it.
-3. Drag **Clayline** into your Applications folder.
-4. Open it. It starts in a moment and opens the studio in its own window.
+3. Open it. While it is still in your Downloads folder, Clayline offers to put itself in your Applications folder: choose **Move to Applications**. An older Clayline already there goes to the Trash, and so does the downloaded copy. If your Mac asks whether Clayline may access files in your Downloads folder, choose **Allow** so it can put the downloaded copy in the Trash; if you choose **Don't Allow**, that copy stays in Downloads and you can delete it yourself. (You can also drag Clayline into Applications yourself.)
+4. It starts in a moment and opens the studio in its own window.
 
-To update, save any job you want to continue as a **Clayline project**, quit the app, then download the new version and drag it over the old one. Your saved projects and source files stay where you saved them. Open a project to bring back its design and settings. Images and effect fades are available in Clayline 0.10.0 and later. Supports are available in 0.14.0 and later; use the current version when opening a project or print file that contains them.
+## Updating Clayline
 
-Version **0.15.5** prints the floor of a mug with a handle as one line, the handle's foot included, with no lifts across the bottom, in Layered and Vase mode alike, so supports can be added to it. Version 0.15.2 keeps a curtain that moves clear of the base's opening flat, one layer over the next. Version 0.15.1 held supports to your numbers: the base's rings stand within Base allowable overhang, and curtains are no longer reported as falling short when they are not. Version 0.15.0 added a lead-in ring as a second way to start a print; see [Printing](printing.md). Supports have been laid differently since 0.14.4, with their rings side by side instead of pushed into one another. If you made a print file with supports in 0.14.3 or earlier, slice the job again in this version before printing it.
+From version 0.16.0 on, Clayline updates itself.
+
+- The second time you open it, Clayline asks whether to look for new versions by itself. Choose **Check Automatically**.
+- When a new version is out, a window shows what it changes. Choose **Install Update**.
+- Before Clayline closes and opens again as the new version, it reminds you to save your project, because anything you have not saved is lost when it closes. Save with Command-S, then choose **Restart Now**. Choose **Later** and the update finishes the next time you quit Clayline.
+- **Clayline → Check for Updates…** looks right away. **Clayline → What's New in Clayline** opens [What's new](whats-new.md), the list of what every version changed.
+
+Coming from a version before 0.16.0, update by hand this one time:
+
+1. Save any job you want to keep as a **Clayline project**, then quit Clayline.
+2. Download the new version from the [Releases page](https://github.com/peterkatz/clayline/releases/latest) and double-click the zip.
+3. Open the new Clayline and choose **Move to Applications**. It takes the old one's place, and the old one goes to the Trash.
+
+Your saved projects and source files stay where you saved them. Open a project to bring back its design and settings. Images and effect fades are available in Clayline 0.10.0 and later. Supports are available in 0.14.0 and later; use the current version when opening a project or print file that contains them.
+
+Version **0.16.0** updates itself: it tells you when a new version is out, shows what it changes, and installs it when you say so. A copy opened from your Downloads folder offers to move itself into Applications. Version 0.15.5 prints the floor of a mug with a handle as one line, the handle's foot included, with no lifts across the bottom, in Layered and Vase mode alike, so supports can be added to it. Version 0.15.2 keeps a curtain that moves clear of the base's opening flat, one layer over the next. Version 0.15.1 held supports to your numbers: the base's rings stand within Base allowable overhang, and curtains are no longer reported as falling short when they are not. Version 0.15.0 added a lead-in ring as a second way to start a print; see [Printing](printing.md). Supports have been laid differently since 0.14.4, with their rings side by side instead of pushed into one another. If you made a print file with supports in 0.14.3 or earlier, slice the job again in this version before printing it.
 
 ## The studio at a glance
 

@@ -1143,11 +1143,12 @@ def build_form_move_stream(
         each layer starts where the one before it ended, and the only travel
         is the one to the start of the print.
 
-        Every floor is a spiral of closed rings filled inside its own wall as
-        laid.  Every step between two pieces is printed when it is short and
-        stays in clay — the floor's own area, or the wall's own bead — and the
-        nozzle lifts for it otherwise, and says so.  A step up between two
-        walls is printed as a wall's layer change always is.
+        Every floor is a one-way spiral filled inside its own wall as laid: one
+        smooth spiral where it takes one, closed rings where it does not.  Every
+        step between two pieces is printed when it is short and stays in clay —
+        the floor's own area, or the wall's own bead — and the nozzle lifts for
+        it otherwise, and says so.  A step up between two walls is
+        printed as a wall's layer change always is.
 
         The caller has asked ``base_takes_turns``; in Vase mode the turns under
         the top base layer are level, so no floor is ever laid beside a wall
@@ -3505,8 +3506,9 @@ def _bottom_fills_toward(
     The second answer is whether what comes back is ONE spiral that goes in and
     comes back out, and so begins beside ``toward`` as well as ending there.
     ``wall`` is the wall being joined, as (x, y) points from its start, which
-    such a spiral is measured against; ``returning=False`` asks for the spiral
-    that closes every ring whatever the floor would allow.
+    such a spiral is measured against; ``returning=False`` asks for the
+    one-way spiral (smooth where the floor takes one, closed rings where not)
+    whatever the floor would allow.
     """
 
     template = fills[0].path.points[0]
@@ -4002,7 +4004,7 @@ def _one_way_spiral(
     seat: tuple[float, float],
     overlap_fraction: float,
 ) -> tuple[np.ndarray, Polygon]:
-    """A floor's spiral of closed rings from its rim inward, starting beside ``seat``.
+    """A floor's one-way spiral from its rim inward, starting beside ``seat``.
 
     :func:`clayline.weave_bottom.one_way_spiral`, which the drag preview asks
     too, so the floor dragged is the floor that settles.

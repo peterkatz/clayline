@@ -24,7 +24,6 @@ clay still welds without a lift.
 from __future__ import annotations
 
 import math
-from collections import Counter
 from dataclasses import replace
 from functools import cache
 from itertools import pairwise
@@ -41,7 +40,7 @@ from clayline.form_stack import build_form_move_stream
 from clayline.models import MoveKind, Severity
 from clayline.profiles import load_profile
 from clayline.wave import ModulatedRing, modulate_ring
-from clayline.weave_bottom import build_bottom_spirals
+from clayline.weave_bottom import build_bottom_plan
 from clayline.weave_fill import CONTAINMENT_TOLERANCE, contained_connector, fill_region
 from clayline.weave_interior import (
     InteriorError,
@@ -1306,22 +1305,36 @@ def test_a_wall_band_that_starts_above_the_bed_prints_the_fill_exactly_once() ->
     profile = load_profile(sliced.profile_name)
     stream = build_form_move_stream(sliced, pattern, profile)
 
-    expected: Counter[str] = Counter()
-    for spiral in build_bottom_spirals(
+    # How long each floor is, laid once from wherever it starts.
+    expected: dict[str, float] = {}
+    for stroke in build_bottom_plan(
         sliced,
         bottom_layers=3,
         overlap_fraction=pattern.settings.overlap_fraction,
         bottom_alternate=pattern.settings.bottom_alternate,
-    ):
-        expected[spiral.label] += len(spiral.points)
+    ).strokes:
+        (once,) = fill_region(
+            stroke.filled,
+            fill_kind="spiral",
+            first_inset=sliced.bead_width / 2.0,
+            spacing=sliced.bead_width * (1.0 - pattern.settings.overlap_fraction),
+            island_index=stroke.region_ordinal,
+            tolerance=stroke.tolerance,
+            rounded=stroke.rounded,
+            smooth=True,
+        )
+        expected[stroke.spiral.label] = LineString(once).length
     assert len(expected) == 3
 
-    deposited = Counter(move.comment for move in stream.moves if move.comment.startswith("bottom "))
+    deposited: dict[str, list[tuple[float, float]]] = {}
+    for move in stream.moves:
+        if move.comment.startswith("bottom "):
+            deposited.setdefault(move.comment, []).append((move.x, move.y))
     assert set(deposited) == set(expected)
-    # Each floor is laid again from where it meets its wall, so its count of
-    # points differs a little from the plan's; a second copy would double it.
-    for label, count in expected.items():
-        assert 0.5 * count <= deposited[label] <= 1.5 * count, label
+    # Each floor is laid again from where it meets its wall, so its length
+    # differs a little from one laid on its own; a second copy would double it.
+    for label, length in expected.items():
+        assert 0.5 * length <= LineString(deposited[label]).length <= 1.5 * length, label
     # And each floor is one unbroken block of the stream, at its own layer.
     positions: dict[str, list[int]] = {}
     for index, move in enumerate(stream.moves):

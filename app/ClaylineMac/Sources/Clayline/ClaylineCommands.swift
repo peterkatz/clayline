@@ -3,8 +3,22 @@ import SwiftUI
 struct ClaylineCommands: Commands {
     @ObservedObject var actions: WebActions
     @ObservedObject var recentFiles: RecentFilesStore
+    @ObservedObject var updater: ClaylineUpdater
 
     var body: some Commands {
+        // Under About Clayline, as in other Mac apps. What's New opens the
+        // guide's page of what each version changed.
+        CommandGroup(after: .appInfo) {
+            Button("Check for Updates…") {
+                updater.checkForUpdates()
+            }
+            .disabled(!updater.canCheckForUpdates)
+
+            Button("What’s New in Clayline") {
+                updater.showWhatsNew()
+            }
+        }
+
         CommandGroup(replacing: .newItem) {
             Button("Open…") {
                 actions.openDocuments()

@@ -373,10 +373,17 @@ def test_the_live_readout_predicts_the_planner_exactly() -> None:
     assert sum(len(p.travels) for p in _sliced(True).plans) == drawn["travels"]
     assert _sliced(True).job_report.totals.stroke_count == drawn["strokes"]
 
-    # Not vacuous: turn off "Draw touching rings in one stroke" and both the
-    # readout and the planner report the rings separately, together.
+    # Turn off "Draw touching rings in one stroke" and the readout still says
+    # what the planner does.  The ring tool snaps rings to cross by the fuse
+    # squish, so these 25 mm rings lie on top of each other for more than
+    # three coils and are one line either way since 0.17.0 (Pete,
+    # 2026-12-03); rings that only touch are parted, which
+    # tests/test_draw_continuity_rules.py holds.
     parted = _sliced(False).plans[0]
-    assert (drawn["partedStrokes"], drawn["partedTravels"]) == (DRAWN_LINES, DRAWN_LINES - 1)
+    assert (drawn["partedStrokes"], drawn["partedTravels"]) == (
+        EXPECTED_STROKES,
+        EXPECTED_TRAVELS,
+    )
     assert len(parted.strokes) == drawn["partedStrokes"]
     assert len(parted.travels) == drawn["partedTravels"]
 

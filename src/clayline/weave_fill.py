@@ -49,7 +49,7 @@ from shapely.geometry import (
 )
 from shapely.geometry.base import BaseGeometry
 from shapely.geometry.polygon import orient
-from shapely.ops import substring, unary_union
+from shapely.ops import polylabel, substring, unary_union
 
 from clayline.weave_models import SlicedForm
 
@@ -178,6 +178,41 @@ _COVER_GRID = 1e-6
 # laid inside its own wall asks for them, and only where pointed insets split
 # it; every other fill keeps the pointed insets it always had.
 _ROUND_INSET_SEGMENTS = 16
+# A floor can be laid as one smooth spiral (asked for 2026-12-03: the closed
+# rings' steps all fall in one line from the middle to the rim, and that line
+# shows on a cup's inside floor).  Each lap moves one spacing inward as it
+# goes round once, so no lap ever steps across to the next.  A lap is laid
+# through rounded insets about this many millimetres apart in depth, each of
+# its points carried from one inset to the next by the nearest point, so the
+# lap follows the floor's own shape at every depth the way the insets do.
+_SMOOTH_LEVEL_MM = 0.5
+# The most a smooth lap's points are apart along it, and the fewest points one
+# lap is given, so the small laps at the middle stay round.
+_SMOOTH_POINT_MM = 1.0
+_SMOOTH_LEAST_POINTS = 36
+# The outermost ring of a smooth floor is laid closed, so the floor's edge
+# keeps the same clay against its wall all the way round, and the spiral
+# begins inside it.  A spiral beside a closed ring cannot keep one spacing from
+# it all the way round: the gap between them has to grow by the spiral's turn
+# inward somewhere.  So the spiral eases in over two laps: it begins half its
+# widest gap in from the ring and its first lap turns inward half that widest
+# gap, so the gap to the ring grows from half the widest to the widest over
+# the first lap, and the gap from the first lap to the second from half the
+# widest to one spacing over the second.  The widest gap is half as wide
+# again as the spacing, where the clay laid twice near the start and the
+# clay left out near the end even up; but never so wide that the lines
+# overlap by less than this share of their width there, and never narrower
+# than the spacing.
+_SMOOTH_RIM_OVERLAP = 0.1
+_SMOOTH_WIDEST_SPACINGS = 1.5
+# Lines this close to edge to edge (Fill overlap under 0.05) keep the closed
+# rings: a smooth spiral's widest gap would sit right at a line's width, where
+# one layer of a base may be laid smooth and the next not.
+_SMOOTH_MOST_SPACING = 0.95
+# Where a floor splits in two near its middle, the most of it, in square
+# millimetres, that a line run round the last inset still in one piece may
+# leave uncovered beyond it.
+_SMOOTH_UNCOVERED_MM2 = 0.5
 
 
 def _inset(region: Polygon, distance: float, *, rounded: bool) -> BaseGeometry:
@@ -578,6 +613,7 @@ def fill_region(
     cover: float | None = None,
     wall: FloatArray | None = None,
     rounded: bool = False,
+    smooth: bool = False,
 ) -> tuple[FloatArray, ...]:
     """Return the deposition strokes that fill one material island.
 
@@ -622,6 +658,18 @@ def fill_region(
     insets split it, so the weave's sharp teeth do not (see ``_inset``).  Off,
     every inset is the pointed one it has always been.
 
+    ``smooth`` asks a one-way spiral to turn inward as it goes round instead of
+    laying closed rings joined by steps, so no step lines up with the next one
+    across the floor (see ``_SMOOTH_LEVEL_MM``).  Where it cannot be laid so —
+    an inset that splits or opens a hole, or a spiral that would leave the
+    floor, cross itself or leave a lane bare, or lines so near edge to edge
+    that a smooth spiral's widest gap would sit at a line's width (see
+    ``_SMOOTH_MOST_SPACING``) — the closed rings are laid as they always were.
+    With ``rounded`` off it is laid only where the pointed rings lay the floor
+    too, and refused as they are where they cannot, so a caller that turns to
+    rounded insets where pointed ones fail still does so on the same floors.
+    Off, every spiral is the closed rings.
+
     ``grid_anchor`` chooses where a raster's line set sits.  ``None`` centres it
     inside the island's own bounds, which is what every line raster here has
     always done; a float instead pins the lines to the shared grid
@@ -665,6 +713,10 @@ def fill_region(
         raise FillError("fill returning must be a boolean")
     if not isinstance(rounded, bool):
         raise FillError("fill rounded must be a boolean")
+    if not isinstance(smooth, bool):
+        raise FillError("fill smooth must be a boolean")
+    if smooth and (fill_kind != "spiral" or returning):
+        raise FillError("only a one-way spiral can be laid smooth")
     if onward is not None and (
         len(onward) != 2 or not all(math.isfinite(value) for value in onward)
     ):
@@ -716,6 +768,43 @@ def fill_region(
                     rounded=rounded,
                 ),
             )
+        if smooth:
+            # Pointed insets asked for: laid smooth only where the pointed
+            # rings lay the floor too.  A caller tries rounded insets only
+            # where pointed ones fail, and lays the floor again later with
+            # the same choice, so the choice must still mean what it always
+            # did; a floor pinched into lobes stays in its lobes.
+            rings = (
+                None
+                if rounded
+                else _spiral_for_region(
+                    region,
+                    first_inset=first_inset,
+                    spacing=spacing,
+                    island_index=island_index,
+                    subject=subject,
+                    tolerance=tolerance,
+                    start_near=start_near,
+                    rounded=False,
+                )
+            )
+            try:
+                return (
+                    _smooth_spiral_for_region(
+                        region,
+                        first_inset=first_inset,
+                        spacing=spacing,
+                        island_index=island_index,
+                        subject=subject,
+                        tolerance=tolerance,
+                        start_near=start_near,
+                        rounded=rounded,
+                    ),
+                )
+            except (FillError, ShapelyError):
+                # Geometry it cannot lay or measure keeps the closed rings.
+                if rings is not None:
+                    return (rings,)
         return (
             _spiral_for_region(
                 region,
@@ -2047,6 +2136,326 @@ def _spiral_for_region(
     if not _covers(region, LineString(points), tolerance):
         raise FillError(f"{subject} {island_index} spiral leaves material or crosses a hole")
     return readonly_points(points)
+
+
+def _smooth_spiral_for_region(
+    region: Polygon,
+    *,
+    first_inset: float,
+    spacing: float,
+    island_index: int,
+    subject: str,
+    tolerance: float | None,
+    start_near: tuple[float, float] | None = None,
+    rounded: bool = False,
+) -> FloatArray:
+    """A floor as one spiral that never steps across from one lap to the next.
+
+    The outermost ring is laid closed from beside ``start_near`` and stops
+    just short of it.  Inside it the spiral eases in over two laps and then
+    turns inward one spacing a lap (see ``_SMOOTH_LEVEL_MM`` and
+    ``_SMOOTH_RIM_OVERLAP``).  Every inset here,
+    the outermost ring's included, is the rounded one, whatever ``rounded``
+    says: only rounded insets lie a true distance apart, so the outermost ring
+    and the laps inside it never cross where a weave notches the wall.  Where
+    the floor runs out the last lap closes on the middle of the deepest inset,
+    or, where that inset is long and thin, runs on round it as far as the
+    floor needs (see :func:`_smooth_ending`); near the middle a lap the floor
+    does not need is left out.  Where the floor
+    splits in two near its middle the spiral stops at the last inset that is
+    still one piece, and only if a line run round that inset leaves nothing
+    of the floor uncovered beyond it.
+
+    Refused with :class:`FillError` where the lines are set too near edge to
+    edge (see ``_SMOOTH_MOST_SPACING``), where the outermost ring splits or has a
+    hole, where the spiral would leave the floor or cross itself, or where any
+    lap stands farther than a line's width from the one outside it, which
+    would leave a lane of floor bare: the caller's cue to lay the rings
+    instead.
+    """
+
+    bead = 2.0 * first_inset
+    if not spacing <= _SMOOTH_MOST_SPACING * bead:
+        raise FillError(
+            f"{subject} {island_index} has its lines too near edge to edge for a smooth spiral"
+        )
+    widest = max(
+        spacing, min(_SMOOTH_WIDEST_SPACINGS * spacing, (1.0 - _SMOOTH_RIM_OVERLAP) * bead)
+    )
+    first_turn = widest / 2.0
+    lead = widest - first_turn
+    levels_per_lap = max(1, math.ceil(spacing / _SMOOTH_LEVEL_MM - 1e-9))
+    level_step = spacing / levels_per_lap
+    if math.isfinite(level_step) and level_step > 0.0:
+        _steps_across(
+            max(region.bounds[3] - region.bounds[1], region.bounds[2] - region.bounds[0]),
+            level_step,
+            island_index=island_index,
+            subject=subject,
+        )
+    else:
+        raise FillError(f"{subject} {island_index} needs a spacing that advances each lap")
+
+    def ring_at(distance: float) -> FloatArray | None:
+        """The rounded inset's ring, ``None`` past the floor, and ``()`` where it splits."""
+
+        inset = _inset(region, distance, rounded=True)
+        if inset.is_empty:
+            return None
+        if not isinstance(inset, Polygon) or inset.interiors:
+            return np.empty((0, 2), dtype=np.float64)
+        points = _canonical_closed_points(
+            np.asarray(orient(inset, sign=1.0).exterior.coords, dtype=np.float64)
+        )
+        return points if len(points) >= 4 else None
+
+    rim = ring_at(first_inset)
+    if rim is None:
+        raise FillError(f"{subject} {island_index} is too thin for a {bead:g} mm bead")
+    if not len(rim):
+        raise FillError(
+            f"{subject} {island_index} splits or has a hole at its outermost ring, "
+            "so no one smooth spiral fills it"
+        )
+    if start_near is not None:
+        rim = _cut_closed_nearest(rim, np.asarray(start_near, dtype=np.float64))
+    levels: list[FloatArray] = []
+    split = False
+    while True:
+        ring = ring_at(first_inset + lead + len(levels) * level_step)
+        if ring is None:
+            break
+        if not len(ring):
+            # Split in two near the middle: stop at the last inset in one
+            # piece, if a line round it covers everything beyond it.
+            beyond = first_inset + lead + (len(levels) - 1) * level_step + first_inset
+            if not levels or _inset(region, beyond, rounded=True).area > _SMOOTH_UNCOVERED_MM2:
+                raise FillError(
+                    f"{subject} {island_index} splits in two inside its outermost ring, "
+                    "so no one smooth spiral fills it"
+                )
+            split = True
+            break
+        levels.append(ring)
+    if not levels:
+        if not _covers(region, LineString(rim), tolerance):
+            raise FillError(f"{subject} {island_index} spiral leaves material or crosses a hole")
+        return readonly_points(rim)
+
+    rim_lengths = _arc_lengths(rim)
+    rim_around = float(rim_lengths[-1])
+    laps: list[FloatArray] = [
+        _ring_arc(rim, rim_lengths, 0.0, rim_around - min(lead, rim_around / 4.0))
+    ]
+    deepest = Polygon(levels[-1])
+    centre = polylabel(deepest, tolerance=0.01)
+    middle = np.array([centre.x, centre.y], dtype=np.float64)
+    closes_on_middle = not split and float(np.max(np.hypot(*(levels[-1] - middle).T))) <= spacing
+    end = laps[0][-1]
+    # Where each lap starts and how far it turns in, in insets (a fraction
+    # where the first lap's turn is not a whole number of them), and where the
+    # lap before it started, in millimetres in from the floor's edge.
+    start = 0.0
+    turn = first_turn / level_step
+    before = first_inset
+    lane_last: FloatArray | None = None
+    while math.floor(start + 1e-9) < len(levels):
+        depth_here = first_inset + lead + start * level_step
+        if start + 2 * levels_per_lap >= len(levels):
+            # Near the middle a lap is laid only if the floor still needs it:
+            # where the two lines outside already cover all but
+            # _SMOOTH_UNCOVERED_MM2 of the floor inside where the last of
+            # them began, another lap would only lay clay on clay.  A floor
+            # that closes on its middle still ends there, by the short way
+            # in, so a base whose layers take turns climbs from one to the
+            # next at the same place.
+            rest = _inset(region, before, rounded=True)
+            covered = LineString(np.vstack(laps[-2:])).buffer(first_inset, quad_segs=8)
+            if rest.difference(covered).area <= _SMOOTH_UNCOVERED_MM2:
+                if closes_on_middle:
+                    laps.append(np.vstack((end, middle)))
+                break
+        base = math.floor(start + 1e-9)
+        top = min(math.ceil(start + turn - 1e-9), base + 2 * levels_per_lap) - base
+        ref = _cut_closed_nearest(levels[base], end)
+        cumulative = _arc_lengths(ref)
+        around = float(cumulative[-1])
+        step = min(_SMOOTH_POINT_MM, around / _SMOOTH_LEAST_POINTS)
+        along = np.unique(
+            np.concatenate(
+                (np.linspace(0.0, around, max(2, math.ceil(around / step) + 1)), cumulative)
+            )
+        )
+        here = np.column_stack(
+            (np.interp(along, cumulative, ref[:, 0]), np.interp(along, cumulative, ref[:, 1]))
+        )
+        # How deep each point lies, in insets from this lap's first; a point
+        # is laid between the two insets either side of its depth, so it is
+        # carried only as deep as the inset just past the one it lies under.
+        depth = np.clip((start - base) + along / around * turn, 0.0, float(top))
+        carried = [here]
+        for deeper, level in enumerate(levels[base + 1 : base + top + 1], start=1):
+            here = here.copy()
+            needed = int(np.searchsorted(depth, deeper - 1, side="left"))
+            here[needed:] = _nearest_on_line(here[needed:], level)
+            carried.append(here)
+        stack = np.stack(carried)
+        reached = len(carried) - 1
+        lower = np.minimum(np.floor(depth).astype(np.int64), top - 1)
+        share = (depth - lower)[:, None]
+        index = np.arange(len(along))
+        low = stack[np.minimum(lower, reached), index]
+        high = stack[np.minimum(lower + 1, reached), index]
+        lap = (1.0 - share) * low + share * high
+        lap[0] = end
+        if reached < top:
+            # The floor runs out within this lap.
+            if closes_on_middle:
+                last = lower == reached
+                lap[last] = (1.0 - share[last]) * stack[reached, index[last]] + share[last] * middle
+                lap = np.vstack((lap[lower <= reached], middle))
+            else:
+                # The run round the deepest inset is proved to cover the floor
+                # where it is laid, so only the lap up to it is held to lie
+                # within a line's width of the lap outside.
+                along_insets = lap[lower < reached] if reached else lap[:1]
+                lane_last = along_insets
+                lap = _smooth_ending(
+                    region,
+                    along_insets,
+                    levels[base + reached],
+                    laps[-2:],
+                    before=before,
+                    first_inset=first_inset,
+                    spacing=spacing,
+                    island_index=island_index,
+                    subject=subject,
+                )
+        laps.append(lap)
+        if reached < top:
+            break
+        end = lap[-1]
+        before = depth_here
+        start += turn
+        turn = float(levels_per_lap)
+    points = np.vstack(laps)
+    keep = np.concatenate(([True], np.hypot(*np.diff(points, axis=0).T) > _EPSILON))
+    points = points[keep]
+    line = LineString(points)
+    if not _covers(region, line, tolerance):
+        raise FillError(f"{subject} {island_index} smooth spiral leaves material or crosses a hole")
+    if not line.is_simple:
+        raise FillError(f"{subject} {island_index} smooth spiral would cross its own line")
+    lanes = laps if lane_last is None else [*laps[:-1], lane_last]
+    for outer, inner in pairwise(lanes):
+        if len(outer) < 2 or len(inner) < 2:
+            continue
+        lengths = _arc_lengths(inner)
+        middle_part = inner[(lengths > bead) & (lengths < lengths[-1] - bead)]
+        if (
+            len(middle_part)
+            and float(np.max(shapely.distance(LineString(outer), shapely.points(middle_part))))
+            > bead + 1e-6
+        ):
+            raise FillError(
+                f"{subject} {island_index} smooth spiral would leave floor bare between two laps"
+            )
+    return readonly_points(points)
+
+
+def _smooth_ending(
+    region: Polygon,
+    lap: FloatArray,
+    deepest: FloatArray,
+    outside: list[FloatArray],
+    *,
+    before: float,
+    first_inset: float,
+    spacing: float,
+    island_index: int,
+    subject: str,
+) -> FloatArray:
+    """The last lap of a long, thin or split floor, run on round its deepest inset.
+
+    ``lap`` is the last lap as far as the insets go and ``outside`` the two
+    lines laid outside it.  Once on the deepest inset the lap runs on round it
+    along its own line, only as far as the floor still needs: the least of
+    none, a quarter, a half, three quarters or all of the way round that
+    leaves no more than _SMOOTH_UNCOVERED_MM2 of the floor inside ``before``
+    (millimetres in from the edge, where the last line outside began)
+    uncovered.  It never comes nearer than half a spacing to a line already
+    laid, away from where it joins it, which would lay clay on clay; where
+    that much of the way round still leaves the floor bare it is refused with
+    :class:`FillError`, and the floor is laid as closed rings.
+    """
+
+    bead = 2.0 * first_inset
+    corners = _cut_closed_nearest(deepest, lap[-1])
+    corner_lengths = _arc_lengths(corners)
+    around = float(corner_lengths[-1])
+    # Points along its straight sides as well as at its corners, so the
+    # nearest it comes to a line already laid is measured all the way along.
+    along = np.unique(
+        np.concatenate(
+            (
+                np.linspace(0.0, around, max(2, math.ceil(around / _SMOOTH_POINT_MM) + 1)),
+                corner_lengths,
+            )
+        )
+    )
+    round_it = np.column_stack(
+        (
+            np.interp(along, corner_lengths, corners[:, 0]),
+            np.interp(along, corner_lengths, corners[:, 1]),
+        )
+    )
+    lengths = _arc_lengths(round_it)
+    runs_to = float(lengths[-1]) - min(spacing / 2.0, float(lengths[-1]) / 4.0)
+    laid = np.vstack((*outside, lap))
+    laid_lengths = _arc_lengths(laid)
+    away = laid[laid_lengths < laid_lengths[-1] - bead]
+    if len(away) >= 2:
+        onward = (lengths > bead) & (lengths <= runs_to)
+        near = shapely.distance(LineString(away), shapely.points(round_it[onward]))
+        close = np.flatnonzero(near < spacing / 2.0)
+        if len(close):
+            runs_to = min(runs_to, float(lengths[onward][close[0]]))
+    rest = _inset(region, before, rounded=True)
+    covered = LineString(np.vstack(outside)).buffer(first_inset, quad_segs=8)
+    for share in (0.0, 0.25, 0.5, 0.75, 1.0):
+        ending = lap
+        if share * runs_to > _EPSILON:
+            ending = np.vstack((lap, _ring_arc(round_it, lengths, 0.0, share * runs_to)))
+        laid_here = covered
+        if len(ending) >= 2:
+            laid_here = covered.union(LineString(ending).buffer(first_inset, quad_segs=8))
+        if rest.difference(laid_here).area <= _SMOOTH_UNCOVERED_MM2:
+            return ending
+    raise FillError(
+        f"{subject} {island_index} smooth spiral cannot finish round its middle "
+        "without laying clay on clay"
+    )
+
+
+def _nearest_on_line(points: FloatArray, line: FloatArray) -> FloatArray:
+    """Each of ``points`` moved to the nearest point of the polyline ``line``.
+
+    Where two sides of the line are equally near, the earlier side is taken,
+    so the answer never depends on the order the search visits them in.
+    """
+
+    starts = line[:-1]
+    sides = line[1:] - starts
+    tree = shapely.STRtree(shapely.linestrings(np.stack((starts, line[1:]), axis=1)))
+    which, side = tree.query_nearest(shapely.points(points))
+    nearest_side = np.full(len(points), len(sides), dtype=np.int64)
+    np.minimum.at(nearest_side, which, side)
+    nearest_side = np.minimum(nearest_side, len(sides) - 1)
+    start = starts[nearest_side]
+    run = sides[nearest_side]
+    length = np.einsum("ij,ij->i", run, run)
+    along = np.einsum("ij,ij->i", points - start, run) / np.where(length > 0.0, length, 1.0)
+    return start + np.clip(along, 0.0, 1.0)[:, None] * run
 
 
 def _return_spiral_for_region(

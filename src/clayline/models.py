@@ -219,10 +219,22 @@ class Stroke:
     provenance: tuple[Provenance, ...]
     closed: bool
     source_edge_ids: tuple[str, ...]
+    # How many times the line lays each segment within this stroke, one entry
+    # per segment (len(points) - 1). Empty means every segment is laid once,
+    # which is every stroke except those routed over a shared line (Draw lines
+    # drawn on top of each other, planned 2026-12-03): there the shortest way
+    # back between three-way meetings is laid twice, and both of those
+    # traversals carry 2 so Stack can lay half a coil each time.
+    times_laid: tuple[int, ...] = ()
 
     def __post_init__(self) -> None:
         if len(self.points) < 2:
             raise ValueError("a stroke needs at least two points")
+        if self.times_laid:
+            if len(self.times_laid) != len(self.points) - 1:
+                raise ValueError("times_laid needs one entry per stroke segment")
+            if any(isinstance(n, bool) or not isinstance(n, int) or n < 1 for n in self.times_laid):
+                raise ValueError("times_laid entries must be whole numbers of at least 1")
 
     @property
     def length(self) -> float:
@@ -447,8 +459,14 @@ class Profile:
     start_gcode: tuple[str, ...]
     end_gcode: tuple[str, ...]
     gcode_whitelist: tuple[str, ...]
+    # Fastest a stretch laid more than once may run, as a multiple of the print
+    # speed (Pete, 2026-12-03: a line drawn on top of another is laid in two
+    # passes of half a coil each, at up to this many times the speed).
+    repeat_speed_factor: float = 2.0
 
     def __post_init__(self) -> None:
+        if not self.repeat_speed_factor >= 1.0:
+            raise ValueError("repeat_speed_factor must be at least 1")
         if self.default_nozzle_diameter not in self.nozzle_diameters:
             raise ValueError("default nozzle must be in nozzle_diameters")
         if self.virtual_filament_diameter <= 0:

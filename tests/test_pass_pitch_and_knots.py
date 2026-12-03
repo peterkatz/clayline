@@ -39,7 +39,9 @@ CROSSING_SVG = (
     'viewBox="0 0 150 150">'
     '<g fill="none" stroke="#000" stroke-width="4">'
     '<path d="M 0 0 L 0 40 L 40 40 L 40 80 L 80 80 L 80 120 L 120 120"/>'
-    '<path d="M 42 60 L 42 100"/>'
+    # Lines within half a coil (2.5 mm) of each other for three coils are one
+    # line since 0.17.0 (Pete, 2026-12-03), so the bar sits 2.75 mm off, not 2.
+    '<path d="M 42.75 60 L 42.75 100"/>'
     "</g></svg>"
 )
 

@@ -492,6 +492,7 @@ function setEmptyCopy(title, message) {
 
 function invalidateResult(message = "Inputs changed. Slice again to audit a new export.") {
   state.result = null;
+  renderLaidTwice(null);
   revokeBlobUrls();
   window.claylineScrubber?.detach();
   // #toolpathView is the persistent viewport3d host now (like Weave's
@@ -3974,6 +3975,42 @@ function toolpathLift(layerHeight) {
 // same normalization + kind remap Weave's buildTracePayload uses (see
 // weave.js), so there is exactly one reading of trace.moves into a
 // setTrace-shaped payload per concern (R2), not a second parallel one here.
+// Which moves of a trace lie on a stretch the line goes back over (lines drawn
+// on top of each other, Pete, 2026-12-03).  The server names them as inclusive
+// [first, last] runs in trace.meta.laid_twice, and only when there are any, so
+// a drawing without such stretches reads as all zeros here.
+function laidTwiceFlags(trace, count) {
+  const flags = new Uint8Array(count);
+  const runs = trace?.meta?.laid_twice;
+  if (!Array.isArray(runs)) return flags;
+  runs.forEach((run) => {
+    const lo = Math.max(0, Math.trunc(Number(run?.[0])));
+    const hi = Math.min(count - 1, Math.trunc(Number(run?.[1])));
+    for (let i = lo; i <= hi; i += 1) flags[i] = 1;
+  });
+  return flags;
+}
+
+// How much clay and how much speed a stretch laid twice gets, in words.  The
+// multiple is the printer profile's (2 unless it was lowered after a test
+// print), read back from the print file by the server.
+function laidTwiceWords(speed) {
+  const k = Number(speed);
+  if (!Number.isFinite(k) || Math.abs(k - 2) < 1e-6) {
+    return { clay: "half clay", speed: "twice the speed" };
+  }
+  if (Math.abs(k - 1.5) < 1e-6) {
+    return { clay: "two thirds of the clay", speed: "1.5 times the speed" };
+  }
+  return { clay: `${Math.round(100 / k)}% of the clay`, speed: `${k} times the speed` };
+}
+
+// A lighter tint of the same pass colour: no new hue (see viewport3d.js).
+function lightenRGB(rgb) {
+  const mix = 0.55;
+  return [rgb[0] + (1 - rgb[0]) * mix, rgb[1] + (1 - rgb[1]) * mix, rgb[2] + (1 - rgb[2]) * mix];
+}
+
 function buildDrawTracePayload(trace, warnings, beadWidth) {
   const scrubber = window.claylineScrubber;
   if (!scrubber) return null;
@@ -3982,6 +4019,7 @@ function buildDrawTracePayload(trace, warnings, beadWidth) {
   const positions = new Float32Array((norm.n + 1) * 3);
   const kind = new Uint8Array(norm.n + 1);
   const colors = new Float32Array((norm.n + 1) * 3);
+  const twice = laidTwiceFlags(trace, norm.n);
   // Explicit Draw rows are physical passes. Use the exact export trace's
   // global pass index for the same palette the scrubber, labels, and row
   // highlighting use — repeated source artwork still changes color by tier.
@@ -3990,7 +4028,8 @@ function buildDrawTracePayload(trace, warnings, beadWidth) {
     const o = (i + 1) * 3;
     positions[o] = norm.X[i]; positions[o + 1] = norm.Y[i]; positions[o + 2] = norm.Z[i];
     kind[i + 1] = TOOLPATH_KIND_TO_VIEWPORT[norm.KIND[i]] ?? 0;
-    const rgb = norm.KIND[i] === 1 ? scrubber.passRGB(norm.PASS[i]) : scrubber.passRGB(0);
+    let rgb = norm.KIND[i] === 1 ? scrubber.passRGB(norm.PASS[i]) : scrubber.passRGB(0);
+    if (twice[i] && norm.KIND[i] === 1) rgb = lightenRGB(rgb);
     colors[o] = rgb[0]; colors[o + 1] = rgb[1]; colors[o + 2] = rgb[2];
   }
   // Point 0 is the true start (no preceding move to classify it by) —
@@ -4104,6 +4143,7 @@ function showToolpathTooltip(event, info) {
     info.stroke >= 0 ? `stroke ${info.stroke}` : "stroke —",
     `flow ${info.flow.toFixed(3)}×`,
     `bead ${bead.width.toFixed(3)} × ${bead.height.toFixed(3)} mm`,
+    ...(info.laidTwice ? [`Laid twice — ${laidTwiceWords(state.laidTwiceSpeed).clay} each time`] : []),
   ].forEach((line) => {
     const row = document.createElement("div");
     row.textContent = line;
@@ -4129,7 +4169,15 @@ function toolpathPickAt(event) {
   // setTrace's positions[] has one leading true-start entry before move 0
   // (see buildDrawTracePayload) — pointIndex is into THAT array, so the
   // trace.moves / scrubber S-array index is one less.
-  return window.claylineScrubber.moveInfo(pointIndex - 1);
+  const info = window.claylineScrubber.moveInfo(pointIndex - 1);
+  if (!info) return null;
+  const moveCount = state.result.trace?.moves?.length || 0;
+  if (state.laidTwiceFlagsFor !== state.result.trace) {
+    state.laidTwiceFlagsFor = state.result.trace;
+    state.laidTwiceFlags = laidTwiceFlags(state.result.trace, moveCount);
+  }
+  info.laidTwice = state.laidTwiceFlags[info.index] === 1;
+  return info;
 }
 
 function handleToolpathPointerDown(event) {
@@ -4394,7 +4442,30 @@ function renderReport(result) {
     .join(" · ");
   $("#warningTypeSummary").textContent = warningSummary || "No geometry warning types in this slice.";
 
+  renderLaidTwice(result.laid_twice);
   renderWarnings(warnings);
+}
+
+// Draw only: a drawing with lines on top of each other shows a legend line and
+// one sentence; any other job leaves both hidden.
+function renderLaidTwice(summary) {
+  const legend = $("#laidTwiceLegend");
+  const note = $("#laidTwiceNote");
+  const count = Number(summary?.stretches);
+  const mm = Number(summary?.mm_per_layer);
+  const shown = Number.isFinite(count) && count > 0 && Number.isFinite(mm);
+  state.laidTwiceSpeed = summary?.speed;
+  const words = laidTwiceWords(summary?.speed);
+  if (legend) {
+    legend.textContent = `Lighter: laid twice, ${words.clay} each time`;
+    legend.dataset.has = shown ? "1" : "";
+    legend.hidden = !shown || Boolean(window.claylineDraw?.isOpen?.());
+  }
+  if (!note) return;
+  note.hidden = !shown;
+  note.textContent = shown
+    ? `${count} ${count === 1 ? "stretch" : "stretches"} (${Math.round(mm)} mm a layer) ${count === 1 ? "is" : "are"} laid twice, at ${words.clay} and ${words.speed}.`
+    : "";
 }
 
 // The title and hint already say these in plain words. The engine's own sentence for

@@ -1260,6 +1260,16 @@ def _slice_payload(payload: dict[str, Any]) -> dict[str, Any]:
             "helical_eligible": helical_eligible,
         },
     }
+    laid_twice = _laid_twice_summary(trace)
+    if laid_twice is not None:
+        # Only a drawing with lines on top of each other carries this key.  The
+        # speed multiple comes from the print file itself, so the words the
+        # page shows follow the printer profile's value (Pete, 2026-12-03).
+        speed = re.search(r"^; shared_line_speed=([0-9.]+)$", response["gcode"], re.MULTILINE)
+        response["laid_twice"] = {
+            **laid_twice,
+            "speed": float(speed.group(1)) if speed else 2.0,
+        }
     if settle_outcome is not None:
         response["settle_outcome"] = settle_outcome
     _DRAW_COIL_CACHE.clear()
@@ -3240,6 +3250,13 @@ def _prepared_trace_payload(
     indices = {} if stroke_indices is None else dict(stroke_indices)
     elements = {} if stroke_elements is None else dict(stroke_elements)
     moves: list[list[Any]] = []
+    # Stretches the route lays twice (Draw lines drawn on top of each other,
+    # Pete, 2026-12-03), as inclusive [first, last] runs of indices into
+    # `moves`.  The fact travels in `meta`, in its own key, because the flow
+    # column cannot say it (ripple and first-layer factors change flow too) and
+    # no existing move column may shift.  A job with no repeats never gets the
+    # key, so its payload is byte-identical to before.
+    laid_twice_runs: list[list[int]] = []
     for event in prepared.events:
         if not isinstance(event, EmissionMotion):
             continue
@@ -3287,6 +3304,12 @@ def _prepared_trace_payload(
             moves[-1].extend(
                 (deposition_role(event) if kind else None, event.source_move.support_id)
             )
+        if kind == 1 and _times_laid(event.source_move) > 1:
+            last = len(moves) - 1
+            if laid_twice_runs and laid_twice_runs[-1][1] == last - 1:
+                laid_twice_runs[-1][1] = last
+            else:
+                laid_twice_runs.append([last, last])
     initial = prepared.initial_point
     meta: dict[str, Any] = {
         "passes": passes,
@@ -3309,7 +3332,64 @@ def _prepared_trace_payload(
         meta["axis_labels"] = axis_labels
     if layer_labels is not None:
         meta["layer_labels"] = layer_labels
+    if laid_twice_runs:
+        meta["laid_twice"] = laid_twice_runs
     return {"moves": moves, "meta": meta}
+
+
+def _times_laid(move: Any) -> int:
+    for key, value in move.metadata:
+        if key == "times_laid":
+            return int(value or 1)
+    return 1
+
+
+def _laid_twice_summary(trace: dict[str, Any]) -> dict[str, Any] | None:
+    """Count the stretches one layer lays twice, for the result sentence.
+
+    Reads the first layer that has any, from the trace's own marked runs.  A
+    stretch is walked twice, so it counts once per pair of walks and its
+    length is half the walked length.  A run also ends where the line turns
+    straight back on itself, so a line that runs back along itself still reads
+    as two walks.  None when nothing is laid twice (the response then carries
+    nothing new).
+    """
+
+    runs = trace.get("meta", {}).get("laid_twice")
+    if not runs:
+        return None
+    moves = trace["moves"]
+    start = trace["meta"].get("start")
+    first = moves[runs[0][0]]
+    page, layer = first[6], first[4]
+    walks = 0
+    walked_mm = 0.0
+    for lo, hi in runs:
+        if moves[lo][6] != page or moves[lo][4] != layer:
+            continue
+        walks += 1
+        direction = None
+        for index in range(lo, hi + 1):
+            before = moves[index - 1] if index > 0 else start
+            if before is None:
+                continue
+            dx = moves[index][0] - before[0]
+            dy = moves[index][1] - before[1]
+            length = math.hypot(dx, dy)
+            if length <= 1e-9:
+                continue
+            heading = (dx / length, dy / length)
+            turned_back = (
+                direction is not None
+                and direction[0] * heading[0] + direction[1] * heading[1] < -0.5
+            )
+            if turned_back:
+                walks += 1
+            direction = heading
+            walked_mm += length
+    if not walks:
+        return None
+    return {"stretches": (walks + 1) // 2, "mm_per_layer": round(walked_mm / 2.0, 1)}
 
 
 def _trace_payload(emission: Any) -> dict[str, Any]:

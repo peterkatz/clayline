@@ -305,7 +305,7 @@ GCODE_DIGESTS: dict[str, dict[str, str]] = {
         "pattern": "e69b600d7fae700f7ededa1cbac26e6b4449d862b193942ecfc458901325fad5",
     },
     "cylinder-hand-drawn": {
-        "gcode": "158815815e4756c6283eb3b124b6376b7afd4870bebadd512e893b1e90e152b1",
+        "gcode": "6801b44279b72413504dd650abf465c3fee884a5f4905962bd7cdc4d61563d33",
         "capsule": "1dccb8c8780281436c254626a89b5b3e72f07b5f260f81cac2a114c4cbf3b385",
         "pattern": "ef8ff8e7c2dd62cc345deee7af1f07f14db545aa58262abb6b37368fec5c5d9f",
     },
@@ -320,7 +320,7 @@ GCODE_DIGESTS: dict[str, dict[str, str]] = {
         "pattern": "d409ebb92121d4e19879cd832afba2357676939c398973a9462b7543a82afc0a",
     },
     "cylinder-ridge-boost-vase-bottom": {
-        "gcode": "3f1f587abdab787c95d3a5b3e743ab5ffdb509d512fb734720e78aa95e22aec1",
+        "gcode": "2a3a780f30351b9bb6648a81771d28f9bf607a172ecaaf1e5f3b6acf4fca201c",
         "capsule": "2b40ebfea632011983e0de7d18735421ea64f28f8bb23711a22c8ba7647332a6",
         "pattern": "960554fe6a45725f9a2aea0a462234b441dd78dbe3126a90aecb04db6940089a",
     },

@@ -295,6 +295,10 @@ class _StackPoint:
     # Which optional settlement interval owns the segment ending at this
     # point.  Internal recovery evidence only: it is never written to G-code.
     settle_spec_id: int | None = None
+    # How many times the drawing lays the segment ending at this point (Pete,
+    # 2026-12-03: a line drawn on top of another is laid twice at half clay).
+    # 1 is an ordinary segment.
+    times_laid: int = 1
 
 
 @dataclass(frozen=True, slots=True)
@@ -585,6 +589,7 @@ def _run_point_at_arc(run: _Run, arcs: tuple[float, ...], arc: float) -> _StackP
         end.tp_kind,
         end.terrain_segment_kind,
         end.settle_spec_id,
+        end.times_laid,
     )
 
 
@@ -2243,6 +2248,7 @@ def _stack_laid_out_job(
                                 if corrected_thread_protection
                                 else ()
                             )
+                            + ((("times_laid", point.times_laid),) if point.times_laid > 1 else ())
                         ),
                     )
                 )
@@ -2918,6 +2924,17 @@ def _lift_over_deposits_once(
             same_pass_lap = contact_kind is IntersectionKind.LAP or (
                 contact_kind is None and proper_transverse
             )
+            if (
+                support.run_key == run_key
+                and run.points[segment_index + 1].times_laid > 1
+                and run.points[support.segment_index + 1].times_laid > 1
+                and contact_kind is None
+                and not proper_transverse
+            ):
+                # A planned repeat lies on its own earlier traversal on
+                # purpose (Pete, 2026-12-03): each of the two passes lays half
+                # a coil, so the second is not a bead dropped on the first.
+                continue
             if support.run_key == run_key:
                 arc_gap = arcs[segment_index] - support.arc_end
                 if arc_gap <= 1e-6:
@@ -3092,6 +3109,7 @@ def _apply_lift_profiles(
                 end_point.tp_kind,
                 end_point.terrain_segment_kind,
                 end_point.settle_spec_id,
+                end_point.times_laid,
             )
         return base, x, y
 
@@ -3748,7 +3766,13 @@ def _page_runs(
             strokes.reverse()
         for stroke in strokes:
             points = tuple(reversed(stroke.points)) if flip else stroke.points
-            clean = _deduplicate(points)
+            laid = stroke.times_laid
+            if laid and flip:
+                laid = tuple(reversed(laid))
+            if laid:
+                clean, laid = _deduplicate_laid(points, laid)
+            else:
+                clean = _deduplicate(points)
             if len(clean) < 2:
                 raise StackError(f"stroke {stroke.id!r} has no printable length")
             runs.append(
@@ -3765,6 +3789,7 @@ def _page_runs(
                     first_pass_page=first_pass_page,
                     global_pass_index=global_pass_index,
                     global_pass_count=global_pass_count,
+                    times_laid=laid,
                 )
             )
     return tuple(runs)
@@ -3833,6 +3858,7 @@ def _stack_stroke(
     first_pass_page: bool = True,
     global_pass_index: int | None = None,
     global_pass_count: int | None = None,
+    times_laid: tuple[int, ...] = (),
 ) -> _Run:
     settings = job.settings
     distances = [a.distance_to(b) for a, b in pairwise(points)]
@@ -3846,7 +3872,7 @@ def _stack_stroke(
     lead_out_mm = 2.0 * bead_width if settings.joint_boost > 0.0 else 0.0
     lead_in_mm = lead_out_mm + boost_prime_mm if settings.joint_boost > 0.0 else 0.0
     if settings.joint_boost > 0.0:
-        points = _boost_zone_splits(
+        split_points = _boost_zone_splits(
             points,
             distances,
             total,
@@ -3855,6 +3881,10 @@ def _stack_stroke(
             joint_points,
             bead_width,
         )
+        if times_laid:
+            # Every piece of a split segment keeps the segment's own count.
+            times_laid = _laid_after_split(points, times_laid, split_points)
+        points = split_points
         distances = [a.distance_to(b) for a, b in pairwise(points)]
         total = sum(distances)
     if job.z_mode is ZMode.CALIBRATED:
@@ -3951,15 +3981,29 @@ def _stack_stroke(
         if settings.helical:
             z += settings.layer_height * cumulative / total
         _validate_z(z, profile, f"stroke {stroke.id} layer {layer}")
+        point_feed = feed
+        laid_here = 1
+        if times_laid and index:
+            laid_here = times_laid[index - 1]
+        if laid_here > 1:
+            # Pete, 2026-12-03: a stretch laid twice gets half the clay per mm
+            # at twice the speed, so the ram never changes pace.  Applied to
+            # the nominal level, so Protect the thread multiplies on top of it
+            # exactly as on any other line.
+            k = max(1.0, min(float(laid_here), profile.repeat_speed_factor))
+            nominal_flow /= k
+            flow /= k
+            point_feed = feed * k
         output.append(
             _StackPoint(
                 point.x,
                 point.y,
                 z,
                 flow,
-                feed,
+                point_feed,
                 nominal_flow=nominal_flow,
                 tp_kind="+".join(protection_kinds) if protection_kinds else "none",
+                times_laid=laid_here,
             )
         )
 
@@ -4105,6 +4149,61 @@ def _travel_move(
     )
 
 
+def _clipped_times_laid(
+    times_laid: tuple[int, ...],
+    moved: tuple[Point, ...],
+    points: tuple[Point, ...],
+    sources: tuple[int, ...],
+) -> tuple[int, ...]:
+    """How many times each segment of a stroke clipped to the bed is laid.
+
+    A piece of a drawn segment keeps that segment's count.  A walk along the
+    bed edge is no drawn segment: it is laid twice only where another walk of
+    the same stroke runs between the same two points, as happens when both
+    times over a stretch leave the bed there; otherwise, a walk that only
+    partly overlaps another included, it is laid once, at full clay (Pete,
+    2026-12-03: every stretch gets one coil in all).
+    """
+
+    if not times_laid:
+        return ()
+    counts: list[int] = []
+    walks: list[int] = []
+    for index, (start, end) in enumerate(pairwise(points)):
+        source = min(sources[index], len(moved) - 2)
+        a, b = moved[source], moved[source + 1]
+        if _lies_on_segment(start, a, b) and _lies_on_segment(end, a, b):
+            counts.append(times_laid[source])
+        else:
+            counts.append(1)
+            walks.append(index)
+    for index in walks:
+        start, end = points[index], points[index + 1]
+        if start.distance_to(end) <= _EPSILON:
+            continue
+        counts[index] = sum(
+            1 for other in walks if _same_ends(start, end, points[other], points[other + 1])
+        )
+    return tuple(counts)
+
+
+def _same_ends(a: Point, b: Point, c: Point, d: Point) -> bool:
+    """Whether two segments join the same two points, either way round."""
+
+    return (a.distance_to(c) <= 1e-6 and b.distance_to(d) <= 1e-6) or (
+        a.distance_to(d) <= 1e-6 and b.distance_to(c) <= 1e-6
+    )
+
+
+def _lies_on_segment(point: Point, a: Point, b: Point) -> bool:
+    dx, dy = b.x - a.x, b.y - a.y
+    square = dx * dx + dy * dy
+    if square <= _EPSILON * _EPSILON:
+        return point.distance_to(a) <= 1e-6
+    t = max(0.0, min(1.0, ((point.x - a.x) * dx + (point.y - a.y) * dy) / square))
+    return math.hypot(point.x - (a.x + t * dx), point.y - (a.y + t * dy)) <= 1e-6
+
+
 def _translate_plan(
     plan: Plan,
     dx: float,
@@ -4125,7 +4224,7 @@ def _translate_plan(
     page_clipped = False
     for stroke in plan.strokes:
         moved = tuple(shifted(p) for p in stroke.points)
-        points, _sources, excursions = clip_path_to_bounds(moved, stroke.closed, work_bounds)
+        points, sources, excursions = clip_path_to_bounds(moved, stroke.closed, work_bounds)
         if points is moved and not excursions:
             # Fully on the bed — the plain shift, whatever its shape (a
             # single-point dab is a legitimate stroke and stays one).
@@ -4147,7 +4246,13 @@ def _translate_plan(
             continue
         if excursions and overflow_spot is None:
             overflow_spot = excursions[0][0]
-        clipped.append(replace(stroke, points=points))
+        clipped.append(
+            replace(
+                stroke,
+                points=points,
+                times_laid=_clipped_times_laid(stroke.times_laid, moved, points, sources),
+            )
+        )
     strokes = tuple(clipped)
     if overflow_spot is not None:
         clip_notes.append(
@@ -4902,6 +5007,43 @@ def _deduplicate(points: tuple[Point, ...]) -> tuple[Point, ...]:
         if not output or point.distance_to(output[-1]) >= _MIN_SEGMENT_MM:
             output.append(point)
     return tuple(output)
+
+
+def _deduplicate_laid(
+    points: tuple[Point, ...], laid: tuple[int, ...]
+) -> tuple[tuple[Point, ...], tuple[int, ...]]:
+    """Like ``_deduplicate``, keeping one times-laid entry per kept segment."""
+
+    output: list[Point] = []
+    counts: list[int] = []
+    for index, point in enumerate(points):
+        if not output:
+            output.append(point)
+        elif point.distance_to(output[-1]) >= _MIN_SEGMENT_MM:
+            output.append(point)
+            counts.append(laid[index - 1])
+    return tuple(output), tuple(counts)
+
+
+def _laid_after_split(
+    before: tuple[Point, ...],
+    laid: tuple[int, ...],
+    after: tuple[Point, ...],
+) -> tuple[int, ...]:
+    """Give each piece of a split stroke the count of the segment it came from."""
+
+    arcs = [0.0]
+    for a, b in pairwise(before):
+        arcs.append(arcs[-1] + a.distance_to(b))
+    counts: list[int] = []
+    cursor = 0.0
+    for a, b in pairwise(after):
+        length = a.distance_to(b)
+        middle = cursor + length / 2.0
+        source = min(max(bisect.bisect_right(arcs, middle) - 1, 0), len(laid) - 1)
+        counts.append(laid[source])
+        cursor += length
+    return tuple(counts)
 
 
 def _same_stack_point(left: _StackPoint, right: _StackPoint) -> bool:

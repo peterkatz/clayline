@@ -1187,11 +1187,122 @@
   // take their own turn, so every cell pair is considered exactly once.
   const NEIGHBOUR_CELLS = [[0, 0], [1, 0], [1, 1], [0, 1], [-1, 1]];
 
-  // Mirrors the planner's two merge rules and no others:
+  // True when stroke A's centreline stays within `reach` of stroke B's for an
+  // unbroken length of at least `needed` (lines drawn on top of each other,
+  // Pete, 2026-12-03).  A is walked at a fixed step; each step asks how far the
+  // nearest point of B is.  A sample is "on top" when that is within reach, and
+  // the run is counted in mm along A.
+  // The planner's alongside test (plan.py _SHARE_ALIGN, and the 0.05 mm under
+  // which two lines simply lie on each other).
+  const SHARE_ALIGN = 0.5;
+  const SHARE_TOUCH = 0.05;
+
+  function runsAlong(a, b, box, reach, needed) {
+    if (b.length < 2) return false;
+    const bMinX = box.minX - reach / 2;
+    const bMaxX = box.maxX + reach / 2;
+    const bMinY = box.minY - reach / 2;
+    const bMaxY = box.maxY + reach / 2;
+    // Cheap first look: the length of A inside B's grown bounding box bounds
+    // any run from above, so most neighbours are dismissed without a single
+    // distance measurement.
+    let inside = 0;
+    for (let i = 0; i < a.length - 1; i++) {
+      const p = a[i];
+      const q = a[i + 1];
+      if (Math.max(p.x, q.x) < bMinX || Math.min(p.x, q.x) > bMaxX
+        || Math.max(p.y, q.y) < bMinY || Math.min(p.y, q.y) > bMaxY) continue;
+      inside += Math.sqrt((q.x - p.x) * (q.x - p.x) + (q.y - p.y) * (q.y - p.y));
+      if (inside >= needed) break;
+    }
+    if (inside < needed) return false;
+    const bs = [];
+    for (let i = 0; i < b.length - 1; i++) {
+      bs.push({
+        p: b[i], q: b[i + 1],
+        minX: Math.min(b[i].x, b[i + 1].x) - reach, maxX: Math.max(b[i].x, b[i + 1].x) + reach,
+        minY: Math.min(b[i].y, b[i + 1].y) - reach, maxY: Math.max(b[i].y, b[i + 1].y) + reach,
+      });
+    }
+    const step = Math.max(needed / 40, 0.2);
+    let run = 0;
+    let carry = 0;
+    let before = null;
+    for (let i = 0; i < a.length - 1; i++) {
+      const length = dist(a[i], a[i + 1]);
+      if (length < EPSILON) continue;
+      const dx = (a[i + 1].x - a[i].x) / length;
+      const dy = (a[i + 1].y - a[i].y) / length;
+      // Samples sit at fixed distances along the whole line, so the step does
+      // not depend on where the flattening put its points.
+      let at = carry;
+      for (; at <= length; at += step) {
+        const u = at / length;
+        const p = { x: a[i].x + (a[i + 1].x - a[i].x) * u, y: a[i].y + (a[i + 1].y - a[i].y) * u };
+        // The nearest point of B, wherever it lies within reach.
+        let best = Infinity;
+        let fx = 0;
+        let fy = 0;
+        for (const seg of bs) {
+          if (p.x < seg.minX || p.x > seg.maxX || p.y < seg.minY || p.y > seg.maxY) continue;
+          const vx = seg.q.x - seg.p.x;
+          const vy = seg.q.y - seg.p.y;
+          const l2 = vx * vx + vy * vy;
+          const t = l2 < 1e-12 ? 0 : clamp(((p.x - seg.p.x) * vx + (p.y - seg.p.y) * vy) / l2, 0, 1);
+          const footX = seg.p.x + t * vx;
+          const footY = seg.p.y + t * vy;
+          const d = Math.hypot(footX - p.x, footY - p.y);
+          if (d < best) { best = d; fx = footX; fy = footY; }
+        }
+        // As the planner does (plan.py _find_shared_stretches): only a
+        // neighbour alongside counts, not one the line merely runs up to, so
+        // the offset to it must point mostly across the line, not along it.
+        let near = false;
+        if (best <= reach + EPSILON) {
+          if (best <= SHARE_TOUCH) {
+            near = true;
+          } else {
+            const ox = fx - p.x;
+            const oy = fy - p.y;
+            let along = Math.abs(ox * dx + oy * dy);
+            if (at < EPSILON && before) along = Math.min(along, Math.abs(ox * before.x + oy * before.y));
+            near = along <= SHARE_ALIGN * best;
+          }
+        }
+        if (near) {
+          run += step;
+          if (run >= needed) return true;
+        } else {
+          run = 0;
+        }
+      }
+      carry = at - length;
+      before = { x: dx, y: dy };
+    }
+    return false;
+  }
+
+  // The answer for one pair of strokes is remembered on the first stroke until
+  // either is edited (every edit bumps `rev`) or the coil or tolerance changes,
+  // so a drag re-measures only the pairs that include the stroke being moved.
+  let onTopSerial = 0;
+  // The last answer for each drawing, dropped with the drawing itself.
+  const onTopLast = new WeakMap();
+  function onTopId(stroke) {
+    const cache = cacheOf(stroke);
+    if (!cache.topId) cache.topId = ++onTopSerial;
+    return cache.topId;
+  }
+
+  // Mirrors the planner's merge rules and no others:
   //   · ends within weldTol chain any two strokes (plan.py:_build_weld_graph);
   //   · CLOSED loops whose centrelines pass within the fuse tolerance merge
   //     through kiss-hop (plan.py:_detect_kiss_edges works on closed segments
-  //     only), and only when kiss is on.
+  //     only), and only when kiss is on;
+  //   · lines whose centrelines stay within half a coil of each other for at
+  //     least three coil widths (or a line running back along itself) are one
+  //     line, whether or not kiss is on (Draw, lines drawn on top of each other,
+  //     Pete, 2026-12-03).
   function continuity(doc, options = {}) {
     const {
       bead = DEFAULT_BEAD,
@@ -1307,6 +1418,112 @@
             }
           }
         }
+      }
+    }
+
+    // Lines drawn on top of each other.  Bounding boxes grown by half a coil
+    // keep this to the few pairs that can possibly lie on one another.
+    if (n > 1 && bead > 0) {
+      const reach = bead / 2;
+      const needed = 3 * bead;
+      // While no line is added, removed or edited and no setting changes, the
+      // pairs found last time are the answer again: a readout with nothing new
+      // to say costs one look along the list of lines.
+      const settings = `${reach}|${tol}|${weldTol}|${kiss}|${fuseTol}`;
+      const last = onTopLast.get(doc);
+      let same = !!last && last.settings === settings && last.strokes.length === n;
+      for (let i = 0; same && i < n; i++) {
+        if (last.strokes[i] !== strokes[i] || last.revs[i] !== (strokes[i].rev || 0)) same = false;
+      }
+      if (same) {
+        for (const [left, right] of last.pairs) join(left, right);
+      } else {
+        const found = [];
+        const boxes = [];
+        strokes.forEach((stroke, si) => {
+          if (stroke.pts.length < 2) return;
+          // The grown box is kept on the stroke until it is edited.
+          const cache = cacheOf(stroke);
+          const rev = stroke.rev || 0;
+          let box = cache.topBox;
+          if (!box || cache.topRev !== rev || cache.topTol !== tol || cache.topReach !== reach) {
+            const b = strokeBounds(stroke, tol);
+            box = b && {
+              si, id: onTopId(stroke), memo: new Map(),
+              rMinX: b.minX, rMaxX: b.maxX, rMinY: b.minY, rMaxY: b.maxY, minX: b.minX - reach / 2 - EPSILON, maxX: b.maxX + reach / 2 + EPSILON,
+              minY: b.minY - reach / 2 - EPSILON, maxY: b.maxY + reach / 2 + EPSILON,
+            };
+            cache.topBox = box;
+            cache.topRev = rev;
+            cache.topTol = tol;
+            cache.topReach = reach;
+          }
+          if (!box) return;
+          box.si = si;
+          boxes.push(box);
+        });
+        // Flattened on first need only: a drawing of far-apart lines never pays.
+        const flats = new Map();
+        const flatOf = (si) => {
+          let pts = flats.get(si);
+          if (!pts) { pts = flattenStroke(strokes[si], tol).pts; flats.set(si, pts); }
+          return pts;
+        };
+        // A grid of cells three coils wide; a pair is looked at only in the one
+        // cell holding the corner where their boxes begin to overlap.
+        const cellSize = Math.max(bead * 3, 1e-6);
+        const cellsOf = new Map();
+        for (const box of boxes) {
+          const x0 = Math.floor(box.minX / cellSize);
+          const x1 = Math.floor(box.maxX / cellSize);
+          const y0 = Math.floor(box.minY / cellSize);
+          const y1 = Math.floor(box.maxY / cellSize);
+          for (let gx = x0; gx <= x1; gx++) {
+            for (let gy = y0; gy <= y1; gy++) {
+              const key = cellKey(gx, gy);
+              const list = cellsOf.get(key);
+              if (list) list.push(box); else cellsOf.set(key, [box]);
+            }
+          }
+        }
+        for (const [key, list] of cellsOf) {
+          if (list.length < 2) continue;
+          for (let bi = 0; bi < list.length; bi++) {
+            const box = list[bi];
+            for (let oi = bi + 1; oi < list.length; oi++) {
+              const other = list[oi];
+              if (other.minX > box.maxX || box.minX > other.maxX) continue;
+              if (other.minY > box.maxY || box.minY > other.maxY) continue;
+              // The boxes' true (corner to corner) distance must be within reach.
+              const gapX = Math.max(0, box.rMinX - other.rMaxX, other.rMinX - box.rMaxX);
+              const gapY = Math.max(0, box.rMinY - other.rMaxY, other.rMinY - box.rMaxY);
+              if (gapX * gapX + gapY * gapY > (reach + EPSILON) * (reach + EPSILON)) continue;
+              const cx = Math.floor(Math.max(box.minX, other.minX) / cellSize);
+              const cy = Math.floor(Math.max(box.minY, other.minY) / cellSize);
+              if (cellKey(cx, cy) !== key) continue;
+              if (find(other.si) === find(box.si)) continue;
+              const first = strokes[box.si];
+              const second = strokes[other.si];
+              const memo = box.memo;
+              const memoKey = other.id;
+              const seen = memo.get(memoKey);
+              const revA = first.rev || 0;
+              const revB = second.rev || 0;
+              let hit;
+              if (seen && seen.revA === revA && seen.revB === revB && seen.reach === reach && seen.tol === tol) {
+                hit = seen.hit;
+              } else {
+                hit = runsAlong(flatOf(box.si), flatOf(other.si), other, reach, needed)
+                  || runsAlong(flatOf(other.si), flatOf(box.si), box, reach, needed);
+                memo.set(memoKey, { revA, revB, reach, tol, hit });
+              }
+              if (hit) { join(box.si, other.si); found.push([box.si, other.si]); }
+            }
+          }
+        }
+        onTopLast.set(doc, {
+          settings, pairs: found, strokes: strokes.slice(), revs: strokes.map((stroke) => stroke.rev || 0),
+        });
       }
     }
 

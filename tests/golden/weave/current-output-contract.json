@@ -59,7 +59,7 @@
     },
     "lobed-weave-zblend-bottom3.gcode": {
       "layer_count": 15,
-      "sha256": "bcf5ec720749a6cfe9525d987cfbb587a046c347110d03aed8d3202fdeda8bf9",
+      "sha256": "9d4a84383b618ee3fcf3415dcf61da28144f210dcae9ccc5775abf8a64953c17",
       "warning_counts": {
         "overhang": 1
       }

@@ -341,6 +341,7 @@ def _region_strokes(
             island_index=region_ordinal,
             tolerance=tolerance,
             rounded=rounded,
+            smooth=fill_kind == "spiral",
         )
 
     def ending_at_the_rim(area: Polygon, strokes: tuple[FloatArray, ...]) -> tuple[FloatArray, ...]:
@@ -618,16 +619,18 @@ def one_way_spiral(
     seat: tuple[float, float],
     overlap_fraction: float,
 ) -> tuple[FloatArray, Polygon]:
-    """A floor's spiral of closed rings from its rim inward, starting beside ``seat``.
+    """A floor's one-way spiral from its rim inward, starting beside ``seat``.
 
-    Filled inside ``region`` — the floor's area inside its own wall — or where
-    that will not take it, the outline cut back to the wall
-    (:func:`floor_areas`), or failing both, the outline the plan filled.  The
-    second answer is the area actually filled, which every step into or out of
-    the spiral is proved against.  Should even the outline refuse a spiral
-    seated there, the plan's own rule fills it from its usual start: asking a
-    floor to start somewhere better must never cost a print that had a bottom.
-    Laid backwards, it runs from the centre out and ends beside ``seat``.
+    One smooth spiral where the floor takes one (since 0.17.4), and otherwise
+    the spiral of closed rings.  Filled inside ``region`` — the floor's area
+    inside its own wall — or where that will not take it, the outline cut back
+    to the wall (:func:`floor_areas`), or failing both, the outline the plan
+    filled.  The second answer is the area actually filled, which every step
+    into or out of the spiral is proved against.  Should even the outline
+    refuse a spiral seated there, the plan's own rule fills it from its usual
+    start: asking a floor to start somewhere better must never cost a print
+    that had a bottom.  Laid backwards, it runs from the centre out and ends
+    beside ``seat``.
     """
 
     spacing = sliced.bead_width * (1.0 - overlap_fraction)
@@ -649,6 +652,7 @@ def one_way_spiral(
                 tolerance=stroke.tolerance,
                 start_near=seat,
                 rounded=rounded,
+                smooth=True,
             )
         except (FillError, ShapelyError):
             continue
@@ -661,6 +665,7 @@ def one_way_spiral(
         island_index=stroke.region_ordinal,
         tolerance=stroke.tolerance,
         rounded=stroke.rounded,
+        smooth=True,
     )
     return points, stroke.region
 
@@ -1024,6 +1029,7 @@ def lay_toward(
                 tolerance=first.tolerance,
                 start_near=(float(toward[0]), float(toward[1])),
                 rounded=first.rounded,
+                smooth=True,
             )
         except (FillError, ShapelyError):
             return (*sides, first.spiral.points)

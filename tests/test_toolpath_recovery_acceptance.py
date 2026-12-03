@@ -400,7 +400,11 @@ def test_four_real_pages_remain_bounded_instead_of_building_a_terrain_tower() ->
         "peacock",
         "peacock",
     ]
-    assert max(_print_zs(body)) == pytest.approx(12.0)
+    # Since 0.17.0 the peacock's lines drawn on top of each other are one line
+    # (Pete, 2026-12-03), so two of its strokes on the top copy now end on a
+    # lap ride at 12 mm and the thread release rises one layer from there.
+    # The clay itself still tops out at 12 mm, one layer over nominal.
+    assert max(_print_zs(body)) == pytest.approx(14.0)
     assert "; parameter.stack_page_3_z_max_mm=12.0" in body["gcode"]
     assert "; parameter.stack_page_3_material_z_max_mm=10.0" in body["gcode"]
     assert "; parameter.stack_total_height_mm=10.0" in body["gcode"]

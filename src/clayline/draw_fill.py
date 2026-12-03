@@ -1118,16 +1118,25 @@ def _joined_stroke(fill: Stroke, line: Stroke) -> Stroke:
     """The first line with its fill run on in front of it, as one stroke."""
 
     line_points = line.points
+    # How many times each segment is laid: a stretch the line goes back over
+    # keeps its count, the fill and the hops between are laid once.
+    line_times = line.times_laid or (1,) * (len(line_points) - 1)
     if line.closed and line_points[-1] != line_points[0]:
         line_points = (*line_points, line_points[0])
+        line_times = (*line_times, 1)
+    joining_times: tuple[int, ...] = (1,)
     if fill.points[-1] == line_points[0]:
         line_points = line_points[1:]
+        joining_times = ()
+    fill_times = fill.times_laid or (1,) * (len(fill.points) - 1)
+    times = (*fill_times, *joining_times, *line_times)
     return Stroke(
         id=line.id,
         points=(*fill.points, *line_points),
         provenance=_unique((*line.provenance, *fill.provenance)),
         closed=False,
         source_edge_ids=_unique((*line.source_edge_ids, *fill.source_edge_ids)),
+        times_laid=times if any(count != 1 for count in times) else (),
     )
 
 

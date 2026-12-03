@@ -50,6 +50,10 @@ _PRINT_METADATA_KEYS = (
     "layer_climb_flow_multiplier",
     "layer_climb_feed_mm_s",
     "terminal_release_tail",
+    # A stretch the line lays more than once says how many times, so lint can
+    # hold it to its share of the clay (Pete, 2026-12-03).  Only such moves
+    # carry the key, so every other line keeps its bytes.
+    "times_laid",
 )
 _PRINT_REVISION3_TRIGGER_KEYS = frozenset(_PRINT_METADATA_KEYS) - {"deposition_run_id"}
 

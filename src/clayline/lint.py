@@ -53,6 +53,7 @@ _ZBLEND_SAMPLE = re.compile(r"\bzsample=(\d+)\b")
 _MATERIAL_Z0 = re.compile(r"\bmatz0=(-?(?:\d+(?:\.\d*)?|\.\d+))\b")
 _MATERIAL_Z1 = re.compile(r"\bmatz1=(-?(?:\d+(?:\.\d*)?|\.\d+))\b")
 _TERRAIN_KIND = re.compile(r"\bterrain=([a-z_]+)\b")
+_TIMES_LAID = re.compile(r"\btimes_laid=(\d+)\b")
 _THERMAL_OR_FAN = {"M104", "M105", "M106", "M107", "M109", "M140", "M190"}
 # The crossing motions a job with ``keep_clay_flowing=true`` turns into clay.
 _CROSSING_KINDS = frozenset({"travel_lift", "travel_xy", "travel_approach"})
@@ -369,6 +370,11 @@ def lint_gcode(
     # then every crossing between two lines carries one full bead per mm.  With
     # the key absent nothing below behaves any differently.
     keep_clay_flowing = _keep_clay_flowing_header(header, issue)
+    # A drawing with a stretch laid more than once says so in its header; absent,
+    # nothing below behaves any differently (Pete, 2026-12-03).
+    shared_line_speed = _shared_line_speed_header(header, issue)
+    shared_line_motions: list[_SharedLineMotion] = []
+    shared_line_feed: float | None = None
     crossing_bead = _full_bead_e_per_mm(header, profile, issue) if keep_clay_flowing else None
     # Stack pieces: a piece may stand taller than the next line printed, so the
     # Weave climb rule holds within each line, and every motion is replayed
@@ -882,6 +888,8 @@ def lint_gcode(
                 motion_time += length / feed_mm_s
 
         delta_e: float | None = None
+        if shared_line_speed is not None and "F" in words and words["F"] > 0:
+            shared_line_feed = words["F"] / 60.0
         if "E" in words:
             if state.e_absolute:
                 delta_e = words["E"] - state.e
@@ -944,6 +952,34 @@ def lint_gcode(
                 # E per second is the other half of the flow: the crossing
                 # runs at the feed of the line it leads to (checked there).
                 flowing_crossing_feeds.append((line_number, words.get("F")))
+        if (
+            shared_line_speed is not None
+            and block == "body"
+            and not pressure
+            and kind == "print"
+            and shared_line_feed is not None
+            and all(value is not None for value in (*old[:2], *target[:2]))
+        ):
+            page_match = _PAGE.search(comment)
+            layer_match = _LAYER.search(comment)
+            stroke_match = _STROKE.search(comment)
+            laid_match = _TIMES_LAID.search(comment)
+            shared_line_motions.append(
+                _SharedLineMotion(
+                    line_number,
+                    (
+                        page_match.group(1) if page_match else "",
+                        layer_match.group(1) if layer_match else "",
+                        stroke_match.group(1) if stroke_match else f"#{stroke_count}",
+                    ),
+                    int(laid_match.group(1)) if laid_match else 1,
+                    (float(old[0]), float(old[1])),
+                    (float(target[0]), float(target[1])),
+                    0.0 if delta_e is None else delta_e,
+                    shared_line_feed,
+                    delta_e is not None and delta_e > 1e-9 and "note=" not in comment,
+                )
+            )
         if keep_clay_flowing and block == "body" and not pressure and kind == "print":
             line_feed = words.get("F")
             for crossing_line, crossing_feed in flowing_crossing_feeds:
@@ -1372,6 +1408,12 @@ def lint_gcode(
             thread_protection_audit,
         ):
             issue(failure.code, failure.message, failure.line_number)
+
+    if shared_line_speed is not None:
+        for line_number, message in _shared_line_findings(
+            shared_line_motions, shared_line_speed, header
+        ):
+            issue("shared_line_clay", message, line_number)
 
     stats = LintStats(
         line_count=len(lines),
@@ -2907,6 +2949,204 @@ class _ConeReplay:
                         "is the least allowed"
                     )
         return None
+
+
+@dataclass(frozen=True, slots=True)
+class _SharedLineMotion:
+    line_number: int
+    # One line on one layer of one page: only there can a stretch be laid
+    # over itself.
+    group: tuple[str, str, str]
+    # How many times the file says the stretch is laid (1 when it says nothing).
+    laid: int
+    start: tuple[float, float]
+    end: tuple[float, float]
+    delta_e: float
+    feed_mm_s: float
+    # Whether the motion's clay and pace can be judged: it carries clay and is
+    # no prime ramp or tail.  Every other motion still counts as laid ground.
+    judged: bool
+
+    @property
+    def length(self) -> float:
+        return math.dist(self.start, self.end)
+
+
+def _shared_line_speed_header(header: dict[str, str], issue: Any) -> float | None:
+    """Read ``shared_line_speed``: absent is off, otherwise a multiple of 1 or more."""
+
+    raw = header.get("shared_line_speed")
+    if raw is None:
+        return None
+    try:
+        value = float(raw)
+    except ValueError:
+        value = math.nan
+    if not math.isfinite(value) or value < 1.0:
+        issue("header", f"shared_line_speed={raw!r}; the key is a speed multiple of at least 1")
+        return None
+    return value
+
+
+def _shared_line_findings(
+    motions: list[_SharedLineMotion],
+    speed: float,
+    header: dict[str, str],
+) -> list[tuple[int, str]]:
+    """Check every stretch the file marks as laid more than once.
+
+    A marked stretch must really be laid again: another marked motion of the
+    same line, layer and page passes over its middle, going the same way or
+    back.  Otherwise the mark would thin a stretch that is laid only once.
+    Its clay per mm, set against the nearest unmarked motion of the line (or of
+    the layer, when the whole line is laid twice), must be 1/k of it, and its
+    speed k times the other's, where k is how many times it is laid, capped by
+    the header's speed, and up to the thread-protection ratio either may carry;
+    the ram's own pace (clay per second) is then unchanged.  Unmarked motions
+    are not judged here, so a file lints as it did before wherever it marks
+    nothing (Pete, 2026-12-03).
+    """
+
+    if not motions:
+        return []
+    boost = _header_float(header, "parameter.joint_boost", fallback=0.0) or 0.0
+    corrected = header.get("parameter.thread_protection_model") == "extra-clay-slowdown-v1"
+    ratios = (1.0, 1.0 + boost) if boost > 0.0 else (1.0,)
+    ripple = abs(_header_float(header, "parameter.flow_modulation", fallback=0.0) or 0.0)
+    tolerance = 0.02 + 2.0 * ripple
+    # Hand ripple swings the clay along the line by 1 +/- ripple, so a stretch
+    # at a crest set against a neighbour in a trough differs by up to
+    # (1 + ripple) / (1 - ripple), on top of the 2% the file's rounding needs.
+    swing = (1.0 + ripple) / (1.0 - ripple) if ripple < 1.0 else math.inf
+    clay_low, clay_high = 0.98 / swing, 1.02 * swing
+    cell = 5.0
+
+    by_group: dict[tuple[str, str, str], list[_SharedLineMotion]] = {}
+    plain_by_layer: dict[tuple[str, str], list[_SharedLineMotion]] = {}
+    for motion in motions:
+        if motion.length > 1e-9:
+            by_group.setdefault(motion.group, []).append(motion)
+        if motion.laid == 1 and motion.judged and motion.length >= 0.5:
+            plain_by_layer.setdefault(motion.group[:2], []).append(motion)
+
+    findings: list[tuple[int, str]] = []
+    for group_motions in by_group.values():
+        marked = [index for index, motion in enumerate(group_motions) if motion.laid > 1]
+        if not marked:
+            continue
+        grid: dict[tuple[int, int], list[int]] = {}
+        for index in marked:
+            motion = group_motions[index]
+            steps = max(1, math.ceil(motion.length / (cell / 2.0)))
+            keys = {
+                (
+                    math.floor(
+                        (motion.start[0] + (motion.end[0] - motion.start[0]) * t / steps) / cell
+                    ),
+                    math.floor(
+                        (motion.start[1] + (motion.end[1] - motion.start[1]) * t / steps) / cell
+                    ),
+                )
+                for t in range(steps + 1)
+            }
+            for key in keys:
+                grid.setdefault(key, []).append(index)
+
+        def laid_again(
+            index: int,
+            group_motions: list[_SharedLineMotion] = group_motions,
+            grid: dict[tuple[int, int], list[int]] = grid,
+        ) -> bool:
+            motion = group_motions[index]
+            mx = (motion.start[0] + motion.end[0]) / 2.0
+            my = (motion.start[1] + motion.end[1]) / 2.0
+            cx, cy = math.floor(mx / cell), math.floor(my / cell)
+            for other_index in sorted(
+                {
+                    j
+                    for dx in (-1, 0, 1)
+                    for dy in (-1, 0, 1)
+                    for j in grid.get((cx + dx, cy + dy), ())
+                }
+            ):
+                if other_index == index:
+                    continue
+                other = group_motions[other_index]
+                ox, oy = other.start
+                dx, dy = other.end[0] - ox, other.end[1] - oy
+                square = dx * dx + dy * dy
+                t = max(0.0, min(1.0, ((mx - ox) * dx + (my - oy) * dy) / square))
+                if math.hypot(mx - (ox + t * dx), my - (oy + t * dy)) > 1e-4:
+                    continue
+                # Parallel as well as touching: the other motion carries on
+                # through the middle in the same line, either direction.  The
+                # file rounds to a micron, so a piece half a millimetre long
+                # can lean by a few millionths; anything under a ten
+                # thousandth of a radian is the same line.
+                mdx, mdy = motion.end[0] - motion.start[0], motion.end[1] - motion.start[1]
+                if abs(mdx * dy - mdy * dx) <= 1e-4 * math.sqrt(square) * motion.length:
+                    return True
+            return False
+
+        ordinary = [
+            index
+            for index, motion in enumerate(group_motions)
+            if motion.laid == 1 and motion.judged and motion.length >= 0.5
+        ]
+        for index in marked:
+            motion = group_motions[index]
+            if motion.length < 0.5:
+                continue
+            if not laid_again(index):
+                findings.append(
+                    (
+                        motion.line_number,
+                        f"a stretch marked as laid {motion.laid} times is laid only once here, "
+                        "so it would get too little clay",
+                    )
+                )
+                continue
+            if not motion.judged:
+                continue
+            if ordinary:
+                neighbour = group_motions[min(ordinary, key=lambda j: (abs(j - index), j))]
+            else:
+                # A line laid twice from end to end has no stretch of its own
+                # laid once; the nearest such stretch of the same layer stands
+                # in for it.
+                others = plain_by_layer.get(motion.group[:2])
+                if not others:
+                    continue
+                neighbour = min(
+                    others,
+                    key=lambda other, at=motion.line_number: (
+                        abs(other.line_number - at),
+                        other.line_number,
+                    ),
+                )
+            k = min(float(motion.laid), speed)
+            clay = (motion.delta_e / motion.length) / (neighbour.delta_e / neighbour.length)
+            pace = motion.feed_mm_s / neighbour.feed_mm_s
+            ok = False
+            for mine in ratios:
+                for theirs in ratios:
+                    want_clay = mine / (k * theirs)
+                    want_pace = k * theirs / mine if corrected else k
+                    if (
+                        clay_low * want_clay <= clay <= clay_high * want_clay
+                        and abs(pace - want_pace) <= tolerance * want_pace
+                    ):
+                        ok = True
+            if not ok:
+                findings.append(
+                    (
+                        motion.line_number,
+                        f"a stretch laid again carries {clay:.3g} of its line's clay per mm at "
+                        f"{pace:.3g} of its pace; it should carry 1/{k:g} of the clay at "
+                        f"{k:g} times the pace",
+                    )
+                )
+    return findings
 
 
 def _keep_clay_flowing_header(header: dict[str, str], issue: Any) -> bool:

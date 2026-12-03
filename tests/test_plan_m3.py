@@ -277,16 +277,12 @@ def test_photo_fixture_deliberate_overlaps_are_fuses_not_warnings() -> None:
 def test_hairpin_open_spiral_and_close_parallel_lines_fire_honest_warnings() -> None:
     hairpin = plan_design(ingest_svg(SVG / "hairpin.svg"), nozzle_diameter=5)
     spiral = plan_design(ingest_svg(SVG / "open-spiral.svg"), nozzle_diameter=5)
+    # Lines within half a coil (2.5 mm) of each other are one line since 0.17.0
+    # (Pete, 2026-12-03), so these sit 2.75 mm apart, still under the 3 mm warning.
     parallel = plan_design(
         _design(
             ((0, 0), (40, 0)),
-            (
-                (
-                    0,
-                    2,
-                ),
-                (40, 2),
-            ),
+            ((0, 2.75), (40, 2.75)),
         ),
         bead_width=5,
     )
@@ -298,7 +294,7 @@ def test_hairpin_open_spiral_and_close_parallel_lines_fire_honest_warnings() -> 
     assert len(_warning(spiral, WarningCode.OPEN_END)) == 2
     under = _warning(parallel, WarningCode.UNDER_SPACED)
     assert len(under) == 1
-    assert under[0].point == Point(0, 1)
+    assert under[0].point == Point(0, 1.375)
     assert "not kiss-merged" in under[0].message
 
 

@@ -89,7 +89,7 @@ def _request(name: str | Path, passes: int = 1, **values: Any) -> PipelineReques
     )
 
 
-def _slice(name: str, passes: int = 1, **values: Any) -> PipelineResult:
+def _slice(name: str | Path, passes: int = 1, **values: Any) -> PipelineResult:
     return build_pipeline(_request(name, passes, **values))
 
 
@@ -886,12 +886,22 @@ def test_a_fill_further_than_a_coil_and_a_half_from_its_line_lifts_instead() -> 
     assert travel.lift == 4.0
 
 
-def test_a_run_on_that_would_cross_a_drawn_line_lifts_instead() -> None:
+def test_a_run_on_that_would_cross_a_drawn_line_lifts_instead(tmp_path: Path) -> None:
     """A line drawn in from the square's side 1 mm from the corner its line
     starts on: the fill's nearest corner is 6.4 mm from the line's start,
     within a coil and a half, but the step would cross that line's coil."""
 
-    plan = _slice("spur-by-corner.svg").plans[0]
+    # Lines within half a coil of each other for three coils (15 mm) are one
+    # line since 0.17.0 (Pete, 2026-12-03), so the line drawn in is 12 mm long,
+    # not 40 mm.
+    source = tmp_path / "short-spur.svg"
+    source.write_text(
+        (FIXTURES / "spur-by-corner.svg")
+        .read_text(encoding="utf-8")
+        .replace("M 149 50 L 149 90", "M 149 50 L 149 62"),
+        encoding="utf-8",
+    )
+    plan = _slice(source).plans[0]
     fill, line, spur = plan.strokes
     assert fill.id.startswith("fill-") and line.closed and not spur.closed
     first, _between_lines = plan.travels

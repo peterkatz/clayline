@@ -362,9 +362,12 @@ def test_open_ends_within_the_weld_tolerance_chain_but_open_lines_never_fuse() -
         const doc = core.createDocument({width: 381, height: 381});
         core.addStroke(doc, core.createStroke([{x: 40, y: 40}, {x: 90, y: 40}], [0], false));
         core.addStroke(doc, core.createStroke([{x: 90.2, y: 40}, {x: 140, y: 40}], [0], false));
-        // A third open line running 0.5 mm alongside: the planner's kiss-hop is
-        // closed-loop only (plan.py:_detect_kiss_edges), so this must NOT merge.
-        core.addStroke(doc, core.createStroke([{x: 40, y: 40.5}, {x: 140, y: 40.5}], [0], false));
+        // A third open line running a coil and a bit alongside (6 mm for a 5 mm
+        // coil, beyond the half-coil that counts as "on top of each other",
+        // Pete, 2026-12-03): the planner's kiss-hop is closed-loop only
+        // (plan.py:_detect_kiss_edges), so this must NOT merge.  Closer than
+        // half a coil it now does, see test_draw_shared_lines_readout.py.
+        core.addStroke(doc, core.createStroke([{x: 40, y: 46}, {x: 140, y: 46}], [0], false));
         const welded = core.continuity(doc, {bead: 5, overlap: 0.2, weldTol: 0.25});
         const tight = core.continuity(doc, {bead: 5, overlap: 0.2, weldTol: 0.1});
         assert.equal(welded.strokes, 2);

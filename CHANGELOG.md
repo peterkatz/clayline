@@ -2,6 +2,82 @@
 
 What changed in each release of Clayline, newest first. Dates are release dates.
 
+## 0.17.4 — 2026-12-03
+
+### Mesh Mode: a cup's floor is one smooth spiral
+- The floor used to be laid as rings, one inside the other, with a short step
+  in from each ring to the next. All the steps fell in one line, and on a
+  finished cup that line showed across the floor from the middle to the rim.
+- Now the outermost ring goes once round beside the wall, and inside it the
+  line turns gradually inward as it goes round, by the same spacing the
+  rings had, until it reaches the middle. It never steps across, so there is
+  no line.
+- Next to the outermost ring the spiral eases in over its first two turns:
+  they start a little closer than the usual spacing and widen to it, so the
+  coils overlap more there. Those are the only uneven turns.
+- Floors take a little more clay than before (about 2 to 3 percent on the
+  cups tried, 4 to 5 percent on the vases) and a moment longer to
+  work out.
+- Near the middle the spiral stops as soon as the floor is covered, so a
+  small or narrow floor gets no extra turn laid on top of clay already there.
+  A round floor then finishes with one short move into the very middle, so
+  the layers of the base still meet there.
+- A floor with a hole in it, or one pinched into two lobes, is laid as rings
+  as before. So is a floor with Fill overlap 0, where the coils only touch.
+  A floor that goes in and comes back out to finish beside its own wall is
+  also laid as before.
+- Draw is unchanged.
+
+## 0.17.3 — 2026-12-03
+
+### Right-click a picture: copy it, open it in Preview, or save it
+- In the Mesh image browser, and anywhere else Clayline shows a picture,
+  **Copy Image** now copies the picture itself, so it pastes as a picture
+  into any app that takes pictures.
+- **Open Image in Preview** opens the picture in Preview, where you can look
+  at it, mark it up or export it.
+- **Download Image** saves the picture in your Downloads folder, named for
+  it, and shows it in Finder.
+- All three give the picture as the browser shows it, 256 pixels across.
+
+## 0.17.0 — 2026-12-03
+
+### Draw: lines drawn on top of each other print as one line
+- Where two drawn lines run within half a coil of each other for three coil
+  widths or more, Clayline lays them as one line, halfway between the two.
+- The drawing is laid as one unbroken line that goes back over as few
+  stretches as it can.
+- A stretch it has to go back over is laid both times at half the clay and
+  twice the speed, so it gets one coil in all. The clay never stops and the
+  ram keeps its pace.
+- In the sliced view those stretches are a lighter shade of their colour,
+  and the summary says how many there are and how long.
+- Two shapes that share an edge now print that edge once, with no extra clay
+  and no lift.
+- Drawings without such stretches print exactly as in 0.16.0.
+- Twice the speed on those stretches has not been printed yet.
+
+## 0.16.0 — 2026-12-02
+
+### Clayline updates itself
+- When a new version is out, Clayline says so, shows what it changes, and
+  downloads and installs it when you choose **Install Update**. Before it
+  closes to open again as the new version, it reminds you to save your
+  project, because anything not saved is lost when it closes.
+  **Clayline → Check for Updates…** looks right away.
+- It looks for new versions only if you agree: the second time you open it,
+  it asks.
+- A copy opened from your Downloads folder, the Desktop or a disk image
+  offers to put itself in your Applications folder. An older Clayline already
+  there goes to the Trash, and so does the downloaded copy, so only one
+  Clayline is left.
+- **Clayline → What's New in Clayline** opens a page on the guide site with
+  what every version changed.
+- Coming from an earlier version, update by hand one last time: quit
+  Clayline, open the new one from your Downloads folder and choose
+  **Move to Applications**.
+- Slicing and print files are exactly as in 0.15.5.
+
 ## 0.15.5 — 2026-12-01
 
 ### The mug's floor is one line in Vase mode too
@@ -785,18 +861,7 @@ What changed in each release of Clayline, newest first. Dates are release dates.
   moves a model on the bed no longer leaves the project pointing at the old
   placement.
 
-### For developers
-- `examples/gallery-manifest.json` maps the flat example folders to the app's
-  gallery folders; `tools/build_gallery.py` validates and builds them, the
-  packager places them in `Contents/Resources/Gallery`, and
-  `scripts/verify_macos_app.py` audits the result.
-- `tools/notarize_app.sh` zips with `--norsrc --noextattr --noqtn --noacl`,
-  refuses AppleDouble entries, and verifies the Archive Utility extraction.
-- Version strings live in `pyproject.toml`, `src/clayline/__init__.py`,
-  `uv.lock`, and `app/ClaylineMac/Info.plist`; bump all four together.
-
 ## 0.1.0 — 2026-09-16
 
 First public release: Draw in Clay and Weave, the work-surface height setting,
-the per-job start charge, and a signed, notarized download for Apple silicon
-Macs.
+the per-job start charge, and a download for Apple silicon Macs.

@@ -42,6 +42,11 @@ STAGED_APP="$STAGE_ROOT/$APP_BASENAME.app"
 FINAL_APP="$BUILD_ROOT/$APP_BASENAME.app"
 
 SWIFT_BINARY="$SWIFT_PACKAGE/.build/arm64-apple-macosx/release/Clayline"
+# The updater framework as Swift Package Manager unpacked it (pinned in
+# Package.resolved). It arrives ad-hoc signed and is signed again below.
+SPARKLE_ARTIFACT="$SWIFT_PACKAGE/.build/artifacts/sparkle/Sparkle"
+SPARKLE_SOURCE="$SPARKLE_ARTIFACT/Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework"
+STAGED_SPARKLE="$STAGED_APP/Contents/Frameworks/Sparkle.framework"
 APP_EXECUTABLE="$STAGED_APP/Contents/MacOS/Clayline"
 SIGNED_APP_EXECUTABLE="$WORK_ROOT/Clayline-signed"
 HELPER_ROOT="$STAGED_APP/Contents/Resources/Engine"
@@ -134,6 +139,27 @@ assert_static_asset_parity() {
     /usr/bin/cmp -s "$SOURCE_STATIC/$relative" "$bundled_static/$relative" || \
       fail "bundled static asset is stale: $relative"
   done < "$source_inventory"
+}
+
+# Sparkle's XPC services are only for sandboxed apps, and Clayline is not
+# sandboxed; headers and module maps are for compiling against it. None of
+# them belong in the shipped app, so they go before anything is signed.
+stage_sparkle() {
+  local framework="$1"
+  [[ -d "$SPARKLE_SOURCE" ]] || fail "the updater framework is missing: $SPARKLE_SOURCE"
+  /bin/mkdir -p "$(/usr/bin/dirname "$framework")"
+  # ditto keeps the framework's symlinks as symlinks.
+  /usr/bin/ditto "$SPARKLE_SOURCE" "$framework"
+  local part
+  for part in XPCServices Headers PrivateHeaders Modules; do
+    /bin/rm -rf "$framework/$part" "$framework/Versions/B/$part"
+  done
+  /bin/rm -rf "$framework/Versions/B/_CodeSignature"
+  require_file "$framework/Versions/B/Sparkle"
+  require_file "$framework/Versions/B/Autoupdate"
+  [[ -d "$framework/Versions/B/Updater.app" ]] || fail "the updater framework has no Updater.app"
+  /usr/bin/install -m 644 "$SPARKLE_ARTIFACT/LICENSE" \
+    "$STAGED_APP/Contents/Resources/Legal/Sparkle-LICENSE.txt"
 }
 
 # The example drawings live flat in the repository; the gallery manifest sorts
@@ -253,6 +279,7 @@ fi
 /usr/bin/install -m 644 "$ROOT/LICENSE" \
   "$STAGED_APP/Contents/Resources/Legal/Clayline-GPL-3.0.txt"
 build_gallery "$STAGED_APP/Contents/Resources/Gallery"
+stage_sparkle "$STAGED_SPARKLE"
 make_icon
 assert_static_asset_parity "$HELPER_ROOT/_internal/clayline/webui/static"
 
@@ -279,6 +306,10 @@ while IFS= read -r -d '' candidate; do
   fi
 done < <(/usr/bin/find "$HELPER_ROOT/_internal" -type f -print0)
 sign_executable "$HELPER_EXECUTABLE"
+# The updater, inside-out: its helper tool, its helper app, then the framework.
+sign_executable "$STAGED_SPARKLE/Versions/B/Autoupdate"
+sign_executable "$STAGED_SPARKLE/Versions/B/Updater.app"
+sign_executable "$STAGED_SPARKLE"
 /usr/bin/install -m 755 "$APP_EXECUTABLE" "$SIGNED_APP_EXECUTABLE"
 /usr/bin/strip -S "$SIGNED_APP_EXECUTABLE"
 sign_executable "$SIGNED_APP_EXECUTABLE"
@@ -292,6 +323,9 @@ while IFS= read -r -d '' candidate; do
   fi
 done < <(/usr/bin/find "$HELPER_ROOT/_internal" -type f -print0)
 /usr/bin/codesign --verify --strict "$HELPER_EXECUTABLE"
+/usr/bin/codesign --verify --strict "$STAGED_SPARKLE/Versions/B/Autoupdate"
+/usr/bin/codesign --verify --strict "$STAGED_SPARKLE/Versions/B/Updater.app"
+/usr/bin/codesign --verify --strict "$STAGED_SPARKLE"
 /usr/bin/codesign --verify --strict "$APP_EXECUTABLE"
 /usr/bin/codesign --verify --strict --verbose=2 "$STAGED_APP"
 

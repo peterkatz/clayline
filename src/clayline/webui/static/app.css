@@ -1146,6 +1146,11 @@ input[type="range"] {
   letter-spacing: 0.02em;
 }
 
+.laid-twice-legend[hidden],
+.laid-twice-note[hidden] {
+  display: none;
+}
+
 .preview-actions .icon-button {
   width: 29px;
   height: 29px;

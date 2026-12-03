@@ -59,7 +59,9 @@ CROSSING_SVG = (
     'viewBox="0 0 150 150">'
     '<g fill="none" stroke="#000" stroke-width="4">'
     '<path d="M 0 0 L 0 40 L 40 40 L 40 80 L 80 80 L 80 120 L 120 120"/>'
-    '<path d="M 42 60 L 42 100"/>'
+    # Lines within half a coil (2.5 mm) of each other for three coils are one
+    # line since 0.17.0 (Pete, 2026-12-03), so the bar sits 2.75 mm off, not 2.
+    '<path d="M 42.75 60 L 42.75 100"/>'
     "</g></svg>"
 )
 
@@ -163,12 +165,13 @@ def test_joint_boost_elevates_only_lead_in_lead_out_and_joint_points(
     base_flow = base_flows.pop()
 
     # Design-space zone arcs (bead 5 -> W = 10, joint radius 5).  The
-    # staircase (240mm) crosses the short bar at design (42,80): it enters
-    # the joint circle on the vertical segment sqrt(21)mm before the (40,80)
-    # corner at arc 120 and leaves the horizontal segment at x=47 (arc 127).
+    # staircase (240mm) crosses the short bar at design (42.75,80): it enters
+    # the joint circle on the vertical segment sqrt(17.4375)mm before the
+    # (40,80) corner at arc 120 and leaves the horizontal segment at x=47.75
+    # (arc 127.75).
     # The 40mm crosser meets the staircase at its own arc 20.
     zones = {
-        "stroke-0000": ((0.0, 10.0), (120.0 - math.sqrt(21.0), 127.0), (230.0, 240.0)),
+        "stroke-0000": ((0.0, 10.0), (120.0 - math.sqrt(17.4375), 127.75), (230.0, 240.0)),
         "stroke-0001": ((0.0, 10.0), (15.0, 25.0), (30.0, 40.0)),
     }
     boundary_margin = 0.5

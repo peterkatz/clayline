@@ -19,7 +19,7 @@ plain language; this README is the developer's view.
 won't slice or a print that went wrong belongs under [Issues](https://github.com/peterkatz/clayline/issues), with the
 drawing or model and the settings you used.
 
-This is release `0.15.5`; [CHANGELOG.md](CHANGELOG.md) lists what each release
+This is release `0.17.4`; [CHANGELOG.md](CHANGELOG.md) lists what each release
 changed. The software pipeline has substantial local verification, and full
 tiles and Weave forms have been printed and accepted on the PotterBot. It is not
 on PyPI.
@@ -157,7 +157,8 @@ use `pipx install .`.
 
 Clayline owns its deterministic emission core. Installation resolves only declared
 package-index dependencies; it no longer fetches a G-code engine from a Git
-repository. Clayline makes no external network calls at runtime.
+repository. Apart from the Mac app's update check, which asks first, Clayline
+makes no external network calls at runtime.
 
 If you do not use `pipx`, install into a virtual environment:
 
@@ -493,7 +494,11 @@ helical ramp is intentionally incompatible with drape mode.
 
 ## Offline and private at runtime
 
-Clayline has no telemetry and makes no external runtime network requests. The web
+Clayline has no telemetry. Its one external network request is the Mac app's
+update check: on its second launch the app asks whether to check automatically,
+and if you agree it reads the update list on the guide site about once a day;
+**Check for Updates…** in the Clayline menu checks on demand. Slicing, previews
+and saving never use the network. The web
 UI binds to `127.0.0.1`; its assets are packaged locally. The Mac app adds a
 per-launch authenticated session on an ephemeral loopback port and shuts its helper
 down with the app. Generated Plotly HTML previews are self-contained and can be

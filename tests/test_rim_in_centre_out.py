@@ -353,8 +353,8 @@ def test_every_floor_is_filled_inside_its_own_wall(
 
 def test_a_wall_with_no_weave_keeps_its_floor_point_for_point() -> None:
     # With no weave every wall stands on its sliced outline, so each floor is
-    # the plan's own outline filled, point for point: one spiral of closed
-    # rings from beside its wall, laid rim to centre on a layer whose wall turn
+    # the plan's own outline filled, point for point: one smooth spiral
+    # (since 0.17.4) from beside its wall, laid rim to centre on a layer whose wall turn
     # goes down first, and centre to rim on one whose wall follows it.
     sliced = _slice()
     count = 3
@@ -383,6 +383,7 @@ def test_a_wall_with_no_weave_keeps_its_floor_point_for_point() -> None:
                 tolerance=stroke.tolerance,
                 start_near=(seat.x, seat.y),
                 rounded=stroke.rounded,
+                smooth=True,
             )
             laid = [(move.x, move.y) for move in _layer_moves(result, layer, bottom=True)]
             assert np.array_equal(np.asarray(laid), spiral if inward else spiral[::-1])
