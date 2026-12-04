@@ -19,7 +19,7 @@ plain language; this README is the developer's view.
 won't slice or a print that went wrong belongs under [Issues](https://github.com/peterkatz/clayline/issues), with the
 drawing or model and the settings you used.
 
-This is release `0.17.8`; [CHANGELOG.md](CHANGELOG.md) lists what each release
+This is release `0.18.0`; [CHANGELOG.md](CHANGELOG.md) lists what each release
 changed. The software pipeline has substantial local verification, and full
 tiles and Weave forms have been printed and accepted on the PotterBot. It is not
 on PyPI.
@@ -34,14 +34,14 @@ on PyPI.
 
 - **Draw in Clay:** sketch editable lines and curves on the bed, import stroked SVGs, or start from 98 gallery drawings. Mirror and repeat shapes, trace over a reference photo, and fill closed areas with concentric coils or straight rows. Arrange and repeat passes to build height, with calibrated layers or raised-nozzle drape settings.
 - **Shape a 3D model:** open STL, OBJ, PLY or 3MF, place and resize it, then slice it into wall rings. Combine up to three independent Weaves for ribs, spirals, custom waveforms, Noise or textures traced from real prints.
-- **Add image relief:** combine up to three Images with those Weaves. Choose from 81 catalogue depth maps, including 20 paisley designs, or upload grayscale or color artwork. Repeat a tile around the exterior or place a single stamp; move, resize, rotate, flip and invert it. Repeating fields fit to a combination of angle and spacing that closes around the wall, with the applied result shown beside the controls.
+- **Add image relief:** combine up to three Images with those Weaves. Choose from 101 catalogue depth maps, including 20 paisley designs, or upload grayscale or color artwork. Repeat a tile around the exterior or place a single stamp; move, resize, rotate, flip and invert it. Repeating fields fit to a combination of angle and spacing that closes around the wall, with the applied result shown beside the controls.
 - **Control clay and structure:** every Weave and Image has independent depth, lobe/cove response, clay flow, extrusion track, skip layers and fades. Use hollow walls, solid fill or sparse ribs, floors and roof skins, or a continuously rising Vase path where the form permits.
 - **Hold up what leans out:** add a wider base, radial curtains of clay round the piece, or one support where you click. Each is laid as part of the wall's own line, so the nozzle never lifts or crosses the piece to reach it, and is trimmed off once the piece stiffens.
 - **Inspect and keep your work:** use the 2D and 3D previews, move-by-move scrubber, flow coloring, reports and warnings. Portable projects include source drawings or the model, settings and uploaded artwork. Reusable pattern files carry every Weave and Image; export G-code for the printer or sliced coils as an OBJ for another program.
 
 ![Images shaping a tapered, lobed vase in the real local studio](guide/images/clayline-images-vase.png)
 
-The 81 catalogue tiles use their original 16-bit grayscale depth maps. Middle
+The 101 catalogue tiles use their original 16-bit grayscale depth maps. Middle
 gray preserves the wall, light pushes outward, dark pulls inward and transparent
 areas leave the effect neutral. **Fade in** and **Fade out** ease an effect's
 relief and clay changes together while its pattern stays registered to the form.

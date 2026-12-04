@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import io
+import re
 from dataclasses import replace
 
 import numpy as np
@@ -12,6 +13,7 @@ from PIL import Image
 
 from clayline.image_relief import (
     ImageEffect,
+    _catalogue_order,
     evaluate_image,
     fit_repeat,
     image_bytes,
@@ -29,9 +31,38 @@ def uploaded(values: np.ndarray, **kwargs: object) -> ImageEffect:
     return ImageEffect(data_base64=base64.b64encode(stream.getvalue()).decode("ascii"), **kwargs)
 
 
-def test_catalogue_contains_eighty_one_16bit_masters() -> None:
+def catalogue_number(source_id: str) -> int:
+    """The number a catalogue id starts with: 45 for 45b-button-tuft, 100 for 100-moon-phases."""
+    return int(re.match(r"\d+", source_id).group())
+
+
+ADDED_IN_0_18_0 = [
+    "81-koi-scales",
+    "82-hammered-copper",
+    "83-dune-ripples",
+    "84-cobbled-fans",
+    "85-stockinette",
+    "86-cane-webbing",
+    "87-smocked-honeycomb",
+    "88-tumbling-blocks",
+    "89-feathered-slip",
+    "90-brood-comb",
+    "91-lily-pads",
+    "92-monstera-shade",
+    "93-sakura-drift",
+    "94-wheat-ears",
+    "95-sunflower-heads",
+    "96-moon-jellies",
+    "97-swallow-flight",
+    "98-cintamani",
+    "99-egg-and-dart",
+    "100-moon-phases",
+]
+
+
+def test_catalogue_contains_one_hundred_and_one_16bit_masters() -> None:
     catalogue = image_catalogue()
-    assert len(catalogue) == 81
+    assert len(catalogue) == 101
     assert catalogue[44]["id"] == "45-button-tuft"
     assert catalogue[45]["id"] == "45b-button-tuft"
     assert catalogue[45]["name"] == "45B Button Tuft"
@@ -41,6 +72,16 @@ def test_catalogue_contains_eighty_one_16bit_masters() -> None:
     assert catalogue[61]["id"] == "61-peacock-foulard"
     assert catalogue[64]["name"] == "64 Marigold Vine"
     assert catalogue[80]["id"] == "80-flower-power-hour"
+    # The twenty added in 0.18.0 follow the paisleys in number order. As plain
+    # text "100-moon-phases" sorts between 10 and 11; the catalogue puts it last.
+    assert [entry["id"] for entry in catalogue[81:]] == ADDED_IN_0_18_0
+    assert [entry["id"] for entry in catalogue[9:12]] == [
+        "10-cloud-banks",
+        "11-corded-truchet",
+        "12-switchyard",
+    ]
+    assert catalogue[99]["name"] == "99 Egg And Dart"
+    assert catalogue[100]["name"] == "100 Moon Phases"
     for metadata in catalogue:
         effect = ImageEffect(source_id=metadata["id"])
         data = image_bytes(effect)
@@ -50,8 +91,61 @@ def test_catalogue_contains_eighty_one_16bit_masters() -> None:
             assert image.size == (1024, 1024)
 
 
+def test_catalogue_order_is_by_number_then_letter_then_name() -> None:
+    names = ["100-z.png", "45b-x.png", "9-a.png", "notes.png", "45-x.png", "10-b.png", "extra.png"]
+    expected = [
+        "9-a.png",
+        "10-b.png",
+        "45-x.png",
+        "45b-x.png",
+        "100-z.png",
+        "extra.png",
+        "notes.png",
+    ]
+    assert sorted(names, key=_catalogue_order) == expected
+    assert sorted(reversed(names), key=_catalogue_order) == expected
+    # The same number written two ways still has one fixed order.
+    assert sorted(["7-x.png", "07-x.png"], key=_catalogue_order) == ["07-x.png", "7-x.png"]
+    assert sorted(["07-x.png", "7-x.png"], key=_catalogue_order) == ["07-x.png", "7-x.png"]
+
+
+def test_tiles_81_to_100_are_whole_periods_that_clayline_calls_seamless() -> None:
+    added = [e for e in image_catalogue() if 81 <= catalogue_number(e["id"]) <= 100]
+    assert [entry["id"] for entry in added] == ADDED_IN_0_18_0
+    for entry in added:
+        data = image_bytes(ImageEffect(source_id=entry["id"]))
+        with Image.open(io.BytesIO(data)) as image:
+            info = dict(image.info)
+            values = np.asarray(image, dtype=np.int64)
+        assert entry["name"] == f"{catalogue_number(entry['id'])} {info['Title'].title()}"
+        assert info["Description"]
+        assert info["Neutral"] == "32768 / 65535"
+        assert info["Tiling"] == "Both axes; one full period sampled at pixel centers"
+        assert "Revision" not in info
+        # Each one really carries relief: the wall (32768) lies inside what it
+        # uses, it spans a good part of the depth, and nothing is pinned at full
+        # black or full white. A blank or clipped file would fail here.
+        assert values.min() <= 32768 <= values.max(), entry["id"]
+        assert values.max() - values.min() >= 20000, entry["id"]
+        assert values.std() >= 3000, entry["id"]
+        assert values.min() > 0 and values.max() < 65535, entry["id"]
+        # Unlike the paisleys these hold one whole period: the last pixel and the
+        # first are neighbours, so no step across an edge may be larger than the
+        # largest step inside the tile.
+        for axis in (0, 1):
+            inside = np.abs(np.diff(values, axis=axis)).max()
+            across = np.abs(np.take(values, 0, axis) - np.take(values, -1, axis)).max()
+            assert across <= inside, (entry["id"], axis)
+        # The same file brought in through Upload image… passes Clayline's own
+        # measure of whether a picture's edges meet.
+        as_upload = ImageEffect(data_base64=base64.b64encode(data).decode("ascii"))
+        assert image_info(as_upload)["seamless"] is True, entry["id"]
+
+
 def test_corrected_paisleys_match_wrap_values_and_slopes() -> None:
-    for entry in (e for e in image_catalogue() if int(e["id"][:2]) >= 61):
+    paisleys = [e for e in image_catalogue() if 61 <= catalogue_number(e["id"]) <= 80]
+    assert len(paisleys) == 20
+    for entry in paisleys:
         with Image.open(io.BytesIO(image_bytes(ImageEffect(source_id=entry["id"])))) as image:
             assert image.info["Revision"] == "Matched-edge 1970s neckwear edition"
             values = np.asarray(image, dtype=np.int64)

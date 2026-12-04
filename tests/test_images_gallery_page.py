@@ -30,7 +30,14 @@ def test_gallery_searches_names_numbers_and_paisleys_without_editing_the_pattern
       out.moths = visible().map(card => card.dataset.imageSourceId);
       type("#weaveImageGallerySearch", "64");
       out.number = visible().map(card => card.dataset.imageSourceId);
+      type("#weaveImageGallerySearch", "100");
+      out.hundred = visible().map(card => [
+        card.dataset.imageSourceId,
+        card.querySelector(".image-gallery-number")?.textContent,
+        card.querySelector(".image-gallery-title")?.lastElementChild?.textContent,
+      ]);
       type("#weaveImageGallerySearch", "");
+      out.order = visible().map(card => card.dataset.imageSourceId);
       click('[data-image-gallery-filter="paisley"]');
       out.paisleys = visible().map(card => card.dataset.imageSourceId);
       type("#weaveImageGallerySearch", "no matching motif");
@@ -44,11 +51,18 @@ def test_gallery_searches_names_numbers_and_paisleys_without_editing_the_pattern
     """
     )
     assert result["initialCards"] == 0
-    assert result["open"] and result["all"] == 81
+    assert result["open"] and result["all"] == 101
     assert result["moths"] == ["48-night-moths"]
     assert result["number"] == ["64-marigold-vine"]
+    # A three-digit number shows whole, and its card comes last, after 99: the
+    # browser lays the cards out in the order the catalogue gives them.
+    assert result["hundred"] == [["100-moon-phases", "100", "Moon Phases"]]
+    assert result["order"][:2] == ["01-slipstream", "02-tide-pools"]
+    assert result["order"][10:12] == ["11-corded-truchet", "12-switchyard"]
+    assert result["order"][80:83] == ["80-flower-power-hour", "81-koi-scales", "82-hammered-copper"]
+    assert result["order"][-2:] == ["99-egg-and-dart", "100-moon-phases"]
     assert len(result["paisleys"]) == 20
-    assert all(61 <= int(source[:2]) <= 80 for source in result["paisleys"])
+    assert all(61 <= int(source.split("-")[0]) <= 80 for source in result["paisleys"])
     assert result["empty"] == 0 and result["emptyMessage"]
     assert result["closed"] and result["unchanged"] and result["historyUnchanged"]
     assert result["focus"] == "weaveImageBrowse"
@@ -146,7 +160,7 @@ def test_gallery_traps_tab_focus_and_escape_returns_to_the_picker() -> None:
       out.returned = document.activeElement?.id;
     """
     )
-    assert result["wrappedLast"] == "80-flower-power-hour"
+    assert result["wrappedLast"] == "100-moon-phases"
     assert result["wrappedFirst"] == "weaveImageGalleryClose"
     assert result["closed"] and result["returned"] == "weaveImageBrowse"
 

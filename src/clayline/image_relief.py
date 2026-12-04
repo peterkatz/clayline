@@ -255,9 +255,23 @@ def image_to_payload(effect: ImageEffect) -> dict[str, Any]:
     return payload
 
 
+def _catalogue_order(filename: str) -> tuple[int, int, str, str]:
+    """Where a catalogue file sits: by its number, so 100 follows 99, not 10.
+
+    What comes after the number breaks a tie, which keeps 45b right behind 45;
+    the whole name settles anything still level, so the order never depends on
+    how the folder happens to list its files. A file with no number goes after
+    the numbered ones, by name.
+    """
+    digits = len(filename) - len(filename.lstrip("0123456789"))
+    if not digits:
+        return (1, 0, filename, filename)
+    return (0, int(filename[:digits]), filename[digits:], filename)
+
+
 @lru_cache(maxsize=1)
 def image_catalogue() -> tuple[dict[str, Any], ...]:
-    """The 81 16-bit relief masters in a stable catalogue order (45b is a hand edit of 45)."""
+    """The 101 16-bit relief masters in number order (45b is a hand edit of 45)."""
     root = files("clayline").joinpath("image_catalogue")
     return tuple(
         {
@@ -268,7 +282,7 @@ def image_catalogue() -> tuple[dict[str, Any], ...]:
             "height": 1024,
             "seamless": True,
         }
-        for p in sorted(root.iterdir(), key=lambda p: p.name)
+        for p in sorted(root.iterdir(), key=lambda p: _catalogue_order(p.name))
         if p.name.endswith(".png")
     )
 

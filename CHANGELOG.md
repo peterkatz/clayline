@@ -2,6 +2,22 @@
 
 What changed in each release of Clayline, newest first. Dates are release dates.
 
+## 0.18.0 — 2026-12-04
+
+### Images: twenty new patterns
+- The image catalogue grows from 81 tiles to 101. The new ones are numbered
+  81 to 100 and come after the paisleys in the image browser.
+- Ten are all-over textures: Koi Scales, Hammered Copper, Dune Ripples,
+  Cobbled Fans, Stockinette, Cane Webbing, Smocked Honeycomb, Tumbling
+  Blocks, Feathered Slip and Brood Comb.
+- Ten are motifs on a plain wall: Lily Pads, Monstera Shade, Sakura Drift,
+  Wheat Ears, Sunflower Heads, Moon Jellies, Swallow Flight, Cintamani,
+  Egg And Dart and Moon Phases.
+- Each one repeats around the wall and up it without a seam, like the rest of
+  the catalogue. Search a name or a number in the image browser to find one.
+- Cobbled Fans has the smallest detail of the twenty. Give it a larger
+  Pattern size, so that each stone spans several layers.
+
 ## 0.17.8 — 2026-12-04
 
 ### Mesh Mode: a new job starts with the lead-in ring
