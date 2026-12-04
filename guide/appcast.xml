@@ -6,6 +6,32 @@
     <description>New versions of Clayline.</description>
     <language>en</language>
     <item>
+      <title>Clayline 0.18.0</title>
+      <link>https://github.com/peterkatz/clayline/releases/tag/v0.18.0</link>
+      <sparkle:version>69</sparkle:version>
+      <sparkle:shortVersionString>0.18.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0.0</sparkle:minimumSystemVersion>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+      <sparkle:fullReleaseNotesLink>https://peterkatz.github.io/clayline/whats-new/</sparkle:fullReleaseNotesLink>
+      <pubDate>Fri, 04 Dec 2026 12:00:00 +0000</pubDate>
+      <description sparkle:format="markdown">## 0.18.0
+
+### Images: twenty new patterns
+- The image catalogue grows from 81 tiles to 101. The new ones are numbered
+  81 to 100 and come after the paisleys in the image browser.
+- Ten are all-over textures: Koi Scales, Hammered Copper, Dune Ripples,
+  Cobbled Fans, Stockinette, Cane Webbing, Smocked Honeycomb, Tumbling
+  Blocks, Feathered Slip and Brood Comb.
+- Ten are motifs on a plain wall: Lily Pads, Monstera Shade, Sakura Drift,
+  Wheat Ears, Sunflower Heads, Moon Jellies, Swallow Flight, Cintamani,
+  Egg And Dart and Moon Phases.
+- Each one repeats around the wall and up it without a seam, like the rest of
+  the catalogue. Search a name or a number in the image browser to find one.
+- Cobbled Fans has the smallest detail of the twenty. Give it a larger
+  Pattern size, so that each stone spans several layers.</description>
+      <enclosure url="https://github.com/peterkatz/clayline/releases/download/v0.18.0/Clayline-0.18.0.zip" length="110686762" type="application/octet-stream" sparkle:edSignature="0EniX9Bh63ZIuJ/p5YJ1t6Qojb7jE1M7kU0O+USC772J9Rzkg4MuE6r5JpgNCzpAoAWMl77Gr+4Goae957yvBQ==" />
+    </item>
+    <item>
       <title>Clayline 0.17.8</title>
       <link>https://github.com/peterkatz/clayline/releases/tag/v0.17.8</link>
       <sparkle:version>67</sparkle:version>
