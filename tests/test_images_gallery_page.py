@@ -44,7 +44,7 @@ def test_gallery_searches_names_numbers_and_paisleys_without_editing_the_pattern
     """
     )
     assert result["initialCards"] == 0
-    assert result["open"] and result["all"] == 80
+    assert result["open"] and result["all"] == 81
     assert result["moths"] == ["48-night-moths"]
     assert result["number"] == ["64-marigold-vine"]
     assert len(result["paisleys"]) == 20
@@ -190,3 +190,40 @@ def test_a_late_upload_cannot_replace_a_newer_gallery_choice(source_id: str) -> 
     assert result["image"]["data_base64"] is None
     assert result["image"]["placement"] == "repeat"
     assert "Opening image" not in result["hint"]
+
+
+@pytest.mark.parametrize("placement", ["repeat", "once"])
+def test_uploading_a_picture_keeps_repeat_or_place_once_as_set(placement: str) -> None:
+    """Pete, 2026-12-03: uploading his own tile used to switch Repeat to Place once."""
+    scenario = r"""
+      click("#weaveAddImage"); await settle(1000);
+      Object.assign(page.S.images[0], {placement: __PLACEMENT__, offset_height_mm: 0, repeats: 6});
+      click('[data-image-tab="0"]'); await settle(0);
+      const originalFetch = globalThis.fetch;
+      globalThis.FileReader = class {
+        readAsDataURL() {
+          this.result = "data:image/png;base64,bXktdGlsZQ==";
+          queueMicrotask(() => this.onload?.());
+        }
+      };
+      globalThis.fetch = (url, options) => {
+        if (String(url).includes("/api/images/upload")) {
+          return Promise.resolve(new Response(JSON.stringify({
+            image: {name: "my-tile.png", data_base64: "bXktdGlsZQ==", placement: "once"},
+          }), {headers: {"Content-Type": "application/json"}}));
+        }
+        return originalFetch(url, options);
+      };
+      const input = $("#weaveImageFile");
+      input.files = [{name: "my-tile.png", size: 10}];
+      input.dispatchEvent(new Event("change", {bubbles: true}));
+      await settle(1000);
+      out.image = page.patternObject().images[0];
+      out.control = $('[data-image-key="placement"]').value;
+    """
+    result = run_page(IMAGE_BROWSER + scenario.replace("__PLACEMENT__", json.dumps(placement)))
+    assert result["image"]["data_base64"] == "bXktdGlsZQ=="
+    assert result["image"]["placement"] == placement
+    assert result["control"] == placement
+    assert result["image"]["offset_height_mm"] == 0
+    assert result["image"]["repeats"] == 6

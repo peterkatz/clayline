@@ -164,6 +164,18 @@ _RETURN_LONGEST_LINK_SPACINGS = 2.5
 # left up to 28 square millimetres bare, straight through every bottom layer
 # of a box whose wall starts on a corner.
 _RETURN_BARE_SHARE = 0.05
+# What a floor with two whole floors laid over it may leave bare instead, on
+# the same measure.  Only the first layer of a base started on its rim for a
+# lead-in ring is laid so (Pete asked for the ring on three bottom layers on
+# every piece, 2026-12-03): its seam leaves slivers, and the two floors above
+# close over them.  Measured on his saved jobs at a 20% overlap, those seams
+# left up to 4.6 square millimetres, about a quarter of one line's width
+# squared, and the share above refused every one; a seam through the corners
+# of a straight-sided floor, 28 on a 4 to 5 mm line, is still refused.  A
+# floor that can be laid whole is laid whole first (``floor_from_the_rim``),
+# and the slivers are taken only where the two floors above cover every part
+# of it (``weave_bottom.floors_above_cover``).
+_RETURN_BURIED_BARE_SHARE = 0.5
 # The grid, in millimetres, the cover proof's shapes are snapped to before they
 # are joined and cut.  Lines half a width either side of rings a fraction of a
 # spacing apart make outlines that all but coincide, and joining those exactly
@@ -614,6 +626,7 @@ def fill_region(
     wall: FloatArray | None = None,
     rounded: bool = False,
     smooth: bool = False,
+    buried: bool = False,
 ) -> tuple[FloatArray, ...]:
     """Return the deposition strokes that fill one material island.
 
@@ -647,7 +660,9 @@ def fill_region(
     asks a returning spiral to prove it leaves no floor bare that the same
     rings laid closed would cover (see ``_RETURN_BARE_SHARE``); ``None`` skips
     that proof.  This module still derives no distance from it: it only
-    measures with it.  ``wall`` is the wall this floor is joined to, as (x, y)
+    measures with it.  ``buried`` says the floor has two whole floors laid
+    over it, which lets its seam leave the slivers those close over (see
+    ``_RETURN_BURIED_BARE_SHARE``).  ``wall`` is the wall this floor is joined to, as (x, y)
     points from its start, so the proof can count the wall where it really
     runs — a pattern swings it in and out across the outline — and only the
     floor on the pot's side of it.  ``None`` takes a wall standing on the
@@ -766,6 +781,7 @@ def fill_region(
                     cover=cover,
                     wall=wall,
                     rounded=rounded,
+                    buried=buried,
                 ),
             )
         if smooth:
@@ -2471,6 +2487,7 @@ def _return_spiral_for_region(
     cover: float | None = None,
     wall: FloatArray | None = None,
     rounded: bool = False,
+    buried: bool = False,
 ) -> FloatArray:
     """One stroke that fills ``region`` going in, and comes back out to the rim.
 
@@ -2515,7 +2532,9 @@ def _return_spiral_for_region(
     it may leave no more floor bare than the same rings laid closed would, by
     more than about a square millimetre: that is what refuses a seam through
     the corners of a straight-sided floor, an innermost ring too wide for the
-    lines beside it to close, and lines that overlap too little.
+    lines beside it to close, and lines that overlap too little.  A ``buried``
+    floor, with two whole floors laid over it, may leave up to
+    ``_RETURN_BURIED_BARE_SHARE`` of a line's width squared instead.
     """
 
     rings = _nested_rings(
@@ -2599,7 +2618,7 @@ def _return_spiral_for_region(
                     cover=cover,
                     wall=wall,
                 )
-                > _RETURN_BARE_SHARE * (2.0 * cover) ** 2
+                > (_RETURN_BURIED_BARE_SHARE if buried else _RETURN_BARE_SHARE) * (2.0 * cover) ** 2
             ):
                 left_bare = True
                 continue

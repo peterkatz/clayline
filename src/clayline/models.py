@@ -512,6 +512,10 @@ class MoveStream:
     # emitted motion or warning, so an all-reverted proposal can retain the
     # exact safe Settle-Off G-code bytes.
     settle_outcome: SettleOutcome | None = None
+    # Weave: the base was started on its rim for a lead-in ring
+    # (``form_stack.build_form_move_stream(rim_start=True)``), so this job is not
+    # the one laid without a ring.  Evidence for the workflow, not a motion.
+    started_on_the_rim: bool = False
 
     def __post_init__(self) -> None:
         if not self.moves:

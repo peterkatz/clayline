@@ -39,7 +39,7 @@ from clayline.weave_bottom import (
     takes_turns,
 )
 from clayline.weave_fill import fill_region
-from clayline.weave_models import FormWarningCode
+from clayline.weave_models import FormWarningCode, SeamPolicy
 from clayline.weave_zblend import ZBlendPath, build_zblend_path, floor_line_xy
 from clayline.webui.weave_payload import drag_trace_payload
 
@@ -634,6 +634,95 @@ def test_the_drag_preview_draws_the_level_turns_and_the_wall_first() -> None:
     assert len(first) > 50
 
 
+@pytest.mark.parametrize(
+    ("settings", "from_the_rim"),
+    [
+        ({"overlap_fraction": 0.3}, True),
+        # At 0.2 its seam leaves slivers going in and out, which the two floors
+        # above close over (2026-12-03); its step out is the longer one every
+        # floor laid in and back out is allowed, and is printed.
+        ({"overlap_fraction": 0.2}, True),
+        # Below 0.1 a floor cannot go in and come back out at all.
+        ({"overlap_fraction": 0.05}, False),
+        # A layered wall pinned off its first point: the print measures the
+        # floor and its steps from each ring's seam, and so must the drag.
+        (
+            {
+                "overlap_fraction": 0.3,
+                "z_blend": False,
+                "seam": SeamPolicy.PINNED,
+                "pinned_seam_angle": 200.0,
+            },
+            True,
+        ),
+    ],
+)
+def test_with_the_ring_the_drag_preview_starts_three_bottom_layers_on_the_rim(
+    settings: dict[str, object], from_the_rim: bool
+) -> None:
+    # A lead-in ring starts an odd base on its rim (2026-12-03): the first
+    # wall turn, then the first floor going in and coming back out.  The drag
+    # draws exactly the floor the print lays, and every layer above as before.
+    # Where that floor cannot go in and come back out, the print keeps the
+    # floor from its middle and the pile, and so does the drag.
+    from clayline.lead_in import LEAD_IN_ROLE, LeadInRing
+
+    sliced = _slice()
+
+    def layer_zero(trace: dict[str, object]) -> list[list[list[object]]]:
+        # Its strokes in drawing order, each row without that order's number.
+        rows = [row for row in trace["moves"] if row[4] == 0]  # type: ignore[attr-defined]
+        return [[row[:5] + row[6:] for row in run] for _n, run in groupby(rows, lambda r: r[5])]
+
+    def xy(rows: list[list[object]]) -> np.ndarray:
+        return np.array([(float(row[0]), float(row[1])) for row in rows])
+
+    pattern = _pattern(bottom_layers=3, **settings)
+    plain = drag_trace_payload(sliced, pattern, max_points=50_000)
+    ringed = drag_trace_payload(sliced, pattern, max_points=50_000, rim_start=True)
+    job = sliced.modulate(
+        pattern, reproducible=True, prime_mm=0.0, end_early_mm=0.0, lead_in=LeadInRing()
+    )
+    notes = [w for w in job.warnings if w.code.value == "lead_in_ring"]
+    laid = [
+        m
+        for m in job.emission.stream.moves
+        if m.kind is MoveKind.PRINT and m.layer_index == 0 and m.role != LEAD_IN_ROLE
+    ]
+    if not from_the_rim:
+        assert len(notes) == 1 and _is_bottom(laid[0])
+        assert ringed == plain
+        return
+    assert notes == [] and not _is_bottom(laid[0])
+    # One line from the ring to the top of the base: nothing lifted.
+    assert "lift" not in _base(job, 3)
+    (floor_before, wall_turn), (wall_now, floor) = layer_zero(plain), layer_zero(ringed)
+    assert wall_now == wall_turn and floor != floor_before
+    # The print's own wall turn, then its own floor, point for point.  A
+    # pinned layered wall is drawn from its first point, the same ring the
+    # print starts at its seam.
+    printed_wall = np.array([(m.x, m.y) for m in laid if not _is_bottom(m)])
+    printed_floor = np.array([(m.x, m.y) for m in laid if _is_bottom(m)])
+    assert all(not _is_bottom(m) for m in laid[: len(printed_wall)])
+    if pattern.settings.z_blend:
+        assert xy(wall_now).shape == printed_wall.shape
+        assert np.abs(xy(wall_now) - printed_wall).max() < 1e-5
+    else:
+        drawn = xy(wall_now)
+        seam = int(np.argmin(np.hypot(*(drawn[:-1] - printed_wall[0]).T)))
+        assert seam > 0
+        started = np.concatenate((drawn[seam:-1], drawn[: seam + 1]))
+        assert started.shape == printed_wall.shape
+        assert np.abs(started - printed_wall).max() < 1e-5
+    assert xy(floor).shape == printed_floor.shape
+    assert np.abs(xy(floor) - printed_floor).max() < 1e-5
+    rim = Point(float(printed_wall[-1][0]), float(printed_wall[-1][1]))
+    bead = sliced.bead_width
+    assert rim.distance(Point(float(floor[0][0]), float(floor[0][1]))) <= 1.5 * bead
+    above = lambda trace: [row for row in trace["moves"] if row[4] >= 1]  # noqa: E731
+    assert above(ringed) == above(plain)
+
+
 def test_a_turn_lifted_in_relief_is_never_laid_level() -> None:
     # A floor laid after its wall turn must not lie below any of that turn.
     # Where Profile blend lifts a turn under the base, the base keeps its
@@ -770,3 +859,129 @@ def test_a_base_whose_wall_profile_blend_lifts_is_laid_one_layer_at_a_time_and_s
     assert "profile blend rides the wall under the base up and down" in warning.message
     pieces = [piece for piece in _base(result, 3) if piece != "lift"]
     assert pieces[:2] == [("F", 0), ("W", 0)]
+
+
+def test_a_floor_started_on_its_rim_fills_no_less_than_the_floor_it_replaces(monkeypatch) -> None:
+    # The floor laid in and back out from the rim takes the outline cut back to
+    # the wall only where the floor it replaces, laid one way, would not fill
+    # inside the wall line either: it may never leave more floor bare than
+    # that one (review of 0.17.6, 2026-12-03).
+    from shapely import affinity
+
+    sliced = _slice()
+    plan = build_bottom_plan(sliced, bottom_layers=3, overlap_fraction=0.3)
+    stroke = next(entry for entry in plan.strokes if entry.spiral.bottom_layer_index == 0)
+    # Inside the wall line, poking past the outline on one side, so the
+    # outline cut back to the wall is a different area.
+    region = affinity.translate(stroke.region.buffer(-2.0), xoff=3.0)
+    trimmed = weave_bottom.floor_areas(stroke, region)[1]
+    assert not trimmed.equals(region)
+    tried: list[bool] = []
+
+    def lay(_sliced: object, seated: object, **_kwargs: object) -> np.ndarray | None:
+        inside = seated.region.equals(region)  # type: ignore[attr-defined]
+        tried.append(inside)
+        return None if inside else np.array([[0.0, 0.0], [1.0, 0.0]])
+
+    monkeypatch.setattr(weave_bottom, "lay_from_the_wall", lay)
+    insets = len(weave_bottom._INSETS_TO_TRY)
+    for one_way_fills, expected in ((region, None), (trimmed, trimmed)):
+        tried.clear()
+        monkeypatch.setattr(
+            weave_bottom,
+            "one_way_spiral",
+            lambda *_args, filled=one_way_fills, **_kwargs: (np.zeros((2, 2)), filled),
+        )
+        returned = weave_bottom.in_and_back_out_spiral(
+            sliced,
+            stroke,
+            region,
+            seat=(0.0, 0.0),
+            onward=None,
+            wall=np.zeros((2, 2)),
+            overlap_fraction=0.3,
+            one_way_seat=(0.0, 0.0),
+        )
+        if expected is None:
+            # The one-way floor fills inside the wall line: so must this one,
+            # or it is not laid at all.
+            assert returned is None and tried == [True] * insets
+        else:
+            assert returned is not None and returned[1].equals(trimmed)
+            assert tried == [True] * insets + [False]
+
+
+@pytest.mark.parametrize("overlap", [0.3, 0.2])
+def test_a_floor_started_on_its_rim_is_laid_whole_wherever_it_can_be(
+    monkeypatch: pytest.MonkeyPatch, overlap: float
+) -> None:
+    # Two floors are laid over the first floor of a base started on its rim,
+    # so where it cannot be laid whole its seam may leave the slivers they
+    # close over (Pete asked for the ring on three bottom layers on every
+    # piece, 2026-12-03).  Never where it can: a floor laid whole before is
+    # laid whole still (review, 2026-12-04).  This cylinder's can be at 0.3,
+    # and at 0.2 only with its slivers.
+    from clayline.lead_in import LeadInRing
+
+    asked: list[tuple[bool, bool]] = []
+    real = form_stack.in_and_back_out_spiral
+
+    def spy(*args: object, **kwargs: object) -> object:
+        out = real(*args, **kwargs)
+        asked.append((bool(kwargs.get("buried")), out is not None))
+        return out
+
+    monkeypatch.setattr(form_stack, "in_and_back_out_spiral", spy)
+    job = _slice().modulate(
+        _pattern(bottom_layers=3, overlap_fraction=overlap),
+        reproducible=True,
+        lead_in=LeadInRing(),
+    )
+    assert job.emission.stream.started_on_the_rim
+    if overlap == 0.3:
+        assert asked == [(False, True)]
+    else:
+        assert asked == [(False, False), (True, True)]
+
+
+def test_a_floor_with_a_hollow_over_it_is_laid_whole_or_from_the_pile(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # A cup whose hollow starts on its second layer, over a bottom one layer
+    # thick: under the hollow no floor covers the first one, so its seam may
+    # leave nothing bare there, ring or no ring (review, 2026-12-04).  Two
+    # floors that cover it all, as on the plain cylinder, still may.
+    import trimesh
+
+    from clayline.lead_in import LeadInRing
+
+    # The plain cylinder's size, whose first floor needs the slivers at 0.2.
+    profile = np.array(
+        [(0.0, 0.0), (20.0, 0.0), (20.0, 30.0), (10.0, 30.0), (10.0, 3.0), (0.0, 3.0)]
+    )
+    mesh = tmp_path / "thin-bottom-cup.obj"
+    trimesh.creation.revolve(profile, sections=96).export(mesh)
+    cup = cl.load_mesh(mesh).slice(layer_height=2.0, sample_spacing=1.0)
+    assert len(cup.layers[0].rings) == 1 and len(cup.layers[1].rings) == 2
+    assert not weave_bottom.floors_above_cover(cup)
+    assert weave_bottom.floors_above_cover(_slice())
+    asked: list[dict[str, object]] = []
+    real = weave_bottom.fill_region
+
+    def spy(*args: object, **kwargs: object) -> object:
+        asked.append(kwargs)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(weave_bottom, "fill_region", spy)
+    # Layered: Vase mode needs one ring a layer, and the hollow is a second.
+    job = cup.modulate(
+        _pattern(bottom_layers=3, overlap_fraction=0.2, z_blend=False),
+        reproducible=True,
+        lead_in=LeadInRing(),
+    )
+    returning = [kwargs for kwargs in asked if kwargs.get("returning")]
+    assert returning and not any(kwargs.get("buried") for kwargs in returning)
+    # Its first floor cannot go in and come back out whole, so the job starts
+    # from the pile and says so.
+    assert not job.emission.stream.started_on_the_rim
+    assert [w for w in job.warnings if w.code.value == "lead_in_ring"]

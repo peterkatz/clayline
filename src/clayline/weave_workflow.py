@@ -17,7 +17,7 @@ from clayline.emit import (
     prepare_emission,
 )
 from clayline.form_stack import build_form_move_stream
-from clayline.lead_in import LeadInError, LeadInRing, lay_lead_in
+from clayline.lead_in import LaidLeadIn, LeadInError, LeadInRing, lay_lead_in
 from clayline.lint import LintReport, lint_gcode
 from clayline.models import (
     Move,
@@ -358,12 +358,19 @@ def prepare_weave_result(
     keep_clay_flowing: bool = False,
     support_settings: SupportSettings | None = None,
     lead_in: LeadInRing | None = None,
+    _from_the_rim: bool = True,
 ) -> PreparedWeaveResult:
     """Build the exact immutable export trace without serializing artifacts.
 
     ``lead_in`` lays a ring of clay around the piece before its first line
     (``clayline.lead_in``); ``None`` keeps the start charge at the bed centre
-    and every byte as before.
+    and every byte as before.  With a ring and no supports, three bottom layers
+    or more start on the rim so the ring can run straight into them
+    (``build_form_move_stream(rim_start=True)``).  Where the
+    base was started on its rim and the ring is left out after all, for any
+    reason, the job is built again as it would be with no ring
+    (``_from_the_rim=False``, for that rebuild only), so a job without its
+    ring is always exactly the pile job.
 
     ``top_follow_slope_headroom`` is climb held back from the shaped rim. It is
     zero unless :func:`finalize_weave_result` is rebuilding this trace after
@@ -387,6 +394,16 @@ def prepare_weave_result(
     if support_settings is not None:
         support_settings = parse_support_settings(support_settings)
     resolved_pattern = load_pattern(pattern)
+    bottoms = resolved_pattern.settings.bottom_layers
+    # A support base or a curtain stands at the start of a supported piece,
+    # where the ring is left out whatever the floor does.  An even base laid
+    # in turns starts on its rim already; the form stack asks no more of it.
+    rim_start = (
+        _from_the_rim
+        and lead_in is not None
+        and bottoms >= 3
+        and not (support_settings is not None and support_settings.enabled)
+    )
     selected = select_layer_range(sliced, layer_range)
     try:
         selected = trim_leading_empty_layers(selected)
@@ -442,6 +459,7 @@ def prepare_weave_result(
             job_id=render_job_id,
             zblend_path=path,
             flow_multiplier=flow_multiplier,
+            rim_start=rim_start,
         )
         if vase_wall is None:
             return path, _SupportSource(primary, None, None)
@@ -454,6 +472,7 @@ def prepare_weave_result(
             resolved_profile,
             job_id=primary.job_id,
             flow_multiplier=flow_multiplier,
+            rim_start=rim_start,
         )
         return path, _SupportSource(layered, vase_wall, primary)
 
@@ -478,6 +497,10 @@ def prepare_weave_result(
             selected = trim_leading_unprinted_layers(selected, first_deposited_layer)
             zblend_path, source = wall_source(selected)
             stream = source.stream
+    # Read off the stream the form stack built: whether the base really was
+    # started on its rim, which only then makes this job differ from the one
+    # laid without a ring.
+    started_on_the_rim = rim_start and stream.started_on_the_rim
     support_error = None
     support_foot_variant = 0
     if support_settings is not None:
@@ -722,7 +745,7 @@ def prepare_weave_result(
     parameters.update(chunk_parameter_value(RESTORE_CAPSULE_PARAMETER, restore_capsule))
     # Last of all, once every line of the piece and its supports is known: the
     # ring stands clear of all of them and is no part of the form.
-    stream = _with_lead_in(
+    stream, ring = _with_lead_in(
         stream,
         resolved_profile,
         lead_in,
@@ -730,6 +753,32 @@ def prepare_weave_result(
         end_early_mm=end_early_mm,
         keep_clay_flowing=keep_clay_flowing,
     )
+    if started_on_the_rim and ring is not None and not ring.laid:
+        # The base was started on its rim for a ring that is left out after
+        # all, whatever the reason (the bed, a first line too short, a wall
+        # start no run-in can reach): build it again from the middle, as the
+        # job with no ring is.  Where the rim start did not take, the job is
+        # that one already and is not built twice.
+        return prepare_weave_result(
+            sliced,
+            pattern,
+            profile=profile,
+            profile_prime_mm=profile_prime_mm,
+            profile_end_early_mm=profile_end_early_mm,
+            flow_multiplier=flow_multiplier,
+            wet_density_g_cm3=wet_density_g_cm3,
+            prime_mm=prime_mm,
+            end_early_mm=end_early_mm,
+            reproducible=reproducible,
+            job_id=job_id,
+            layer_range=layer_range,
+            start_charge_e=start_charge_e,
+            top_follow_slope_headroom=top_follow_slope_headroom,
+            keep_clay_flowing=keep_clay_flowing,
+            support_settings=support_settings,
+            lead_in=lead_in,
+            _from_the_rim=False,
+        )
     settings = EmissionSettings(
         bead_width=selected.bead_width,
         layer_height=selected.layer_height,
@@ -848,8 +897,11 @@ def _with_lead_in(
     *,
     end_early_mm: float | None,
     keep_clay_flowing: bool,
-) -> MoveStream:
-    """``stream`` with its lead-in ring in front, saying so where the ring had to give."""
+) -> tuple[MoveStream, LaidLeadIn | None]:
+    """``stream`` with its lead-in ring in front, saying so where the ring had to give.
+
+    The second answer is what became of the ring, ``None`` where none was asked for.
+    """
 
     # Every line ends this far before its end with the push stopped, unless
     # the clay is kept flowing, where no line does.
@@ -872,7 +924,7 @@ def _with_lead_in(
     except LeadInError as error:
         raise WeaveWorkflowError(str(error)) from error
     if laid.note is None:
-        return laid.stream
+        return laid.stream, (laid if lead_in is not None else None)
     return replace(
         laid.stream,
         warnings=(
@@ -886,7 +938,7 @@ def _with_lead_in(
                 page_id="form",
             ),
         ),
-    )
+    ), laid
 
 
 def _support_candidates(attempt: PreparedWeaveResult) -> Iterator[PreparedWeaveResult]:
@@ -944,7 +996,7 @@ def _rerouted(
     if error is not None:
         return None
     # The supports moved, so the ring is laid round them afresh.
-    stream = _with_lead_in(
+    stream, _ring = _with_lead_in(
         stream,
         attempt.profile,
         attempt.settings.lead_in,

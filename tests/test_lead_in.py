@@ -24,7 +24,7 @@ from itertools import pairwise
 from pathlib import Path
 
 import pytest
-from shapely.geometry import LineString, Point
+from shapely.geometry import LineString, MultiPoint, Point
 from shapely.ops import unary_union
 
 import clayline as cl
@@ -35,6 +35,8 @@ from clayline.emit import (
     render_start_block,
 )
 from clayline.lead_in import (
+    DEFAULT_CLEARANCE_MM,
+    DEFAULT_LAPS,
     LEAD_IN_ROLE,
     LeadInError,
     LeadInRing,
@@ -1021,8 +1023,10 @@ def test_a_wall_with_no_bottom_joins_the_ring_as_one_unbroken_line() -> None:
 
 
 def test_a_floor_that_starts_in_its_middle_gets_the_pile_and_says_so() -> None:
+    # One bottom layer: its only floor is the one the pot shows inside, laid
+    # from the middle out to the wall, so the piece starts in its middle.
     for flowing in (True, False):
-        ringed, plain = _weave(3, flowing, True), _weave(3, flowing, False)
+        ringed, plain = _weave(1, flowing, True), _weave(1, flowing, False)
         assert lint_gcode(ringed.emission.gcode, PROFILE).ok
         _same_job_as_the_pile(ringed.emission.gcode, plain.emission.gcode)
         notes = [
@@ -1031,6 +1035,194 @@ def test_a_floor_that_starts_in_its_middle_gets_the_pile_and_says_so() -> None:
             if w.code.value == "lead_in_ring"
         ]
         assert notes == [NOT_AT_THE_EDGE]
+
+
+def _piece(result: cl.WeaveResult) -> list[Move]:
+    return [move for move in result.emission.stream.moves if move.role != LEAD_IN_ROLE]
+
+
+def _layer_points(moves: list[Move], layer: int) -> list[tuple[float, float, float]]:
+    return [
+        (move.x, move.y, move.z)
+        for move in moves
+        if move.kind is MoveKind.PRINT and move.layer_index == layer
+    ]
+
+
+def test_three_bottom_layers_start_on_the_rim_so_the_ring_runs_straight_in() -> None:
+    # Asked 2026-12-03: an odd number of bottom layers starts its first floor
+    # in the middle, so the ring was left out.  With the ring, the first layer
+    # lays its wall turn first and its floor goes in and comes back out beside
+    # where that turn ended; every layer above is laid exactly as before.
+    for flowing in (True, False):
+        ringed, plain = _weave(3, flowing, True), _weave(3, flowing, False)
+        gcode = ringed.emission.gcode
+        assert lint_gcode(gcode, PROFILE).ok
+        lead = [line for line in _body(gcode) if _leads_in(line)]
+        assert lead and " note=lead-in run-in" in lead[-1]
+        notes = [w.message for w in ringed.warnings if w.code.value == "lead_in_ring"]
+        assert notes == []
+        piece, pile = _piece(ringed), [m for m in plain.emission.stream.moves]
+        # One line, and no more travels than the pile job.
+        assert len({m.stroke_id for m in piece if m.kind is MoveKind.PRINT}) == len(
+            {m.stroke_id for m in pile if m.kind is MoveKind.PRINT}
+        )
+        travel = lambda moves: sum(m.kind is MoveKind.TRAVEL_XY for m in moves)  # noqa: E731
+        assert travel(piece) <= travel(pile)
+        # Every layer above the first, and the wall above the base, unchanged.
+        for layer in range(1, 3):
+            assert _layer_points(piece, layer) == _layer_points(pile, layer)
+        assert [m for m in piece if m.layer_index >= 3] == [m for m in pile if m.layer_index >= 3]
+        # The first layer: before, its floor from the middle out and then its
+        # wall turn; now that same wall turn first, then the floor, which
+        # starts beside where the turn ends and comes back out to the rim.
+        first = [m for m in piece if m.kind is MoveKind.PRINT and m.layer_index == 0]
+        before = [m for m in pile if m.kind is MoveKind.PRINT and m.layer_index == 0]
+        floor = lambda move: (move.comment or "").startswith("bottom ")  # noqa: E731
+        wall_turn = [(m.x, m.y, m.z) for m in before if not floor(m)]
+        assert wall_turn and all(floor(m) for m in before[: len(before) - len(wall_turn)])
+        assert [(m.x, m.y, m.z) for m in first[: len(wall_turn)]] == wall_turn
+        laid = first[len(wall_turn) :]
+        assert laid and all(floor(m) for m in laid)
+        bead = _sliced().bead_width
+        rim = MultiPoint([(x, y) for x, y, _z in wall_turn]).convex_hull.exterior
+        end = Point(wall_turn[-1][0], wall_turn[-1][1])
+        assert end.distance(Point(laid[0].x, laid[0].y)) <= 1.5 * bead
+        assert rim.distance(Point(laid[-1].x, laid[-1].y)) <= 1.5 * bead
+
+
+def test_one_two_or_four_bottom_layers_are_laid_as_before_with_the_ring() -> None:
+    # Four, laid in turns, starts with its wall turn already.
+    for bottom in (1, 2, 4):
+        ringed, plain = _weave(bottom, True, True), _weave(bottom, True, False)
+        assert _piece(ringed) == list(plain.emission.stream.moves)
+        assert not ringed.emission.stream.started_on_the_rim
+
+
+@pytest.mark.parametrize("bottom", [3, 4])
+def test_a_base_laid_one_layer_at_a_time_starts_on_its_rim_with_the_ring(bottom: int) -> None:
+    # Alternate bottom direction lays rows above the first layer, so the base
+    # is laid one layer at a time, each floor before its wall, and the first
+    # floor started in its middle: the ring was left out.  Pete asked for the
+    # ring on three bottom layers on every piece (2026-12-03), so now that
+    # floor is laid off its wall: the wall starts the piece on its rim, the
+    # floor goes in and comes back out beside it, and the wall carries on, so
+    # every layer above is laid exactly as before.
+    pattern = cl.preset_pattern("flat")
+    settings = replace(pattern.settings, bottom_layers=bottom, bottom_alternate=True)
+    pattern = replace(pattern, settings=settings)
+    ringed = _sliced().modulate(
+        pattern, reproducible=True, keep_clay_flowing=True, lead_in=LeadInRing()
+    )
+    plain = _sliced().modulate(pattern, reproducible=True, keep_clay_flowing=True)
+    assert lint_gcode(ringed.emission.gcode, PROFILE).ok
+    assert [w.message for w in ringed.warnings if w.code.value == "lead_in_ring"] == []
+    assert ringed.emission.stream.started_on_the_rim
+    piece, pile = _piece(ringed), list(plain.emission.stream.moves)
+    floor = lambda move: (move.comment or "").startswith("bottom ")  # noqa: E731
+    first = [m for m in piece if m.kind is MoveKind.PRINT and m.layer_index == 0]
+    assert not floor(first[0]) and any(floor(m) for m in first)
+    travel = lambda moves: sum(m.kind is MoveKind.TRAVEL_XY for m in moves)  # noqa: E731
+    assert travel(piece) <= travel(pile)
+    for layer in range(1, bottom):
+        assert _layer_points(piece, layer) == _layer_points(pile, layer)
+    above = lambda moves: [(m.kind, m.x, m.y, m.z, m.e) for m in moves if m.layer_index >= bottom]  # noqa: E731
+    assert above(piece) == above(pile)
+
+
+def _counting_builds(monkeypatch) -> list[bool]:
+    """Each form-stack build a Mesh Mode job makes from now on: did it ask for the rim start?"""
+
+    import clayline.weave_workflow as weave_workflow
+
+    built: list[bool] = []
+    build = weave_workflow.build_form_move_stream
+
+    def counted(*args: object, **kwargs: object) -> object:
+        built.append(bool(kwargs.get("rim_start")))
+        return build(*args, **kwargs)
+
+    monkeypatch.setattr(weave_workflow, "build_form_move_stream", counted)
+    return built
+
+
+@cache
+def _vase() -> tuple[cl.SlicedFormFacade, cl.Pattern]:
+    # A woven cylinder in Vase mode whose first floor can go in and come back
+    # out from its rim (as the drag preview's own test shows).
+    sliced = cl.load_mesh(CYLINDER).slice(layer_height=2.0, sample_spacing=1.0)
+    pattern = cl.preset_pattern("sine")
+    settings = replace(
+        pattern.settings,
+        amplitude=2.0, wavelength=18.0, twist=0.25, z_blend=True, level_rim=False,
+        bottom_layers=3, overlap_fraction=0.3,
+    )  # fmt: skip
+    return sliced, replace(pattern, settings=settings)
+
+
+@pytest.mark.parametrize("vase", [False, True])
+@pytest.mark.parametrize(
+    ("refusal", "said"),
+    [("_fit", "does not fit on the bed"), ("_exit_point", NOT_AT_THE_EDGE)],
+)
+def test_a_rim_start_whose_ring_is_left_out_after_all_is_the_pile_job(
+    monkeypatch, refusal: str, said: str, vase: bool
+) -> None:
+    # The base is started on its rim only for the ring.  A ring left out after
+    # all, whatever the reason, leaves exactly the job with no ring: here the
+    # bed, or a wall start no run-in can reach (one tucked into a hollow of
+    # the outline, as a pinned seam on an inward swing can be).  Layered and
+    # in Vase mode, whose walls the form stack lays by different routes.
+    import clayline.lead_in as lead_in
+
+    if vase:
+        sliced, pattern = _vase()
+    else:
+        sliced, pattern = _sliced(), cl.preset_pattern("flat")
+        pattern = replace(pattern, settings=replace(pattern.settings, bottom_layers=3))
+    plain = sliced.modulate(pattern, reproducible=True, keep_clay_flowing=True)
+    taken = sliced.modulate(
+        pattern, reproducible=True, keep_clay_flowing=True, lead_in=LeadInRing()
+    )
+    assert taken.emission.stream.started_on_the_rim
+    built = _counting_builds(monkeypatch)
+    monkeypatch.setattr(lead_in, refusal, lambda *args, **kwargs: None)
+    ringed = sliced.modulate(
+        pattern, reproducible=True, keep_clay_flowing=True, lead_in=LeadInRing()
+    )
+    # Started on the rim, then built again from the middle.
+    assert built == [True, False]
+    _same_job_as_the_pile(ringed.emission.gcode, plain.emission.gcode)
+    notes = [w.message for w in ringed.warnings if w.code.value == "lead_in_ring"]
+    assert len(notes) == 1 and said in notes[0]
+
+
+@pytest.mark.parametrize("refusal", [None, "_fit"])
+def test_a_base_that_cannot_start_on_its_rim_is_the_pile_job_built_once(
+    monkeypatch, refusal: str | None
+) -> None:
+    # Under a Fill overlap of 0.1 this floor, with room for many lines, cannot
+    # go in and come back out, so three bottom layers start in the middle and
+    # the ring is left out for that, or (patched) for the bed.  That job is
+    # the pile job already: it is not built a second time, whatever the reason.
+    import clayline.lead_in as lead_in
+
+    pattern = cl.preset_pattern("flat")
+    pattern = replace(
+        pattern, settings=replace(pattern.settings, bottom_layers=3, overlap_fraction=0.05)
+    )
+    plain = _sliced().modulate(pattern, reproducible=True, keep_clay_flowing=True)
+    built = _counting_builds(monkeypatch)
+    if refusal is not None:
+        monkeypatch.setattr(lead_in, refusal, lambda *args, **kwargs: None)
+    ringed = _sliced().modulate(
+        pattern, reproducible=True, keep_clay_flowing=True, lead_in=LeadInRing()
+    )
+    assert built == [True] and not ringed.emission.stream.started_on_the_rim
+    _same_job_as_the_pile(ringed.emission.gcode, plain.emission.gcode)
+    notes = [w.message for w in ringed.warnings if w.code.value == "lead_in_ring"]
+    assert len(notes) == 1
+    assert ("does not fit on the bed" if refusal else NOT_AT_THE_EDGE) in notes[0]
 
 
 def test_a_wall_with_a_support_base_round_it_gets_the_pile_and_says_so() -> None:
@@ -1144,6 +1336,40 @@ def test_the_server_reads_the_ring_and_echoes_it_the_way_the_page_saves_it() -> 
     assert payload["settings"]["lead_in"] is None
 
 
+def test_a_new_mesh_job_starts_from_the_ring_and_a_new_drawing_from_the_pile() -> None:
+    # Pete asked for the ring as the studio's default start, 2026-12-04.
+    from clayline import defaults
+    from clayline.webui.app import _modulate_weave_payload
+
+    served = defaults.ui_defaults()
+    weave = served["weave"]
+    assert weave["lead_in"] == {"laps": DEFAULT_LAPS, "clearance_mm": DEFAULT_CLEARANCE_MM}
+    assert weave["lead_in"] is not defaults.ui_defaults()["weave"]["lead_in"]
+    # Draw takes its start from the top of the table, which names no ring.
+    assert "lead_in" not in served
+    # The page applies the served table on load and on a fresh start, and
+    # reads a saved job without a ring as the pile, as before.
+    defaults_start = WEAVE.index("function applyWeaveDefaults")
+    applied = WEAVE[defaults_start : WEAVE.index("\n  }\n", defaults_start)]
+    assert "setLeadIn(root.lead_in);" in applied
+    assert '$("#weaveStartStyle").value = ring ? "ring" : "pile";' in WEAVE
+    # A new job as the page builds it from the served table lays the ring
+    # straight into the piece, with nothing to say about it.
+    assert weave["bottom_layers"] == cl.preset_pattern(weave["wave"]).settings.bottom_layers
+    prepared, payload = _modulate_weave_payload(
+        _sliced(),
+        {
+            "quality": "settle",
+            "wave": weave["wave"],
+            "reproducible": True,
+            "keep_clay_flowing": True,
+            "lead_in": weave["lead_in"],
+        },
+    )
+    assert any(move.role == LEAD_IN_ROLE for move in prepared.stream.moves)
+    assert not [row for row in payload["warnings"] if row["code"] == "lead_in_ring"]
+
+
 def test_a_ring_that_had_to_give_says_so_on_the_weave_page_too() -> None:
     from clayline.webui.app import _modulate_weave_payload
 
@@ -1163,18 +1389,27 @@ def test_a_ring_that_had_to_give_says_so_on_the_weave_page_too() -> None:
 
 
 def test_the_start_choice_sits_with_the_start_charge_in_both_modes() -> None:
-    for prefix, charge in (("weave", "weaveStartCharge"), ("draw", "startCharge")):
+    # Before the studio's own starting values arrive, the page shows what they
+    # hold: the ring in Mesh Mode (Pete asked for it as the default start,
+    # 2026-12-04), the pile in Draw, where Protect the thread, on for a new
+    # drawing, leaves the ring out.
+    for prefix, charge, chosen in (
+        ("weave", "weaveStartCharge", "ring"),
+        ("draw", "startCharge", "pile"),
+    ):
         style = HTML.index(f'id="{prefix}StartStyle"')
         laps = HTML.index(f'id="{prefix}LeadInLaps"')
         distance = HTML.index(f'id="{prefix}LeadInDistance"')
         assert style < laps < distance < HTML.index(f'id="{charge}"')
         select = HTML[style : HTML.index("</select>", style)]
-        assert '<option value="pile" selected>Pile at centre</option>' in select
-        assert '<option value="ring">Lead-in ring</option>' in select
-        # The two ring boxes stay out of the way until the ring is chosen.
+        pile = " selected" if chosen == "pile" else ""
+        ring = " selected" if chosen == "ring" else ""
+        assert f'<option value="pile"{pile}>Pile at centre</option>' in select
+        assert f'<option value="ring"{ring}>Lead-in ring</option>' in select
+        # The two ring boxes show only while the ring is chosen.
         for field in (f"{prefix}LeadInLapsField", f"{prefix}LeadInDistanceField"):
             label = HTML[HTML.index(f'id="{field}"') :]
-            assert " hidden>" in label[: label.index("<span>")]
+            assert (" hidden>" in label[: label.index("<span>")]) is (chosen == "pile")
         label = HTML[HTML.rindex("<label", 0, style) : style]
         title = label[label.index('title="') + 7 : label.index('">')]
         assert "only where the piece starts on its outside edge" in title

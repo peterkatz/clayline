@@ -74,7 +74,7 @@ The Form box also takes print files. One Clayline saved brings back every settin
 
 ### 02 Printer and coil
 
-**Printer**, **Clay flow** and **Start charge** work exactly as in Draw in Clay, and **Start** chooses between the pile and a lead-in ring. See [Printing](printing.md). **Keep clay flowing on crossings**, right under Start charge and on by default, keeps the printer pushing clay at the print rate while the nozzle lifts, crosses and comes back down, so the next line starts at full pressure instead of thin. It lays a little clay along each crossing; switch it off to stop the push on every crossing.
+**Printer**, **Clay flow** and **Start charge** work exactly as in Draw in Clay, and **Start** chooses between the pile and a lead-in ring; a new job starts with the ring. See [Printing](printing.md). **Keep clay flowing on crossings**, right under Start charge and on by default, keeps the printer pushing clay at the print rate while the nozzle lifts, crosses and comes back down, so the next line starts at full pressure instead of thin. It lays a little clay along each crossing; switch it off to stop the push on every crossing.
 
 | Setting | What it does |
 |---|---|
@@ -130,7 +130,7 @@ Three buttons sit near the end of the section. **Save pattern** writes every Wea
 ### 05 Images
 
 **Images** adds up to three independent relief maps alongside the three Weaves.
-Choose from **80 catalogue tiles**: soft relief fields, Truchet ribbons, botanical
+Choose from **81 catalogue tiles**: soft relief fields, Truchet ribbons, botanical
 forms, drawn motifs and 20 paisley designs numbered 61–80. You can also upload
 a grayscale or color image. Middle gray preserves the original wall, lighter tones push outward, and darker tones pull
 inward. Transparent areas leave both the wall and clay flow unchanged. Catalogue
@@ -178,8 +178,9 @@ across the wrap. Flip either axis, invert the relief, or add an edge feather to
 bring a stamp gently back to the wall. Very wide stamps follow the nearest side
 of the wall, so inspect their footprint on narrow necks.
 
-Uploads open as Place once. To repeat artwork with different opposite edges,
-choose **Blend edges** and inspect the repeated preview. This changes only the
+An upload keeps the Image's Repeat around or Place once choice. To repeat artwork
+with different opposite edges, choose **Blend edges** and inspect the repeated
+preview. This changes only the
 sampled repeat; your original upload is kept in saved patterns and projects.
 
 Each Image has its own **Wave depth**, **Clay along the wall**, **Extrusion track**,

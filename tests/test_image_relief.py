@@ -29,14 +29,18 @@ def uploaded(values: np.ndarray, **kwargs: object) -> ImageEffect:
     return ImageEffect(data_base64=base64.b64encode(stream.getvalue()).decode("ascii"), **kwargs)
 
 
-def test_catalogue_contains_eighty_original_16bit_masters() -> None:
+def test_catalogue_contains_eighty_one_16bit_masters() -> None:
     catalogue = image_catalogue()
-    assert len(catalogue) == 80
-    assert catalogue[47]["name"] == "48 Night Moths"
-    assert catalogue[50]["id"] == "51-hex-truchet"
-    assert catalogue[60]["id"] == "61-peacock-foulard"
-    assert catalogue[63]["name"] == "64 Marigold Vine"
-    assert catalogue[79]["id"] == "80-flower-power-hour"
+    assert len(catalogue) == 81
+    assert catalogue[44]["id"] == "45-button-tuft"
+    assert catalogue[45]["id"] == "45b-button-tuft"
+    assert catalogue[45]["name"] == "45B Button Tuft"
+    assert catalogue[46]["id"] == "46-lotus-pods"
+    assert catalogue[48]["name"] == "48 Night Moths"
+    assert catalogue[51]["id"] == "51-hex-truchet"
+    assert catalogue[61]["id"] == "61-peacock-foulard"
+    assert catalogue[64]["name"] == "64 Marigold Vine"
+    assert catalogue[80]["id"] == "80-flower-power-hour"
     for metadata in catalogue:
         effect = ImageEffect(source_id=metadata["id"])
         data = image_bytes(effect)
@@ -47,7 +51,7 @@ def test_catalogue_contains_eighty_original_16bit_masters() -> None:
 
 
 def test_corrected_paisleys_match_wrap_values_and_slopes() -> None:
-    for entry in image_catalogue()[60:]:
+    for entry in (e for e in image_catalogue() if int(e["id"][:2]) >= 61):
         with Image.open(io.BytesIO(image_bytes(ImageEffect(source_id=entry["id"])))) as image:
             assert image.info["Revision"] == "Matched-edge 1970s neckwear edition"
             values = np.asarray(image, dtype=np.int64)
@@ -197,3 +201,21 @@ def test_empty_or_disabled_image_has_no_coverage() -> None:
 def test_invalid_image_payload_is_rejected(payload: dict) -> None:
     with pytest.raises(ValueError):
         image_from_payload(payload)
+
+
+def test_raised_button_tuft_keeps_the_original_away_from_its_buttons() -> None:
+    """45b is the potter's edit of 45: only the buttons change, raised instead of pinched."""
+
+    def values(source_id: str) -> np.ndarray:
+        with Image.open(io.BytesIO(image_bytes(ImageEffect(source_id=source_id)))) as image:
+            return np.asarray(image, dtype=np.float64) / 65535
+
+    original, raised = values("45-button-tuft"), values("45b-button-tuft")
+    changed = np.abs(raised - original) > 0.01
+    assert 0.02 < changed.mean() < 0.06
+    # Every button (pinched low in the original) now stands above the middle gray.
+    for x, y in ((176, 212), (688, 212), (432, 468), (944, 468)):
+        assert original[y, x] < 0.15 < 0.7 < raised[y, x]
+    # Both repeat edges still match the original, so the tile stays seamless.
+    assert np.abs(raised[:, [0, -1]] - original[:, [0, -1]]).max() < 0.005
+    assert np.abs(raised[[0, -1], :] - original[[0, -1], :]).max() < 0.005

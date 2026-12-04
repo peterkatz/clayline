@@ -151,7 +151,7 @@ async def test_http_catalogue_upload_preview_and_pattern_roundtrip() -> None:
         response = await client.get("/api/images/catalogue")
         assert response.status_code == 200
         catalogue = response.json()["images"]
-        assert len(catalogue) == 80
+        assert len(catalogue) == 81
         hex_tile = next(item for item in catalogue if item["id"] == "51-hex-truchet")
         preview = await client.get(hex_tile["preview_url"])
         assert preview.status_code == 200 and preview.headers["content-type"] == "image/png"

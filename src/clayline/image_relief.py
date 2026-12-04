@@ -257,7 +257,7 @@ def image_to_payload(effect: ImageEffect) -> dict[str, Any]:
 
 @lru_cache(maxsize=1)
 def image_catalogue() -> tuple[dict[str, Any], ...]:
-    """The 80 original, 16-bit relief masters in a stable catalogue order."""
+    """The 81 16-bit relief masters in a stable catalogue order (45b is a hand edit of 45)."""
     root = files("clayline").joinpath("image_catalogue")
     return tuple(
         {

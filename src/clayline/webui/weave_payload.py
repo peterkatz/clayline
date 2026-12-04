@@ -1669,6 +1669,17 @@ def compact_slice_payload(sliced: SlicedForm, *, max_points: int = 20_000) -> di
     }
 
 
+def _from_its_seam(points: np.ndarray, seam: int) -> np.ndarray:
+    """A closed ring's points (its first repeated at its end) started at ``seam``.
+
+    The order ``form_stack`` lays a closed wall ring in from its seam.
+    """
+
+    if seam == 0:
+        return points
+    return np.concatenate((points[seam:-1], points[: seam + 1]))
+
+
 def drag_trace_payload(
     sliced: SlicedForm,
     pattern: Pattern,
@@ -1676,6 +1687,7 @@ def drag_trace_payload(
     max_points: int = 20_000,
     zblend_path: ZBlendPath | None = None,
     flow_multiplier: float = 1.0,
+    rim_start: bool = False,
 ) -> dict[str, Any]:
     """Build a transient trace from the exact core modulation arrays.
 
@@ -1694,8 +1706,16 @@ def drag_trace_payload(
     prints, seated beside its wall line's own first point, which is not where
     the print seats it under a pinned seam; any other floor is the plan's own,
     and rows are drawn as planned.
+
+    ``rim_start`` (a lead-in ring with no supports) draws an odd base of three
+    layers or more started on its rim, as ``build_form_move_stream`` lays it:
+    the first layer's wall turn, then its floor going in and coming back out,
+    measured, as the print measures it, from the seams a layered wall starts at.
+    Should the settled job leave its ring out after all, it is laid from the
+    middle, and the drag shows the difference until it settles.
     """
 
+    from clayline.form_stack import floor_from_the_rim, ring_seam_index
     from clayline.weave_bottom import (
         build_bottom_plan,
         one_way_spiral,
@@ -1970,6 +1990,7 @@ def drag_trace_payload(
     wall_first = (
         {layer for layer in range(count) if (count - 1 - layer) % 2 == 1} if turning else set()
     )
+    from_the_rim = rim_start and turning and count >= 3 and count % 2 == 1
     region_strokes: dict[tuple[int, int], list[Any]] = {}
     for entry in bottom_plan.strokes:
         region_strokes.setdefault(
@@ -1982,17 +2003,66 @@ def drag_trace_payload(
                 sliced, strokes[0], walls=floor_walls.get(layer_index, {})
             )
             wall_xyz = walls_here[0][0]
-            seat = wall_xyz[-1] if layer_index in wall_first else wall_xyz[0]
-            spiral, _area = one_way_spiral(
-                sliced,
-                strokes[0],
-                region,
-                seat=(float(seat[0]), float(seat[1])),
-                overlap_fraction=pattern.settings.overlap_fraction,
-            )
-            floors_here = (
-                (spiral if layer_index in wall_first else spiral[::-1], strokes[0].spiral),
-            )
+            returned = None
+            if layer_index == 0 and from_the_rim and wall_paths.get(1):
+                island = strokes[0].outer_island_index
+                line = floor_walls.get(layer_index, {}).get(island, wall_xyz[:, :2])
+                above = wall_paths[1][0][0][:, :2]
+                end, start, rim_region = wall_xyz[-1], wall_xyz[0], region
+                if not pattern.settings.z_blend:
+                    # A layered wall starts each ring at its seam, and the print
+                    # measures this floor and its steps from there: the first
+                    # wall from its own seam, the one above from the seam it
+                    # chains to off the first.
+                    line = _from_its_seam(
+                        line,
+                        ring_seam_index(
+                            sliced.layers[0].rings[island],
+                            line,
+                            pattern,
+                            None,
+                            source_layer_index=sliced.source_layer_start,
+                        ),
+                    )
+                    above = _from_its_seam(
+                        above,
+                        ring_seam_index(
+                            sliced.layers[1].rings[wall_islands[1][0]],
+                            above,
+                            pattern,
+                            (float(line[0][0]), float(line[0][1])),
+                            source_layer_index=1 + sliced.source_layer_start,
+                        ),
+                    )
+                    end, start = line[-1], line[0]
+                    rim_region, _kept_outline = wall_floor_region(
+                        sliced, strokes[0], walls={island: line}
+                    )
+                returned = floor_from_the_rim(
+                    sliced,
+                    strokes[0],
+                    rim_region,
+                    end=(float(end[0]), float(end[1])),
+                    wall=line,
+                    above=above,
+                    overlap_fraction=pattern.settings.overlap_fraction,
+                    one_way_seat=(float(start[0]), float(start[1])),
+                )
+            if returned is not None:
+                wall_first.add(layer_index)
+                floors_here = ((returned[0], strokes[0].spiral),)
+            else:
+                seat = wall_xyz[-1] if layer_index in wall_first else wall_xyz[0]
+                spiral, _area = one_way_spiral(
+                    sliced,
+                    strokes[0],
+                    region,
+                    seat=(float(seat[0]), float(seat[1])),
+                    overlap_fraction=pattern.settings.overlap_fraction,
+                )
+                floors_here = (
+                    (spiral if layer_index in wall_first else spiral[::-1], strokes[0].spiral),
+                )
         else:
             seated, _kept_outline = seat_inside_walls(
                 sliced,

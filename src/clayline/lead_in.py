@@ -17,6 +17,17 @@ low at the piece's first line, and with it pushing a line of clay is laid
 under the first layer.  So such a piece gets no ring at all: it starts from the
 pile at the bed centre exactly as it did before, and the job says so.
 
+Asked again on 2026-12-03 for the ring on a cup with three bottom layers, and
+then on every piece with three: in Mesh Mode a ring now starts a base of three
+bottom layers or more on the rim (``build_form_move_stream(rim_start=True)``),
+the first layer going in and coming back out after its wall turn, or off its
+wall where the base is laid one layer at a time, wherever that floor proves
+its cover (its seam may leave the slivers the two floors above close over)
+and both its steps are printed; elsewhere it starts in its middle and the
+ring is left out as before.  Where the base was started on its rim and the
+ring is left out after all, the job is built again from the middle, so it is
+still exactly the pile job.
+
 The ring stands clear of the piece all the way round and leaves it from the
 point with a clear straight run to where the piece starts: clear at the
 run-in's centre and at its full coil width.

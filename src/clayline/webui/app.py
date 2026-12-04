@@ -2060,6 +2060,8 @@ def _modulate_weave_payload(
             # Stack pieces plans with the clay flow (it widens the beads the
             # nozzle clears); nothing else in the trace reads it.
             flow_multiplier=_flow_multiplier(payload) if pattern.settings.stack_pieces else 1.0,
+            # A ring starts an odd base on its rim, as the settled job does.
+            rim_start=_lead_in(payload) is not None and not supports_active,
         )
         _attach_top_follow_ghost(trace, zblend_path)
         engine_at = time.perf_counter()

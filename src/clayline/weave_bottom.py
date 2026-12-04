@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 import shapely
@@ -496,6 +496,38 @@ def takes_turns(
     return True
 
 
+def floors_above_cover(sliced: SlicedForm, *, above: int = 2) -> bool:
+    """Whether each of the ``above`` floors over the base's first floor covers all of it.
+
+    Measured on the slice's own outlines: each layer's area, out to its
+    outline and the half bead its wall lays beyond that, must take in every
+    part of the first layer's.  A hollow or a second piece starting on a layer
+    above, or a base that steps in, leaves part of the first floor under no
+    floor at all, and there its seam must close by itself (review,
+    2026-12-04).  Read from the slice alone, as :func:`takes_turns` is.
+    """
+
+    if above < 1 or len(sliced.layers) <= above:
+        return False
+    half = sliced.bead_width / 2.0
+    try:
+        first = shapely.union_all(
+            [region.polygon for region in _fill_slice_fill_regions(sliced, 0)]
+        )
+        if first.is_empty:
+            return False
+        for index in range(1, above + 1):
+            regions = _fill_slice_fill_regions(sliced, index)
+            if not regions:
+                return False
+            laid = shapely.union_all([region.polygon for region in regions]).buffer(half)
+            if not laid.covers(first):
+                return False
+    except (FillError, ShapelyError, ValueError):
+        return False
+    return True
+
+
 def floor_inside_walls(
     outer: FloatArray,
     holes: Sequence[FloatArray] = (),
@@ -670,6 +702,76 @@ def one_way_spiral(
     return points, stroke.region
 
 
+def in_and_back_out_spiral(
+    sliced: SlicedForm,
+    stroke: BottomStroke,
+    region: Polygon | None,
+    *,
+    seat: tuple[float, float],
+    onward: tuple[float, float] | None,
+    wall: FloatArray,
+    overlap_fraction: float,
+    one_way_seat: tuple[float, float],
+    buried: bool = False,
+) -> tuple[FloatArray, Polygon] | None:
+    """A floor laid after its wall turn, going in and coming back out beside ``seat``.
+
+    Filled inside ``region``, the floor's area inside its own wall, or else the
+    outline cut back to the wall (:func:`floor_areas`), by
+    :func:`lay_from_the_wall`, so it begins and ends beside ``seat``; the
+    outline the plan filled only where the walls stand on it (``region`` is
+    ``None``).  Never the outline where the wall runs off it: a floor laid one
+    way fills inside the wall there, and this one may not leave more floor
+    bare than that.  For the same reason it takes the outline cut back to the
+    wall only where the floor it replaces, laid one way from ``one_way_seat``
+    (:func:`one_way_spiral`), would not fill inside the wall line either.
+    ``onward``, ``wall`` and ``buried`` are as for :func:`lay_from_the_wall`.
+    The second answer is the area filled, which every step into or out of the
+    floor is proved against.  ``None`` where no area takes it: the caller lays
+    the floor one way.
+    """
+
+    tries = (
+        [(stroke.region, stroke.rounded)]
+        if region is None
+        else [(area, rounded) for area in floor_areas(stroke, region) for rounded in _INSETS_TO_TRY]
+    )
+    one_way_fills_inside: bool | None = None
+    for area, rounded in tries:
+        if region is not None and area is not region:
+            if one_way_fills_inside is None:
+                _laid, filled = one_way_spiral(
+                    sliced,
+                    stroke,
+                    region,
+                    seat=one_way_seat,
+                    overlap_fraction=overlap_fraction,
+                )
+                one_way_fills_inside = filled is region
+            if one_way_fills_inside:
+                return None
+        try:
+            seated = (
+                stroke
+                if area is stroke.region and rounded == stroke.rounded
+                else replace(stroke, region=area, area=None, rounded=rounded)
+            )
+        except BottomSpiralError:
+            continue
+        points = lay_from_the_wall(
+            sliced,
+            seated,
+            overlap_fraction=overlap_fraction,
+            seat=seat,
+            onward=onward,
+            wall=wall,
+            buried=buried,
+        )
+        if points is not None and len(points) >= 2:
+            return points, area
+    return None
+
+
 def wall_floor_region(
     sliced: SlicedForm,
     stroke: BottomStroke,
@@ -797,8 +899,12 @@ def lay_in_and_back_out(
     toward: tuple[float, float],
     onward: tuple[float, float] | None = None,
     wall: FloatArray | None = None,
+    buried: bool = False,
 ) -> FloatArray | None:
     """One region's spiral, going in and coming back out beside ``toward``.
+
+    ``buried`` says two whole floors are laid over this one, so its seam may
+    leave the slivers they close over (``weave_fill._RETURN_BURIED_BARE_SHARE``).
 
     ``None`` where it cannot be laid: the stroke is rows, the lines overlap too
     little, or the region refuses it — which includes any floor it would leave
@@ -834,6 +940,7 @@ def lay_in_and_back_out(
             cover=sliced.bead_width / 2.0,
             wall=wall,
             rounded=stroke.rounded,
+            buried=buried,
         )
     except (FillError, ShapelyError):
         return None
@@ -891,6 +998,7 @@ def lay_from_the_wall(
     seat: tuple[float, float],
     onward: tuple[float, float] | None = None,
     wall: FloatArray | None = None,
+    buried: bool = False,
 ) -> FloatArray | None:
     """One floor stroke laid as a turn off its wall at ``seat``, beginning and ending there.
 
@@ -902,7 +1010,8 @@ def lay_from_the_wall(
     so they come out even (:func:`_evened_overlap`).  A floor with room for
     one ring only, as a mug handle's foot can be, is that ring laid open beside
     ``seat`` (:func:`clayline.weave_fill.one_ring_from_the_wall`).  ``None``
-    where none of these can be laid there.
+    where none of these can be laid there.  ``buried`` is as for
+    :func:`lay_in_and_back_out`.
     """
 
     returned = lay_in_and_back_out(
@@ -912,6 +1021,7 @@ def lay_from_the_wall(
         toward=seat,
         onward=onward,
         wall=wall,
+        buried=buried,
     )
     if returned is not None:
         return returned
@@ -934,6 +1044,7 @@ def lay_from_the_wall(
             toward=seat,
             onward=onward,
             wall=wall,
+            buried=buried,
         )
         if returned is not None:
             return returned

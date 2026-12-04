@@ -9223,15 +9223,15 @@
         }));
         if (!sourceIsCurrent()) return;
         const uploaded = result.image;
-        const initialStamp = target.placement !== "once" && Number(target.offset_height_mm) === 0;
+        // The picture changes; Repeat or Place once stays as the potter set it
+        // (Pete, 2026-12-03: his own edited tiles kept dropping out of Repeat).
         Object.assign(target, {
           source_id: uploaded.source_id || null, data_base64: uploaded.data_base64,
-          name: uploaded.name || file.name, placement: uploaded.placement || "once", blend_edges: false,
+          name: uploaded.name || file.name, blend_edges: false,
         });
         if (result.info?.width > 0 && result.info?.height > 0 && $("#weaveImageAspectLock").checked) {
           target.height_mm = target.width_mm * result.info.height / result.info.width;
         }
-        if (initialStamp) target.offset_height_mm = Number(S.lastDims?.height) / 2 || target.height_mm / 2;
         syncImages(); refreshImagePreview(); imageChanged();
         commitWeaveStep();
       } catch (error) {

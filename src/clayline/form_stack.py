@@ -51,6 +51,8 @@ from clayline.weave_analysis import analyze_weave_geometry, weave_rhythm
 from clayline.weave_bottom import (
     BottomStroke,
     build_bottom_plan,
+    floors_above_cover,
+    in_and_back_out_spiral,
     lay_from_the_wall,
     lay_in_and_back_out,
     lay_toward,
@@ -241,6 +243,7 @@ def build_form_move_stream(
     zblend_path: ZBlendPath | None = None,
     flow_multiplier: float = 1.0,
     plan_threads: bool = True,
+    rim_start: bool = False,
 ) -> MoveStream:
     """Build the exact discrete-layer MoveStream consumed by emission.
 
@@ -251,6 +254,15 @@ def build_form_move_stream(
     ``plan_threads=False`` lays every stretch's thread greedily, unplanned.
     Only the layer-by-layer count Stack pieces compares itself with asks for
     it: that count is read on layers of separate pieces, where no thread runs.
+
+    ``rim_start`` starts a base that takes turns on its rim where an odd
+    number of bottom layers, three or more, would start it in its middle: the
+    first layer lays its wall turn and then its floor, going in and coming back
+    out (see ``add_base_in_turns``).  A base of three layers or more laid one
+    layer at a time starts on its rim too: its first floor is laid off its
+    wall (see ``add_fill_then_wall``).  A lead-in ring asks for it, since the
+    ring can only run straight into a piece that starts on its outside edge;
+    off (the default) lays every base exactly as before.
     """
 
     _validate_inputs(sliced, pattern, profile)
@@ -560,6 +572,9 @@ def build_form_move_stream(
     # The last point of the wall a bottom layer was last joined to, so the next
     # bottom layer can tell that the nozzle still stands there.
     bottom_wall_end: _PathPoint | None = None
+    # Whether a base was started on its rim (``rim_start``), which the stream
+    # reports: only then is this job not the one laid without a ring.
+    started_on_the_rim = False
     # Each base layer's wall line, where the route knows it better than the
     # wall path itself does: in Vase mode, the line its floor is filled inside
     # (weave_zblend.floor_line_xy) — a turn standing on something flat as laid,
@@ -590,7 +605,7 @@ def build_form_move_stream(
         relative order, so the caller can print the rest with its own labels.
         """
 
-        nonlocal bottom_wall_end
+        nonlocal bottom_wall_end, started_on_the_rim
         fills = tuple(fill_by_layer.get(layer_index, ()))
         walls = tuple(wall_paths)
         if not fills:
@@ -873,6 +888,44 @@ def build_form_move_stream(
                         )
                         region_fills = tuple(item.path for item in seated)
                         seated_inside = True
+                # A lead-in ring can only run straight into a piece that
+                # starts on its outside edge, and a floor laid before its wall
+                # starts in its middle.  So on the print's first layer, under
+                # two more bottom layers, the floor is laid off its wall
+                # (Pete asked for the ring on three bottom layers on every
+                # piece, 2026-12-03): the wall starts the piece on its rim,
+                # the floor goes in and comes back out beside it, and the wall
+                # carries on, ending where it always did, so every layer above
+                # is laid exactly as before.  Where it cannot be laid so, the
+                # layer is laid as before and the ring is left out.
+                if (
+                    rim_start
+                    and layer_index == 0
+                    and bottom_layers >= 3
+                    and current is None
+                    and group
+                    and walls_are_one_run
+                    and len(regions) == 1
+                    and plan.spiral.fill_kind == "spiral"
+                ):
+                    # Whole first, as ``floor_from_the_rim`` lays it, and
+                    # with slivers only under two floors that cover it all.
+                    for buried in (False, True) if floors_above_cover(sliced) else (False,):
+                        from_wall = _floor_from_its_wall(
+                            sliced,
+                            region_strokes,
+                            group,
+                            overlap_fraction=pattern.settings.overlap_fraction,
+                            inside_wall=seated_inside,
+                            buried=buried,
+                        )
+                        if from_wall is not None:
+                            break
+                    if from_wall is not None:
+                        add_run(from_wall, label=label)
+                        bottom_wall_end = from_wall[-1].points[-1]
+                        started_on_the_rim = True
+                        continue
                 # The layer may be laid twice over: first as a spiral
                 # that goes in and comes back out, and, where that one's step
                 # out to the wall turns out not to be printable, again as the
@@ -1155,15 +1208,28 @@ def build_form_move_stream(
         taller than itself.
         """
 
-        nonlocal bottom_wall_end
+        nonlocal bottom_wall_end, started_on_the_rim
         count = len(walls_by_layer)
         reach = _BOTTOM_OUTWARD_SPIRAL_REACH_COILS * sliced.bead_width
+        # The first floor of a base started on its rim steps out as far as
+        # ``floor_from_the_rim`` proved it may, and is held to that here.
+        reach_out = _rim_step_out_reach(sliced.bead_width, pattern.settings.overlap_fraction)
+        returning_floors: set[int] = set()
         floors: list[_RingPath] = []
         plans: list[BottomStroke] = []
         areas: list[Polygon] = []
         lines: list[np.ndarray] = []
         floor_regions: list[Polygon | None] = []
         inward = [(count - 1 - layer_index) % 2 == 1 for layer_index in range(count)]
+        # An odd count starts in the middle of the first floor, because each
+        # floor laid one way ends where the next begins and the top one must
+        # end at the rim.  Asked to start on the rim (a lead-in ring, Pete,
+        # 2026-12-03), the first layer lays its wall turn first and then its
+        # floor going in and coming back out beside where that turn ended, so
+        # the layer starts and ends on the rim and every layer above is laid
+        # exactly as before.  Never with one bottom layer: its only floor is
+        # the one the pot shows inside.
+        from_the_rim = rim_start and count >= 3 and count % 2 == 1
         for layer_index, walls in enumerate(walls_by_layer):
             (item,) = bottom_fills_by_layer[layer_index]
             plan = item.plan
@@ -1173,19 +1239,38 @@ def build_form_move_stream(
             region, kept_outline = wall_floor_region(
                 sliced, plan, walls={plan.outer_island_index: line}
             )
-            seat = walls[-1].points[-1] if inward[layer_index] else walls[0].points[0]
-            points, area = _one_way_spiral(
-                sliced,
-                plan,
-                region,
-                seat=(seat.x, seat.y),
-                overlap_fraction=pattern.settings.overlap_fraction,
-            )
+            returned = None
+            if layer_index == 0 and from_the_rim:
+                end, start = walls[-1].points[-1], walls[0].points[0]
+                returned = floor_from_the_rim(
+                    sliced,
+                    plan,
+                    region,
+                    end=(end.x, end.y),
+                    wall=line,
+                    above=_first_turn(walls_by_layer[1][0]),
+                    overlap_fraction=pattern.settings.overlap_fraction,
+                    one_way_seat=(start.x, start.y),
+                )
+            if returned is not None:
+                points, area = returned
+                inward[layer_index] = True
+                returning_floors.add(layer_index)
+                started_on_the_rim = True
+            else:
+                seat = walls[-1].points[-1] if inward[layer_index] else walls[0].points[0]
+                points, area = _one_way_spiral(
+                    sliced,
+                    plan,
+                    region,
+                    seat=(seat.x, seat.y),
+                    overlap_fraction=pattern.settings.overlap_fraction,
+                )
+                if not inward[layer_index]:
+                    points = points[::-1]
             floor_regions.append(region)
             if kept_outline or (region is not None and area is plan.region):
                 bottom_warnings.append(_bottom_outline_warning(layer_index, plan))
-            if not inward[layer_index]:
-                points = points[::-1]
             template = item.path.points[0]
             floors.append(
                 _RingPath(
@@ -1291,7 +1376,7 @@ def build_form_move_stream(
                             areas[before_layer],
                             bead_width=sliced.bead_width,
                             tolerance=plans[before_layer].tolerance,
-                            reach=reach,
+                            reach=reach_out if before_layer in returning_floors else reach,
                             # Half a coil past the outline is not the wall's
                             # bead where the floor kept the outline.
                             edge_is_wall=areas[before_layer] is not plans[before_layer].region,
@@ -1651,6 +1736,7 @@ def build_form_move_stream(
                 )
             ),
             nominal_label=f"Weave mesh — {sliced.source_path.name}",
+            started_on_the_rim=started_on_the_rim,
         )
 
     # What the thread had to say about the stretches it ran through, and about
@@ -2986,6 +3072,7 @@ def build_form_move_stream(
             job_id=job_id,
             zblend_path=zblend_path,
             plan_threads=False,
+            rim_start=rim_start,
         )
         slice_warnings = _stacked_pieces_apart(
             sliced.warnings,
@@ -3014,6 +3101,7 @@ def build_form_move_stream(
             )
         ),
         nominal_label=f"Weave mesh — {sliced.source_path.name}",
+        started_on_the_rim=started_on_the_rim,
     )
 
 
@@ -3571,6 +3659,106 @@ _FROM_THE_WALL_LOCK = threading.Lock()
 _LEVEL_TURN_MM = 1e-6
 
 
+def floor_from_the_rim(
+    sliced: SlicedForm,
+    plan: BottomStroke,
+    region: Polygon | None,
+    *,
+    end: tuple[float, float],
+    wall: np.ndarray,
+    above: np.ndarray,
+    overlap_fraction: float,
+    one_way_seat: tuple[float, float],
+) -> tuple[np.ndarray, Polygon] | None:
+    """The first floor of a base started on its rim, or ``None`` where it is laid as before.
+
+    Laid after its own wall turn, which ends at ``end``: in, and back out
+    beside it (:func:`clayline.weave_bottom.in_and_back_out_spiral`), so the
+    layer starts and ends on the rim.  ``wall`` is that turn and ``above`` the
+    wall turn of the layer above, which carries on from beside it, each as
+    (x, y) points from its start; ``one_way_seat`` is where the floor it
+    replaces, laid one way from the middle out, would end.  Only where both
+    its steps are printed, the
+    one in from its wall turn and the one out to the wall above: the floor's
+    outermost line is open where it meets the wall, and those steps are what
+    close it.  The form stack lays it and the drag preview draws it from this
+    one answer.
+
+    Two whole floors are laid over it, so where it cannot be laid whole, and
+    those two cover every part of it (:func:`clayline.weave_bottom.floors_above_cover`),
+    its seam may leave the slivers they close over (``buried``,
+    :func:`clayline.weave_bottom.lay_in_and_back_out`); a floor that can be
+    laid whole is laid whole, as before.  Its step out may be as long as its
+    step in and its own opening put together (:func:`_rim_step_out_reach`).
+    Without both, three bottom layers on Pete's tumblers and plain vases were
+    refused over a few square millimetres of seam and a step out a millimetre
+    too long (2026-12-03).
+    """
+
+    bead = sliced.bead_width
+    above = np.asarray(above, dtype=np.float64)[:, :2]
+    along = np.concatenate(([0.0], np.cumsum(np.hypot(*np.diff(above, axis=0).T))))
+    ahead = int(np.searchsorted(along, 2.0 * bead))
+    onward = None if ahead >= len(above) else (float(above[ahead][0]), float(above[ahead][1]))
+    reach = _BOTTOM_OUTWARD_SPIRAL_REACH_COILS * bead
+    reach_out = _rim_step_out_reach(bead, overlap_fraction)
+    # Whole first: the slivers are taken only where no whole floor is printed,
+    # and only where the two floors above cover all of this one.
+    for buried in (False, True) if floors_above_cover(sliced) else (False,):
+        returned = in_and_back_out_spiral(
+            sliced,
+            plan,
+            region,
+            seat=end,
+            onward=onward,
+            wall=wall,
+            overlap_fraction=overlap_fraction,
+            one_way_seat=one_way_seat,
+            buried=buried,
+        )
+        if returned is None:
+            continue
+        laid, filled = returned
+        first = (float(laid[0][0]), float(laid[0][1]))
+        last = (float(laid[-1][0]), float(laid[-1][1]))
+        if _wall_step_in(
+            (end, first), filled, wall, bead_width=bead, tolerance=plan.tolerance, reach=reach
+        ) and _floor_step_out(
+            (last, (float(above[0][0]), float(above[0][1]))),
+            np.asarray(laid, dtype=np.float64),
+            filled,
+            bead_width=bead,
+            tolerance=plan.tolerance,
+            reach=reach_out,
+            edge_is_wall=filled is not plan.region,
+        ):
+            return returned
+    return None
+
+
+def _rim_step_out_reach(bead: float, overlap_fraction: float) -> float:
+    """How long the step out from a base's first floor laid from its rim may be.
+
+    That floor is seated where its wall turn ended, the one place it can be
+    (:func:`floor_from_the_rim`).  It begins within the reach of that point,
+    which its step in is held to, and ends on its outermost ring two lines
+    back from where it began, by design; so its step out, back to that point
+    where the wall above starts, is never longer than those two put together.
+    Where the wall's first turn laps past its own start, the floor begins
+    beside that start rather than straight in from the turn's end, and the
+    step out runs the lap's length too.  Taking the reach and the two lines
+    as square to each other is no bound: on Pete's plain vase the floor's two
+    ends lie exactly two lines apart, and its step out came within half a
+    millimetre of that allowance (2026-12-04).  The step is still held to
+    running inside its wall and through none of the floor it leaves.
+    """
+
+    return (
+        _BOTTOM_OUTWARD_SPIRAL_REACH_COILS
+        + RETURNING_SPIRAL_LEAD_SPACINGS * (1.0 - overlap_fraction)
+    ) * bead
+
+
 def _laid_from_the_wall(
     sliced: SlicedForm,
     plan: BottomStroke,
@@ -3579,6 +3767,7 @@ def _laid_from_the_wall(
     seat: tuple[float, float],
     onward: tuple[float, float] | None,
     wall: np.ndarray,
+    buried: bool = False,
 ) -> np.ndarray | None:
     """:func:`clayline.weave_bottom.lay_from_the_wall`, worked out once per question."""
 
@@ -3593,13 +3782,20 @@ def _laid_from_the_wall(
         seat,
         onward,
         np.ascontiguousarray(wall, dtype=np.float64).tobytes(),
+        buried,
     )
     with _FROM_THE_WALL_LOCK:
         if key in _FROM_THE_WALL_MEMO:
             _FROM_THE_WALL_MEMO.move_to_end(key)
             return _FROM_THE_WALL_MEMO[key]
     points = lay_from_the_wall(
-        sliced, plan, overlap_fraction=overlap_fraction, seat=seat, onward=onward, wall=wall
+        sliced,
+        plan,
+        overlap_fraction=overlap_fraction,
+        seat=seat,
+        onward=onward,
+        wall=wall,
+        buried=buried,
     )
     with _FROM_THE_WALL_LOCK:
         _FROM_THE_WALL_MEMO[key] = points
@@ -3630,6 +3826,7 @@ def _floor_from_its_wall(
     *,
     overlap_fraction: float,
     inside_wall: bool,
+    buried: bool = False,
 ) -> tuple[_RingPath, ...] | None:
     """One layer's floor laid as turns off its own wall, as one run; ``None`` where it cannot.
 
@@ -3656,6 +3853,11 @@ def _floor_from_its_wall(
     (Pete asked for Vase mode too, 2026-12-01).  ``None`` where the turn does
     not start at the floor's height or ever goes down, or any piece finds no
     such point.
+
+    Asked first, too, on the print's first layer of a base started on its rim
+    for a lead-in ring, so the piece starts with its wall; ``buried`` then says
+    two more bottom layers are laid over that floor
+    (:func:`clayline.weave_bottom.lay_in_and_back_out`).
     """
 
     if not group or not fills:
@@ -3737,6 +3939,7 @@ def _floor_from_its_wall(
                 seat=seat,
                 onward=onward,
                 wall=onward_line,
+                buried=buried,
             )
             if points is None or len(points) < 2:
                 continue
@@ -4225,7 +4428,7 @@ def _centre_step_up(
 
 def _floor_step_out(
     route: tuple[tuple[float, float], ...],
-    fill: _RingPath,
+    fill: _RingPath | np.ndarray,
     area: Polygon,
     *,
     bead_width: float,
@@ -4294,23 +4497,28 @@ def _inside_its_wall(
     return np.asarray((start, end), dtype=np.float64)
 
 
-def _crosses_its_own_fill(fill: _RingPath, step: np.ndarray) -> bool:
+def _crosses_its_own_fill(fill: _RingPath | np.ndarray, step: np.ndarray) -> bool:
     """Whether the bead ``step`` runs through the bottom path it steps out from.
 
     ``step`` leaves ``fill`` at its last point, so meeting it there is no
     crossing.  Nor is meeting its FIRST point: a spiral that goes in and comes
     back out begins at the wall's start when the wall starts inside its rim,
     and the step out ends there, the two sides of a V.  Anywhere else is clay
-    already laid on this layer.
+    already laid on this layer.  ``fill`` is the path, or its (x, y) points.
     """
 
-    laid = LineString([(point.x, point.y) for point in fill.points])
+    xy = (
+        np.asarray(fill, dtype=np.float64)[:, :2]
+        if isinstance(fill, np.ndarray)
+        else np.asarray([(point.x, point.y) for point in fill.points], dtype=np.float64)
+    )
+    laid = LineString(xy)
     met = LineString(step).intersection(laid)
     if met.is_empty:
         return False
     ends = (
-        ShapelyPoint(fill.points[-1].x, fill.points[-1].y),
-        ShapelyPoint(fill.points[0].x, fill.points[0].y),
+        ShapelyPoint(float(xy[-1][0]), float(xy[-1][1])),
+        ShapelyPoint(float(xy[0][0]), float(xy[0][1])),
     )
     return any(
         part.geom_type != "Point" or min(part.distance(end) for end in ends) > 1e-6
@@ -4673,9 +4881,33 @@ def _seam_index(
     *,
     source_layer_index: int | None = None,
 ) -> int:
+    return ring_seam_index(
+        ring,
+        modulated.points,
+        pattern,
+        previous_seam,
+        source_layer_index=source_layer_index,
+    )
+
+
+def ring_seam_index(
+    ring: Ring,
+    points: np.ndarray,
+    pattern: Pattern,
+    previous_seam: tuple[float, float] | None,
+    *,
+    source_layer_index: int | None = None,
+) -> int:
+    """Where a wall ring starts as the print lays it, as an index into ``points``.
+
+    ``points`` is the ring as modulated, its first point repeated at its end
+    when it is closed.  The drag preview asks this too, so a floor it measures
+    against a wall starts that wall where the print does.
+    """
+
     if not ring.closed:
         return 0
-    unique = modulated.points[:-1]
+    unique = points[:-1]
     policy = pattern.settings.seam
     if policy is SeamPolicy.SCATTER:
         layer = ring.provenance.layer_index if source_layer_index is None else source_layer_index

@@ -5,7 +5,8 @@ by the studio app itself. The invariant comes first: with one weave, and a new
 job started the way 0.8.3 started it, every pattern the page composes, every
 settings snapshot it saves and every Undo step it records is what Clayline
 0.8.3's page made, byte for byte, through every shipped preset and texture; a
-new job today differs only in starting with Alternate bottom direction off.
+new job today differs only in starting with Alternate bottom direction off and
+from the lead-in ring.
 Then the four rules that keep one weave's numbers out of another's (§7, risk
 1), the strip, Use this weave and Remove, per-weave Auto spacing and readouts,
 and the project file's settings version.
@@ -34,15 +35,17 @@ PROJECT_FILE = (STATIC / "project-file.js").read_text(encoding="utf-8")
 # One weave, every shipped preset and texture, the follow chips, the vase and
 # floor switches, Undo, Redo and Reset. Noise seeds are dealt in order so two
 # runs deal the same waves.
-# 0.8.3 started a new job, and Reset, with Alternate bottom direction on.  A new
-# job starts with it off now, so its bottom layers take turns (Pete chose this,
-# 2026-11-11).  Started the way 0.8.3 started it, the page composes what that
-# page composed, so the pins below keep guarding all of it.  Only the start is
-# set: a texture still sets the switch from its own pattern, as it did then.
-# What a new job composes today is the next test's.
+# 0.8.3 started a new job, and Reset, with Alternate bottom direction on and
+# from the pile, as it had no ring.  A new job starts with the switch off now, so
+# its bottom layers take turns (Pete chose this, 2026-11-11), and from the
+# lead-in ring (Pete asked for it, 2026-12-04).  Started the way 0.8.3 started
+# it, the page composes what that page composed, so the pins below keep guarding
+# all of it.  Only the start is set: a texture still sets the switch from its
+# own pattern, as it did then.  What a new job composes today is the next test's.
 NEW_JOB_AS_0_8_3_STARTED_IT = r"""
-  page.S.defaults = { ...page.S.defaults, bottom_alternate: true };
+  page.S.defaults = { ...page.S.defaults, bottom_alternate: true, lead_in: null };
   $("#weaveBottomAlternate").checked = true;
+  $("#weaveStartStyle").value = "pile";
 """
 ONE_WEAVE_STEPS = r"""
   let seedCounter = 4000;
@@ -289,7 +292,7 @@ def _without(value: object, key: str, found: list[object]) -> object:
     return value
 
 
-def test_a_new_job_composes_what_0_8_3_did_with_alternate_bottom_direction_off() -> None:
+def test_a_new_job_composes_what_0_8_3_did_with_alternate_off_and_the_ring_on() -> None:
     held = run_page(ONE_WEAVE_SCENARIO)
     live = run_page(ONE_WEAVE_STEPS)
 
@@ -301,14 +304,25 @@ def test_a_new_job_composes_what_0_8_3_did_with_alternate_bottom_direction_off()
     for index, (today, then) in enumerate(zip(live["steps"], held["steps"], strict=True)):
         written: list[object] = []
         held_on: list[object] = []
+        ring_today: list[object] = []
+        ring_then: list[object] = []
         # Pattern, saved settings and Undo count: what the pins hold, less the
-        # switch's own key wherever 0.8.3's new job had it on.
+        # switch's own key wherever 0.8.3's new job had it on, and less the
+        # lead-in ring today's new job starts from.
         assert _without(today["pattern"], "bottom_alternate", written) == _without(
             then["pattern"], "bottom_alternate", held_on
         ), today["name"]
-        assert _without(today["snapshot"], "bottom_alternate", written) == _without(
-            then["snapshot"], "bottom_alternate", held_on
+        assert _without(
+            _without(today["snapshot"], "bottom_alternate", written), "lead_in", ring_today
+        ) == _without(
+            _without(then["snapshot"], "bottom_alternate", held_on), "lead_in", ring_then
         ), today["name"]
+        # The ring is saved with every step of today's job, Reset included, and
+        # with none of 0.8.3's; it is a setting of the job, never of the pattern.
+        assert ring_today == [{"laps": 2, "clearance_mm": 15}], today["name"]
+        assert ring_then == [], today["name"]
+        for text in (today["pattern"], then["pattern"]):
+            assert "lead_in" not in text, today["name"]
         assert today["history"] == then["history"], today["name"]
         # Off from the start and again after Reset, so nothing writes it.
         assert written == [], today["name"]

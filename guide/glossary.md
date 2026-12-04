@@ -32,7 +32,7 @@ Words as Clayline uses them, in the order you're likely to meet them.
 
 **Start charge.** The push of clay the printer makes over the centre of the bed before printing, so the barrel is under pressure when the first line starts. Measured in the printer's own units, called E.
 
-**Lead-in ring.** A loop of clay laid on the bed around the piece before its first line and run straight into it, so the clay is flowing at full pressure when the piece starts. Chosen under **Start** and laid only where the piece starts on its outside edge; the start charge is then pushed where the ring begins instead of over the bed centre.
+**Lead-in ring.** A loop of clay laid on the bed around the piece before its first line and run straight into it, so the clay is flowing at full pressure when the piece starts. Chosen under **Start** (a new job in Mesh Mode starts with it) and laid only where the piece starts on its outside edge; the start charge is then pushed where the ring begins instead of over the bed centre.
 
 **E.** The printer's unit for how far the extruder has pushed. The PotterBot's normal start charge is 3000 E.
 

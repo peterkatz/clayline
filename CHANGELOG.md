@@ -2,6 +2,70 @@
 
 What changed in each release of Clayline, newest first. Dates are release dates.
 
+## 0.17.8 — 2026-12-04
+
+### Mesh Mode: a new job starts with the lead-in ring
+- Start is set to Lead-in ring when Clayline opens and when you reset Mesh
+  Mode's settings, with 2 laps, 15 mm out from the piece. Pile at centre is
+  one click away.
+- A project you saved keeps the start it was saved with, so one saved with
+  Pile at centre still opens with it. A print file brought back with Restore
+  starts the way it was printed.
+- Where the ring cannot be laid, as on a piece with one bottom layer or with
+  supports on, the print starts from the pile and Clayline says so, as before.
+- Draw in Clay still starts from the pile: there the ring is left out while
+  Protect the thread is on, which it is for a new drawing.
+
+## 0.17.7 — 2026-12-04
+
+### Mesh Mode: the lead-in ring with 3 bottom layers on tumblers, vases and mugs
+- 0.17.6 started cups on their rim with 3 bottom layers, but most tumblers,
+  plain vases and mugs still started from the pile.
+- Now the bottom layer on the bed starts at the wall, goes in on every other
+  line and comes back out on the lines between, so the piece starts on its
+  rim and the ring runs straight into it. This works on tumblers, plain vases
+  and mugs, and with Alternate bottom direction on, as well as cups. The
+  layers above are laid exactly as before.
+- Where that bottom layer cannot be laid whole this way, it may leave a few
+  tiny gaps where it turns back. The two layers above are laid whole over
+  them.
+- It still starts from the pile, and Clayline says so, with supports on, with
+  one bottom layer, with two laid one at a time (on a mug, or with Alternate
+  bottom direction on), with a bottom in several pieces, with a Fill overlap
+  under 0.1, wherever that bottom layer still cannot be laid this way, and
+  wherever the piece's first line does not start on its outside edge.
+
+## 0.17.6 — 2026-12-03
+
+### Mesh Mode: the lead-in ring works with 3 or more bottom layers
+- With an odd number of bottom layers (3, 5 and so on) the floor on the bed
+  used to start in its middle, so the lead-in ring had no outside edge to run
+  into and the print started from the pile instead.
+- Now, when you choose Lead-in ring, that bottom layer lays its wall first and
+  then its floor, going in and coming back out between its own lines. The
+  piece starts on its rim, and the ring runs straight into it.
+- The layers above it, and the floor you see inside the pot, are laid exactly
+  as before.
+- It still starts from the pile, and Clayline says so, with supports on, with
+  bottom layers that do not take turns (Alternate bottom direction on, for
+  one), and wherever that floor cannot be laid this way without leaving gaps
+  between its lines, as on most forms with a Fill overlap under 0.1. One
+  bottom layer starts from the pile as before.
+
+## 0.17.5 — 2026-12-03
+
+### Images: Button Tuft with raised buttons
+- The image catalogue has a second Button Tuft, **45B Button Tuft**, next to
+  the original. Its padded diamonds are the same, but each button stands out
+  from the wall as a round dome instead of pinching in.
+- Search "45" in the image browser to see the two side by side.
+
+### Images: your own picture keeps Repeat
+- Uploading your own picture used to switch the Image to Place once every
+  time. Now it stays on Repeat around or Place once, whichever it was set to,
+  so a tile you made or edited repeats around the wall straight away. A new
+  Image starts on Repeat around.
+
 ## 0.17.4 — 2026-12-03
 
 ### Mesh Mode: a cup's floor is one smooth spiral

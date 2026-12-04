@@ -103,6 +103,14 @@ DEFAULT_WEAVE_TOP_FOLLOW_SLOPE_MULTIPLIER = 1.0
 DEFAULT_WEAVE_LEVEL_RIM = True
 DEFAULT_WEAVE_BOTTOM_LAYERS = 0
 DEFAULT_WEAVE_BOTTOM_ALTERNATE = False
+# A new Mesh Mode job starts from the lead-in ring (Pete asked for it as the
+# studio's default start on 2026-12-04), with the ring's own numbers: two laps,
+# 15 mm out from the piece (clayline.lead_in.DEFAULT_LAPS and
+# DEFAULT_CLEARANCE_MM).  Only the studio is served it: the engine's default
+# stays the pile, so API, CLI and golden output are unchanged, and a job saved
+# on the pile, which saves no ring, still reopens on the pile.
+DEFAULT_WEAVE_LEAD_IN_LAPS = 2
+DEFAULT_WEAVE_LEAD_IN_CLEARANCE_MM = 15.0
 DEFAULT_WEAVE_LAYER_SKIP_ENABLED = False
 DEFAULT_WEAVE_LAYER_SKIP_START = 0
 DEFAULT_WEAVE_LAYER_SKIP_ON = 2
@@ -316,6 +324,13 @@ def ui_defaults() -> dict[str, Any]:
             # take turns and the base is one unbroken line (Pete chose this,
             # 2026-11-11); crossed passes are one click away.
             "bottom_alternate": DEFAULT_WEAVE_BOTTOM_ALTERNATE,
+            # A new job starts from the lead-in ring (see the constants above),
+            # a fresh table each time it is served.  Draw is served none: there
+            # Protect the thread, on for a new drawing, leaves the ring out.
+            "lead_in": {
+                "laps": DEFAULT_WEAVE_LEAD_IN_LAPS,
+                "clearance_mm": DEFAULT_WEAVE_LEAD_IN_CLEARANCE_MM,
+            },
             # Interior settings, like bottom_alternate above, serve the
             # dataclass default, so these are the same constants.
             "interior": DEFAULT_WEAVE_INTERIOR,

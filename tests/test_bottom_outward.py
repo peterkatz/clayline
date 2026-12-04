@@ -725,12 +725,17 @@ def test_a_wall_that_starts_as_deep_in_as_the_second_ring_is_refused() -> None:
 
 
 def _bare_against_the_one_way(
-    floor: Polygon, bead: float, overlap: float, seat: tuple[float, float]
+    floor: Polygon,
+    bead: float,
+    overlap: float,
+    seat: tuple[float, float],
+    *,
+    buried: bool = False,
 ) -> tuple[float | None, float, str]:
     """A returning spiral's bare floor and the one-way spiral's, with the wall on the outline.
 
     The first answer is ``None`` where the returning spiral is refused, and the
-    last says why.
+    last says why.  ``buried`` is as for ``fill_region``.
     """
 
     spacing = bead * (1.0 - overlap)
@@ -760,6 +765,7 @@ def _bare_against_the_one_way(
             start_near=seat,
             returning=True,
             cover=bead / 2.0,
+            buried=buried,
         )
     except FillError as error:
         return None, closed, str(error)
@@ -814,6 +820,35 @@ def test_a_seam_through_the_corners_of_a_box_is_refused_where_it_would_leave_hol
     got, closed, _why = _bare_against_the_one_way(square, bead, 0.5, (80.0, 0.0))
     assert got is not None
     assert got - closed <= 1.0
+
+
+def test_a_floor_with_two_floors_over_it_may_leave_slivers_on_its_seam_and_no_more() -> None:
+    # The first floor of a base started on its rim for a lead-in ring has two
+    # whole floors laid over it, so where it cannot be laid whole its seam may
+    # leave the slivers they close over (Pete asked for the ring on three
+    # bottom layers on every piece, 2026-12-03).  The discs above that a fifth
+    # of overlap refuses for their seam are laid so, within half a line's
+    # width squared of the one-way spiral's cover; the box's corner seam, 28
+    # square millimetres in eleven patches, is refused still.
+    bead = 4.13
+    refused = laid = 0
+    for radius in np.arange(20.0, 30.01, 0.5):
+        floor = Point(0.0, 0.0).buffer(float(radius), quad_segs=64)
+        seat = (float(radius), 0.0)
+        if _bare_against_the_one_way(floor, bead, 0.2, seat)[0] is not None:
+            continue
+        refused += 1
+        got, closed, why = _bare_against_the_one_way(floor, bead, 0.2, seat, buried=True)
+        if got is None:
+            assert "would be left with bare floor along the seam" in why
+            continue
+        laid += 1
+        assert got - closed <= 0.5 * bead**2
+    assert refused and laid
+    square = Polygon([(0.0, 0.0), (80.0, 0.0), (80.0, 80.0), (0.0, 80.0)])
+    got, _closed, why = _bare_against_the_one_way(square, 4.0, 0.2, (80.0, 0.0), buried=True)
+    assert got is None
+    assert "would be left with bare floor along the seam" in why
 
 
 def test_a_wall_standing_clear_of_the_floor_keeps_the_spiral_that_closes_every_ring() -> None:
