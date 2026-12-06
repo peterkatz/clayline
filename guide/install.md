@@ -32,13 +32,13 @@ Coming from a version before 0.16.0, update by hand this one time:
 
 Your saved projects and source files stay where you saved them. Open a project to bring back its design and settings. Images and effect fades are available in Clayline 0.10.0 and later. Supports are available in 0.14.0 and later; use the current version when opening a project or print file that contains them.
 
-Version **0.18.0** adds twenty patterns to the image catalogue, numbered 81 to 100: all-over textures such as fish scales, knitting and woven cane, and motifs such as lily pads, swallows and moon phases. Version 0.17.8 starts a new job in Mesh Mode with the lead-in ring. Version 0.17.7 starts a piece with 3 or more bottom layers on its rim, so the ring runs straight into it, on tumblers, plain vases and mugs as well as cups; 0.17.6 did this for cups. Version 0.17.5 adds a Button Tuft with raised buttons to the images, and a picture of your own now keeps Repeat around when you upload it. Version 0.17.4 lays the floor of a cup as one smooth spiral that turns inward as it goes round, so no line of steps shows across it. Version 0.17.3 lets you right-click a picture to copy it, open it in Preview, or save it to your Downloads folder. Version 0.17.0 prints lines drawn on top of each other in Draw as one line. Version 0.16.0 updates itself: it tells you when a new version is out, shows what it changes, and installs it when you say so. A copy opened from your Downloads folder offers to move itself into Applications. Version 0.15.5 prints the floor of a mug with a handle as one line, the handle's foot included, with no lifts across the bottom, in Layered and Vase mode alike, so supports can be added to it. Version 0.15.2 keeps a curtain that moves clear of the base's opening flat, one layer over the next. Version 0.15.1 held supports to your numbers: the base's rings stand within Base allowable overhang, and curtains are no longer reported as falling short when they are not. Version 0.15.0 added a lead-in ring as a second way to start a print; see [Printing](printing.md). Supports have been laid differently since 0.14.4, with their rings side by side instead of pushed into one another. If you made a print file with supports in 0.14.3 or earlier, slice the job again in this version before printing it.
+Version **0.19.0** adds Tessellations, a third mode that cuts a relief sculpture into a wall of tiles to print one at a time, or starts from a blank relief of any size with Mesh Mode's Weaves and Images laid across it; see [Tessellations](tessellations.md). Version 0.18.0 adds twenty patterns to the image catalogue, numbered 81 to 100: all-over textures such as fish scales, knitting and woven cane, and motifs such as lily pads, swallows and moon phases. Version 0.17.8 starts a new job in Mesh Mode with the lead-in ring. Version 0.17.7 starts a piece with 3 or more bottom layers on its rim, so the ring runs straight into it, on tumblers, plain vases and mugs as well as cups; 0.17.6 did this for cups. Version 0.17.5 adds a Button Tuft with raised buttons to the images, and a picture of your own now keeps Repeat around when you upload it. Version 0.17.4 lays the floor of a cup as one smooth spiral that turns inward as it goes round, so no line of steps shows across it. Version 0.17.3 lets you right-click a picture to copy it, open it in Preview, or save it to your Downloads folder. Version 0.17.0 prints lines drawn on top of each other in Draw as one line. Version 0.16.0 updates itself: it tells you when a new version is out, shows what it changes, and installs it when you say so. A copy opened from your Downloads folder offers to move itself into Applications. Version 0.15.5 prints the floor of a mug with a handle as one line, the handle's foot included, with no lifts across the bottom, in Layered and Vase mode alike, so supports can be added to it. Version 0.15.2 keeps a curtain that moves clear of the base's opening flat, one layer over the next. Version 0.15.1 held supports to your numbers: the base's rings stand within Base allowable overhang, and curtains are no longer reported as falling short when they are not. Version 0.15.0 added a lead-in ring as a second way to start a print; see [Printing](printing.md). Supports have been laid differently since 0.14.4, with their rings side by side instead of pushed into one another. If you made a print file with supports in 0.14.3 or earlier, slice the job again in this version before printing it.
 
 ## The studio at a glance
 
-The top bar has two buttons that switch modes: **Draw in Clay** for line drawings, filled areas and layered tiles, and **Mesh Mode** for 3D models shaped with Weaves and image relief. Next to them, **mm / in** chooses how sizes are shown to you. Files always stay in millimetres inside.
+The top bar has three buttons that switch modes: **Draw in Clay** for line drawings, filled areas and layered tiles, **Mesh Mode** for 3D models shaped with Weaves and image relief, and **Tessellations** for a relief sculpture cut into a wall of tiles. Next to them, **mm / in** chooses how sizes are shown to you. Files always stay in millimetres inside.
 
-Each mode is laid out the same way:
+Draw in Clay and Mesh Mode are laid out the same way:
 
 - **Left**: the workflow, numbered from 01 downward. Work through it top to bottom.
 - **Middle**: the preview. **2D plan** looks at the bed from above; **3D toolpath** shows every move at its real height. Drag to orbit, scroll to zoom.
@@ -47,6 +47,8 @@ Each mode is laid out the same way:
 A 3Dconnexion 3D mouse moves the 3D view if 3Dconnexion's driver is installed: slide the cap to pan, push or pull to zoom, tilt or twist to turn. It never moves the piece itself.
 
 The **Slice** button at the bottom of the workflow builds the toolpath. Nothing prints from there. It only prepares the file.
+
+Tessellations keeps the same three columns. Its middle shows the whole wall with the tiles drawn on it, **Before you print** fills in as you type, and the button at the bottom is **Save all tiles**.
 
 ## Try an example first
 
@@ -64,7 +66,7 @@ The catalogue includes soft fields, Truchet patterns, botanical motifs, all-over
 
 ## Choose your printer
 
-In **Draw in Clay**, open **06 Printer**; in **Mesh Mode**, open **02 Printer and coil**. Pick your machine from the list.
+In **Draw in Clay**, open **06 Printer**; in **Mesh Mode**, open **02 Printer and coil**; in **Tessellations**, open **06 Printer and coil**. Pick your machine from the list.
 
 **PotterBot 10 XL · verified** means every fact in that profile, from the size of the bed to the commands that start and end a print, was checked against a real print on that machine.
 

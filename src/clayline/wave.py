@@ -447,6 +447,13 @@ def settings_wave_count(ring: Ring, settings: WeaveSettings) -> int | float:
     quietly left unheld.
     """
 
+    if ring.wall is not None:
+        # A wall tile's waves run up its face at the literal wavelength: nothing
+        # has to close, and the count is only how many fit one tile.
+        wavelength = settings.wavelength
+        if not math.isfinite(wavelength) or wavelength <= 0.0:
+            raise ValueError("wavelength must be finite and positive")
+        return float(np.ptp(ring.wall.along_mm)) / wavelength
     if not settings.hold_wave_count or not ring.closed:
         return ring_wave_count(ring, settings.wavelength)
     wavelength = settings.wavelength
@@ -494,6 +501,18 @@ def ring_phase(
     layer = float(ring.provenance.layer_index) if layer_coordinate is None else layer_coordinate
     if not math.isfinite(layer):
         raise ValueError("layer coordinate must be finite")
+    wall = ring.wall
+    if wall is not None:
+        # On a wall tile the wave is read at the wall's own coordinates: so far
+        # up the wall, and so many layers across it.  Neighbouring tiles then
+        # carry one pattern, whichever tile a sample is on.
+        wavelength = settings.wavelength
+        if not math.isfinite(wavelength) or wavelength <= 0.0:
+            raise ValueError("wavelength must be finite and positive")
+        phase = wall.along_mm / wavelength + (wall.layer_offset + layer) * settings.twist
+        if spiral:
+            phase = phase + ring.u * settings.twist
+        return _readonly_vector(phase, label="wave_phase")
     wave_count = settings_wave_count(ring, settings)
     if spiral:
         phase = ring.u * (float(wave_count) + settings.twist) + layer * settings.twist
@@ -506,6 +525,19 @@ def ring_phase(
     if shift:
         phase = phase - shift
     return _readonly_vector(phase, label="wave_phase")
+
+
+def pattern_push(ring: Ring) -> FloatArray:
+    """Where one unit of pattern moves each sample of ``ring``.
+
+    Along the ring's own outward normals, for every ring but a wall tile's.
+    On a wall tile it is straight out from the wall on the face, less down the
+    tile's two edges and nowhere on its back (:class:`WallFace`).  Anything
+    that lays a pattern's displacement on a ring reads the direction here, so
+    a check never tests another wall than the one that prints.
+    """
+
+    return ring.outward_normals if ring.wall is None else ring.wall.push
 
 
 def modulate_ring(
@@ -555,6 +587,9 @@ def modulate_ring(
     # its Clay along the wall is silent (:func:`printed_weaves`).  On, these
     # are the pattern's own settings.
     amplitude_scale, curvature_flow_scale = ring_curvature_scales(ring, weave_one.settings)
+    # Every ring but a wall tile's moves along its own outward normals, the
+    # very array it always did.
+    normals = pattern_push(ring)
     if pattern.settings.follow_lobes == 1.0 and pattern.settings.follow_coves == 1.0:
         # This is intentionally the pre-W13 arithmetic expression.  Existing
         # v1 patterns must retain bit-exact geometry and G-code.
@@ -563,7 +598,7 @@ def modulate_ring(
             * profile_scale
             * pattern_scale
             * wave_values[:, np.newaxis]
-            * ring.outward_normals
+            * normals
         )
     else:
         points = ring.points + (
@@ -572,7 +607,7 @@ def modulate_ring(
             * pattern_scale
             * amplitude_scale[:, np.newaxis]
             * wave_values[:, np.newaxis]
-            * ring.outward_normals
+            * normals
         )
     extra_phases: list[FloatArray] = []
     extra_amplitude_scales: list[FloatArray] = []
@@ -592,7 +627,7 @@ def modulate_ring(
                 * profile_scale
                 * scale
                 * extra_values[:, np.newaxis]
-                * ring.outward_normals
+                * normals
             )
         else:
             points += (
@@ -601,7 +636,7 @@ def modulate_ring(
                 * scale
                 * extra_amplitude_scale[:, np.newaxis]
                 * extra_values[:, np.newaxis]
-                * ring.outward_normals
+                * normals
             )
         extra_phases.append(extra_phase)
         extra_amplitude_scales.append(extra_amplitude_scale)
@@ -609,7 +644,7 @@ def modulate_ring(
     image_displacement = image_flow_delta = None
     if pattern.images and not ring.is_hole:
         image_displacement, image_flow_delta = image_ring_fields(ring, pattern)
-        points += image_displacement[:, np.newaxis] * ring.outward_normals
+        points += image_displacement[:, np.newaxis] * normals
     if ring.closed:
         # A whole wave count makes the values mathematically periodic.  Copying
         # the first coordinate removes any last-bit arithmetic drift too.
@@ -671,6 +706,12 @@ def modulate_ring(
     if image_flow_delta is not None:
         extrusion_multiplier = held_flow(
             weave_one_flow, (extra_flow if tracked else 0.0) + image_flow_delta
+        )
+    if ring.wall is not None:
+        # Only a wall tile's face carries the pattern's clay.  Its back, its
+        # groove and its edges print plain.
+        extrusion_multiplier = 1.0 + ring.wall.weight * (
+            np.asarray(extrusion_multiplier, dtype=np.float64) - 1.0
         )
     if ring.closed:
         extrusion_multiplier[-1] = extrusion_multiplier[0]
@@ -909,6 +950,16 @@ def image_ring_fields(
 
     from clayline.image_relief import evaluate_image
 
+    own_samples = around is None
+    wall = ring.wall
+    reference_mm = ring.hold_circumference or ring.circumference
+    if wall is not None and own_samples:
+        # A wall tile reads an Image as it hangs: across the wall is the
+        # Image's way round, up the wall its way up, and 0 on both is the
+        # middle of the wall.  The wall does not join up at its two ends.
+        around = np.full(len(ring.u), wall.across_mm / wall.wall_w - 0.5)
+        surface_height_mm = wall.along_mm - 0.5 * wall.wall_h
+        circumference_mm = reference_mm = wall.wall_w
     u = np.asarray(ring.u - ring.hold_u_offset if around is None else around, dtype=np.float64)
     height = (
         ring.surface_height_mm
@@ -949,7 +1000,8 @@ def image_ring_fields(
             u,
             height,
             ring.circumference if circumference_mm is None else circumference_mm,
-            ring.hold_circumference or ring.circumference,
+            reference_mm,
+            joins_round=wall is None,
         )
         depth, clay = ring_curvature_scales(ring, settings)
         if curvature_ring is not None:
@@ -965,13 +1017,14 @@ def image_ring_fields(
                 u,
                 height,
                 ring.circumference if circumference_mm is None else circumference_mm,
-                ring.hold_circumference or ring.circumference,
+                reference_mm,
                 phase_offset=image.extrusion_phase_offset,
+                joins_round=wall is None,
             )
         phase = (1.0 - flow_relief) * 0.25
         track = np.asarray(evaluate_curve(image.extrusion, phase), dtype=np.float64)
         flow_delta += scale * footprint * (track * clay - 1.0)
-    if ring.closed and len(u) > 1 and around is None:
+    if ring.closed and len(u) > 1 and own_samples:
         displacement[-1] = displacement[0]
         flow_delta[-1] = flow_delta[0]
     return displacement, flow_delta
@@ -1054,6 +1107,8 @@ def ring_curvature_scales(
     ):
         neutral = _readonly_vector(np.ones(len(ring.points)), label="curvature_scale")
         return neutral, neutral
+    if ring.wall is not None:
+        return _wall_curvature_scales(ring, settings)
     unique = ring.points[:-1] if ring.closed else ring.points
     count = len(unique)
     if count < 3:
@@ -1115,6 +1170,79 @@ def ring_curvature_scales(
         _readonly_vector(amplitude_scale, label="amplitude_scale"),
         _readonly_vector(flow_scale, label="curvature_flow_scale"),
     )
+
+
+def _wall_curvature_scales(ring: Ring, settings: WeaveSettings) -> tuple[FloatArray, FloatArray]:
+    """The same two multipliers for a wall tile, read from its face alone.
+
+    A tile's ring is a box with the face on one side, and its four corners
+    would drown the relief's own lobes and coves.  So the curves are read
+    along the face only, as an open run, and the back and the edges stay as
+    they are.  A face with no relief has no lobes or coves and is left alone.
+    """
+
+    wall = ring.wall
+    assert wall is not None
+    count = len(ring.points)
+    amplitude_scale = np.ones(count, dtype=np.float64)
+    flow_scale = np.ones(count, dtype=np.float64)
+
+    def done() -> tuple[FloatArray, FloatArray]:
+        return (
+            _readonly_vector(amplitude_scale, label="amplitude_scale"),
+            _readonly_vector(flow_scale, label="curvature_flow_scale"),
+        )
+
+    unique = count - 1 if ring.closed else count
+    on_face = wall.weight[:unique] >= 1.0
+    if ring.closed:
+        starts = np.flatnonzero(on_face & ~np.roll(on_face, 1))
+        if len(starts) != 1:
+            return done()
+        order = (int(starts[0]) + np.arange(int(on_face.sum()))) % unique
+        if not bool(on_face[order].all()):
+            return done()
+    else:
+        order = np.flatnonzero(on_face)
+        if len(order) and bool(np.any(np.diff(order) != 1)):
+            return done()
+    if len(order) < 5:
+        return done()
+    chain = ring.points[order]
+    out = wall.push[order[len(order) // 2]]
+    run = chain[-1] - chain[0]
+    length = float(np.linalg.norm(run))
+    if length <= 1e-9 or float(np.ptp(chain @ out)) <= 0.005 * length:
+        return done()
+
+    weights = np.asarray((1.0, 4.0, 6.0, 4.0, 1.0), dtype=np.float64) / 16.0
+    padded = np.pad(chain, ((2, 2), (0, 0)), mode="edge")
+    smooth = sum(weights[index] * padded[index : index + len(chain)] for index in range(5))
+    incoming = smooth - np.vstack((smooth[0], smooth[:-1]))
+    outgoing = np.vstack((smooth[1:], smooth[-1])) - smooth
+    cross = incoming[:, 0] * outgoing[:, 1] - incoming[:, 1] * outgoing[:, 0]
+    turning = np.arctan2(cross, np.einsum("ij,ij->i", incoming, outgoing))
+    # A turn to the left stands out from the wall when the wall's outside is on
+    # the right of the way the coil runs, and into it when it is on the left.
+    if run[0] * out[1] - run[1] * out[0] > 0.0:
+        turning = -turning
+    turning[[0, -1]] = 0.0
+    convex = np.maximum(turning, 0.0)
+    concave = np.maximum(-turning, 0.0)
+    if float(convex.max()) > 0.0:
+        convex /= float(convex.max())
+    if float(concave.max()) > 0.0:
+        concave /= float(concave.max())
+    amplitude_scale[order] = (
+        1.0 + (settings.follow_lobes - 1.0) * convex + (settings.follow_coves - 1.0) * concave
+    )
+    flow_scale[order] = (
+        1.0 + (settings.flow_lobes - 1.0) * convex + (settings.flow_coves - 1.0) * concave
+    )
+    if ring.closed:
+        amplitude_scale[-1] = amplitude_scale[0]
+        flow_scale[-1] = flow_scale[0]
+    return done()
 
 
 def ring_amplitude_scale(ring: Ring, settings: WeaveSettings) -> FloatArray:
@@ -2000,6 +2128,7 @@ __all__ = [
     "load_pattern",
     "modulate_ring",
     "pattern_from_json",
+    "pattern_push",
     "pattern_to_json",
     "preset_pattern",
     "printed_extra_numbers",

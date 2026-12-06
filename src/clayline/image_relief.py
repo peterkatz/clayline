@@ -461,6 +461,20 @@ def image_is_blank(effect: ImageEffect) -> bool:
     return bool(alpha.max() == 0)
 
 
+def image_relief_range(effect: ImageEffect) -> tuple[float, float]:
+    """The least and the most this Image moves a wall, as shares of its Amplitude.
+
+    Dark pulls in (below zero) and light pushes out; a picture with no dark in
+    it never pulls in at all.  (0.0, 0.0) for an Image with no picture.
+    """
+
+    if not (effect.source_id or effect.data_base64):
+        return 0.0, 0.0
+    relief, _ = _source_data(effect.source_id, effect.data_base64)
+    low, high = float(relief.min()), float(relief.max())
+    return (-high, -low) if effect.invert else (low, high)
+
+
 def image_info(effect: ImageEffect) -> dict[str, Any]:
     relief, _ = _source_data(effect.source_id, effect.data_base64)
     dx = np.abs(relief[:, 0] - relief[:, -1])
@@ -596,12 +610,16 @@ def evaluate_image(
     reference_circumference_mm: float,
     *,
     phase_offset: float = 0.0,
+    joins_round: bool = True,
 ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
     """Return signed relief and separate coverage on the original wall.
 
     ``around`` is the original contour's stable arclength fraction. Height is
     measured up the *surface*, including the continuous rise in Vase mode.
     ``phase_offset`` shifts a clay track while leaving relief coordinates alone.
+    ``joins_round`` is False for a flat wall, whose two ends do not meet: an
+    image placed once near one end is then cut off there instead of carrying
+    on at the other.
     """
     around, vertical, circumference = np.broadcast_arrays(
         np.asarray(around, dtype=np.float64),
@@ -640,6 +658,8 @@ def evaluate_image(
             )
             - 0.5
         )
+        if not joins_round:
+            s = around - offset - phase_offset * effect.width_mm / np.maximum(circumference, 1e-6)
         x = s * circumference
         c, sn = np.cos(np.deg2rad(effect.rotation_deg)), np.sin(np.deg2rad(effect.rotation_deg))
         u = (c * x + sn * vertical) / effect.width_mm + 0.5

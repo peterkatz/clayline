@@ -3656,7 +3656,20 @@ function restoreDrawSettings() {
   return false;
 }
 
+// Tessellations keeps no history of its own. Its number boxes get the plain
+// text undo any text box has, and the header's two buttons stand down.
+const WALL_MODE = "tessellations";
+
+function wallModeShowing() {
+  return document.body.dataset.claylineMode === WALL_MODE;
+}
+
 function syncHistoryButtons() {
+  if (wallModeShowing()) {
+    $("#undoButton").disabled = true;
+    $("#redoButton").disabled = true;
+    return;
+  }
   const weaveMode = document.body.dataset.claylineMode === "weave";
   const historyState = weaveMode
     ? window.claylineWeaveMode?.historyState?.()
@@ -3729,6 +3742,7 @@ function amendDrawMeasurements() {
 }
 
 function activeHistoryAction(direction) {
+  if (wallModeShowing()) return false;
   if (document.body.dataset.claylineMode === "weave") {
     return window.claylineWeaveMode?.[direction]?.();
   }
@@ -3767,7 +3781,7 @@ function commitFieldBeforePress(event) {
 // One Undo or Redo, wherever it came from: the header buttons, the keys, or
 // the Mac app's Edit menu. "native" hands it back to the shell for free text.
 function historyCommand(direction) {
-  if (nativeEditingTarget(document.activeElement)) return "native";
+  if (nativeEditingTarget(document.activeElement) || wallModeShowing()) return "native";
   commitFocusedField();
   return activeHistoryAction(direction) ? "done" : "none";
 }
@@ -3781,7 +3795,7 @@ function historyButton(direction) {
 
 function handleHistoryKeydown(event) {
   if (!(event.metaKey || event.ctrlKey) || event.altKey || event.key.toLowerCase() !== "z") return;
-  if (nativeEditingTarget(event.target)) return;
+  if (nativeEditingTarget(event.target) || wallModeShowing()) return;
   // One Command-Z must never step twice. In the Mac app the Edit menu owns
   // Command-Z and Shift-Command-Z (the shell says so before the page loads,
   // in window.claylineNativeHistoryMenu), so the page stands aside here and
@@ -4965,6 +4979,10 @@ function setProjectStatus(message) {
     weaveLine(message);
     return;
   }
+  // While the wall shows, the other two lines are out of sight: what happened
+  // to a project file is said under the wall's own Save button. A call that
+  // only clears the line has nothing to say there, and leaves a save's outcome be.
+  if (wallModeShowing() && message && window.claylineTessellations?.explain(message)) return;
   const line = $("#projectStatus");
   if (!line) return;
   line.textContent = message || "";
@@ -5131,9 +5149,11 @@ function openGalleryChooser() {
 }
 
 // The File menu's way in.  The picker belongs to Draw in Clay, and the app
-// reads which mode is showing when the panel opens, so Weave steps aside first.
+// reads which mode is showing when the panel opens, so any other mode steps
+// aside first.
 function openGalleryFromMenu() {
-  if (document.body.dataset.claylineMode === "weave") {
+  const showing = document.body.dataset.claylineMode;
+  if (showing === "weave" || showing === "tessellations") {
     if (window.claylineWeaveMode?.activateTiles) window.claylineWeaveMode.activateTiles();
     else $("#tilesModeButton")?.click();
   }
@@ -5566,21 +5586,30 @@ window.claylineUnits.onChange(() => {
 // The native macOS shell invokes these narrow actions for File → Open,
 // File → Export, and Finder document-open events. Browser behavior is unchanged.
 window.claylineDesktop = Object.freeze({
-  currentMode: () => document.body.dataset.claylineMode === "weave" ? "weave" : "tiles",
+  currentMode: () => {
+    if (wallModeShowing()) return WALL_MODE;
+    return document.body.dataset.claylineMode === "weave" ? "weave" : "tiles";
+  },
   // Edit → Undo and Edit → Redo. The answer tells the shell whether the page
   // took the step ("done"), had none to take ("none"), or wants the native
   // text undo of a free-text field ("native").
   undo: () => historyCommand("undo"),
   redo: () => historyCommand("redo"),
+  // In Tessellations the same menu items act on the wall: Open asks for a
+  // relief, Export Mesh saves every piece, and the two that have nothing to
+  // act on there say so on the page instead of doing something else.
   open: () => {
-    if (document.body.dataset.claylineMode === "weave") window.claylineWeaveMode?.open();
+    if (wallModeShowing()) window.claylineTessellations?.open();
+    else if (document.body.dataset.claylineMode === "weave") window.claylineWeaveMode?.open();
     else $("#fileInput").click();
   },
   exportGcode: () => {
+    if (wallModeShowing()) return window.claylineTessellations?.explainGcode();
     if (document.body.dataset.claylineMode === "weave") return window.claylineWeaveMode?.exportGcode();
     return downloadGcode();
   },
   exportMesh: () => {
+    if (wallModeShowing()) return window.claylineTessellations?.saveAll();
     if (document.body.dataset.claylineMode === "weave") return window.claylineWeaveMode?.exportMesh();
     return downloadMesh();
   },
@@ -5601,6 +5630,7 @@ window.claylineDesktop = Object.freeze({
     return window.claylineWeaveMode?.importPrintFile?.(payload) || false;
   },
   saveProject: () => {
+    if (wallModeShowing()) return Boolean(window.claylineTessellations?.explainProject());
     if (document.body.dataset.claylineMode === "weave") {
       return Boolean(window.claylineWeaveMode?.saveProject?.());
     }
@@ -5608,6 +5638,8 @@ window.claylineDesktop = Object.freeze({
   },
   openProject: () => openProjectChooser(),
   openGallery: () => openGalleryFromMenu(),
+  // The folder the Mac app's own panel was asked for, handed back to the wall.
+  folderChosen: (payload) => window.claylineTessellations?.folderChosen(payload),
   importProject: (payload) => desktopImportProject(payload),
   projectSaveResult: (payload) => {
     if (document.body.dataset.claylineMode === "weave"

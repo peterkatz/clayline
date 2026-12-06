@@ -958,6 +958,91 @@ def create_app(
         except UiRequestError as exc:
             raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
 
+    # Tessellations: a relief sculpture in, a wall of tiles out.  The work is
+    # in tessellations_work.  Every route that changes anything reads its
+    # request through the readers the routes above use, so it is held to the
+    # same Origin and the same kind of body before anything is read or written.
+    from clayline.webui import tessellations_work
+
+    tessellations = tessellations_work.Tessellations(print_file=wall_tile_print_file)
+    app.state.tessellations = tessellations
+
+    @app.get("/api/tessellations/defaults", include_in_schema=False)
+    async def tessellations_defaults() -> Any:
+        return _json_response(Response, tessellations_work.defaults())
+
+    @app.post("/api/tessellations/relief", include_in_schema=False)
+    async def tessellations_relief(request: Request) -> Any:
+        """Read one model or picture as the relief a wall is cut from."""
+
+        try:
+            body = await _read_mesh_request(request, required_origin=desktop_origin)
+            answer = await asyncio.to_thread(
+                tessellations.read_relief, body, dict(request.query_params)
+            )
+            return _json_response(Response, answer)
+        except UiRequestError as exc:
+            # The reader's own words for an empty or oversized file are about a mesh upload.
+            refusal = tessellations_work.relief_refusal(exc)
+            raise HTTPException(status_code=refusal.status_code, detail=refusal.detail) from exc
+        except Exception as exc:
+            raise HTTPException(status_code=422, detail=tessellations_work.FAILED) from exc
+
+    @app.post("/api/tessellations/plan", include_in_schema=False)
+    async def tessellations_plan(request: Request) -> Any:
+        try:
+            payload = await _read_json_request(request, required_origin=desktop_origin)
+            answer = await asyncio.to_thread(tessellations.plan, payload)
+            return _json_response(Response, answer)
+        except UiRequestError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+        except Exception as exc:
+            raise HTTPException(status_code=422, detail=tessellations_work.FAILED) from exc
+
+    @app.post("/api/tessellations/tile", include_in_schema=False)
+    async def tessellations_tile(request: Request) -> Any:
+        try:
+            payload = await _read_json_request(request, required_origin=desktop_origin)
+            content, media_type, disposition = await asyncio.to_thread(tessellations.tile, payload)
+            return Response(
+                content=content,
+                media_type=media_type,
+                headers={"Content-Disposition": disposition},
+            )
+        except UiRequestError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+        except Exception as exc:
+            raise HTTPException(status_code=422, detail=tessellations_work.FAILED) from exc
+
+    @app.post("/api/tessellations/export", include_in_schema=False)
+    async def tessellations_export(request: Request) -> Any:
+        """Start writing a wall's tiles into a new folder inside the one the potter chose."""
+
+        try:
+            payload = await _read_json_request(request, required_origin=desktop_origin)
+            answer = await asyncio.to_thread(tessellations.start_export, payload)
+            return _json_response(Response, answer)
+        except UiRequestError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+        except Exception as exc:
+            raise HTTPException(status_code=422, detail=tessellations_work.FAILED) from exc
+
+    @app.get("/api/tessellations/export/{export_id}", include_in_schema=False)
+    async def tessellations_export_status(export_id: str) -> Any:
+        try:
+            return _json_response(Response, tessellations.export_status(export_id))
+        except UiRequestError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+
+    @app.post("/api/tessellations/export/{export_id}/stop", include_in_schema=False)
+    async def tessellations_export_stop(export_id: str, request: Request) -> Any:
+        try:
+            # A stop carries no body to read, so its Origin is checked on its own.
+            _require_local_origin(request, desktop_origin)
+            return _json_response(Response, tessellations.stop_export(export_id))
+        except UiRequestError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+
     return app
 
 
@@ -1511,6 +1596,55 @@ def _require_local_origin(request: Any, required_origin: str | None) -> None:
         raise UiRequestError("cross-origin requests are not allowed", status_code=403)
 
 
+# A wall tile's file says where the tile sits on its wall
+# (clayline.wall_pattern).  The note is read when the file is loaded and kept
+# under the file's own fingerprint until the tile is sliced: the same bytes
+# always carry the same note, so nothing here ever goes stale.
+_WALL_TILE_NOTES: dict[str, Any] = {}
+_WALL_TILE_NOTES_LOCK = threading.Lock()
+_WALL_TILE_NOTES_KEPT = 512
+
+
+def _keep_wall_tile_note(mesh: Any, body: bytes, filename: str) -> None:
+    from clayline.wall_pattern import read_frame
+
+    fingerprint = mesh.source_sha256
+    frame = read_frame(body, filename) if fingerprint else None
+    if frame is None:
+        return
+    with _WALL_TILE_NOTES_LOCK:
+        _WALL_TILE_NOTES.pop(fingerprint, None)
+        _WALL_TILE_NOTES[fingerprint] = frame
+        while len(_WALL_TILE_NOTES) > _WALL_TILE_NOTES_KEPT:
+            _WALL_TILE_NOTES.pop(next(iter(_WALL_TILE_NOTES)))
+
+
+def _wall_tile_note(mesh: Any) -> Any | None:
+    """The note of a wall tile standing as its file says, or None.
+
+    A tile that has been turned, stretched or resized no longer sits where its
+    note says, and is read as any other model is.
+    """
+
+    from clayline.weave_models import UpAxis
+
+    with _WALL_TILE_NOTES_LOCK:
+        frame = _WALL_TILE_NOTES.get(mesh.source_sha256)
+    if frame is None:
+        return None
+    as_drawn = (
+        mesh.up_axis == UpAxis.Z
+        and mesh.scale == 1.0
+        and mesh.scale_x == 1.0
+        and mesh.scale_y == 1.0
+        and mesh.scale_z == 1.0
+        and mesh.rotation_deg == 0.0
+        and mesh.rotation_x_deg == 0.0
+        and mesh.rotation_y_deg == 0.0
+    )
+    return frame if as_drawn else None
+
+
 def _load_weave_mesh_payload(
     body: bytes,
     query: dict[str, str],
@@ -1578,6 +1712,7 @@ def _load_weave_mesh_payload(
             scale_z=scale_z,
             profile=profile,
         )
+    _keep_wall_tile_note(mesh, body, filename)
     honesty = mesh.honesty
     payload: dict[str, Any] = {
         "schema": "clayline.ui.weave-mesh.v1",
@@ -1687,6 +1822,14 @@ def _slice_weave_mesh_payload(
         top_layer=top_layer,
         hollows=hollows,
     )
+    wall_tile = _wall_tile_note(mesh)
+    if wall_tile is not None:
+        # A wall tile standing as its file says: every ring learns its place
+        # on the wall, so a Weave or an Image is laid on the tile's face in
+        # line with its neighbours.  Nothing about the plain tile changes.
+        from clayline.wall_pattern import seat_on_wall
+
+        sliced = seat_on_wall(sliced, wall_tile, mesh.bounds)
     requested_range = payload.get("layer_range")
     # The page says when Vase mode is on: its one continuous spiral cannot
     # print past a split of any length, so the proposal reads the form strictly.
@@ -1901,6 +2044,22 @@ def _mesh_support_analysis_payload(sliced: Any, payload: dict[str, Any]) -> dict
     }
 
 
+# Said when a wall tile from Tessellations carries a Weave or an Image and is
+# asked to print in a way that cannot lay them on its face alone.
+WALL_TILE_PATTERN_NO_VASE = (
+    "Vase mode can't lay a Weave or an Image on a wall tile's face. "
+    "Turn Vase mode off to print this tile with them."
+)
+WALL_TILE_PATTERN_NO_SUPPORTS = (
+    "Supports can't be built for a wall tile that carries a Weave or an Image. "
+    "Turn Supports off, or switch the tile's Weaves and Images off."
+)
+WALL_TILE_NO_ROOM = (
+    "This wall tile was drawn with no room behind its face for a Weave or an Image. "
+    "Turn Weaves and Images on for the wall in Tessellations, so its tiles are drawn deeper."
+)
+
+
 def _modulate_weave_payload(
     sliced: Any,
     payload: dict[str, Any],
@@ -1912,6 +2071,7 @@ def _modulate_weave_payload(
     from clayline.support_geometry import curtain_guides
     from clayline.support_models import parse_support_settings
     from clayline.support_primary import supported_vase_wall
+    from clayline.wall_pattern import face_room, lays_anything, on_a_wall, pattern_swing
     from clayline.weave_emergence import find_island_emergence
     from clayline.weave_range import (
         bottom_disabled_hint,
@@ -1939,6 +2099,29 @@ def _modulate_weave_payload(
         else None
     )
     supports_active = support_settings is not None and support_settings.enabled
+    # A Weave or an Image on a wall tile is laid on its face alone, layer by
+    # layer.  Supports are built round the plain tile and Vase mode winds one
+    # unbroken thread; neither knows the face from the back, so each is
+    # refused rather than laid round the tile as if it were a pot.
+    patterned_wall_tile = on_a_wall(sliced) and lays_anything(pattern)
+    if patterned_wall_tile and supports_active:
+        raise UiRequestError(WALL_TILE_PATTERN_NO_SUPPORTS)
+    if patterned_wall_tile:
+        # A tile is drawn only as deep as its wall's own Weaves and Images
+        # need.  One set by hand that reaches further in would press the
+        # face's coil into the coil of the tile's own back.
+        inward = pattern_swing(pattern)[0]
+        room = face_room(sliced)
+        if inward > room + 0.05:
+            raise UiRequestError(
+                WALL_TILE_NO_ROOM
+                if room < 0.05
+                else (
+                    f"These Weaves and Images move the tile's face in by up to {inward:.1f} mm, "
+                    f"and it was drawn with room for {room:.1f} mm. Make them shallower, or set "
+                    "them in Tessellations so the tiles are drawn deeper."
+                )
+            )
     split_allowance = _island_split_allowance(pattern.settings.z_blend)
     emergence = find_island_emergence(sliced, transient_layers=split_allowance)
     island_range_auto = _boolean(payload, "island_range_auto", False)
@@ -2011,6 +2194,8 @@ def _modulate_weave_payload(
     )
     wall = supported_vase_wall(selected) if supports_active else None
     hint = zblend_disabled_hint(selected if wall is None else wall.sliced, pattern.settings.seam)
+    if hint is None and patterned_wall_tile:
+        hint = WALL_TILE_PATTERN_NO_VASE
     if pattern.settings.z_blend and hint is not None:
         # F9.7 + Pete 2026-07-22 (restored-settings deadlock): a persisted
         # Vase mode toggle can refuse a freshly loaded, otherwise-fine form
@@ -2504,6 +2689,134 @@ def _finalize_weave_payload(
             "total": _milliseconds(finished - started),
         },
     }
+
+
+# How a wall tile from Tessellations stands in Mesh Mode: as its own file says,
+# at its own size.  The same words the page's mesh request carries once
+# standWallTile (weave.js) has cleared what the last model left behind.
+_WALL_TILE_PLACEMENT = {
+    "up": "z",
+    "scale": "1",
+    "scale_x": "1",
+    "scale_y": "1",
+    "scale_z": "1",
+    "offset_x": "0",
+    "offset_y": "0",
+    "rotation_deg": "0",
+    "rotation_x_deg": "0",
+    "rotation_y_deg": "0",
+}
+# What is passed on from the two requests Mesh Mode's page says it would send
+# for a wall tile (wallTileRequests in weave.js).  Anything else is left out:
+# no cached result of the page's own session is named, the whole tile always
+# prints, and the wall's coil width and layer height are written in below.
+_WALL_TILE_SLICE_KEYS = (
+    "nozzle",
+    "first_layer_height",
+    "sample_spacing",
+    "hollows",
+    "z_blend",
+    "supports_enabled",
+)
+_WALL_TILE_PATH_KEYS = (
+    "pattern",
+    "flow_multiplier",
+    "start_charge_e",
+    "lead_in",
+    "keep_clay_flowing",
+    "support_settings",
+)
+
+
+class WallTileNotPrinted(Exception):
+    """A wall tile that gets no print file.  Its own file is not affected."""
+
+
+def _same_length(sent: Any, wanted: float) -> bool:
+    return (
+        isinstance(sent, (int, float))
+        and not isinstance(sent, bool)
+        and math.isfinite(sent)
+        and abs(float(sent) - wanted) <= 0.005
+    )
+
+
+def wall_tile_print_file(
+    body: bytes,
+    filename: str,
+    *,
+    profile: str,
+    coil_mm: float,
+    layer_mm: float,
+    asked: dict[str, Any],
+) -> tuple[bytes, int]:
+    """The print file Mesh Mode would write for one wall tile, sliced as it stands.
+
+    ``body`` is the tile's file as it was saved and ``filename`` its name, so
+    the print file records the model that sits beside it.  ``asked`` holds the
+    slice and final-path requests Mesh Mode's page says it would send for a
+    wall tile.  The steps are the ones Mesh Mode's own routes run, in their
+    order, with no session: nothing the potter has on the table there is
+    touched or let go of.
+
+    Three things are the wall's and never Mesh Mode's: the printer, the coil
+    width and the layer height.  A tile is drawn for them, and sliced at
+    others it prints at the wrong size.  When Mesh Mode is set to another coil
+    or layer, the first layer and the spacing of points follow the wall's too.
+
+    Returns the file's bytes and how many warnings the final check left.
+    Raises ``WallTileNotPrinted`` for a tile that prints in separate pieces or
+    whose supports cannot be built; any other refusal is raised as it is.
+    """
+
+    slice_asked = asked.get("slice")
+    slice_asked = slice_asked if isinstance(slice_asked, dict) else {}
+    path_asked = asked.get("path")
+    path_asked = path_asked if isinstance(path_asked, dict) else {}
+    slice_request = {key: slice_asked[key] for key in _WALL_TILE_SLICE_KEYS if key in slice_asked}
+    if not (
+        _same_length(slice_asked.get("bead_width"), coil_mm)
+        and _same_length(slice_asked.get("layer_height"), layer_mm)
+    ):
+        slice_request.pop("first_layer_height", None)
+        slice_request.pop("sample_spacing", None)
+    slice_request.update(bead_width=coil_mm, layer_height=layer_mm, layer_range=None)
+    path_request = {key: path_asked[key] for key in _WALL_TILE_PATH_KEYS if key in path_asked}
+    path_request.update(
+        quality="settle", reproducible=True, layer_range=None, island_range_auto=False
+    )
+    # A print file carries its whole pattern, a picture the potter loaded into
+    # Mesh Mode's Images included, at several times the picture's size.  For a
+    # tile that picture is switched off and shapes nothing, so it is left out
+    # of every tile's file.  ``asked`` is shared by all the tiles and is never
+    # changed: the pattern passed on is a copy.
+    pattern = path_request.get("pattern")
+    images = pattern.get("images") if isinstance(pattern, dict) else None
+    if isinstance(images, list):
+        kept = [
+            image
+            for image in images
+            if not (
+                isinstance(image, dict)
+                and image.get("enabled") is False
+                and image.get("data_base64")
+            )
+        ]
+        if len(kept) != len(images):
+            path_request["pattern"] = {**pattern, "images": kept}
+
+    mesh, _ = _load_weave_mesh_payload(
+        body, {"filename": filename, "profile": profile, **_WALL_TILE_PLACEMENT}
+    )
+    sliced, answer = _slice_weave_mesh_payload(mesh, slice_request)
+    if answer["island_emergence"] is not None:
+        # Mesh Mode would stop such a form where it splits: part of a tile.
+        raise WallTileNotPrinted("the tile prints in separate pieces")
+    prepared, _ = _modulate_weave_payload(sliced, path_request)
+    result, final = _finalize_weave_payload(prepared, {})
+    if result is None:
+        raise WallTileNotPrinted(str(final.get("support_error") or "no print file was made"))
+    return result.emission.gcode.encode("utf-8"), len(final["warnings"])
 
 
 def _restore_weave_gcode_payload(

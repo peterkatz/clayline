@@ -54,4 +54,10 @@ Words as Clayline uses them, in the order you're likely to meet them.
 
 **Twist.** How much the pattern turns from one layer to the next. Zero stacks crests into ribs; half a cycle alternates them into a weave; a small value makes a rising spiral.
 
+**Relief.** A sculpture that stands out from a flat back, made to hang on a wall. In Tessellations, the form Clayline cuts into tiles.
+
+**Cleat.** A wooden rail fixed level to the wall, its top edge cut at 45°. A cleat tile has a groove along its back that hooks over it, and one rail carries a whole row of tiles.
+
+**Shrinkage.** How much your clay shrinks from wet to fired, as a percentage. Tessellations prints every tile that much larger, so the fired wall comes out at the size you asked for.
+
 **Before you print.** The inspection panel on the right. Print time, clay volume, wet weight, strokes, travels, and everything worth a look, grouped by cause.

@@ -1992,10 +1992,10 @@
       openFile(hit);
     });
 
-    // Weave hides the whole Draw workspace; a drawing left open behind it would
-    // still be taking keystrokes.
+    // Any other mode hides the whole Draw workspace; a drawing left open behind
+    // it would still be taking keystrokes.
     new MutationObserver(() => {
-      if (document.body.dataset.claylineMode === "weave") close();
+      if (document.body.dataset.claylineMode !== "tiles") close();
     }).observe(document.body, { attributes: true, attributeFilter: ["data-clayline-mode"] });
   }
 

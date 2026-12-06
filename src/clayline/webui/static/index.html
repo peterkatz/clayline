@@ -24,6 +24,7 @@
       <nav class="mode-switcher" aria-label="Clayline mode">
         <button class="mode-choice is-active" id="tilesModeButton" type="button" data-clayline-mode="tiles" aria-pressed="true">Draw in Clay</button>
         <button class="mode-choice" id="weaveModeButton" type="button" data-clayline-mode="weave" aria-pressed="false">Mesh Mode</button>
+        <button class="mode-choice" id="tessellationsModeButton" type="button" data-clayline-mode="tessellations" aria-pressed="false">Tessellations</button>
       </nav>
       <div class="header-meta">
         <div class="header-history" role="group" aria-label="Undo and redo">
@@ -632,7 +633,7 @@
                 <label class="field" id="weaveAmplitudeField" title="How far the wall moves inward and outward from the original form."><span>Amplitude <output id="weaveAmplitudeOutput">0.0 mm</output></span><input id="weaveAmplitude" type="range" value="0" min="0" max="15" step="0.1"></label>
                 <label class="field" id="weaveWavelengthField" title="Physical crest-to-crest spacing in millimetres; each closed ring rounds to a whole wave count."><span><span class="field-word">Wavelength (mm)</span> <button type="button" class="follow-chip" id="weaveWavelengthFollow" aria-pressed="true" title="Following the coil width at 3.5× — one crest every 3.5 coils. Type a value to take over; click to follow again.">auto</button></span><input id="weaveWavelength" type="number" value="18" min="0.1" step="0.5"></label>
               </div>
-              <label class="switch-row" id="weaveHoldWaveCountRow" title="Fits the waves once, where each part of the form is widest, and keeps that number all the way up that part, so the ridges stack up a taper instead of stepping. Wavelength sets the count there; the spacing narrows where the form narrows.">
+              <label class="switch-row" id="weaveHoldWaveCountRow" title="Fits the waves once, where each part of the form is widest, and keeps that number all the way up that part, so the ridges stack up a taper instead of stepping. Wavelength sets the count there; the spacing narrows where the form narrows." data-form-only>
                 <span><strong>Keep the same number of waves</strong></span>
                 <input id="weaveHoldWaveCount" type="checkbox" role="switch">
               </label>
@@ -647,7 +648,7 @@
               </div>
               <p class="field-hint" id="weaveTwistHint">Turns the wave a little further round the wall on each layer.</p>
 
-              <div class="scope-subhead" title="The pot's wall unrolled flat, like a fabric swatch: several neighbouring layers of the wave drawn side by side, so you can see ribs lining up, crests staggering, or the pattern drifting where the wave count changes — before any clay moves."><span>Pattern preview</span><strong id="weaveStripLabel">from the sliced form</strong></div>
+              <div class="scope-subhead" id="weavePatternPreviewHead" title="The pot's wall unrolled flat, like a fabric swatch: several neighbouring layers of the wave drawn side by side, so you can see ribs lining up, crests staggering, or the pattern drifting where the wave count changes — before any clay moves."><span>Pattern preview</span><strong id="weaveStripLabel">from the sliced form</strong></div>
               <div class="unrolled-frame">
                 <button class="pattern-preview-expand" id="weavePatternExpand" type="button" aria-haspopup="dialog" aria-controls="weavePatternOverlay" title="Slice a form before expanding its pattern preview." disabled>Expand</button>
                 <canvas id="weaveUnrolledCanvas" width="640" height="230" aria-label="Several neighbouring layers of the pattern, unrolled flat"></canvas>
@@ -715,7 +716,7 @@
                 <input id="weaveRestoreFile" type="file" accept=".gcode,text/x-gcode,text/plain" hidden>
               </div>
               <p class="field-hint" id="weaveRestoreStatus" aria-live="polite">A print file Clayline saved gives up its pattern here. The form, its size, the layers and the range stay as they are.</p>
-              <details class="advanced-controls">
+              <details class="advanced-controls" id="weavePatternAdvanced">
                 <summary>Advanced</summary>
                 <div class="control-grid">
                   <label class="field" title="How finely the line follows the wave, as the spacing between its points. Auto keeps it at half the coil width, capped at 1 mm — finer means smoother waves and heavier files. Changing it means slicing the form again."><span>Pattern smoothness (mm)</span><input id="weaveSampleSpacing" type="number" value="1" min="0.05" step="0.05" data-unit="mm"></label>
@@ -729,7 +730,7 @@
             <div class="section-body">
               <div class="images-panel" id="weaveImagesPanel">
                 <h2>Images</h2>
-                <p class="field-hint">Wrap a repeating depth map around the form, or lay a single image against the clay. Images and Weaves add together.</p>
+                <p class="field-hint" id="weaveImagesIntro">Wrap a repeating depth map around the form, or lay a single image against the clay. Images and Weaves add together.</p>
                 <div class="preset-row weave-strip" id="weaveImageStrip" role="group" aria-label="Images">
                   <button type="button" id="weaveAddImage">Add image</button>
                 </div>
@@ -1157,6 +1158,247 @@
       </aside>
     </main>
 
+    <main class="workspace tess-workspace" id="tessellationsWorkspace" data-mode-panel="tessellations" hidden>
+      <aside class="parameter-rail tess-rail" aria-label="Tessellations parameters">
+        <div class="rail-heading">
+          <div>
+            <p class="eyebrow">Wall workflow</p>
+            <h1>From sculpture to wall</h1>
+          </div>
+          <button class="icon-button" id="tessResetButton" type="button" title="Put the wall, the tiles, the tile design and the printer settings back to where they started. The relief stays loaded, and so do the File type, Print files and Save into choices." aria-label="Reset Tessellations settings">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8v-4m0 0h4M4 4l3.2 3.2a7 7 0 1 1-1.5 7.6"/></svg>
+          </button>
+        </div>
+
+        <div class="rail-scroll">
+          <section class="rail-section tess-section is-active" data-section="relief">
+            <div class="section-index">01</div>
+            <div class="section-body">
+              <h2>Relief</h2>
+              <p class="section-copy">Load the sculpture that will cover the wall, or start from a blank one.</p>
+              <label class="drop-zone" id="tessDropZone" for="tessFileInput" title="Load one relief: a 3D model with a sculpted face and a flat back (STL, OBJ, PLY or 3MF), or a picture whose lightest parts stand highest off the wall.">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5M5 14v4.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V14"/></svg>
+                <span><strong>Drop a relief here</strong><small>a 3D model · or a picture, light is high</small></span>
+                <input id="tessFileInput" type="file" accept=".stl,.obj,.ply,.3mf,.png,.jpg,.jpeg,.tif,.tiff,.webp,.bmp,.heic,.heif,model/stl,model/obj,model/3mf,image/png,image/jpeg,image/tiff,image/webp,image/bmp,image/heic,image/heif">
+              </label>
+              <button class="secondary-button compact-button tess-blank-button" id="tessBlankButton" type="button" title="Start a wall with no sculpture on it: a flat face at the size and number of tiles you choose, ready for Weaves and Images.">New blank relief</button>
+              <div class="model-name-row">
+                <div class="file-summary" id="tessFileSummary" aria-live="polite">No relief loaded</div>
+              </div>
+              <div class="tess-turn-row" id="tessTurnRow" hidden>
+                <button class="secondary-button compact-button" id="tessFlipButton" type="button" aria-pressed="false" title="Read the other side of the model as the sculpted face. Use it when the wall shows the back of the sculpture.">Face the other way</button>
+                <button class="secondary-button compact-button" id="tessTurnButton" type="button" title="Turn the relief a quarter turn to the left on the wall.">Quarter turn</button>
+              </div>
+              <p class="field-hint" id="tessReliefFacts" aria-live="polite">The relief's shape on the wall appears once it loads.</p>
+            </div>
+          </section>
+
+          <section class="rail-section tess-section" data-section="size">
+            <div class="section-index">02</div>
+            <div class="section-body">
+              <h2>Wall</h2>
+              <p class="section-copy">The size of the whole piece on the wall, after firing.</p>
+              <div class="control-grid two-up">
+                <label class="field" title="How wide the finished piece is on the wall, after firing, from the outer edge of the first tile to the outer edge of the last. A loaded relief keeps its proportions, so its height follows. A blank relief takes any width."><span>Width (mm)</span><input id="tessWallWidth" type="number" value="600" min="20" step="1" data-unit="mm"></label>
+                <label class="field" title="How tall the finished piece is on the wall, after firing, from the bottom edge of the bottom row to the top edge of the top row. A loaded relief keeps its proportions, so its width follows. A blank relief takes any height."><span>Height (mm)</span><input id="tessWallHeight" type="number" min="20" step="1" data-unit="mm"></label>
+                <label class="field" id="tessReliefDepthField" for="tessReliefDepth" title="How far the highest point of the relief stands above its lowest, after firing. For a 3D model it starts in proportion to the sculpture; for a picture, three coil widths deep. A shallower relief keeps more of its steep edges."><span>Relief depth (mm) <button type="button" class="follow-chip" id="tessReliefDepthFollow" aria-pressed="true" title="Clayline's starting depth: in proportion to a 3D model, three coil widths for a picture. Type a depth to take over; click to follow again.">auto</button></span><input id="tessReliefDepth" type="number" min="0" step="0.5" data-unit="mm"></label>
+                <label class="field" title="How much your clay shrinks from wet to fired, as a percentage. Every tile is printed that much larger, so the fired wall comes out at the size above."><span>Clay shrinkage (%)</span><input id="tessShrinkage" type="number" value="0" min="0" max="30" step="0.5"></label>
+              </div>
+              <p class="field-hint" id="tessShrinkageHint">Clay shrinks as it dries and fires. Enter your clay's total shrinkage and every tile is printed that much larger.</p>
+              <p class="field-hint" id="tessWallReadout" aria-live="polite"></p>
+            </div>
+          </section>
+
+          <section class="rail-section tess-section" data-section="grid">
+            <div class="section-index">03</div>
+            <div class="section-body">
+              <h2>Tiles</h2>
+              <p class="section-copy">How the wall is cut into tiles. Give a count, or a tile size.</p>
+              <div class="control-grid two-up">
+                <label class="field" title="How many tiles sit side by side along the wall."><span>Across</span><input id="tessColumns" type="number" value="6" min="1" max="200" step="1"></label>
+                <label class="field" title="How many rows of tiles the wall has, bottom to top."><span>Up</span><input id="tessRows" type="number" value="3" min="1" max="200" step="1"></label>
+                <label class="field" title="The width of one tile after firing. Type a size and Clayline uses the whole number of tiles that comes nearest."><span>Tile width (mm)</span><input id="tessTileWidth" type="number" min="1" step="1" data-unit="mm"></label>
+                <label class="field" title="The height of one tile after firing. Type a size and Clayline uses the whole number of rows that comes nearest."><span>Tile height (mm)</span><input id="tessTileHeight" type="number" min="1" step="1" data-unit="mm"></label>
+                <label class="field" title="The space left between neighbouring tiles on the wall, after firing."><span>Gap between tiles (mm)</span><input id="tessJoint" type="number" value="3" min="0" max="50" step="0.5" data-unit="mm"></label>
+              </div>
+              <p class="field-hint" id="tessGridReadout" aria-live="polite"></p>
+            </div>
+          </section>
+
+          <section class="rail-section tess-section" data-section="hanging">
+            <div class="section-index">04</div>
+            <div class="section-body">
+              <h2>Tile design</h2>
+              <p class="section-copy">How each tile hangs on the wall.</p>
+              <fieldset class="segmented tess-design-control" id="tessDesignControl" aria-label="Tile design" aria-describedby="tessDesignHint">
+                <label><input type="radio" name="tessDesign" value="cleat" checked><span>Cleat tile</span></label>
+                <label><input type="radio" name="tessDesign" value="flat"><span>Flat tile</span></label>
+              </fieldset>
+              <p class="field-hint" id="tessDesignHint">A groove along the back hooks over a wooden rail whose top edge is cut at 45°. One rail carries a whole row.</p>
+              <div class="control-grid two-up" id="tessRailFields">
+                <label class="field" title="How thick the rail is, from the wall out. A 1 × 2 board is 19 mm. The rail is not fired, so this is its real size."><span>Rail thickness (mm)</span><input id="tessRailThickness" type="number" value="19" min="5" max="60" step="0.5" data-unit="mm"></label>
+                <label class="field" title="How tall the rail is, from its bottom edge to the top of its cut edge. A 1 × 2 board is 38 mm."><span>Rail height (mm)</span><input id="tessRailHeight" type="number" value="38" min="10" max="150" step="0.5" data-unit="mm"></label>
+              </div>
+              <p class="field-hint tess-caution" id="tessShrinkageCaution" role="status" hidden>With shrinkage at 0 the groove fires too small for the rail. Enter your clay's shrinkage under Wall before you print cleat tiles.</p>
+              <div class="control-grid">
+                <label class="field" for="tessBodyDepth" title="How far the lowest part of a tile's face stands off the wall, after firing. The relief is added on top of it. It starts at the depth this tile design is drawn for."><span>Tile depth (mm) <button type="button" class="follow-chip" id="tessBodyDepthFollow" aria-pressed="true" title="The depth this tile design is drawn for. Type a depth to take over; click to follow again.">auto</button></span><input id="tessBodyDepth" type="number" min="1" step="0.5" data-unit="mm"></label>
+              </div>
+              <details class="advanced-controls" id="tessRailAdvanced">
+                <summary>Advanced</summary>
+                <div class="control-grid">
+                  <label class="field" title="Room left around the rail inside the groove after firing, so a tile still slides on when the clay has warped a little."><span>Room around the rail (mm)</span><input id="tessRailClearance" type="number" value="2" min="0" max="10" step="0.5" data-unit="mm"></label>
+                </div>
+              </details>
+            </div>
+          </section>
+
+          <section class="rail-section tess-section" data-section="weaves">
+            <div class="section-index">05</div>
+            <div class="section-body">
+              <h2>Weaves and Images</h2>
+              <p class="section-copy">Lay Mesh Mode's Weaves and Images on the wall's face. They run on from tile to tile.</p>
+              <label class="switch-row" id="tessPatternRow" title="Lays the Weaves and Images below on the face of every tile, as one pattern over the whole wall. Waves run up each tile, and Twist steps them across it layer by layer: at Twist 0 the ridges run level along the wall. An Image hangs upright, and its Position starts from the middle of the wall. Skip layers and the fades count each tile's own layers. The same Weaves and Images are Mesh Mode's: a change here shows there too."><span><strong>Weaves and Images</strong><small id="tessPatternHint">Off: the wall prints as the relief alone.</small></span><input id="tessPattern" type="checkbox" role="switch"></label>
+            </div>
+          </section>
+          <div class="tess-pattern-host" id="tessPatternHost" hidden></div>
+
+          <section class="rail-section tess-section" data-section="coil">
+            <div class="section-index">06</div>
+            <div class="section-body">
+              <h2>Printer and coil</h2>
+              <p class="section-copy">The printer and the coil the tiles are drawn for.</p>
+              <div class="control-grid">
+                <label class="field" title="The printer the tiles will be printed on. Clayline checks that one tile fits it."><span>Printer</span><select id="tessProfile"><option value="potterbot-xl" selected>PotterBot 10 XL · verified reference</option></select></label>
+              </div>
+              <div class="control-grid two-up">
+                <label class="field" title="The width of the coil your printer lays, in millimetres. Use the Coil width you print with in Mesh Mode."><span><span class="field-word">Coil width (mm)</span></span><input id="tessCoil" type="number" value="5" min="1" max="15" step="0.1"></label>
+                <label class="field" title="The height of one layer, in millimetres. Use the Layer height you print with in Mesh Mode."><span><span class="field-word">Layer height (mm)</span></span><input id="tessLayer" type="number" value="1.5" min="0.3" max="6" step="0.1"></label>
+              </div>
+              <p class="field-hint" id="tessCoilHint">Each file is drawn half a coil inside the clay, so a tile comes out at its true size only at this coil width. Print with the same Coil width and Layer height in Mesh Mode.</p>
+              <details class="advanced-controls">
+                <summary>Advanced</summary>
+                <div class="control-grid">
+                  <label class="field" title="How far one layer of clay may sit to the side of the layer below it, as a share of the coil width. Edges of the relief that climb faster than this are eased into slopes, so no coil is laid over nothing."><span>Most a layer may lean (coil widths)</span><input id="tessLean" type="number" value="0.4" min="0.1" max="0.6" step="0.05"></label>
+                </div>
+              </details>
+            </div>
+          </section>
+
+          <section class="rail-section tess-section" data-section="files">
+            <div class="section-index">07</div>
+            <div class="section-body">
+              <h2>Files</h2>
+              <p class="section-copy">One file for each tile, named for its place on the wall.</p>
+              <fieldset class="segmented tess-file-type-control" id="tessFileTypeControl" aria-label="File type" aria-describedby="tessFileTypeHint">
+                <label><input type="radio" name="tessFileType" value="obj" checked><span>OBJ</span></label>
+                <label><input type="radio" name="tessFileType" value="stl"><span>STL</span></label>
+              </fieldset>
+              <p class="field-hint" id="tessFileTypeHint">Both kinds hold the tile in millimetres, at the size it prints.</p>
+              <label class="switch-row" id="tessPrintFilesRow" title="Saves a print file beside every tile, ready for the printer. Each one is what Mesh Mode would make if you opened that tile and sliced it as it stands: your clay flow, your start, the interior and the rest come from Mesh Mode as it is set now. Weaves and Images are laid only when they are switched on for this wall. The printer, the coil width and the layer height are this wall's."><span><strong>Print files</strong><small id="tessPrintFilesHint">One beside each tile, sliced the way Mesh Mode is set now.</small></span><input id="tessPrintFiles" type="checkbox" role="switch" checked></label>
+              <p class="field-hint tess-caution" id="tessPrintFilesCaution" role="status" hidden></p>
+            </div>
+          </section>
+        </div>
+
+        <div class="slice-dock tess-slice-dock">
+          <div class="tess-save-into">
+            <label class="field" title="The folder the tiles are saved into. Clayline makes a new folder inside it for each wall, so two sets of tiles never mix."><span>Save into</span><input id="tessFolder" type="text" spellcheck="false" autocomplete="off" autocapitalize="off"></label>
+            <button class="secondary-button compact-button" id="tessChooseFolder" type="button" title="Pick the folder the tiles are saved into." hidden>Choose…</button>
+          </div>
+          <button class="primary-button" id="tessSaveAllButton" type="button" disabled title="Writes every tile's file into a new folder, and its print file beside it when Print files is on, with a picture of the wall and a sheet that maps the tiles.">
+            <span id="tessSaveAllLabel">Save all tiles</span>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-5-5 5 5-5 5"/></svg>
+          </button>
+          <button class="secondary-button compact-button" id="tessStopButton" type="button" title="Stops saving. The tiles already written stay in their folder." hidden>Stop</button>
+          <p id="tessSaveFootnote" role="status" aria-live="polite">Load a relief to begin.</p>
+        </div>
+      </aside>
+
+      <section class="preview-shell tess-preview-shell" aria-label="The wall as it will print">
+        <div class="preview-toolbar tess-preview-toolbar">
+          <div>
+            <p class="eyebrow">Wall preview</p>
+            <strong id="tessPreviewTitle">No relief loaded</strong>
+          </div>
+          <div class="preview-actions">
+            <span class="nominal-chip tess-status-chip" id="tessResponseState">Empty</span>
+          </div>
+        </div>
+        <div class="preview-stage tess-preview-stage" id="tessPreviewStage">
+          <div class="empty-state" id="tessEmptyState">
+            <svg class="tess-empty-illustration" viewBox="0 0 200 180" aria-hidden="true"><path d="M30 40h140v100H30zM30 90h140M77 40v100M123 40v100"/><path d="M42 120c20-44 44-58 62-40s34 6 56-28"/></svg>
+            <h2>Load a relief</h2>
+            <p>Clayline cuts it into tiles you print one at a time and hang as one piece.</p>
+            <div class="empty-actions">
+              <button class="secondary-button" id="tessEmptyChooseButton" type="button" title="Choose a 3D model of a relief, or a picture whose lightest parts stand highest off the wall.">Choose a relief…</button>
+              <button class="secondary-button" id="tessEmptyBlankButton" type="button" title="Start a wall with no sculpture on it: a flat face at the size and number of tiles you choose, ready for Weaves and Images.">New blank relief</button>
+            </div>
+          </div>
+          <div class="weave-loading-state tess-loading-state" id="tessLoadingState" role="status" aria-live="polite" hidden>
+            <div class="weave-skeleton skeleton-form" aria-hidden="true"></div>
+            <div class="weave-skeleton skeleton-line" aria-hidden="true"></div>
+            <p id="tessLoadingLabel">Reading the relief…</p>
+          </div>
+          <div class="error-state" id="tessErrorState" role="alert" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8v5m0 3.5v.5M4.7 19h14.6L12 5 4.7 19Z"/></svg>
+            <h2 id="tessErrorTitle">This wall can't be made yet</h2>
+            <p id="tessErrorMessage"></p>
+            <ul class="tess-problem-list" id="tessProblemList"></ul>
+          </div>
+          <div class="tess-wall-state" id="tessWallState" hidden>
+            <div class="tess-wall" id="tessWall">
+              <img id="tessWallPicture" alt="The wall as it will print">
+              <div class="tess-wall-grid" id="tessWallGrid" role="group" aria-label="Tiles on the wall" tabindex="0"></div>
+            </div>
+            <div class="transient-stamp" id="tessWorking" role="status" aria-live="polite" hidden><span>Working…</span></div>
+          </div>
+        </div>
+        <footer class="preview-footer">
+          <span id="tessWallCaption">Row 1 is the bottom row · column 1 is the left column</span>
+          <span id="tessPreviewTruth">The picture shows the wall as the printer will leave it</span>
+        </footer>
+      </section>
+
+      <aside class="inspection-panel tess-inspection" aria-label="Tessellations wall report">
+        <div class="inspector-heading">
+          <div><p class="eyebrow">Inspection</p><h2>Before you print</h2></div>
+          <span class="count-badge" id="tessWarningBadge">0</span>
+          <button class="icon-button inspector-toggle" type="button" data-inspector-toggle aria-expanded="true" aria-label="Collapse the Before-you-print panel">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+          </button>
+        </div>
+        <p class="quiet-empty" id="tessInspectorQuiet">Load a relief to see the numbers.</p>
+        <section class="report-summary tess-report-summary" id="tessReportSummary" hidden>
+          <div class="metric"><span>Tiles</span><strong id="tessStatTiles">—</strong></div>
+          <div class="metric"><span>Layers in a tile</span><strong id="tessStatLayers">—</strong></div>
+          <div class="metric"><span>Wall, fired</span><strong id="tessStatWallFired">—</strong></div>
+          <div class="metric"><span>Wall, printed</span><strong id="tessStatWallPrinted">—</strong></div>
+          <div class="metric"><span>One tile, fired</span><strong id="tessStatTileFired">—</strong></div>
+          <div class="metric"><span>One tile, printed</span><strong id="tessStatTilePrinted">—</strong></div>
+          <div class="metric"><span>Relief depth, fired</span><strong id="tessStatRelief">—</strong></div>
+          <div class="metric"><span>Tile depth, fired</span><strong id="tessStatDepth">—</strong></div>
+        </section>
+        <section class="tess-tile-card" id="tessTileCard" aria-labelledby="tessTileName" hidden>
+          <div class="subheading"><h3 id="tessTileName">Pick a tile</h3><span id="tessTilePlace"></span></div>
+          <p class="field-hint" id="tessTileHint">Click a tile on the wall to print it or save its file.</p>
+          <div class="tess-tile-actions">
+            <button class="secondary-button compact-button" id="tessOpenTileButton" type="button" disabled title="Opens this tile in Mesh Mode at its true size, ready to slice and print.">Open in Mesh Mode</button>
+            <button class="secondary-button compact-button" id="tessSaveTileButton" type="button" disabled title="Saves the file for this one tile.">Save this tile…</button>
+          </div>
+          <p class="field-hint" id="tessTileStatus" role="status" aria-live="polite"></p>
+        </section>
+        <section class="warning-section" id="tessWarningSection" hidden>
+          <div class="subheading"><h3>Warnings</h3><span id="tessWarningScope">about this wall</span></div>
+          <div class="warning-list" id="tessWarningList"></div>
+        </section>
+        <section class="tess-rail-heights" id="tessRailSection" hidden>
+          <div class="subheading"><h3>Rails</h3><span>top edge of each</span></div>
+          <p class="field-hint" id="tessRailHint">Measured up from the bottom edge of the bottom row of tiles, after firing.</p>
+          <ol class="tess-rail-list" id="tessRailList"></ol>
+        </section>
+      </aside>
+    </main>
+
     <div class="pattern-preview-overlay" id="weavePatternOverlay" role="dialog" aria-modal="true" aria-labelledby="weavePatternOverlayTitle" hidden>
       <section class="pattern-preview-dialog">
         <header>
@@ -1222,6 +1464,7 @@
     <script src="/static/lay-flat.js" defer></script>
     <script src="/static/viewport3d.js" defer></script>
     <script src="/static/weave.js" defer></script>
+    <script src="/static/tessellations.js" defer></script>
     <script src="/static/studio-controls.js" defer></script>
   </body>
 </html>

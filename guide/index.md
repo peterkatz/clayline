@@ -11,7 +11,7 @@
 [Read the guide](install.md){ .cl-quiet }
 </div>
 
-<p class="cl-fineprint">Version 0.18.0. For Apple silicon Macs running macOS 14 or later. Free and open source.</p>
+<p class="cl-fineprint">Version 0.19.0. For Apple silicon Macs running macOS 14 or later. Free and open source.</p>
 
 </div>
 
@@ -22,7 +22,7 @@
 <figcaption>A drawing on the bed, and the path the nozzle will follow through it.</figcaption>
 </figure>
 
-## Two ways to work
+## Three ways to work
 
 <div class="cl-cards" markdown>
 
@@ -50,9 +50,25 @@ Hold up the parts that lean out with a wider base, with thin curtains of clay ro
 
 </div>
 
+<div class="cl-card cl-card--wall" markdown>
+
+![A relief of swallows drawn as a wall of tiles, with a narrow gap between each tile and the next](images/tessellations-wall-picture.png)
+
+<div class="cl-card-words" markdown>
+
+### Tessellations
+
+Give Clayline a relief sculpture, as a 3D model or a picture, and the size it should be on the wall. It cuts the relief into a grid of tiles, gives each one a back to hang by, and saves a file for every tile with its print file beside it. Print them one at a time and hang them side by side: the relief at any size, far larger than the printer. Or start from a blank relief and lay Mesh Mode's Weaves and Images across the whole wall.
+
+New in 0.19.0. No wall has been printed and fired from it yet. [Explore Tessellations](tessellations.md).
+
 </div>
 
-Both modes show the nozzle path in 2D and 3D, with a move-by-move scrubber and a **Before you print** panel for print time, clay use, travels and warnings. The preview comes from the same trace as the exported G-code.
+</div>
+
+</div>
+
+Draw in Clay and Mesh Mode show the nozzle path in 2D and 3D, with a move-by-move scrubber and a **Before you print** panel for print time, clay use, travels and warnings. The preview comes from the same trace as the exported G-code.
 
 ## What you can make
 
@@ -64,6 +80,8 @@ Both modes show the nozzle path in 2D and 3D, with a move-by-move scrubber and a
 | Put a motif or an all-over relief on a form | Three Images with 101 catalogue depth maps, including 20 paisleys, plus grayscale and color uploads. Repeat around the wall or place a single stamp, then move, resize, rotate, flip or invert it. [Images](weave.md#05-images) |
 | Control the wall and its interior | Depth and clay flow, skips and fades for each effect; spiral Vase mode; hollow walls, solid fill or sparse ribs, with floors and roof skins where needed. [Mesh Mode workflow](weave.md#the-workflow-top-to-bottom) |
 | Hold up a wall that leans out | A wider base, radial curtains, or one support where you click, each laid as part of the wall's own line and trimmed off afterwards. [Supports](weave.md#07-supports) |
+| Make a relief larger than the printer | A wall of tiles cut from a relief sculpture or a picture, each with a groove for a wooden rail or a flat back, saved one file to a tile with its print file beside it. [Tessellations](tessellations.md) |
+| Cover a wall with a pattern | A blank relief of any size, cut into any grid of tiles, with Weaves and Images running on from tile to tile. [Tessellations](tessellations.md#05-weaves-and-images) |
 | Keep working on a design later | Portable projects include the drawings or model, settings and uploaded artwork. Save a surface pattern separately to use it on another form, or export G-code and the sliced coils as an OBJ. [Saving your work](weave.md#saving-your-project) |
 
 ## Out of the kiln
@@ -154,6 +172,7 @@ Middle gray preserves the wall, light pushes it out and dark pulls it in. Each I
 - [Install](install.md): get the app running and pick your printer.
 - [Draw in Clay](tiles.md): from a line drawing to a printed tile.
 - [Mesh Mode](weave.md): from a 3D model to wave patterns, image relief and a printable wall.
+- [Tessellations](tessellations.md): from a relief sculpture to a wall of tiles, printed one at a time.
 - [Printing](printing.md): what the printer does with the file, and the three settings that decide how the first layer lands.
 - [Troubleshooting](troubleshooting.md): the first layer scraped, the start blob is huge, the model loads sideways.
 

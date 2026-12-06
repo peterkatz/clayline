@@ -12,14 +12,14 @@ while a soft clay coil falls into place.
 **Download for Mac:** the [latest release](https://github.com/peterkatz/clayline/releases/latest)
 runs on Apple silicon Macs with macOS 14 or later. Unzip it, then drag Clayline
 into your Applications folder. The **[user guide](https://peterkatz.github.io/clayline/)**
-covers installing, both modes, printing, calibration, and troubleshooting in
+covers installing, all three modes, printing, calibration, and troubleshooting in
 plain language; this README is the developer's view.
 
 **Questions:** ask under [Q&A in Discussions](https://github.com/peterkatz/clayline/discussions/categories/q-a). A file that
 won't slice or a print that went wrong belongs under [Issues](https://github.com/peterkatz/clayline/issues), with the
 drawing or model and the settings you used.
 
-This is release `0.18.0`; [CHANGELOG.md](CHANGELOG.md) lists what each release
+This is release `0.19.0`; [CHANGELOG.md](CHANGELOG.md) lists what each release
 changed. The software pipeline has substantial local verification, and full
 tiles and Weave forms have been printed and accepted on the PotterBot. It is not
 on PyPI.
@@ -37,6 +37,8 @@ on PyPI.
 - **Add image relief:** combine up to three Images with those Weaves. Choose from 101 catalogue depth maps, including 20 paisley designs, or upload grayscale or color artwork. Repeat a tile around the exterior or place a single stamp; move, resize, rotate, flip and invert it. Repeating fields fit to a combination of angle and spacing that closes around the wall, with the applied result shown beside the controls.
 - **Control clay and structure:** every Weave and Image has independent depth, lobe/cove response, clay flow, extrusion track, skip layers and fades. Use hollow walls, solid fill or sparse ribs, floors and roof skins, or a continuously rising Vase path where the form permits.
 - **Hold up what leans out:** add a wider base, radial curtains of clay round the piece, or one support where you click. Each is laid as part of the wall's own line, so the nozzle never lifts or crosses the piece to reach it, and is trimmed off once the piece stiffens.
+- **Tile a wall from a relief:** give Tessellations a relief sculpture, as a model or as a picture where lighter is higher, set the wall's fired size and a grid, and it writes one OBJ or STL for every tile, named by row and column, with a French cleat groove or a flat back, and each tile's print file beside it. Each tile is a hollow loop that prints standing on its edge; open one in Mesh Mode to look at it or slice it another way. Nothing made this way has been printed yet.
+- **Cover a wall with a pattern:** start from a blank relief of any size and grid, and lay Mesh Mode's Weaves and Images across it as one pattern that runs on from tile to tile, with the same depth, clay flow, skip layers and fades. A relief sculpture takes them too. They are laid in each tile's print file; the OBJ and STL files hold the plain tile.
 - **Inspect and keep your work:** use the 2D and 3D previews, move-by-move scrubber, flow coloring, reports and warnings. Portable projects include source drawings or the model, settings and uploaded artwork. Reusable pattern files carry every Weave and Image; export G-code for the printer or sliced coils as an OBJ for another program.
 
 ![Images shaping a tapered, lobed vase in the real local studio](guide/images/clayline-images-vase.png)
@@ -46,7 +48,7 @@ gray preserves the wall, light pushes outward, dark pulls inward and transparent
 areas leave the effect neutral. **Fade in** and **Fade out** ease an effect's
 relief and clay changes together while its pattern stays registered to the form.
 
-The [user guide](https://peterkatz.github.io/clayline/) covers both workflows and
+The [user guide](https://peterkatz.github.io/clayline/) covers all three workflows and
 [Images](https://peterkatz.github.io/clayline/weave/#05-images) in detail. The
 screenshot shows a generated toolpath, not a physical print of the new relief.
 

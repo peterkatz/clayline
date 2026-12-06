@@ -587,6 +587,19 @@ Object.entries(browserGlobals).forEach(([key, value]) => {
 if (!globalThis.crypto) globalThis.crypto = webcrypto;
 FakeElement.TEXT_NODE = 3;
 
+// Tessellations tests ask for the wall's own panel. It draws the tile grid as
+// SVG, so the stand-in document makes those elements the way it makes any other.
+const TESSELLATIONS = process.env.CLAYLINE_PAGE_TESSELLATIONS === "1";
+if (TESSELLATIONS) document.createElementNS = (_space, tag) => new FakeElement(tag);
+// The Mac app's folder panel, there before the page loads as it is in the app.
+// It keeps what the page asked of it, in `asked`.
+if (process.env.CLAYLINE_PAGE_FOLDER_PANEL === "1") {
+  const asked = [];
+  globalThis.webkit = {
+    messageHandlers: { claylineChooseFolder: { asked, postMessage: (message) => { asked.push(message); } } },
+  };
+}
+
 // The page's own modules, loaded as the page loads them.
 if (process.env.CLAYLINE_PAGE_CONTROLS === "1") {
   vm.runInThisContext(fs.readFileSync(`${STATIC}/shell.js`, "utf8"), { filename: "shell.js" });
@@ -605,6 +618,10 @@ const exposed = WEAVE_SOURCE.replace(
   + marker,
 );
 vm.runInThisContext(exposed, { filename: "weave.js" });
+if (TESSELLATIONS) {
+  // The wall's panel, whole and unchanged, after Mesh Mode as index.html has it.
+  vm.runInThisContext(fs.readFileSync(`${STATIC}/tessellations.js`, "utf8"), { filename: "tessellations.js" });
+}
 if (process.env.CLAYLINE_PAGE_CONTROLS === "1") {
   vm.runInThisContext(fs.readFileSync(`${STATIC}/studio-controls.js`, "utf8"), { filename: "studio-controls.js" });
   document.dispatchEvent(new FakeEvent("DOMContentLoaded"));

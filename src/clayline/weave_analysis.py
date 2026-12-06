@@ -640,10 +640,10 @@ def _amplitude_field(
         ).points
         base = ring.points
         if pattern.images:
-            from clayline.wave import image_ring_fields
+            from clayline.wave import image_ring_fields, pattern_push
 
             displacement, _flow = image_ring_fields(ring, pattern)
-            base = base + displacement[:, np.newaxis] * ring.outward_normals
+            base = base + displacement[:, np.newaxis] * pattern_push(ring)
         bases.append(base)
         deltas.append(unit_points - ring.points)
         indices.append(np.full(len(ring.points), index, dtype=np.int64))
@@ -705,10 +705,10 @@ def _swing_field(
             )
         base = ring.points
         if pattern.images:
-            from clayline.wave import image_ring_fields
+            from clayline.wave import image_ring_fields, pattern_push
 
             displacement, _flow = image_ring_fields(ring, pattern)
-            base = base + displacement[:, np.newaxis] * ring.outward_normals
+            base = base + displacement[:, np.newaxis] * pattern_push(ring)
         bases.append(base)
         indices.append(np.full(len(ring.points), index, dtype=np.int64))
     deltas = [np.concatenate(share, axis=0) for share in shares]

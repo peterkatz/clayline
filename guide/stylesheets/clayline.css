@@ -430,7 +430,7 @@
   margin-bottom: 0.1rem;
 }
 
-/* Two ways to work. */
+/* Three ways to work: two cards side by side, and a third across the page under them. */
 .cl-cards {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -474,6 +474,31 @@
   margin: 0 0.9rem 0.9rem;
   font-size: 0.7rem;
   color: var(--md-default-fg-color--light);
+}
+
+/* The wall's card runs the width of the page: its picture is a whole wall, wider than it is
+   tall, so the picture sits beside the words instead of over them. */
+.md-typeset .cl-card--wall {
+  grid-column: 1 / -1;
+  flex-direction: row;
+  align-items: stretch;
+}
+
+.md-typeset .cl-card--wall > p:first-child {
+  flex: 0 0 60%;
+  aspect-ratio: 2 / 1;
+  border-bottom: 0;
+  border-right: 1px solid var(--cl-hairline);
+}
+
+.md-typeset .cl-card--wall .cl-card-words {
+  flex: 1 1 0;
+  min-width: 0;
+  align-self: center;
+}
+
+.md-typeset .cl-card--wall .cl-card-words p:last-child {
+  margin-bottom: 0.8rem;
 }
 
 /* A shelf of example drawings. */
@@ -575,6 +600,20 @@
 @media screen and (max-width: 44.9375em) {
   .cl-cards {
     grid-template-columns: 1fr;
+  }
+
+  .md-typeset .cl-card--wall {
+    flex-direction: column;
+  }
+
+  .md-typeset .cl-card--wall > p:first-child {
+    flex: none;
+    border-right: 0;
+    border-bottom: 1px solid var(--cl-hairline);
+  }
+
+  .md-typeset .cl-card--wall .cl-card-words {
+    align-self: stretch;
   }
 
   .cl-gallery {

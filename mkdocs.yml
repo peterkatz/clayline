@@ -41,6 +41,7 @@ nav:
   - Install: install.md
   - Draw in Clay: tiles.md
   - Mesh Mode: weave.md
+  - Tessellations: tessellations.md
   - Printing: printing.md
   - Calibration: calibration.md
   - Troubleshooting: troubleshooting.md

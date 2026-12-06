@@ -234,6 +234,10 @@
     supportPick: null,
     supportPickMessage: "",
     supportedRestore: null,
+    // The wall tile from Tessellations that is on the table, with the coil
+    // and layer it is drawn for and the line said about it. Null once that
+    // line is over. Never saved and never an Undo step.
+    wallTile: null,
     // Which weave the Pattern controls show, counted from 0 (Weave 1). Never
     // saved and never an Undo step.
     selectedWeave: 0,
@@ -606,12 +610,33 @@
   }
 
   function activateMode(mode) {
-    if (!['tiles', 'weave'].includes(mode)) return;
+    if (!["tiles", "weave", "tessellations"].includes(mode)) return;
     cancelLayFlat();
     cancelSupportPick();
+    const cameFrom = S.activeMode;
     S.activeMode = mode;
+    // Tessellations borrows the Pattern and Images panels while it is showing,
+    // and hands them back before Mesh Mode is seen again.
+    window.claylineTessellations?.shown?.(mode === "tessellations");
+    if (mode === "tessellations" && cameFrom !== "tessellations") {
+      // What the form's rings fitted an Image to says nothing about a wall.
+      S.formImageFits = S.imageFits;
+      S.imageFits = [];
+    } else if (mode !== "tessellations" && cameFrom === "tessellations") {
+      S.imageFits = S.formImageFits || [];
+      S.formImageFits = null;
+      renderImageFit();
+    }
+    if (mode === "weave" && S.patternChangedOnWall) {
+      // The Weaves and Images were changed on a wall: the form here is
+      // checked against them now that it is seen again.
+      S.patternChangedOnWall = false;
+      if (S.slice) scheduleModulation("settle");
+    }
     $("#tilesWorkspace").hidden = mode !== "tiles";
     $("#weaveWorkspace").hidden = mode !== "weave";
+    const wallWorkspace = $("#tessellationsWorkspace");
+    if (wallWorkspace) wallWorkspace.hidden = mode !== "tessellations";
     $$("[data-clayline-mode]").forEach((button) => {
       const active = button.dataset.claylineMode === mode;
       button.classList.toggle("is-active", active);
@@ -619,6 +644,12 @@
     });
     document.body.dataset.claylineMode = mode;
     window.claylineScrubber?.detach();
+    // Tessellations shows a wall of tiles, not a path: it has no scrubber, and
+    // the dock waits in the workspace it was last in.
+    if (mode === "tessellations") {
+      window.claylineHistoryControls?.sync();
+      return;
+    }
     moveScrubber(mode);
     if (mode === "tiles") window.claylineTilesMode?.restoreScrubber();
     else attachWeaveScrubber();
@@ -2085,6 +2116,7 @@
       S.mesh = payload;
       renderMeshFacts(payload, { adopt: !fromHistory });
       noteChosenModel(payload);
+      wallTileLanded();
       // Another slicer's print file rebuilt into a form brings its own layer
       // height and a plain pattern: part of loading it, not a step of its own.
       if (!fromHistory && payload.rebuilt_from_print_file) amendRebuiltSettings();
@@ -2099,6 +2131,8 @@
       markRender("mesh");
     } catch (error) {
       if (error.name !== "AbortError" && sequence === S.sequence.mesh) {
+        // A wall tile that could not be read never arrived: nothing says it did.
+        forgetWallTile();
         showWeaveState("error", error.message, error.status);
       }
     } finally {
@@ -2297,6 +2331,7 @@
   }
 
   async function runModulation(quality = "settle") {
+    if (wallHasThePattern(true)) return;
     if (!S.slice) return;
     const { controller, sequence } = newStage("modulate");
     const workId = `${S.workClientId}-${sequence}`;
@@ -2497,11 +2532,15 @@
     }
     syncSettleButton();
     weaveStateWriter?.schedule();
+    resayWallTile();
   }
 
   function scheduleModulation(quality) {
     S.supportedRestore = null;
+    resayWallTile();
     invalidateExact();
+    // A drag is passed on as it moves; the wall waits for a pause before it redraws.
+    if (wallHasThePattern(quality !== "drag")) return;
     requestSupportEstimate();
     window.clearTimeout(S.timers.modulate);
     if (quality === "settle") {
@@ -2527,6 +2566,10 @@
     window.clearTimeout(S.timers.modulate);
     S.timers.modulate = null;
     window.clearTimeout(S.timers.settle);
+    if (wallHasThePattern(true)) {
+      if (commit) weaveStateWriter?.flush();
+      return;
+    }
     // Pointer release is already the debounce boundary.  Starting the exact
     // settle immediately preserves the W9.3 budget for real work instead of
     // spending 180 ms of it waiting after the artist has stopped dragging.
@@ -2535,6 +2578,7 @@
   }
 
   function scheduleDebouncedSettle() {
+    if (wallHasThePattern(true)) return;
     window.clearTimeout(S.timers.settle);
     // Discrete field edits/pattern loads/preset clicks (interface charter,
     // 2026-07-20 auto-settle) share scheduleReleaseSettle's timer slot, but
@@ -4647,6 +4691,7 @@
     armFlowColorForCurrentPattern();
     invalidateExact(`${row.label} pattern loaded — rebuilding the final path.`);
     if (S.slice) scheduleModulation("settle");
+    else wallHasThePattern(true);
     setStatus(`${row.label} · Weave ${S.selectedWeave + 1} pattern loaded`);
     $("#weaveTextureHint").textContent = `${row.description} ${row.provenance} It gave Weave ${S.selectedWeave + 1} its wave; the wall and the other weaves stay. Your flow, speed, and nozzle stay yours.`;
   }
@@ -4929,6 +4974,7 @@
       armFlowColorForCurrentPattern();
       invalidateExact(`${row.label} pattern loaded — rebuilding the final path.`);
       if (S.slice) scheduleModulation("settle");
+      else wallHasThePattern(true);
       setStatus(`${row.label} · pattern loaded`);
       $("#weaveTextureHint").textContent = vaseDropped
         ? `${row.label} was adapted: it is fitted with vase mode, which a ${keptInterior.interior} interior cannot climb, so the fitted preset is no longer active. Its wave is loaded, and it prints with layer seams. Your flow, speed, nozzle, and ${keptInterior.interior} interior are untouched.`
@@ -7794,12 +7840,14 @@
   // `fromPrint` is a form made from a print file landing: its placement,
   // range and switched-off weaves are already written, and it is either
   // folded into the restore's own step or recorded as the next one.
-  function setMeshFile(file, { fromPrint = null } = {}) {
+  function setMeshFile(file, { fromPrint = null, wallTile = false, patterned = false } = {}) {
     if (!file) return;
     if (!/\.(stl|obj|ply|3mf|gcode)$/i.test(file.name)) {
       showWeaveState("error", "Choose one STL, OBJ, PLY, or 3MF mesh, or a print file.", 400);
       return;
     }
+    // Any other model takes the last wall tile's line down with it.
+    if (!wallTile) forgetWallTile();
     bumpFormGeneration();
     if (!fromPrint) {
       // Whatever was waiting to be recorded is its own step, and the new model
@@ -7811,7 +7859,11 @@
     // file was sliced from: it goes where the file printed it. Another
     // slicer's print file is a form of its own, already at the size it
     // printed, never that model.
-    const swapped = fromPrint || /\.gcode$/i.test(file.name) ? null : swapFormFromPrint(file);
+    // A wall tile is never that model either: it stands as its own file says.
+    const swapped = fromPrint || wallTile || /\.gcode$/i.test(file.name)
+      ? null
+      : swapFormFromPrint(file);
+    if (wallTile) standWallTile(patterned);
     S.file = file;
     adoptWeaveModel(file);
     if (fromPrint) S.fromPrint.set(S.modelToken, fromPrint.record);
@@ -7849,6 +7901,186 @@
   function adoptWeaveModel(file) {
     S.modelToken = weaveModelShelf ? weaveModelShelf.add(file) : null;
     S.sliceFromCache = false;
+  }
+
+  // A wall tile from Tessellations. Its file holds the size it prints at and
+  // the way it stands on the bed, and its surface is the design. So whatever
+  // the last model left behind that would change either is cleared as part of
+  // loading it: a turn, stretch, nudge or typed height, a print range, and any
+  // Weave or Image, which would be laid over the relief. Otherwise the tile
+  // would come out the wrong size or shape and the wall would not fit together.
+  // Written the way a project lands, inside the step that loads the model, so
+  // one Undo brings the earlier model back exactly as it was. A print file
+  // still waiting for its model gets no say here either: its top rule and its
+  // stop are overwritten below, and loading the tile ends the wait. One made
+  // with supports is let go of outright: held on to, it would have the tile
+  // turned away as a different form.
+  //
+  // A tile of a wall that has Weaves and Images of its own keeps them: they
+  // are the wall's, the tile is drawn deep enough for them, and its file says
+  // where on the wall it sits, so they land on its face where the wall has them.
+  function standWallTile(patterned = false) {
+    S.supportedRestore = null;
+    const weavesNow = patterned ? weaveSwitchesOf(patternObject()) : [];
+    weaveStateWriter?.suspend(() => writeFormSettings({
+      placement: {
+        up_axis: "z",
+        scale: 1,
+        fit_height: null,
+        scale_x: 1,
+        scale_y: 1,
+        scale_z: 1,
+        offset_x: 0,
+        offset_y: 0,
+        rotation_deg: 0,
+        rotation_x_deg: 0,
+        rotation_y_deg: 0,
+      },
+      range: { from: 1, to: 1, total: null, enabled: false },
+      topLayer: "nearest",
+      islandStopDeclined: false,
+      weaveOn: patterned ? (index) => weavesNow[index] !== false : () => false,
+      imageOn: patterned ? undefined : () => false,
+    }));
+  }
+
+  // What Mesh Mode would ask the engine for a wall tile opened now and sliced
+  // as it stands: its slice and its final path, from the same two builders
+  // every job uses, with only what standWallTile clears written over. So the
+  // print file Tessellations saves for a tile is the one Mesh Mode would give
+  // it. Nothing on the page changes: the model on the table stays as it is.
+  // `patterned` is a wall that has Weaves and Images of its own: they stay on.
+  function wallTileRequests({ patterned = false } = {}) {
+    const slice = slicePayload();
+    ["mesh_id", "restore_id", "top_layer", "island_stop"].forEach((key) => delete slice[key]);
+    slice.layer_range = null;
+    const path = modulationPayload("settle");
+    ["slice_id", "restore_id", "verify_supported_restore", "island_stop"]
+      .forEach((key) => delete path[key]);
+    path.layer_range = null;
+    path.island_range_auto = false;
+    if (!patterned) {
+      path.pattern.settings.wave_on = false;
+      (path.pattern.extra_weaves || []).forEach((entry) => { entry.settings.wave_on = false; });
+      (path.pattern.images || []).forEach((image) => { image.enabled = false; });
+    }
+    return { slice, path };
+  }
+
+  // The Weaves and Images as they are set now, for a wall in Tessellations,
+  // with the two things Mesh Mode may be set to that a patterned wall cannot
+  // print with. Nothing on the page changes.
+  function wallPattern() {
+    return {
+      pattern: patternObject(),
+      vase: Boolean($("#weaveZBlend")?.checked),
+      supports: Boolean(S.supports?.enabled),
+    };
+  }
+
+  // While Tessellations is showing, the Pattern and Images panels sit on its
+  // rail and shape its wall. Every change to them is passed there, and the
+  // form on Mesh Mode's own table waits: nothing is asked of the engine for
+  // it until Mesh Mode is shown again, when it is checked once.
+  function wallHasThePattern(atOnce) {
+    if (S.activeMode !== "tessellations") return false;
+    S.patternChangedOnWall = true;
+    window.clearTimeout(S.timers.modulate);
+    window.clearTimeout(S.timers.settle);
+    weaveStateWriter?.schedule();
+    window.claylineTessellations?.patternChanged?.(atOnce);
+    return true;
+  }
+
+  // A tile is drawn for one coil width and layer height. When Mesh Mode is set
+  // to others, the line under the model says so; the potter's printer settings
+  // are never changed for them.
+  function openWallTile(file, {
+    name = "", coilMm = null, layerMm = null, patterned = false,
+  } = {}) {
+    if (!file || !MESH_SUFFIXES.test(file.name || "")) return false;
+    activateMode("weave");
+    forgetWallTile();
+    setMeshFile(file, { wallTile: true, patterned });
+    // The line under the model is said once the tile has landed there.
+    S.wallTile = {
+      name: name || file.name.replace(MESH_SUFFIXES, ""), coilMm, layerMm, patterned, said: "",
+    };
+    return true;
+  }
+
+  // Coil width sets a tile's size; Layer height is what its steep edges were
+  // eased for. Each is spoken of only when it differs, in the unit the two
+  // boxes hold.
+  function wallTileLine(name, coilMm, layerMm, patterned = false) {
+    const differs = (wanted, selector) => (
+      Number.isFinite(wanted) && Math.abs(wanted - numberValue(selector, wanted)) > 0.005
+    );
+    // Inches to four places: typed back into the box, they are the same coil.
+    const length = (mm) => (window.claylineUnits?.current === "in"
+      ? `${Number(window.claylineUnits.fromMm(mm).toFixed(4))} in`
+      : `${mm} mm`);
+    const arrived = patterned
+      ? `Wall tile ${name} is here at the size it prints, with the wall's Weaves and Images on its face.`
+      : `Wall tile ${name} is here at the size it prints, with Weaves and Images off.`;
+    const coil = differs(coilMm, "#weaveBeadWidth");
+    const layer = differs(layerMm, "#weaveLayerHeight");
+    if (!coil && !layer) return `${arrived} Slice it as it stands.`;
+    if (!coil) {
+      return `${arrived} Its steep edges are eased for ${length(layerMm)} layers: `
+        + "set Layer height to match before you slice, or they may lean out further than the clay holds.";
+    }
+    if (!layer) {
+      return `${arrived} It is drawn for a ${length(coilMm)} coil: `
+        + "set Coil width to match before you slice, or it prints at the wrong size.";
+    }
+    return `${arrived} It is drawn for a ${length(coilMm)} coil and ${length(layerMm)} layers: `
+      + "set Coil width and Layer height to match before you slice, or it prints at the wrong size.";
+  }
+
+  // The tile is on the table: its line is said now, and not before.
+  function wallTileLanded() {
+    const tile = S.wallTile;
+    if (!tile) return;
+    if (tile.said) {
+      resayWallTile();
+      return;
+    }
+    tile.said = wallTileLine(tile.name, tile.coilMm, tile.layerMm, tile.patterned);
+    setWeaveProjectStatus(tile.said);
+  }
+
+  // The line speaks of Coil width, Layer height and the Weaves and Images as
+  // they stood when the tile arrived. While it is still the line showing, it
+  // is worked out again when one of them changes, and it comes down once a
+  // Weave or Image is on: the tile no longer prints as it stands. A tile that
+  // arrived with its wall's own Weaves and Images keeps its line through that.
+  function resayWallTile() {
+    const tile = S.wallTile;
+    if (!tile || !tile.said) return;
+    const line = $("#weaveProjectStatus");
+    if (!line || line.textContent !== tile.said) {
+      // Something else has been said there since.
+      S.wallTile = null;
+      return;
+    }
+    const pattern = patternObject();
+    if (!tile.patterned
+      && (weaveSwitchesOf(pattern).some(Boolean) || imageSwitchesOf(pattern).some(Boolean))) {
+      forgetWallTile();
+      return;
+    }
+    tile.said = wallTileLine(tile.name, tile.coilMm, tile.layerMm, tile.patterned);
+    setWeaveProjectStatus(tile.said);
+  }
+
+  // Another model is on the table, or the tile never arrived: its line goes,
+  // unless something else has been said there since.
+  function forgetWallTile() {
+    const tile = S.wallTile;
+    S.wallTile = null;
+    const line = $("#weaveProjectStatus");
+    if (tile && tile.said && line && line.textContent === tile.said) setWeaveProjectStatus("");
   }
 
   // The last three models stay undoable, or fewer when their files together
@@ -9376,6 +9608,7 @@
       if (S.lastDims) {
         renderModelSize(S.lastDims.width, S.lastDims.depth, S.lastDims.height);
       }
+      resayWallTile();
       renderMeshPreviewTitle();
       syncControls();
       renderImageLabels();
@@ -9441,6 +9674,9 @@
     exportMesh: downloadMesh,
     exportDesignedSurface: downloadDesignedSurface,
     importMesh: desktopImportMesh,
+    openWallTile,
+    wallTileRequests,
+    wallPattern,
     importPrintFile: desktopImportPrintFile,
     saveProject: saveWeaveProject,
     openProject: openWeaveProject,

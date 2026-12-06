@@ -253,6 +253,19 @@ final class WebActions: ObservableObject {
         )
     }
 
+    /// Tessellations asked for a folder to save its tiles into: the page's
+    /// folder box takes the one the panel answered.
+    func reportChosenFolder(_ url: URL) {
+        guard isReady else { return }
+        let payload: [String: Any] = ["path": url.path]
+        guard let data = try? JSONSerialization.data(withJSONObject: payload),
+              let json = String(data: data, encoding: .utf8)
+        else { return }
+        webView?.evaluateJavaScript(
+            "window.claylineDesktop && window.claylineDesktop.folderChosen(\(json))"
+        )
+    }
+
     /// A project has been read through and is on the bed: the one way the
     /// shell hears it, whether the file came from the Open panel, Finder, or
     /// a menu. The folder, the window title and File → Open Recent follow

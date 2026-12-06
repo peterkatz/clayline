@@ -377,6 +377,7 @@ class HTMLElement extends Element {}
 class HTMLInputElement extends HTMLElement {}
 const calls = [];
 const document = { body: new HTMLElement("body"), activeElement: null };
+document.body.dataset = { claylineMode: "tiles" };
 document.activeElement = document.body;
 const window = {};
 let historyAnswer = true;
@@ -395,9 +396,12 @@ const press = (target, { shiftKey = false } = {}) => {
 def _key_code() -> str:
     start = APP.index("const COMMITTABLE_FIELD")
     committable = APP[start : APP.index("\n", start) + 1]
+    wall = APP.index("const WALL_MODE")
     return "\n".join(
         [
             committable,
+            APP[wall : APP.index("\n", wall) + 1],
+            _app_function("wallModeShowing"),
             _app_function("nativeEditingTarget"),
             _app_function("commitFocusedField"),
             _app_function("commitFieldBeforePress"),

@@ -301,6 +301,52 @@ class MeshForm:
 
 
 @dataclass(frozen=True, slots=True)
+class WallFace:
+    """Where one ring of a wall tile sits on its wall.
+
+    A wall tile from Tessellations prints standing on its left edge: the coil
+    runs up the wall and the layers step across it.  Weaves and Images are
+    laid on the tile's face only, read at the wall's own coordinates, so they
+    carry on from one tile to the next.  Lengths are printed millimetres.
+
+    ``along_mm`` is each sample's height up the wall and ``across_mm`` this
+    layer's place across it.  ``layer_offset`` is how many layers lie between
+    the wall's left edge and the tile's, which need not be whole.  ``push`` is
+    where one unit of pattern moves each sample: straight out from the wall on
+    the face, less and less down the tile's two edges, and nowhere on its
+    back.  ``weight`` is that share alone, for the clay.  ``room_mm`` is how
+    far this ring's face can move in towards the wall before its coil meets
+    the coil of the tile's own back.
+    """
+
+    along_mm: FloatArray = field(repr=False, compare=False)
+    push: FloatArray = field(repr=False, compare=False)
+    weight: FloatArray = field(repr=False, compare=False)
+    across_mm: float
+    layer_offset: float
+    wall_w: float
+    wall_h: float
+    room_mm: float = 0.0
+
+    def __post_init__(self) -> None:
+        along = _readonly_float_vector(self.along_mm, label="wall-face height")
+        push = _readonly_float_array(self.push, columns=2, label="wall-face push")
+        weight = _readonly_float_vector(self.weight, label="wall-face weight")
+        if not (len(along) == len(push) == len(weight)):
+            raise ValueError("a wall face needs one height, push and weight per ring sample")
+        if not (np.isfinite(along).all() and np.isfinite(push).all() and np.isfinite(weight).all()):
+            raise ValueError("a wall face must be finite")
+        if len(weight) and (float(weight.min()) < 0.0 or float(weight.max()) > 1.0):
+            raise ValueError("wall-face weights must be in [0, 1]")
+        numbers = (self.across_mm, self.layer_offset, self.wall_w, self.wall_h, self.room_mm)
+        if not np.isfinite(numbers).all() or self.wall_w <= 0 or self.wall_h <= 0:
+            raise ValueError("a wall face needs a finite place on a wall of positive size")
+        object.__setattr__(self, "along_mm", along)
+        object.__setattr__(self, "push", push)
+        object.__setattr__(self, "weight", weight)
+
+
+@dataclass(frozen=True, slots=True)
 class Ring:
     """One resampled slice contour with exact closure and local normals.
 
@@ -322,6 +368,11 @@ class Ring:
     every ring of a part's first band, on open rings, and on rings not made by
     slicing a form, and only a weave that keeps the same number of waves
     reads it.
+
+    ``wall`` is set only on the rings of a wall tile from Tessellations: where
+    the ring sits on its wall, so the pattern is laid on the tile's face and
+    lines up with its neighbours (:class:`WallFace`).  None on every other
+    ring, which is then read exactly as before.
     """
 
     provenance: RingProvenance
@@ -340,9 +391,12 @@ class Ring:
     # reorder samples and never change this artwork registration.
     surface_height_mm: FloatArray | None = field(default=None, repr=False, compare=False)
     layer_count: int = 0
+    wall: WallFace | None = field(default=None, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         points = _readonly_float_array(self.points, columns=2, label="ring points")
+        if self.wall is not None and len(self.wall.along_mm) != len(points):
+            raise ValueError("a ring's wall face needs one entry per ring sample")
         normals = _readonly_float_array(
             self.outward_normals, columns=2, label="ring outward normals"
         )
@@ -1171,6 +1225,7 @@ __all__ = [
     "SlicedForm",
     "UpAxis",
     "WallBand",
+    "WallFace",
     "WallTrack",
     "WeaveSettings",
 ]

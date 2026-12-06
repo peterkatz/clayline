@@ -42,6 +42,15 @@ final class SafeFilenameTests: XCTestCase {
         XCTAssertEqual(SafeFilename.download("...svg"), "clayline-drawing.svg")
     }
 
+    func testSavedWallTilesKeepTheirMeshName() {
+        // A tile is saved as the kind of file the potter chose, named for its
+        // place on the wall; as `name.stl.gcode` nothing would open it.
+        XCTAssertEqual(SafeFilename.download("mural-r03c05.stl"), "mural-r03c05.stl")
+        XCTAssertEqual(SafeFilename.download("Sea Wall-r01c12.STL"), "Sea-Wall-r01c12.stl")
+        XCTAssertEqual(SafeFilename.download("mural-r03c05.obj"), "mural-r03c05.obj")
+        XCTAssertEqual(SafeFilename.download("...stl"), "clayline-tile.stl")
+    }
+
     func testSavedPatternsKeepTheirJsonNameIntact() {
         // Regression (Pete 2026-07-20): the shell stamped `.gcode` onto the
         // app's own saved pattern, so the pattern picker greyed it out.

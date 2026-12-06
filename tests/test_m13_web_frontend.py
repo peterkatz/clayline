@@ -38,12 +38,15 @@ def _function(name: str, following: str) -> str:
     return WEAVE[start : WEAVE.index(following, start)]
 
 
-def test_two_modes_are_mounted_with_exact_public_language_and_unique_ids() -> None:
+def test_three_modes_are_mounted_with_exact_public_language_and_unique_ids() -> None:
     assert ">Draw in Clay</button>" in HTML
     assert ">Mesh Mode</button>" in HTML
+    assert ">Tessellations</button>" in HTML
     assert 'id="tilesWorkspace" data-mode-panel="tiles"' in HTML
     assert 'id="weaveWorkspace" data-mode-panel="weave" hidden' in HTML
+    assert 'id="tessellationsWorkspace" data-mode-panel="tessellations" hidden' in HTML
     assert '<script src="/static/weave.js" defer></script>' in HTML
+    assert '<script src="/static/tessellations.js" defer></script>' in HTML
     assert "<title>Clayline Toolpath Studio</title>" in HTML
     assert "<small>Ceramic Printing Toolpath Studio</small>" in HTML
     assert create_app().title == "Clayline — Ceramic Printing Toolpath Studio (local)"

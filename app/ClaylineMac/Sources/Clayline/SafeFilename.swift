@@ -7,12 +7,15 @@ enum SafeFilename {
     /// historical G-code default — but a saved pattern must never come back
     /// as `name.json.gcode` (Pete 2026-07-20: the picker greyed out the
     /// app's own file), and neither must a saved project or a saved drawing.
-    static let knownExtensions = ["gcode", "json", "clayline", "obj", "svg"]
+    /// A wall tile saved as STL is a mesh like an OBJ; as `name.stl.gcode` no
+    /// program would open it.
+    static let knownExtensions = ["gcode", "json", "clayline", "obj", "stl", "svg"]
     private static let emptyStemNames = [
         "gcode": fallback,
         "json": "clayline-pattern.json",
         "clayline": "clayline-project.clayline",
         "obj": "clayline-coils.obj",
+        "stl": "clayline-tile.stl",
         "svg": "clayline-drawing.svg",
     ]
 

@@ -270,4 +270,75 @@ final class FileTypeAndImportTests: XCTestCase {
         XCTAssertEqual(saved, .json)
         XCTAssertFalse(ClaylineFileTypes.allowedContentTypes(for: .weave).contains(.json))
     }
+
+    /// Tessellations stamps its own marker on the picker that takes a relief.
+    /// Its mode name is none of the shell's two document modes, so without the
+    /// marker the panel would be Draw in Clay's and every model greyed out.
+    func testOpenRequestParsesTheReliefMarker() throws {
+        let request = ClaylineOpenRequest(raw: "tessellations:relief")
+        XCTAssertTrue(request.isRelief)
+        XCTAssertFalse(request.isImage)
+        XCTAssertFalse(request.isProject)
+        XCTAssertFalse(request.isReferencePhoto)
+        XCTAssertFalse(request.isPrintFile)
+        XCTAssertFalse(request.isPattern)
+        XCTAssertFalse(request.isGallery)
+        // Never the drawing picker, and nothing the shell keeps: the same model
+        // from File → Open Recent would open in Mesh Mode as a form to print.
+        XCTAssertFalse(request.isDrawingPicker)
+        XCTAssertFalse(request.addsToOpenRecent)
+
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+        let model = folder.appendingPathComponent("relief.stl")
+        XCTAssertTrue(FileManager.default.createFile(atPath: model.path, contents: Data([0])))
+        XCTAssertFalse(request.awaitsThePage(model))
+        XCTAssertFalse(request.notesOnPick(model))
+
+        // A picker opened in Tessellations with no marker is still for a relief.
+        XCTAssertTrue(ClaylineOpenRequest(raw: "tessellations:").isRelief)
+        XCTAssertFalse(ClaylineOpenRequest(raw: "tessellations:").isDrawingPicker)
+        // A marker of another kind keeps its own meaning there.
+        XCTAssertFalse(ClaylineOpenRequest(raw: "tessellations:project").isRelief)
+        XCTAssertTrue(ClaylineOpenRequest(raw: "tessellations:project").isProject)
+
+        for raw in ["tiles:", "weave:", "weave:image", "tiles:gallery", "tiles:reliefs", "weave:Relief"] {
+            XCTAssertFalse(ClaylineOpenRequest(raw: raw).isRelief, raw)
+        }
+        XCTAssertFalse(ClaylineOpenRequest(raw: nil).isRelief)
+        // The other pickers are who they were.
+        XCTAssertTrue(ClaylineOpenRequest(raw: "tiles:").isDrawingPicker)
+        XCTAssertTrue(ClaylineOpenRequest(raw: "tiles:").addsToOpenRecent)
+        XCTAssertTrue(ClaylineOpenRequest(raw: "weave:").addsToOpenRecent)
+    }
+
+    func testTheReliefPanelOffersEveryModelAndPictureTheEngineReads() {
+        XCTAssertEqual(ClaylineFileTypes.reliefPanelTitle, "Choose a Relief")
+        XCTAssertEqual(
+            ClaylineFileTypes.reliefTypes,
+            ClaylineFileTypes.meshTypes
+                + ClaylineFileTypes.imageTypes.filter { $0.identifier != "com.adobe.photoshop-image" }
+        )
+        // A relief is not read from a Photoshop file, so the panel offers none.
+        let photoshop = UTType(filenameExtension: "psd")
+        XCTAssertFalse(
+            ClaylineFileTypes.reliefTypes.contains { photoshop?.conforms(to: $0) == true }
+        )
+        // The panel filters by these types, so each name the page's own list
+        // accepts has to land on one of them.
+        for name in ["a.stl", "a.obj", "a.ply", "a.png", "a.jpg", "a.jpeg", "a.tif", "a.tiff", "a.webp", "a.bmp", "a.heic", "a.heif"] {
+            let type = UTType(filenameExtension: (name as NSString).pathExtension)
+            XCTAssertTrue(
+                ClaylineFileTypes.reliefTypes.contains { type?.conforms(to: $0) == true },
+                name
+            )
+        }
+        XCTAssertTrue(ClaylineFileTypes.reliefTypes.contains(ClaylineFileTypes.threeMF))
+        // No drawing, project or print file is a relief.
+        for type in [ClaylineFileTypes.svg, ClaylineFileTypes.project, ClaylineFileTypes.gcode] {
+            XCTAssertFalse(ClaylineFileTypes.reliefTypes.contains(type))
+        }
+    }
 }

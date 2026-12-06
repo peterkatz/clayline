@@ -87,6 +87,11 @@ struct ClaylineWebView: NSViewRepresentable {
         /// the bed, so a file it refuses never renames the window.
         static let projectOpenedHandlerName = "claylineProjectOpened"
 
+        /// Tessellations asks for the folder its tiles are saved into through
+        /// this name. The page shows its Choose a folder… button only when
+        /// the name is here to be called.
+        static let chooseFolderHandlerName = "claylineChooseFolder"
+
         func installSettingsBridge(in userContentController: WKUserContentController) {
             userContentController.addUserScript(settingsStore.userScript())
             // The page shows its gallery buttons only when the shell says the
@@ -103,6 +108,7 @@ struct ClaylineWebView: NSViewRepresentable {
             userContentController.add(self, name: StudioSettingsStore.messageHandlerName)
             userContentController.add(self, name: Self.saveSVGHandlerName)
             userContentController.add(self, name: Self.projectOpenedHandlerName)
+            userContentController.add(self, name: Self.chooseFolderHandlerName)
         }
 
         func begin(in webView: WKWebView) {
@@ -147,6 +153,9 @@ struct ClaylineWebView: NSViewRepresentable {
             webView.configuration.userContentController.removeScriptMessageHandler(
                 forName: Self.projectOpenedHandlerName
             )
+            webView.configuration.userContentController.removeScriptMessageHandler(
+                forName: Self.chooseFolderHandlerName
+            )
         }
 
         func userContentController(
@@ -161,8 +170,47 @@ struct ClaylineWebView: NSViewRepresentable {
                 handleProjectOpened(message.body)
                 return
             }
+            if message.name == Self.chooseFolderHandlerName {
+                handleChooseFolder(message.body)
+                return
+            }
             guard message.name == StudioSettingsStore.messageHandlerName else { return }
             _ = settingsStore.apply(messageBody: message.body)
+        }
+
+        /// Tessellations' Choose a folder…: a panel for one folder, new ones
+        /// allowed, starting at the folder already typed in the page's box
+        /// when that is a real place. A cancelled panel leaves the box alone.
+        private func handleChooseFolder(_ body: Any) {
+            guard !invalidated else { return }
+            let typed = (body as? [String: Any])?["current"] as? String
+            let panel = NSOpenPanel()
+            panel.title = "Choose a Folder for the Tiles"
+            panel.prompt = "Choose"
+            panel.canChooseDirectories = true
+            panel.canChooseFiles = false
+            panel.canCreateDirectories = true
+            panel.allowsMultipleSelection = false
+            panel.resolvesAliases = true
+            if let start = WallTileFolder.startingFolder(typed: typed) {
+                panel.directoryURL = start
+            } else if let rescue = ClaylineGallery.rescuedStartingFolder(
+                panelDefault: panel.directoryURL,
+                candidates: ClaylineGallery.ownFolders(settingsStore: settingsStore)
+            ) {
+                // Never offer to save inside the app: a gallery visit leaves
+                // macOS's shared "last folder" there.
+                panel.directoryURL = rescue
+            }
+            let finish: (NSApplication.ModalResponse) -> Void = { [weak self] response in
+                guard response == .OK, let url = panel.url else { return }
+                self?.actions.reportChosenFolder(url)
+            }
+            if let window = NSApp.keyWindow ?? NSApp.mainWindow {
+                panel.beginSheetModal(for: window, completionHandler: finish)
+            } else {
+                panel.begin(completionHandler: finish)
+            }
         }
 
         /// Save a design over the file it was imported from. The body carries
@@ -434,6 +482,10 @@ struct ClaylineWebView: NSViewRepresentable {
                 panel.title = ClaylineFileTypes.imagePanelTitle
                 panel.allowedContentTypes = ClaylineFileTypes.imageTypes
                 panel.allowsMultipleSelection = false
+            } else if request.isRelief {
+                panel.title = ClaylineFileTypes.reliefPanelTitle
+                panel.allowedContentTypes = ClaylineFileTypes.reliefTypes
+                panel.allowsMultipleSelection = false
             } else {
                 panel.title = mode == .weave
                     ? "Open One Mesh, Project, or Print File"
@@ -536,8 +588,10 @@ struct ClaylineWebView: NSViewRepresentable {
             let lowered = safeName.lowercased()
             let isProject = lowered.hasSuffix(".\(ClaylineFileTypes.projectExtension)")
             let isPattern = lowered.hasSuffix(".json")
-            // Export Mesh: the printed coils as an OBJ.
-            let isMesh = lowered.hasSuffix(".obj")
+            // Export Mesh: the printed coils as an OBJ. A wall tile from
+            // Tessellations is an OBJ or an STL, as the potter chose.
+            let isSTL = lowered.hasSuffix(".stl")
+            let isMesh = lowered.hasSuffix(".obj") || isSTL
             // Save SVG on a pass with no file to go back to, and always on lines
             // Clayline made: it comes back as a drawing, so it stays one.
             let isDrawing = lowered.hasSuffix(".svg")
@@ -551,7 +605,7 @@ struct ClaylineWebView: NSViewRepresentable {
             panel.allowedContentTypes = isProject
                 ? ClaylineFileTypes.projectTypes
                 : (isPattern ? [.json]
-                    : (isMesh ? [ClaylineFileTypes.obj]
+                    : (isMesh ? [isSTL ? ClaylineFileTypes.stl : ClaylineFileTypes.obj]
                         : (isDrawing ? [ClaylineFileTypes.svg] : [ClaylineFileTypes.gcode])))
             panel.allowsOtherFileTypes = false
             panel.canCreateDirectories = true

@@ -155,6 +155,19 @@
         layers: `${value("#layerHeight")} ${units().label()} layers`, path: "Curves and joins",
         character: "Coil shaping", printer: value("#profile") })[key] || "";
     }
+    if (mode === "tessellations") {
+      // Each closed panel repeats the line tessellations.js keeps under it.
+      const design = document.querySelector('input[name="tessDesign"]:checked')
+        ?.closest("label")?.textContent.trim() || "";
+      const fileType = (document.querySelector('input[name="tessFileType"]:checked')?.value || "")
+        .toUpperCase();
+      return ({ relief: text("#tessFileSummary"), size: text("#tessWallReadout"),
+        grid: text("#tessGridReadout"), hanging: design,
+        weaves: document.querySelector("#tessPattern")?.checked ? "On" : "Off",
+        coil: `${value("#tessCoil")} mm coil · ${value("#tessLayer")} mm layers`,
+        files: fileType ? `${fileType} files${document.querySelector("#tessPrintFiles")?.checked
+          ? " · print files" : ""}` : "" })[key] || "";
+    }
     if (key === "form") return text("#weaveModelName") || text("#weavePreviewTitle");
     if (key === "printer") return `${value("#weaveNozzle")} mm nozzle · ${value("#weaveLayerHeight")} ${units().label()} layers`;
     if (key === "wall") return document.querySelector("#weaveZBlend")?.checked ? "Vase mode" : "Layer by layer";
@@ -162,8 +175,13 @@
       const active = [...document.querySelectorAll("[data-weave-tab]")].filter((tab) => !tab.classList.contains("is-off")).length;
       return `${active} active · ${text("#weaveWaveState") || "Wave shape, depth and rhythm"}`;
     }
-    if (key === "images") return document.querySelector("#weaveImageControls")?.hidden
-      ? "No images" : `${text("#weaveImageSourceName")} · ${text("#weaveImageFit")}`;
+    if (key === "images") {
+      if (document.querySelector("#weaveImageControls")?.hidden) return "No images";
+      // On a wall in Tessellations the fit round a form says nothing.
+      return document.querySelector("#tessPatternHost #weaveImagesPanel")
+        ? text("#weaveImageSourceName")
+        : `${text("#weaveImageSourceName")} · ${text("#weaveImageFit")}`;
+    }
     if (key === "inside") return `${document.querySelector('input[name="weaveInterior"]:checked')?.value || "Hollow"} · ${value("#weaveBottomLayers")} bottom layers`;
     if (key === "supports") return text("#weaveSupportStatus");
     if (key === "print") return text("#weaveRangeReadout");
@@ -197,7 +215,11 @@
       button.append(title, description);
       heading.replaceChildren(button);
       body.append(heading, content);
-      let open = key === "form" || key === "design";
+      // A mode opens on the panel that takes its file; Tessellations also shows
+      // the wall and its grid, the two a first wall always needs, and the
+      // switch that lays Weaves and Images on it.
+      let open = key === "form" || key === "design"
+        || (mode === "tessellations" && ["relief", "size", "grid", "weaves"].includes(key));
       try {
         const saved = localStorage.getItem(storageKey);
         if (saved !== null) open = saved === "open";

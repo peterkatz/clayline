@@ -2453,10 +2453,11 @@ input[type="range"] {
 }
 
 /* Weave is a separately mounted workspace. The switcher is the only shared
-   control; every form value and rendered result remains inside its mode. */
+   control; every form value and rendered result remains inside its mode.
+   Tessellations is mounted the same way. */
 .mode-switcher {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(3, 1fr);
   gap: 3px;
   padding: 3px;
   border: 1px solid var(--line-strong);
@@ -2491,7 +2492,8 @@ input[type="range"] {
   box-shadow: 0 1px 3px rgb(36 31 25 / 12%);
 }
 
-.weave-workspace[hidden] {
+.weave-workspace[hidden],
+.tess-workspace[hidden] {
   display: none;
 }
 
@@ -3149,7 +3151,8 @@ input[type="range"] {
     min-width: 0;
   }
 
-  .weave-workspace {
+  .weave-workspace,
+  .tess-workspace {
     height: auto;
     min-height: calc(100dvh - 106px);
     grid-template-columns: minmax(0, 1fr);
@@ -3158,27 +3161,34 @@ input[type="range"] {
 
   .weave-workspace .parameter-rail,
   .weave-workspace .rail-scroll,
-  .weave-workspace .inspection-panel {
+  .weave-workspace .inspection-panel,
+  .tess-workspace .parameter-rail,
+  .tess-workspace .rail-scroll,
+  .tess-workspace .inspection-panel {
     min-height: 0;
     overflow: visible;
   }
 
-  .weave-workspace .parameter-rail {
+  .weave-workspace .parameter-rail,
+  .tess-workspace .parameter-rail {
     display: block;
     border-right: 0;
     border-bottom: 1px solid var(--line-strong);
   }
 
-  .weave-workspace .slice-dock {
+  .weave-workspace .slice-dock,
+  .tess-workspace .slice-dock {
     position: relative;
   }
 
-  .weave-preview-shell {
+  .weave-preview-shell,
+  .tess-preview-shell {
     min-height: 620px;
     border-bottom: 1px solid var(--line-strong);
   }
 
-  .weave-inspection {
+  .weave-inspection,
+  .tess-inspection {
     padding-bottom: 34px;
     border-left: 0;
   }
@@ -4121,4 +4131,353 @@ input[type="range"] {
   .image-gallery-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px 14px; }
   .image-gallery-scroll { padding-top: 16px; }
   .image-gallery-title { font-size: 12px; }
+}
+
+/* Tessellations: the wall workspace. */
+
+.tess-rail .rail-scroll {
+  overscroll-behavior: contain;
+}
+
+.tess-section .section-body {
+  min-width: 0;
+}
+
+/* What can be done to the model itself, under its name. */
+.tess-turn-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+  margin-top: 4px;
+}
+
+.tess-turn-row[hidden] {
+  display: none;
+}
+
+#tessFlipButton[aria-pressed="true"] {
+  color: var(--paper);
+  background: var(--ink);
+}
+
+/* The page's quiet caution: the warning colour on a faint wash of it. */
+.tess-caution {
+  margin-top: 10px;
+  padding: 8px 9px;
+  border-left: 2px solid var(--warning);
+  color: var(--warning);
+  background: rgb(161 76 35 / 7%);
+}
+
+/* Starting from nothing sits under the drop zone it stands in for. */
+.tess-blank-button {
+  width: 100%;
+  margin-top: 8px;
+}
+
+/* Mesh Mode's Pattern and Images panels, lent to the wall while it is showing. */
+.tess-pattern-host[hidden] {
+  display: none;
+}
+
+/* Their numbers are Mesh Mode's own steps. On the wall they belong to step 05. */
+.tess-pattern-host .section-index {
+  visibility: hidden;
+}
+
+/* What only a form sliced in Mesh Mode can show, or use, stays behind. */
+.tess-pattern-host [data-form-only],
+.tess-pattern-host #weavePhysicalReadout,
+.tess-pattern-host #weavePatternPreviewHead,
+.tess-pattern-host .unrolled-frame,
+.tess-pattern-host #weaveCombinedSwing,
+.tess-pattern-host #weavePatternAdvanced,
+.tess-pattern-host #weaveImageFit {
+  display: none;
+}
+
+/* A line with nothing to say takes no room. */
+#tessWallReadout:empty,
+#tessGridReadout:empty,
+#tessTilePlace:empty,
+#tessTileStatus:empty {
+  display: none;
+}
+
+/* Where the tiles go sits with the button that sends them there. */
+.tess-save-into {
+  display: flex;
+  align-items: flex-end;
+  gap: 7px;
+  margin-bottom: 10px;
+}
+
+.tess-save-into > .field {
+  flex: 1 1 0;
+}
+
+.tess-save-into > .compact-button {
+  flex: none;
+  width: auto;
+  min-height: 34px;
+}
+
+#tessStopButton {
+  margin-top: 7px;
+}
+
+.tess-preview-toolbar {
+  min-height: 52px;
+}
+
+.tess-preview-toolbar > div:first-child {
+  min-width: 0;
+}
+
+.tess-preview-toolbar strong {
+  display: block;
+  margin-top: 3px;
+  overflow: hidden;
+  font-size: 12px;
+  font-weight: 720;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tess-preview-toolbar .tess-status-chip {
+  flex: none;
+}
+
+.tess-status-chip.is-transient,
+.tess-status-chip.is-warning {
+  color: var(--warning);
+  background: #f3e4d8;
+}
+
+.tess-status-chip.is-exact {
+  color: var(--sage);
+  background: var(--sage-soft);
+}
+
+.tess-status-chip.is-error {
+  color: var(--danger);
+}
+
+.tess-preview-stage {
+  min-height: 0;
+}
+
+.tess-empty-illustration {
+  width: min(190px, 44%);
+  margin-bottom: 14px;
+  fill: none;
+  stroke: var(--clay);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0.66;
+}
+
+/* A wall waits as a wall: the same quiet block, wide and low. */
+.tess-loading-state .skeleton-form {
+  width: min(250px, 60%);
+  height: 130px;
+  border-radius: 2px;
+}
+
+.tess-loading-state[hidden],
+#tessErrorState[hidden],
+.tess-wall-state[hidden] {
+  display: none;
+}
+
+/* A long list of problems scrolls inside the stage and never runs off it. */
+.tess-preview-stage .error-state {
+  align-content: safe center;
+  overflow-y: auto;
+}
+
+.tess-problem-list {
+  width: min(420px, 100%);
+  margin: 14px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+  list-style: none;
+  text-align: left;
+}
+
+.tess-problem-list:empty {
+  display: none;
+}
+
+.tess-problem-list li {
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-left: 2px solid var(--danger);
+  background: rgb(255 255 255 / 31%);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+/* The wall has the stage to itself, with room around it for its frame. */
+.tess-wall-state {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 40px;
+  container-type: size;
+}
+
+/* It keeps its own proportions and fits the room it is given. The frame is
+   drawn outside the box, so the grid lies exactly over the picture. */
+.tess-wall {
+  position: relative;
+  width: 100%;
+  width: min(100cqw, 100cqh * var(--tess-wall-ratio, 2));
+  aspect-ratio: var(--tess-wall-ratio, 2);
+  background: var(--paper-deep);
+  box-shadow:
+    0 0 0 1px var(--line-strong),
+    0 0 0 9px var(--canvas),
+    0 0 0 10px var(--line),
+    var(--shadow);
+}
+
+.tess-wall img {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.tess-wall-grid {
+  position: absolute;
+  inset: 0;
+  cursor: pointer;
+}
+
+.tess-wall-grid:focus-visible {
+  outline: 2px solid var(--clay);
+  outline-offset: 12px;
+}
+
+/* Clicks go through the drawing to the grid, which works out the tile. */
+.tess-wall-grid svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+
+/* A line keeps one weight however large the wall is drawn. */
+.tess-gap-lines {
+  fill: none;
+  stroke: var(--canvas);
+  stroke-width: 1px;
+  stroke-opacity: 0.8;
+  vector-effect: non-scaling-stroke;
+}
+
+.tess-tile-hover {
+  fill: var(--canvas);
+  fill-opacity: 0.26;
+}
+
+.tess-tile-chosen {
+  fill: var(--clay);
+  fill-opacity: 0.2;
+  stroke: var(--clay);
+  stroke-width: 2px;
+  vector-effect: non-scaling-stroke;
+}
+
+.tess-tile-name {
+  fill: var(--ink);
+  stroke: var(--canvas);
+  stroke-linejoin: round;
+  paint-order: stroke;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-weight: 650;
+  text-anchor: middle;
+  dominant-baseline: central;
+}
+
+/* Two sizes side by side are longer than the other modes' single numbers. */
+.tess-report-summary .metric strong {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+/* The tile the potter picked, and the two things to do with it. */
+.tess-tile-card {
+  margin-bottom: 18px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  background: rgb(255 255 255 / 28%);
+}
+
+.tess-tile-card .subheading {
+  margin-bottom: 6px;
+}
+
+/* A tile's name is its file's name, so it keeps its own letters. */
+.tess-tile-card .subheading h3 {
+  font-size: 12px;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.tess-tile-card .subheading span {
+  font-size: 10px;
+}
+
+.tess-tile-card .field-hint {
+  margin-top: 0;
+}
+
+.tess-tile-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+  margin-top: 10px;
+}
+
+.tess-tile-card #tessTileStatus {
+  margin-top: 8px;
+}
+
+.tess-inspection .warning-section,
+.tess-rail-heights {
+  margin-bottom: 18px;
+}
+
+.tess-warning {
+  display: grid;
+  grid-template-columns: 7px minmax(0, 1fr);
+  gap: 9px;
+  align-items: start;
+  padding: 10px;
+}
+
+.tess-rail-list {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--line);
+}
+
+.tess-rail-list li {
+  padding: 7px 2px;
+  border-bottom: 1px solid var(--line);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+}
+
+@media (max-width: 760px) {
+  .tess-wall-state {
+    padding: 26px;
+  }
 }

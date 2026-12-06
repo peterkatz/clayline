@@ -57,6 +57,11 @@ struct ClaylineOpenRequest: Equatable {
     /// The page asked for the example drawings rather than the artist's own
     /// folder. It only changes where the drawing picker starts.
     let isGallery: Bool
+    /// Tessellations asked for a relief to cut a wall from: a model or a
+    /// picture. The shell keeps nothing of it. From File → Open Recent the
+    /// same model would open in Mesh Mode as a form to print, which is not
+    /// what was chosen here, so it is not listed and is not the last model.
+    let isRelief: Bool
 
     /// Whether what this panel opens goes on File → Open Recent as soon as it
     /// is chosen. A photo to trace over and a picture for an Image are not
@@ -65,7 +70,7 @@ struct ClaylineOpenRequest: Equatable {
     /// noted once the page has opened it, through
     /// `WebActions.projectWasOpened(at:)`.
     var addsToOpenRecent: Bool {
-        !isProject && !isReferencePhoto && !isPrintFile && !isPattern && !isImage
+        !isProject && !isReferencePhoto && !isPrintFile && !isPattern && !isImage && !isRelief
     }
 
     /// A project chosen here waits for the page, whichever panel it was
@@ -93,7 +98,13 @@ struct ClaylineOpenRequest: Equatable {
     /// of its business.
     var isDrawingPicker: Bool {
         mode == .tiles && !isProject && !isReferencePhoto && !isPrintFile && !isPattern && !isImage
+            && !isRelief
     }
+
+    /// The name the page gives its third workspace. It is no document mode:
+    /// the shell hands Tessellations no file of its own accord, and every
+    /// panel it opens there is for a relief.
+    static let tessellationsModeToken = "tessellations"
 
     init(raw: String?) {
         let parts = (raw ?? "").split(
@@ -108,6 +119,10 @@ struct ClaylineOpenRequest: Equatable {
         isPattern = requestToken == "pattern"
         isImage = requestToken == "image"
         isGallery = requestToken == "gallery"
+        // The marker says so, and so does a picker opened in Tessellations
+        // with no marker at all: never the drawing picker there.
+        isRelief = requestToken == "relief"
+            || (modeToken == Self.tessellationsModeToken && requestToken.isEmpty)
     }
 }
 
@@ -157,6 +172,16 @@ enum ClaylineFileTypes {
         }
         return types
     }()
+
+    /// What Tessellations cuts a wall from: a model of a relief, or a picture
+    /// whose lightest parts stand highest. The same models Mesh Mode reads and
+    /// the pictures a relief is read from, matching the accept list on the
+    /// page's `#tessFileInput`. A Photoshop file is an Image's alone: a
+    /// relief is not read from one, so the panel does not offer it.
+    static let reliefPanelTitle = "Choose a Relief"
+    static let reliefTypes: [UTType] = meshTypes + imageTypes.filter {
+        $0.identifier != "com.adobe.photoshop-image"
+    }
 
     /// The Weave drop zone's box says it takes a project and a print file as
     /// well as a mesh, and its input accepts all three, so the panel that box
