@@ -6,6 +6,40 @@
     <description>New versions of Clayline.</description>
     <language>en</language>
     <item>
+      <title>Clayline 0.19.2</title>
+      <link>https://github.com/peterkatz/clayline/releases/tag/v0.19.2</link>
+      <sparkle:version>75</sparkle:version>
+      <sparkle:shortVersionString>0.19.2</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0.0</sparkle:minimumSystemVersion>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+      <sparkle:fullReleaseNotesLink>https://peterkatz.github.io/clayline/whats-new/</sparkle:fullReleaseNotesLink>
+      <pubDate>Sun, 06 Dec 2026 12:00:00 +0000</pubDate>
+      <description sparkle:format="markdown">## 0.19.2
+
+### Mesh Mode: walls drawn as separate pieces
+- A form made of outlines pulled straight up with no top or bottom, each its
+  own piece (a wheel's rim, hub and petals), now prints every wall. Before,
+  the outer ring swallowed everything inside it and the form printed as a
+  plain circle.
+- Pieces that meet end to end print as one line.
+
+### Images: 88 more patterns
+- The image catalogue has 88 more patterns, numbered 101 to 188, so 189 in
+  all.
+- Among them are alligator and crocodile skins, fish such as carp, koi and
+  tarpon, flowers and trees such as peony, magnolia, ginkgo and Japanese
+  maple, and textures such as combed slip, leaded glass and folded stone.
+
+## 0.19.1
+
+### Draw: type how many passes
+- Each design has a Passes box beside Rotate. Type 60 and it prints 60
+  times, one pass on top of the other, instead of pressing Repeat pass 59
+  times.
+- A job can now print up to 100 passes. It stopped at 32 before.</description>
+      <enclosure url="https://github.com/peterkatz/clayline/releases/download/v0.19.2/Clayline-0.19.2.zip" length="214450775" type="application/octet-stream" sparkle:edSignature="6yQW1O+2dLqV069smfznIJCU9nitFN4oalpcw/+Gto1Rjy7YoaTIB08SdHQP6KDrtvZ5vroq6crgpblSaeSPAw==" />
+    </item>
+    <item>
       <title>Clayline 0.19.0</title>
       <link>https://github.com/peterkatz/clayline/releases/tag/v0.19.0</link>
       <sparkle:version>72</sparkle:version>
