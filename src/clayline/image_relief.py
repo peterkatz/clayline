@@ -271,7 +271,7 @@ def _catalogue_order(filename: str) -> tuple[int, int, str, str]:
 
 @lru_cache(maxsize=1)
 def image_catalogue() -> tuple[dict[str, Any], ...]:
-    """The 101 16-bit relief masters in number order (45b is a hand edit of 45)."""
+    """The 16-bit relief masters in number order (45b is a hand edit of 45)."""
     root = files("clayline").joinpath("image_catalogue")
     return tuple(
         {

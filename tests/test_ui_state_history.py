@@ -455,8 +455,10 @@ def test_item_7_wiring_uses_full_mode_snapshots_without_weave_cache_identity() -
     )[0]
     assert "passes: state.files.map" in snapshot_block
     assert "job: {" in snapshot_block
-    for forbidden in ("copies", "scale_factor", "page_mode", "split_pages", "payload:"):
+    for forbidden in ("scale_factor", "page_mode", "split_pages", "payload:"):
         assert forbidden not in snapshot_block
+    # A row's Passes number is part of the job, so undo carries it (2026-12-06).
+    assert "copies: rowPasses(file)" in snapshot_block
     assert '"draw",\n    validDrawSettings' not in app
     assert "drawStateWriter?.clear();" in app
     assert "`· ${zMode} · ${totalPasses} ${passWord}`" in app

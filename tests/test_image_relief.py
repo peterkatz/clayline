@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import io
 import re
 from dataclasses import replace
@@ -60,9 +61,9 @@ ADDED_IN_0_18_0 = [
 ]
 
 
-def test_catalogue_contains_one_hundred_and_one_16bit_masters() -> None:
+def test_catalogue_contains_ordered_16bit_masters() -> None:
     catalogue = image_catalogue()
-    assert len(catalogue) == 101
+    assert len(catalogue) == 189
     assert catalogue[44]["id"] == "45-button-tuft"
     assert catalogue[45]["id"] == "45b-button-tuft"
     assert catalogue[45]["name"] == "45B Button Tuft"
@@ -73,8 +74,8 @@ def test_catalogue_contains_one_hundred_and_one_16bit_masters() -> None:
     assert catalogue[64]["name"] == "64 Marigold Vine"
     assert catalogue[80]["id"] == "80-flower-power-hour"
     # The twenty added in 0.18.0 follow the paisleys in number order. As plain
-    # text "100-moon-phases" sorts between 10 and 11; the catalogue puts it last.
-    assert [entry["id"] for entry in catalogue[81:]] == ADDED_IN_0_18_0
+    # text "100-moon-phases" sorts between 10 and 11; the catalogue puts it after 99.
+    assert [entry["id"] for entry in catalogue[81:101]] == ADDED_IN_0_18_0
     assert [entry["id"] for entry in catalogue[9:12]] == [
         "10-cloud-banks",
         "11-corded-truchet",
@@ -89,6 +90,38 @@ def test_catalogue_contains_one_hundred_and_one_16bit_masters() -> None:
         assert data[24:26] == bytes((16, 0))
         with Image.open(io.BytesIO(data)) as image:
             assert image.size == (1024, 1024)
+
+
+def test_new_reliefs_match_height_and_slope_at_both_seams() -> None:
+    entries = image_catalogue()[101:161]
+    assert [catalogue_number(entry["id"]) for entry in entries] == list(range(101, 161))
+    for entry in entries:
+        with Image.open(io.BytesIO(image_bytes(ImageEffect(source_id=entry["id"])))) as image:
+            values = np.asarray(image, dtype=np.int64)
+        for axis in (values, values.T):
+            assert np.array_equal(axis[0], axis[-1])
+            assert np.array_equal(axis[1] - axis[0], axis[-1] - axis[-2])
+
+
+def test_nature_reliefs_are_distinct_and_wrap_in_both_directions() -> None:
+    entries = image_catalogue()[161:]
+    assert [catalogue_number(e["id"]) for e in entries] == list(range(161, 189))
+    seen = set()
+    for entry in entries:
+        data = image_bytes(ImageEffect(source_id=entry["id"]))
+        digest = hashlib.sha256(data).digest()
+        assert digest not in seen
+        seen.add(digest)
+        effect = ImageEffect(source_id=entry["id"], rotation_deg=37, repeats=5)
+        assert image_from_payload(image_to_payload(effect)) == effect
+        with Image.open(io.BytesIO(data)) as image:
+            values = np.asarray(image, dtype=np.int32)
+        # These tiles sample pixel centres. The wrap is one normal pixel step.
+        for axis in (values, values.T):
+            seam = np.abs(axis[0] - axis[-1])
+            interior = np.abs(np.diff(axis, axis=0))
+            assert seam.max() <= 1.25 * interior.max()
+            assert seam.mean() <= 4 * interior.mean()
 
 
 def test_catalogue_order_is_by_number_then_letter_then_name() -> None:

@@ -88,8 +88,11 @@ def test_schema_v2_snapshot_uses_the_exact_prd_allowlists() -> None:
         "filename",
     ]
     snapshot = _block("function drawSettingsSnapshot()", "function sameKeys")
-    for forbidden in ("copies", "scale_factor", "page_mode", "split_pages", "payload:"):
+    for forbidden in ("scale_factor", "page_mode", "split_pages", "payload:"):
         assert forbidden not in snapshot
+    # A row's Passes number (Pete, 2026-12-06) is written only when it prints
+    # more than once, so every job without one stays the same envelope.
+    assert "...(rowPasses(file) > 1 ? { copies: rowPasses(file) } : {})" in snapshot
     # Save as and Reproducible output are gone from the rail; both keys stay in
     # the envelope as constants so every stored snapshot and project still opens.
     assert 'filename: "",' in snapshot
@@ -171,13 +174,17 @@ def test_history_to_request_derives_only_schema_v2_compatibility_adapters() -> N
     assert 'page_mode: "stack"' in request
     assert "layers: 1" in request
     assert "split_pages: false" in request
-    assert "copies" not in request
+    # The drawing travels once with its Passes number, and only when it repeats.
+    assert "...(pass.copies > 1 ? { copies: pass.copies } : {})" in request
+    # The bed-fit check measures each row once; a repeat sits in the same spot.
+    layout = _block("async function runLayoutCheck", "function bedMapFrame")
+    assert "copies" not in layout
     assert 'if (job.bead_width_mode === "measured") payload.bead_width' in request
     assert "payload.thread_protection_model = job.thread_protection_model" in request
     assert "job.pause_between_passes_seconds > 0" in request
 
 
-def test_pass_rows_are_the_only_repetition_and_size_keeps_full_precision() -> None:
+def test_pass_rows_repeat_by_button_or_count_and_size_keeps_full_precision() -> None:
     row = _block("function pageRow", "function renderPages")
     repeat = _block("function repeatPass", "function pageRow")
     resize = _block("function renderBedMapHandles", "function renderBedMap")
@@ -190,7 +197,11 @@ def test_pass_rows_are_the_only_repetition_and_size_keeps_full_precision() -> No
     assert "Math.round(startSize * factor" not in resize
     assert "file.sizePinned = true" in resize
     assert "displayOrder.reverse" not in APP
-    assert "file.copies" not in APP
+    # Type a count instead of pressing Repeat pass again and again; a job
+    # still prints at most 100 passes in all.
+    assert "fields.append(passesField(file))" in row
+    assert "const MAX_PASSES = 100;" in APP
+    assert "effectivePageCount() >= MAX_PASSES" in row
 
 
 def test_authoritative_measurement_blocks_slice_and_never_uses_xml_as_scale() -> None:

@@ -493,7 +493,7 @@ def test_ui_rejects_non_svg_and_excessive_page_expansion() -> None:
         webui._validated_files([{"name": "not.svg", "svg": "hello"}])
     with pytest.raises(webui.UiRequestError, match="filename limit"):
         webui._svg_basename(f"{'x' * 121}.svg")
-    with pytest.raises(webui.UiRequestError, match="at most 100 pages"):
+    with pytest.raises(webui.UiRequestError, match="at most 100 passes"):
         webui._validated_files(
             [
                 {"name": "a.svg", "svg": "<svg/>", "copies": 60},

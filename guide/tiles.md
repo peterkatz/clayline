@@ -77,7 +77,7 @@ Until you've opened a drawing from a folder of your own, choosing files starts i
 
 Each row is one pass through a design, and each pass prints once. Pass 1 is the bottom tier; every row after it builds upward.
 
-For each row you can set **Size**, nudge it in **X** and **Y**, and **Rotate** it. **Re-center** puts it back on the middle of the bed. **Repeat pass** adds another tier of the same design, which is how a flat drawing becomes a tile with height. **Edit drawing** opens it on the bed, and **Save SVG…** writes that one pass back out as a drawing file. Drag the grip at the left of a row, or use the arrows, to change the print order: earlier rows print first.
+For each row you can set **Size**, nudge it in **X** and **Y**, and **Rotate** it. **Passes** sets how many times the design prints, one pass on top of the other, which is how a flat drawing becomes a tile with height: type 60 for 60 tiers. A job prints up to 100 passes. **Re-center** puts it back on the middle of the bed. **Repeat pass** adds the same design as a row of its own just above, to move or turn separately. **Edit drawing** opens it on the bed, and **Save SVG…** writes that one pass back out as a drawing file. Drag the grip at the left of a row, or use the arrows, to change the print order: earlier rows print first.
 
 Passes are always tiers. Even when two rows hold different designs, the second prints one layer height above the first, so a job with three rows finishes three layers tall. To print two separate tiles, slice them as two jobs.
 

@@ -336,13 +336,21 @@ function overlapFraction() {
   return Number.isFinite(percent) ? percent / 100 : NaN;
 }
 
+// A job prints at most this many passes in all (the engine's own cap).
+const MAX_PASSES = 100;
+
+// How many times a row prints, one pass on top of the other.
+function rowPasses(file) {
+  const count = Number(file?.copies);
+  return Number.isInteger(count) && count >= 1 ? count : 1;
+}
+
 function effectivePageCount() {
-  return state.files.length;
+  return state.files.reduce((sum, file) => sum + rowPasses(file), 0);
 }
 
 function currentPassCount() {
-  // Draw schema 2 has exactly one repetition mechanism: visible pass rows.
-  return Math.max(1, state.files.length);
+  return Math.max(1, effectivePageCount());
 }
 
 function passMeasurementReady(file) {
@@ -780,6 +788,7 @@ function normalizePassFile(file) {
   file.nudgeX = Number.isFinite(Number(file.nudgeX)) ? Number(file.nudgeX) : 0;
   file.nudgeY = Number.isFinite(Number(file.nudgeY)) ? Number(file.nudgeY) : 0;
   file.rotation = Number.isFinite(Number(file.rotation)) ? Number(file.rotation) : 0;
+  file.copies = Math.min(MAX_PASSES, rowPasses(file));
   file.sizeMm = Number.isFinite(sizeMm) && sizeMm > 0 ? sizeMm : null;
   file.sizePinned = Boolean(file.sizePinned);
   file.reference = normalizeReference(file.reference);
@@ -2004,14 +2013,21 @@ function thumbnailUrl(file) {
 }
 
 function pagesRangeForFile(index) {
-  // Schema 2 has one page and one traversal per visible pass row.
-  return { lo: index, hi: index };
+  // A row prints its Passes number of pages, straight after the rows above it.
+  let lo = 0;
+  for (let row = 0; row < index && row < state.files.length; row += 1) lo += rowPasses(state.files[row]);
+  return { lo, hi: lo + rowPasses(state.files[index]) - 1 };
 }
 
 function fileIndexForPage(pageIndex) {
-  return Number.isInteger(pageIndex) && pageIndex >= 0 && pageIndex < state.files.length
-    ? pageIndex
-    : (state.files.length ? state.files.length - 1 : null);
+  if (!state.files.length) return null;
+  if (!Number.isInteger(pageIndex) || pageIndex < 0) return state.files.length - 1;
+  let end = 0;
+  for (let row = 0; row < state.files.length; row += 1) {
+    end += rowPasses(state.files[row]);
+    if (pageIndex < end) return row;
+  }
+  return state.files.length - 1;
 }
 
 function ordinal(n) {
@@ -2073,7 +2089,9 @@ function updatePageMeta() {
     if (stacked) {
       const zRange = stackZRange(range.lo, range.hi);
       const first = range.lo + 1;
-      const orderText = `prints ${ordinal(first)}`;
+      const orderText = range.hi > range.lo
+        ? `prints ${ordinal(first)}–${ordinal(range.hi + 1)}`
+        : `prints ${ordinal(first)}`;
       const place = range.lo === 0 ? " (bottom)" : range.hi === effectivePageCount() - 1 ? " (top)" : "";
       parts.push(`${orderText}${place}`);
       if (zRange) {
@@ -2173,7 +2191,59 @@ function repeatPass(index) {
   });
   const files = [...state.files];
   files.splice(index + 1, 0, repeated);
+  const room = MAX_PASSES - effectivePageCount();
+  repeated.copies = Math.max(1, Math.min(rowPasses(source), room));
   setFiles(files);
+}
+
+const PASSES_TIP = "How many times this design prints, one pass on top of the other, with the same size and placement. Up to 100 passes in a job.";
+
+// The row's Passes number: type 60 instead of pressing Repeat pass 59 times.
+function passesField(file) {
+  const label = document.createElement("label");
+  label.className = "pass-field field page-passes-field";
+  label.title = PASSES_TIP;
+  const caption = document.createElement("span");
+  caption.textContent = "Passes";
+  label.append(caption);
+  const input = document.createElement("input");
+  input.type = "number";
+  input.min = "1";
+  input.step = "1";
+  input.inputMode = "numeric";
+  input.value = String(rowPasses(file));
+  const roomFor = () => MAX_PASSES - (effectivePageCount() - rowPasses(file));
+  input.max = String(roomFor());
+  input.addEventListener("focus", () => { drawHistoryGestureActive = true; });
+  input.addEventListener("change", () => {
+    const next = Number(input.value);
+    const room = roomFor();
+    if (!Number.isInteger(next) || next < 1 || next > room) {
+      input.setCustomValidity(
+        next > room
+          ? `A job prints at most ${MAX_PASSES} passes. This design can print up to ${room} times.`
+          : "Enter a whole number, 1 or more.",
+      );
+      input.reportValidity();
+      input.value = String(rowPasses(file));
+      return;
+    }
+    input.setCustomValidity("");
+    if (next === rowPasses(file)) return;
+    file.copies = next;
+    markDirty("Passes changed. Slice again before export.");
+    renderPages();
+    updateDependencies();
+    drawHistoryGestureActive = false;
+    drawStateWriter?.flush();
+  });
+  input.addEventListener("blur", () => {
+    if (!drawHistoryGestureActive) return;
+    drawHistoryGestureActive = false;
+    drawStateWriter?.flush();
+  });
+  label.append(input);
+  return label;
 }
 
 function pageRow(index, stacked) {
@@ -2368,6 +2438,7 @@ function pageRow(index, stacked) {
   addField("Nudge X", "nudgeX", file.nudgeX, { mm: true });
   addField("Nudge Y", "nudgeY", file.nudgeY, { mm: true });
   addField("Rotate °", "rotation", file.rotation);
+  fields.append(passesField(file));
 
   const actions = document.createElement("div");
   actions.className = "page-row-actions";
@@ -2376,7 +2447,7 @@ function pageRow(index, stacked) {
   repeat.type = "button";
   repeat.textContent = "Repeat pass";
   repeat.title = "Add the same design immediately above this pass, with the same size and placement.";
-  repeat.disabled = !canEdit;
+  repeat.disabled = !canEdit || effectivePageCount() >= MAX_PASSES;
   repeat.addEventListener("click", () => repeatPass(index));
   const recenter = document.createElement("button");
   recenter.className = "page-edit-button page-recenter-button";
@@ -3428,6 +3499,7 @@ function drawSettingsSnapshot() {
       nudge_y: file.nudgeY,
       rotation_deg: file.rotation || 0,
       reference: normalizeReference(file.reference),
+      ...(rowPasses(file) > 1 ? { copies: rowPasses(file) } : {}),
     })),
     job: {
       flatten_tol: numberValue("#flattenTol"),
@@ -3498,13 +3570,21 @@ function hasDrawJobKeys(job) {
   return sameKeys("lead_in" in job ? job : { ...job, lead_in: null }, DRAW_JOB_KEYS);
 }
 
+// A pass names its Passes number only when it prints more than once.
+function validSnapshotPass(pass) {
+  if (!pass || typeof pass !== "object" || Array.isArray(pass)) return false;
+  if (!("copies" in pass)) return sameKeys(pass, DRAW_PASS_KEYS);
+  const { copies, ...rest } = pass;
+  return Number.isInteger(copies) && copies >= 1 && copies <= MAX_PASSES && sameKeys(rest, DRAW_PASS_KEYS);
+}
+
 function validDrawSettings(snapshot) {
   return Boolean(
     snapshot
     && snapshot.schema === DRAW_SETTINGS_SCHEMA
     && sameKeys(snapshot, DRAW_ROOT_KEYS)
     && Array.isArray(snapshot.passes)
-    && snapshot.passes.every((pass) => sameKeys(pass, DRAW_PASS_KEYS))
+    && snapshot.passes.every((pass) => validSnapshotPass(pass))
     && hasDrawJobKeys(snapshot.job)
     && Number.isFinite(snapshot.job.pause_between_passes_seconds)
     && snapshot.job.pause_between_passes_seconds >= 0,
@@ -3538,6 +3618,7 @@ function requestPayload(snapshot = drawSettingsSnapshot()) {
         nudge_y: pass.nudge_y,
         rotation_deg: pass.rotation_deg,
         scale_factor: scaleFactor,
+        ...(pass.copies > 1 ? { copies: pass.copies } : {}),
       };
     }),
     scale: null,
@@ -3637,6 +3718,7 @@ function applyDrawSettings(snapshot) {
     nudgeY: Number(pass.nudge_y) || 0,
     rotation: Number(pass.rotation_deg) || 0,
     reference: normalizeReference(pass.reference),
+    copies: Number(pass.copies) || 1,
   })));
   setFiles(files);
   return true;

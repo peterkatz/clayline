@@ -130,10 +130,14 @@ Three buttons sit near the end of the section. **Save pattern** writes every Wea
 ### 05 Images
 
 **Images** adds up to three independent relief maps alongside the three Weaves.
-Choose from **101 catalogue tiles**: soft relief fields, Truchet ribbons, botanical
+Choose from **189 catalogue tiles**: soft relief fields, Truchet ribbons, botanical
 forms, drawn motifs and 20 paisley designs numbered 61–80. Tiles 81–100 are
 all-over textures such as fish scales, knitting, woven cane and honeycomb, and
-motifs such as lily pads, wheat ears, swallows and moon phases. You can also upload
+motifs such as lily pads, wheat ears, swallows and moon phases. Tiles 101–160
+include folded surfaces, marine life, plants, folk illustrations and geometric
+ornament. Tiles 161–176 cover reptile skin, fish scales, shark denticles, flowers
+and leaves. Tiles 177–188 explore overlapping scales, petals and foliage.
+Search by number or name to find a design. You can also upload
 a grayscale or color image. Middle gray preserves the original wall, lighter tones push outward, and darker tones pull
 inward. Transparent areas leave both the wall and clay flow unchanged. Catalogue
 relief uses the original 16-bit maps; the small previews are for browsing.

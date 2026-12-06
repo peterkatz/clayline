@@ -2,6 +2,30 @@
 
 What changed in each release of Clayline, newest first. Dates are release dates.
 
+## 0.19.2 — 2026-12-06
+
+### Mesh Mode: walls drawn as separate pieces
+- A form made of outlines pulled straight up with no top or bottom, each its
+  own piece (a wheel's rim, hub and petals), now prints every wall. Before,
+  the outer ring swallowed everything inside it and the form printed as a
+  plain circle.
+- Pieces that meet end to end print as one line.
+
+### Images: 88 more patterns
+- The image catalogue has 88 more patterns, numbered 101 to 188, so 189 in
+  all.
+- Among them are alligator and crocodile skins, fish such as carp, koi and
+  tarpon, flowers and trees such as peony, magnolia, ginkgo and Japanese
+  maple, and textures such as combed slip, leaded glass and folded stone.
+
+## 0.19.1 — 2026-12-06
+
+### Draw: type how many passes
+- Each design has a Passes box beside Rotate. Type 60 and it prints 60
+  times, one pass on top of the other, instead of pressing Repeat pass 59
+  times.
+- A job can now print up to 100 passes. It stopped at 32 before.
+
 ## 0.19.0 — 2026-12-06
 
 ### Tessellations: a relief sculpture becomes a wall of tiles

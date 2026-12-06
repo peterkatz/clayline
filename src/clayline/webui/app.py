@@ -36,7 +36,8 @@ _DEMO_FIXTURE_DIRS = ("gallery",)
 _DEMO_FIXTURE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 # The page queues its passes, so nothing should wait here.  This is the backstop.
 _SHAPE_LINES_LOCK = threading.Lock()
-_MAX_FILES = 32
+# Matches the 100-pass cap below: Draw sends one row per design (Pete, 2026-12-06).
+_MAX_FILES = 100
 _MAX_SVG_BYTES = 8 * 1024 * 1024
 _MAX_TOTAL_BYTES = 24 * 1024 * 1024
 # A portable pattern carries its original raster uploads in base64 alongside the
@@ -1302,7 +1303,7 @@ def _slice_payload(payload: dict[str, Any]) -> dict[str, Any]:
         # A valid seamless spiral may collapse identical authored rows into
         # one internal page with multiple layers. Keep one user-facing source
         # name for every authored pass while retaining the exact move order.
-        trace["meta"]["page_names"] = [file_[0] for file_ in files]
+        trace["meta"]["page_names"] = [file_[0] for file_ in files for _ in range(file_[2])]
     response_warnings = [*report["warnings"], *report.get("diagnostics", [])]
     settle_outcome = report.get("settle_outcome")
     response = {
@@ -3197,7 +3198,8 @@ def _write_expanded_sources(
 def _require_total_bytes_within_limit(
     files: tuple[tuple[str, str, int, Point, float, float], ...],
 ) -> None:
-    total_bytes = sum(len(file[1].encode("utf-8")) for file in files)
+    # A drawing repeated on several rows is one drawing: count it once.
+    total_bytes = sum(len(svg.encode("utf-8")) for svg in {file[1] for file in files})
     if total_bytes > _MAX_TOTAL_BYTES:
         raise UiRequestError(
             f"These files add up to {total_bytes / 1_048_576:.1f} MB — the studio accepts "
@@ -3793,14 +3795,11 @@ def _validated_files(
                     "limit_bytes": _MAX_SVG_BYTES,
                 },
             )
-        if explicit_passes and "copies" in item:
-            raise UiRequestError(
-                "draw_schema_version 2 uses one row per pass; repeat the pass row instead of "
-                "sending copies"
-            )
+        # A Draw row's Passes number arrives as copies: the drawing is sent once
+        # and printed that many times, one pass on top of the other.
         copies = item.get("copies", 1)
         if isinstance(copies, bool) or not isinstance(copies, int) or not 1 <= copies <= 100:
-            raise UiRequestError(f"{name!r} copies must be an integer from 1 to 100")
+            raise UiRequestError(f"{name!r} passes must be a whole number from 1 to 100")
         nudge = Point(
             _mapping_finite(item, "nudge_x", 0.0),
             _mapping_finite(item, "nudge_y", 0.0),
@@ -3809,7 +3808,7 @@ def _validated_files(
         page_scale = _mapping_finite(item, "scale_factor", 1.0, minimum=0.01, maximum=100.0)
         files.append((name, svg, copies, nudge, rotation, page_scale))
     if sum(file[2] for file in files) > 100:
-        raise UiRequestError("expanded job accepts at most 100 pages")
+        raise UiRequestError("a job prints at most 100 passes")
     return tuple(files)
 
 

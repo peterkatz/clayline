@@ -210,13 +210,13 @@ enum ClaylineFileTypes {
     }
 
     /// Routes one Finder handoff without ever treating mesh bytes as text.
-    /// SVG batches retain the existing 32-file cap. Weave deliberately accepts
+    /// SVG batches take up to 100 files, the studio's own cap. Weave deliberately accepts
     /// one mesh, and a project and a print file open one at a time the same
     /// way; callers surface `ignoredCount` instead of silently pretending a
     /// multi-mesh or multi-project selection was imported.
     static func importSelection(
         from urls: [URL],
-        maximumSVGCount: Int = 32
+        maximumSVGCount: Int = 100
     ) -> ClaylineImportSelection? {
         let recognized = urls.compactMap { url in
             kind(for: url).map { (url, $0) }

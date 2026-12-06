@@ -87,6 +87,14 @@ _OBJECT_OVERLAP_MM2 = 1e-6
 # A joined edge keeps an object's own outline when the two enclose the same
 # area to within this share of it: the same edge, cut from the same faces.
 _OWN_OUTLINE_SHARE = 1e-6
+# An object stands upright when its faces' up-or-down lean, area-weighted,
+# is no more than this share of their area: an outline pulled straight up in
+# CAD with no top and no bottom.  It is a wall, not a solid (Pete's
+# wheel, 2026-12-06: a rim, a hub and five petals, each its own
+# upright object; read as solids, the rim's disc swallowed the other six and
+# the wheel sliced as a plain circle).  Every object of his mug with a handle leans
+# 2% or more.
+_UPRIGHT_LEAN_SHARE = 1e-4
 
 
 def slice_mesh_form(
@@ -188,6 +196,7 @@ def slice_mesh_form(
         )
         * 1e-9,
     )
+    upright = _upright_objects(form)
     raw_layers: list[_RawLayer] = []
     warnings = list(form.warnings)
     top_layer_index = len(heights)
@@ -206,6 +215,7 @@ def slice_mesh_form(
                 np.asarray(form.face_bodies)[np.asarray(layer_faces, dtype=np.int64)],
                 tolerance=join_tolerance,
                 bead_width=bead_width,
+                upright=upright,
             )
         )
         if joined_paths is not None:
@@ -912,12 +922,37 @@ def _outer_envelope_paths(
     return kept
 
 
+def _upright_objects(form: MeshForm) -> frozenset[int]:
+    """The file's objects made only of upright faces: walls, not solids.
+
+    An outline pulled straight up with no top and no bottom encloses no clay.
+    Cut, it is a line of clay one bead wide, wherever it stands: inside
+    another object, touching it, or crossing it.
+    """
+
+    if form.face_bodies is None:
+        return frozenset()
+    corners = np.asarray(form.vertices, dtype=np.float64)[np.asarray(form.faces)]
+    normals = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+    areas = np.linalg.norm(normals, axis=1)
+    lean = np.abs(normals[:, 2])
+    bodies = np.asarray(form.face_bodies)
+    upright: set[int] = set()
+    for label in np.unique(bodies):
+        mine = bodies == label
+        total = float(areas[mine].sum())
+        if total > 0.0 and float(lean[mine].sum()) <= _UPRIGHT_LEAN_SHARE * total:
+            upright.add(int(label))
+    return frozenset(upright)
+
+
 def _overlapping_objects_joined(
     segments: np.ndarray,
     bodies: np.ndarray,
     *,
     tolerance: float,
     bead_width: float,
+    upright: frozenset[int] = frozenset(),
 ) -> list[tuple[np.ndarray, bool]] | None:
     """One layer's outlines with the file's overlapping objects joined as one piece.
 
@@ -931,9 +966,14 @@ def _overlapping_objects_joined(
     already had keeps that outline's own points, so an object lying wholly
     inside another adds nothing at all.
 
-    ``None`` when no two objects overlap on this layer: the layer is then cut
-    exactly as it always was, point for point.  Geometry that cannot be
-    measured is no join either.
+    An upright object (``upright``) is a wall, not clay: no clay joins it and
+    nothing swallows it.  Each is cut on its own, so walls that touch or
+    cross keep their own outlines, and loose ends of upright walls that meet
+    end to end are joined across objects into one outline.
+
+    ``None`` when no two objects overlap on this layer and no upright wall
+    meets another outline: the layer is then cut exactly as it always was,
+    point for point.  Geometry that cannot be measured is no join either.
     """
 
     labels = [int(label) for label in np.unique(bodies)]
@@ -951,17 +991,26 @@ def _overlapping_objects_joined(
                     tolerance=tolerance,
                 )
             )
-        clay = [_object_clay(paths) for paths in per_object]
+        walls = [label in upright for label in labels]
+        clay = [
+            None if wall else _object_clay(paths)
+            for wall, paths in zip(walls, per_object, strict=True)
+        ]
         if not any(
             first is not None
             and second is not None
             and first.intersection(second).area > _OBJECT_OVERLAP_MM2
             for first, second in itertools.combinations(clay, 2)
+        ) and not _upright_walls_meet(
+            per_object, walls, reach=bead_width * _LOOSE_END_JOIN_BEADS
         ):
             return None
-        joined = shapely.union_all([area for area in clay if area is not None])
+        solid = [area for area in clay if area is not None]
+        joined = shapely.union_all(solid) if solid else Polygon()
         own: list[tuple[np.ndarray, Polygon]] = []
-        for paths in per_object:
+        for wall, paths in zip(walls, per_object, strict=True):
+            if wall:
+                continue
             for points, closed in paths:
                 area = _enclosed_area(points) if closed else None
                 if isinstance(area, Polygon) and not area.interiors:
@@ -978,7 +1027,11 @@ def _overlapping_objects_joined(
                     kept.append((points, True))
                 elif outline.area >= stamp:
                     kept.append((np.asarray(edge.coords, dtype=np.float64)[:, :2].copy(), True))
+        wall_paths: list[tuple[np.ndarray, bool]] = []
         for index, paths in enumerate(per_object):
+            if walls[index]:
+                wall_paths.extend((points, closed) for points, closed in paths if len(points) >= 2)
+                continue
             others = [
                 area for other, area in enumerate(clay) if other != index and area is not None
             ]
@@ -990,9 +1043,40 @@ def _overlapping_objects_joined(
                 # object's inside, not an outline of this layer.
                 if elsewhere is None or not _mostly_inside(points, elsewhere):
                     kept.append((points, closed))
+        # Upright walls drawn as separate pieces end to end (a flower's five
+        # petals, each its own curve, meeting on the hub) are one outline.
+        kept.extend(
+            _join_loose_ends(
+                wall_paths,
+                max_gap=bead_width * _LOOSE_END_JOIN_BEADS,
+                min_length=bead_width,
+                tolerance=tolerance,
+            )
+        )
         return kept
     except (ShapelyError, ValueError):
         return None
+
+
+def _upright_walls_meet(
+    per_object: list[list[tuple[np.ndarray, bool]]],
+    walls: list[bool],
+    *,
+    reach: float,
+) -> bool:
+    """Whether an upright object's outline comes within ``reach`` of another object's."""
+
+    lines = [
+        shapely.union_all([LineString(points) for points, _closed in paths if len(points) >= 2])
+        for paths in per_object
+    ]
+    return any(
+        (walls[first] or walls[second])
+        and not lines[first].is_empty
+        and not lines[second].is_empty
+        and lines[first].distance(lines[second]) <= reach
+        for first, second in itertools.combinations(range(len(lines)), 2)
+    )
 
 
 def _object_clay(paths: list[tuple[np.ndarray, bool]]) -> BaseGeometry | None:
