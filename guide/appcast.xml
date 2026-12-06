@@ -6,6 +6,67 @@
     <description>New versions of Clayline.</description>
     <language>en</language>
     <item>
+      <title>Clayline 0.19.0</title>
+      <link>https://github.com/peterkatz/clayline/releases/tag/v0.19.0</link>
+      <sparkle:version>72</sparkle:version>
+      <sparkle:shortVersionString>0.19.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0.0</sparkle:minimumSystemVersion>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+      <sparkle:fullReleaseNotesLink>https://peterkatz.github.io/clayline/whats-new/</sparkle:fullReleaseNotesLink>
+      <pubDate>Sun, 06 Dec 2026 12:00:00 +0000</pubDate>
+      <description sparkle:format="markdown">## 0.19.0
+
+### Tessellations: a relief sculpture becomes a wall of tiles
+- A third mode beside Draw in Clay and Mesh Mode. Give it a relief
+  sculpture, say how wide the wall is and how many tiles it is cut into, and
+  it writes one file for every tile. Print them one at a time and hang them
+  to make the relief at any size.
+- The relief is a 3D model (STL, OBJ, PLY or 3MF) or a picture, where lighter
+  is higher.
+- Set the wall by its width, and the grid by a count of tiles across and up
+  or by the size of one tile. The wall's size runs from the outer edge of the
+  first tile to the outer edge of the last, with the gaps between tiles
+  inside it. The sizes you type are fired sizes: enter your clay's shrinkage
+  and each tile is drawn that much larger.
+- Two tiles to choose from. The cleat tile has a groove along its back that
+  hangs on a French cleat rail. The flat tile has a plain back for a magnet
+  or a hanger.
+- A tile prints standing on its edge, as one hollow loop of clay per layer,
+  so the relief is drawn by the nozzle's own movement instead of stepped in
+  layers. Where the relief climbs more steeply than clay can lean, it is
+  eased into a slope. The picture of the wall shows it as it will print, and
+  Clayline says how much of the surface was changed.
+- Save all tiles writes every tile into the folder you choose, in a new
+  folder of its own for each wall. Each file is named for its row and column
+  (r01c01 is the bottom left), and with them come a picture of the wall and a
+  sheet to print that maps the tiles and gives the height of each rail.
+- With Print files on, each tile's print file is saved beside it, ready for
+  the printer. It is the file Mesh Mode would make for that tile the way Mesh
+  Mode is set now, so your clay flow, your start and your interior carry
+  over. The printer, coil width and layer height are the wall's own.
+- Pick a tile and choose Open in Mesh Mode to look at one on its own or to
+  slice it another way. It arrives at the size it prints.
+- Nothing made this way has been printed yet. Print one tile and fire it
+  before you commit to a wall.
+
+### Tessellations: blank reliefs, with Weaves and Images
+- New blank relief starts a wall with no sculpture on it: a flat face at any
+  size, cut into any grid of tiles. A wall 4 ft wide and 2 ft tall in ten
+  squares by three is typed straight in.
+- Turn Weaves and Images on for a wall and Mesh Mode's own two panels appear
+  in Tessellations, with every setting they have there: up to three weaves
+  and up to three Images, Twist, wave depth on the curves, Clay flow, Skip
+  layers and the fades.
+- It is one pattern over the whole wall, so ridges and pictures run on from
+  tile to tile. An Image hangs upright, placed from the middle of the wall.
+- Each tile is drawn deeper by as far as the pattern moves its face in, and
+  the picture of the wall shows the pattern.
+- Weaves and Images are in the print files. The OBJ and STL files hold the
+  plain tile. A wall with them prints layer by layer and without supports.
+- A sculpture takes Weaves and Images too: load it, then turn the switch on.</description>
+      <enclosure url="https://github.com/peterkatz/clayline/releases/download/v0.19.0/Clayline-0.19.0.zip" length="110809113" type="application/octet-stream" sparkle:edSignature="OrZW3yK1nuhTraflPh+9jDSECK5Y/Nk6XtFxg4+OlXW1hjrcyo68xPXifAp4Dvdyde4RDukfhXoyjKN6xSfoCg==" />
+    </item>
+    <item>
       <title>Clayline 0.18.0</title>
       <link>https://github.com/peterkatz/clayline/releases/tag/v0.18.0</link>
       <sparkle:version>69</sparkle:version>
