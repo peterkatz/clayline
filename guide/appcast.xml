@@ -6,6 +6,160 @@
     <description>New versions of Clayline.</description>
     <language>en</language>
     <item>
+      <title>Clayline 0.24.0</title>
+      <link>https://github.com/peterkatz/clayline/releases/tag/v0.24.0</link>
+      <sparkle:version>82</sparkle:version>
+      <sparkle:shortVersionString>0.24.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0.0</sparkle:minimumSystemVersion>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+      <sparkle:fullReleaseNotesLink>https://peterkatz.github.io/clayline/whats-new/</sparkle:fullReleaseNotesLink>
+      <pubDate>Tue, 08 Dec 2026 12:00:00 +0000</pubDate>
+      <description sparkle:format="markdown">## 0.24.0
+
+### Tessellations
+- Tile sizes: Smoothly. Beside All the same and In steps, choose Smoothly
+  and click the wall where the biggest tiles go. Each tile is a little
+  smaller than the one nearer the dot, and each prints standing on one of its
+  own straight edges at its own angle. Smallest tile sets how small they get.
+  With a cleat or ledge, the tiles that stand upright with room for the
+  groove hang, each on a short rail of its own; the rest are flat, and the
+  line under the tile design says why.
+- Level bricks come in steps: a brick further from the point splits into two
+  rows of smaller bricks that keep the bond.
+- Type the point: Point across, Point up and Ring place the biggest tiles
+  without dragging. Click the dot and the arrow keys nudge it; Delete takes
+  it away.
+- Tiles whose clay may sag or drip as they print are shown in red on the
+  wall and in 3D, and picking one says what brings it back.
+- Outline: cut the whole wall to an oval, the sculpture's own outline, or a
+  line you draw in the new Outline view beside Wall and 3D. Start a drawn
+  line from an oval, from the sculpture, or from an SVG shape. Pieces too
+  small to print, or with no side to stand on, are joined to the tile beside
+  them or left out, and the wall says which and why.
+- Weaves have Rotate: it turns the whole weave on the wall, and a dashed line
+  on the wall shows which way the ridges run. Twist is unchanged.
+
+### Mesh Mode
+- Weaves have Rotate on a pot too: it turns the ridges round the pot, so at
+  90 they lie level. The seam still closes.
+
+## 0.23.1
+
+### Tessellations
+- A cleat on a thin rail keeps its hook. When the rail is thinner than the
+  sloped hook can sit on, the hook's top is square and rests on the rail's top
+  edge, and the line under the rail boxes says so. No rail is too thin for a
+  cleat or a ledge any more.
+
+### Mesh Mode
+- A wall tile with deep Weaves or Images stays on the bed: the clay is centred
+  on it, with room for the start ring all round.
+- A print that would leave the bed says which edge, by how much, and what to do.
+- The closed Printer panel shows the layer height rounded.
+
+## 0.23.0
+
+### Tessellations
+- Tile sizes: choose In steps and click the wall where the biggest tiles go.
+  Tiles further out split into four smaller ones, and four again. Drag the
+  dot to move the biggest tiles and the ring to set where the smallest start.
+  Sizes starts at the most whose smallest tiles still print. On a cleat or
+  ledge wall each tile hangs on a short rail of its own; tiles too short for
+  the rail have flat backs, and the line under the tile design says so.
+- Hexagons, fish scales and wide diamonds take a cleat or a ledge. Wide
+  diamonds are the blunt diamond turned on its side; with a hanger, their
+  flat starts as long as the groove needs.
+- The one-line tile works on every shape.
+- Cleats and ledges fit shorter tiles: the clay above and below the groove
+  thins to one coil before the hanger is left off.
+- The rail boxes are named as the rail sits on the wall (Out from the wall,
+  Up the wall, Room around it), with a drawing, and they have no limits.
+- Amplitude for Weaves and Images reaches as far as the tile's depth allows.
+- Vase mode prints a wall tile with its Weaves and Images on its face, as one
+  climbing line, in Mesh Mode and from Save all tiles.
+- The 3D view draws the groove on hexagons and fish scales, and one-line tiles
+  of every shape one coil thick.
+
+## 0.22.0
+
+### Tessellations
+- More tile shapes under Tile shape:
+  - Triangles point up and down in turn, with their tips cut flat so each
+    one stands to print. Flat at the points starts at the narrowest that
+    prints; type a wider flat to change it.
+  - Hexagons nest each row into the one below and print standing on an
+    upright side.
+  - Diamonds have their top and bottom points cut flat, and the wall's
+    sides zigzag with the tiles.
+  - Fish scales have a round bottom and a pointed top, each row nesting
+    into the one below.
+- Pieces cut at the wall's edges print like any other tile.
+- The 3D view draws every shape by its own outline.
+- For hexagons, diamonds and fish scales, Tile width and Tile height show
+  the size of a whole tile.
+
+## 0.21.0
+
+### Tessellations
+- Bricks: choose Tile shape, then Bricks. Level bricks set every other row
+  half a brick along. Leaning bricks slant their ends, 30 degrees to start.
+- Every tile stays at least an inch shorter than the printer's bed.
+- The 3D view shows each tile whole: its face, its sides and its back, with
+  the cleat or ledge groove sitting on its wooden rail. Front, Side and Back
+  buttons, and the view turns all the way round.
+- Clay and time: a line above Save into says how much wet clay the whole
+  wall takes and how long it prints. After saving, it gives the exact
+  figures from the print files, and the tile sheet lists them.
+- Vase mode now prints plain tiles, each one climbing in a single spiral.
+- When a tile gets no print file, the line under Save all tiles says why.
+
+## 0.20.0
+
+### Tessellations
+- Printer settings sit at the top, the same as in the other modes.
+- Opening a picture starts a blank wall in the picture's shape, with the
+  picture laid on as an Image you can scale, skew, turn and fit to the wall.
+- Choosing an Image turns it on.
+- Type a tile size and the wall's size follows, or set the wall's size and
+  the number of tiles and the tile size follows.
+- Cleat, Ledge and Flat tiles. A hanger that doesn't fit the tiles no longer
+  stops the wall: the tiles are made flat and a warning says why.
+- Cleat size: the rail boxes say they size the cleat, with a line that says
+  how tall and deep the tiles must be.
+- Wall and 3D views: see the whole wall in the round.
+- One-line tile (experimental): one bead thick, laid back and forth as one
+  unbroken line, with brackets to wire off that hold it up while it prints.
+- Prints standing on: choose which edge a tile stands on while it prints.
+
+### Mesh Mode
+- A single Image keeps its picture's shape.
+- Walls that meet are worked out in about half the time.
+
+### Draw
+- A box under the bed map sets the selected shape's width, height,
+  place and turn.
+
+### Everywhere
+- Printer is the first section in every mode.
+- Plainer words on screen, and no more start-up text about security.
+
+## 0.19.3
+
+### Mesh Mode: walls that meet print as one line
+- Walls that run beside each other, touch or cross on a layer now print as
+  one unbroken line, the way Draw prints the same drawing. A wheel's rim,
+  flower and hub are one line on each layer, and each layer climbs straight
+  on from where the layer below finished, so the whole wheel is one line
+  with no lifts.
+- Where the line has to go back over a stretch, it lays it twice at half the
+  clay and twice the speed, so the same amount of clay goes down there.
+- A wall modelled thinner than a coil, so that its outside and inside lie
+  within half a coil of each other, prints as one line along its middle
+  instead of two coils on top of each other.
+- With supports on, walls still print one at a time.</description>
+      <enclosure url="https://github.com/peterkatz/clayline/releases/download/v0.24.0/Clayline-0.24.0.zip" length="215138262" type="application/octet-stream" sparkle:edSignature="gl+aKIHfcOKiGzUX4dW0rmi5GAw4bfUPLDC26+RiqE+DdKGc2oqbHaXq0lm+ybxKYf85yiEM++1fWXGHaXuqCg==" />
+    </item>
+    <item>
       <title>Clayline 0.19.2</title>
       <link>https://github.com/peterkatz/clayline/releases/tag/v0.19.2</link>
       <sparkle:version>75</sparkle:version>
