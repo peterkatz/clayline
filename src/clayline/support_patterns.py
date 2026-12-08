@@ -17,6 +17,7 @@ from clayline.wave import (
     ring_curvature_scales,
     ring_phase,
     settings_wave_count,
+    weave_climb,
 )
 from clayline.weave_models import Pattern, Ring, SlicedForm
 
@@ -70,7 +71,8 @@ class SupportArtwork:
                 phase = np.interp(parent_u, ring.u, source_phases)
                 phase += extension_mm / reference * settings_wave_count(ring, settings)
                 if self.pattern.settings.z_blend:
-                    phase += (position - source_layer) * settings.twist
+                    # Twist, and a turned weave's climb with it, up the spiral.
+                    phase += (position - source_layer) * weave_climb(ring, settings)
                 depth, flow = _curvature(ring, settings, parent_u, web)
                 displacement += (
                     settings.amplitude

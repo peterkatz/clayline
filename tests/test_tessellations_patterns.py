@@ -28,7 +28,6 @@ from test_tessellations_api import (
 from clayline.webui.app import (
     WALL_TILE_NO_ROOM,
     WALL_TILE_PATTERN_NO_SUPPORTS,
-    WALL_TILE_PATTERN_NO_VASE,
     create_app,
 )
 
@@ -256,30 +255,30 @@ def test_a_woven_wall_saved_without_print_files_says_where_its_pattern_is_not(
     assert status["state"] == "finished", status
     sheet = (Path(started["folder"]) / status["sheet"]).read_text(encoding="utf-8")
     assert "so they are not in these files: a tile's obj file is the plain tile." in sheet
-    assert "turn Vase mode off. Then set the Weaves and Images as this wall has them" in sheet
+    assert "turn Print selected layers off, and set the Weaves and Images as this wall" in sheet
+    assert "turn Vase mode off" not in sheet
 
 
 def test_a_woven_wall_mesh_mode_cannot_print_as_it_is_set_is_stopped_once(
     client: TestClient, tmp_path: Path
 ) -> None:
+    # Vase mode lays the Weaves and Images on the face as it climbs
+    # (requested 2026-12-07), so a woven wall saves with it on.
     vase = weave(2.0, z_blend=True)
-    said = refusal(
-        client.post(
-            EXPORT,
-            json={
-                **ONE_TILE,
-                "pattern": vase,
-                "folder": str(tmp_path / "vase"),
-                "print_files": mesh_mode(vase),
-            },
-        ),
-        400,
-        "tessellations_pattern_not_printed",
+    started = client.post(
+        EXPORT,
+        json={
+            **ONE_TILE,
+            "pattern": vase,
+            "folder": str(tmp_path / "vase"),
+            "print_files": mesh_mode(vase),
+        },
     )
-    assert said == (
-        "A wall with Weaves or Images prints in layers. "
-        "Turn Vase mode off in Mesh Mode, then save again."
-    )
+    assert started.status_code == 200, started.text
+    status = follow(client, started.json()["export_id"])
+    assert status["state"] == "finished", status
+    gcode = (Path(started.json()["folder"]) / "wall-r01c01.gcode").read_text(encoding="utf-8")
+    assert "G1 " in gcode
     said = refusal(
         client.post(
             EXPORT,
@@ -297,7 +296,7 @@ def test_a_woven_wall_mesh_mode_cannot_print_as_it_is_set_is_stopped_once(
         "A wall with Weaves or Images prints without supports. "
         "Turn Supports off in Mesh Mode, then save again."
     )
-    assert not (tmp_path / "vase").exists() and not (tmp_path / "supports").exists()
+    assert not (tmp_path / "supports").exists()
 
     # A plain wall is no concern of either: its tiles print as Mesh Mode is set.
     plain = weave(2.0, z_blend=True, wave_on=False)
@@ -331,7 +330,7 @@ def test_a_plain_walls_print_files_never_carry_a_pattern_mesh_mode_left_on(
 # ------------------------------------------------------- the tile in Mesh Mode
 
 
-def test_mesh_mode_refuses_vase_mode_and_supports_for_a_woven_wall_tile(
+def test_mesh_mode_takes_vase_mode_and_refuses_supports_for_a_woven_wall_tile(
     client: TestClient,
 ) -> None:
     tile = client.post(TILE, json={**ONE_TILE, "row": 0, "column": 0, "pattern": weave(2.0)})
@@ -356,24 +355,70 @@ def test_mesh_mode_refuses_vase_mode_and_supports_for_a_woven_wall_tile(
             json={**asked["path"], "pattern": pattern, "slice_id": slice_id, **more},
         )
 
-    # As it stands the tile prints, and its Vase mode switch says why it is off.
-    drag = modulate(weave(2.0), quality="drag")
-    assert drag.status_code == 200, drag.text
-    assert drag.json()["capabilities"]["z_blend_eligible"] is False
-    assert drag.json()["capabilities"]["z_blend_disabled_hint"] == WALL_TILE_PATTERN_NO_VASE
-    # With every Weave off it is any other form again.
-    plain = modulate(weave(2.0, wave_on=False), quality="drag")
-    assert plain.json()["capabilities"]["z_blend_eligible"] is True
+    # As it stands the tile prints, and its Vase mode switch is free to use,
+    # with every Weave on or off (requested 2026-12-07).
+    for pattern in (weave(2.0), weave(2.0, wave_on=False)):
+        drag = modulate(pattern, quality="drag")
+        assert drag.status_code == 200, drag.text
+        assert drag.json()["capabilities"]["z_blend_eligible"] is True
+        assert drag.json()["capabilities"]["z_blend_disabled_hint"] is None
 
     vase = modulate(weave(2.0, z_blend=True))
-    assert vase.status_code == 422, vase.text
-    detail = vase.json()["detail"]
-    assert detail["code"] == "z_blend_disabled" and detail["message"] == WALL_TILE_PATTERN_NO_VASE
-    assert detail["data"]["recovery_action"]["kind"] == "disable_z_blend"
+    assert vase.status_code == 200, vase.text
+    final = client.post("/api/weave/finalize", json={"prepared_id": vase.json()["prepared_id"]})
+    assert final.status_code == 200, final.text
+    assert final.json()["exportable"] is True
 
     supported = modulate(weave(2.0), support_settings={"enabled": True})
     assert supported.status_code == 422, supported.text
     assert supported.json()["detail"] == WALL_TILE_PATTERN_NO_SUPPORTS
+
+
+def test_a_deep_woven_wall_tile_is_kept_on_the_bed_whole(client: TestClient) -> None:
+    # A tile nearly as deep as the bed whose Weave swings its face out on one
+    # side ran off the bed's back edge in Mesh Mode and was refused, though
+    # the tile and its Weave fit the bed (requested 2026-12-07).  Its clay is
+    # centred on the bed instead, with the start ring around it.
+    from clayline.profiles import load_profile
+
+    pattern = weave(100.0)
+    job = {**ONE_TILE["job"], "body_depth_mm": 254}
+    tile = client.post(
+        TILE, json={**ONE_TILE, "job": job, "row": 0, "column": 0, "pattern": pattern}
+    )
+    assert tile.status_code == 200, tile.text
+    mesh = client.post(
+        "/api/weave/mesh",
+        params={"filename": "wall-r01c01.obj", "profile": "potterbot-xl", "up": "z", "scale": "1"},
+        content=tile.content,
+        headers=RAW,
+    )
+    assert mesh.status_code == 200, mesh.text
+    asked = mesh_mode(pattern)
+    sliced = client.post(
+        "/api/weave/slice", json={**asked["slice"], "mesh_id": mesh.json()["mesh_id"]}
+    )
+    assert sliced.status_code == 200, sliced.text
+    path = client.post(
+        "/api/weave/modulate", json={**asked["path"], "slice_id": sliced.json()["slice_id"]}
+    )
+    assert path.status_code == 200, path.text
+    final = client.post("/api/weave/finalize", json={"prepared_id": path.json()["prepared_id"]})
+    assert final.status_code == 200, final.text
+    text = client.get(final.json()["gcode_url"]).text
+    assert "lead-in ring" in text
+    body = text.split("; CLAYLINE_BODY_BEGIN", 1)[1].split("; CLAYLINE_BODY_END", 1)[0]
+    points = []
+    for line in body.splitlines():
+        words = {w[0]: w[1:] for w in line.split(";")[0].split()[1:] if len(w) > 1}
+        if line.startswith(("G0 ", "G1 ")) and "X" in words and "Y" in words:
+            points.append((float(words["X"]), float(words["Y"])))
+    xs, ys = np.array(points).T
+    bed = load_profile("potterbot-xl").work_bounds
+    assert bed.min_x <= xs.min() and xs.max() <= bed.max_x
+    assert bed.min_y <= ys.min() and ys.max() <= bed.max_y
+    # Centred: as much room in front of the clay as behind it.
+    assert ys.min() - bed.min_y == pytest.approx(bed.max_y - ys.max(), abs=20)
 
 
 def test_mesh_mode_refuses_a_pattern_deeper_than_the_tile_was_drawn_for(
@@ -427,3 +472,47 @@ def test_a_loaded_relief_takes_weaves_as_a_blank_one_does(client: TestClient) ->
     assert woven["facts"]["tile_depth_fired"][0] == pytest.approx(
         plain["facts"]["tile_depth_fired"][0] + 1.5, abs=1e-3
     )
+
+
+# ------------------------------------------- a turned weave (requested 2026-12-07)
+
+
+def test_a_turned_weave_turns_the_walls_picture_and_print_file_and_nothing_else(
+    client: TestClient, tmp_path: Path
+) -> None:
+    def plan(pattern: dict[str, Any]) -> dict[str, Any]:
+        answer = client.post(PLAN, json={**ONE_TILE, "picture": True, "pattern": pattern})
+        assert answer.status_code == 200, answer.text
+        return answer.json()
+
+    unturned = plan(weave(2.0))
+    # 0 is unturned, to the byte.
+    assert plan(weave(2.0, rotate_deg=0)) == unturned
+    turned = plan(weave(2.0, rotate_deg=60))
+    assert turned["ok"] is True
+    # The tile is as deep and the pattern swings as far: a turn moves the
+    # waves, never their depth.
+    assert turned["pattern"] == unturned["pattern"]
+    assert turned["facts"] == unturned["facts"]
+    assert turned["picture"] != unturned["picture"]
+
+    saves = {}
+    for name, pattern in (("unturned", weave(2.0)), ("turned", weave(2.0, rotate_deg=60))):
+        started = client.post(
+            EXPORT,
+            json={
+                **ONE_TILE,
+                "pattern": pattern,
+                "folder": str(tmp_path / name),
+                "print_files": MESH_MODE_ASKS,
+            },
+        )
+        assert started.status_code == 200, started.text
+        status = follow(client, started.json()["export_id"])
+        assert status["state"] == "finished" and status["print_files"]["made"] == 1, status
+        saves[name] = Path(started.json()["folder"]) / "wall-r01c01.gcode"
+    before, after = (laid(saves[name]) for name in ("unturned", "turned"))
+    assert saves["turned"].read_bytes() != saves["unturned"].read_bytes()
+    # The face still swings 2 mm either way on the same tile.
+    assert np.ptp(after[:, 1]) == pytest.approx(np.ptp(before[:, 1]), abs=0.1)
+    assert np.ptp(after[:, 0]) == pytest.approx(np.ptp(before[:, 0]), abs=0.05)

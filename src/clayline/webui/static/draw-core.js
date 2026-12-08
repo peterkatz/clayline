@@ -3932,6 +3932,27 @@ ${body.join("\n")}
     return true;
   }
 
+  // A shape that shows as filled: SVG fills black when nothing says
+  // otherwise.  Read only when fromSVG is asked for filled shapes as well
+  // (Tessellations' wall outline, requested 2026-12-07); Draw never asks.
+  function visibleFill(chain) {
+    let fill;
+    let fillOpacity;
+    let opacity;
+    for (const node of chain) {
+      const value = attrOf(node, "fill");
+      if (value !== undefined) fill = value.trim();
+      const fo = attrOf(node, "fill-opacity");
+      if (fo !== undefined) fillOpacity = Number.parseFloat(fo);
+      const o = attrOf(node, "opacity");
+      if (o !== undefined) opacity = Number.parseFloat(o);
+    }
+    if (fill === "none" || fill === "transparent") return false;
+    if (Number.isFinite(fillOpacity) && fillOpacity <= 0) return false;
+    if (Number.isFinite(opacity) && opacity <= 0) return false;
+    return true;
+  }
+
   function inheritedNumber(chain, key) {
     let found;
     for (const node of chain) {
@@ -4036,7 +4057,7 @@ ${body.join("\n")}
     };
   }
 
-  function fromSVG(text, { tol = DEFAULT_TOL } = {}) {
+  function fromSVG(text, { tol = DEFAULT_TOL, fills = false } = {}) {
     const source = String(text || "");
     const rootMatch = /<svg\b((?:"[^"]*"|'[^']*'|[^>"'])*?)\/?>/i.exec(source);
     const rootAttrs = parseAttrs(rootMatch ? rootMatch[1] : "");
@@ -4107,7 +4128,7 @@ ${body.join("\n")}
 
       if (!skipping && (tag === "svg" ? rootSeen : true) && SHAPE_TAGS.has(tag)) {
         const chain = [...stack, node];
-        if (visibleStroke(chain)) {
+        if (visibleStroke(chain) || (fills && visibleFill(chain))) {
           const number = (key, fallback = 0) => {
             const parsed = parseLength(attrs[key]);
             return parsed ? parsed.value : fallback;

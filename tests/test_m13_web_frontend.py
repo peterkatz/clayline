@@ -184,8 +184,8 @@ def test_both_modes_forward_canonical_bead_width_to_the_shared_viewport() -> Non
 def test_weave_rail_order_and_complete_ui_states_are_explicit() -> None:
     sections = re.findall(r'data-weave-section="([^"]+)"', HTML)
     assert sections == [
-        "form",
         "printer",
+        "form",
         "wall",
         "pattern",
         "images",
@@ -194,8 +194,8 @@ def test_weave_rail_order_and_complete_ui_states_are_explicit() -> None:
         "print",
     ]
     headings = [
+        "Printer",
         "Form",
-        "Printer and coil",
         "Wall",
         "Pattern",
         "Images",
@@ -357,7 +357,10 @@ def test_flow_shaping_edits_default_to_color_without_fighting_a_manual_choice() 
     sync = _function("syncFlowControls", "function activeWorkBounds")
     assert "S.flowColorAutoArmed =" not in sync
     assert "S.flowColorUserOverride =" not in sync
-    assert "This path has no local flow variation to color." in sync
+    assert (
+        "Every part of this path lays the same amount of clay, so there is nothing to color."
+        in sync
+    )
     assert "const active = flowColorRequested();" in sync
     assert "legend.hidden = !active;" in sync
 
@@ -464,11 +467,11 @@ def test_every_verifier_reported_nullified_weave_setting_is_disabled_with_a_reas
         "Amplitude, Wavelength, Twist and Wave depth have no visible effect "
         "while the wave is flat.",
         "Form following has no visible effect while the wave is flat.",
-        "Extrusion phase has no effect while the extrusion track is flat.",
+        "Phase has no effect while the clay track is flat.",
         _OVERLAP_COPY,
         "On — takes effect when Bottom layers is above 0. Crossing passes bond the base stronger.",
         "Off — takes effect only when Bottom layers is above 0.",
-        "Taper wobble to zero across one final top-Z revolution.",
+        "The wave fades out over the last turn so the rim ends level.",
         "No effect while Roof layers is 0.",
         "No effect with Concentric.",
     ):
@@ -633,7 +636,7 @@ def test_experimental_zblend_reach_is_optional_persisted_and_physically_explaine
 
     assert "Z-blend reach (experimental)" in HTML
     assert 'id="weaveTopFollowSlope" type="range" value="1" min="1" max="3" step="0.25"' in HTML
-    assert "faded, ghosted source form" in HTML
+    assert "shows as a faded ghost of the form and isn't printed" in HTML
     assert "root.top_follow_slope_multiplier ?? 1" in apply_defaults
     assert "settings.top_follow_slope_multiplier ?? 1" in apply_pattern
     assert "if (topFollowSlope !== 1)" in pattern
@@ -677,11 +680,8 @@ def test_the_print_file_is_named_after_the_form_and_profile_uses_backend_work_bo
 
 
 def test_community_profile_badges_are_truthful_in_both_modes() -> None:
-    honest = (
-        "community specs · not yet verified on hardware — check travels and bounds before running"
-    )
-    assert honest in APP
-    assert honest in WEAVE
+    assert "not tested on this printer yet — watch the first print closely" in APP
+    assert "Not tested on this printer yet. Watch the first print closely." in WEAVE
     assert "profile.facts" in APP
     assert "profile.facts" in WEAVE
 
@@ -1006,7 +1006,7 @@ def test_rib_angle_is_grayed_under_concentric_because_the_engine_discards_it() -
 
 def test_the_ramp_count_is_worded_as_a_ceiling_because_that_is_what_it_is() -> None:
     section = _interior_section()
-    assert "This is a ceiling, not a promise" in section
+    assert "This is the most layers it will use" in section
     assert "the halving stops once the ribs reach the dense skin's own spacing" in section
     assert "shorter than the number you type" in section
     assert "<small>at most, below each roof</small>" in section
@@ -1174,9 +1174,8 @@ def test_profile_blend_is_stripped_like_the_bottom_and_said_where_it_can_be_read
     assert "profileBlendHint.hidden = !(fills && loadedProfileBlend());" in sync
     assert "DISABLED_REASONS.interiorProfileBlendCleared" in sync
     cleared = (
-        "This pattern was fitted with profile blend, which rides the wall up and down in Z "
-        "while a filled interior lays its fill flat. Profile blend is off for this print; "
-        "choose Hollow to have it back."
+        "This texture raises and lowers the wall as it climbs, which a filled interior "
+        "can't follow. That part is off for this print; choose Hollow to have it back."
     )
     assert cleared in WEAVE
     assert cleared in HTML

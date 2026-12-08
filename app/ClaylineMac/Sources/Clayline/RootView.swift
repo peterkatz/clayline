@@ -27,15 +27,11 @@ struct RootView: View {
 
             switch coordinator.status {
             case .idle, .startingEngine:
-                StartupPanel(
-                    title: "Starting Clayline",
-                    detail: "Preparing the private local slicing engine…"
-                )
+                // Plain words only on the way in (2026-12-06): nothing about
+                // sessions, engines or security, which mean nothing to a potter.
+                StartupPanel(title: "Starting Clayline")
             case .loadingInterface:
-                StartupPanel(
-                    title: "Opening the studio",
-                    detail: "Verifying the private session and loading local assets…"
-                )
+                StartupPanel(title: "Opening Clayline")
             case .ready:
                 EmptyView()
             case .failed(let message):
@@ -48,7 +44,6 @@ struct RootView: View {
 
 private struct StartupPanel: View {
     let title: String
-    let detail: String
 
     var body: some View {
         VStack(spacing: 18) {
@@ -56,13 +51,8 @@ private struct StartupPanel: View {
                 .frame(width: 76, height: 76)
             ProgressView()
                 .controlSize(.small)
-            VStack(spacing: 7) {
-                Text(title)
-                    .font(.system(size: 20, weight: .semibold, design: .rounded))
-                Text(detail)
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-            }
+            Text(title)
+                .font(.system(size: 20, weight: .semibold, design: .rounded))
         }
         .padding(34)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
@@ -85,13 +75,17 @@ private struct FailurePanel: View {
             VStack(spacing: 8) {
                 Text("Clayline could not start")
                     .font(.system(size: 20, weight: .semibold, design: .rounded))
-                Text(message)
+                // The reason is written for whoever fixes Clayline, not for the
+                // potter, so it goes to the log; the screen says what to do
+                // (requested 2026-11-15, again 2026-12-06).
+                Text("Try again. If it keeps happening, restart your Mac and open Clayline again.")
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: 420)
             }
             Button("Try Again", action: retry)
+                .onAppear { NSLog("Clayline could not start: %@", message) }
                 .buttonStyle(.borderedProminent)
                 .tint(Color(red: 0.66, green: 0.31, blue: 0.20))
                 .keyboardShortcut(.defaultAction)

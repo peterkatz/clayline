@@ -245,7 +245,7 @@ def test_emission_converts_feed_units_and_separates_work_from_machine_bounds() -
 
     # Y0 is valid only in the verified footer's larger machine envelope.
     assert "G1 X207.5 Y0 F500" in gcode
-    with pytest.raises(EmissionError, match="outside profile work_bounds"):
+    with pytest.raises(EmissionError, match="Part of the print"):
         emit_gcode(_line_stream(x0=0.0), profile, settings=_emission_settings())
 
 

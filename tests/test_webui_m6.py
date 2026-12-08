@@ -46,12 +46,12 @@ def test_static_shell_is_offline_progressive_and_vendored() -> None:
     positions = [
         html.index(f'data-section="{section}"')
         for section in (
+            "printer",
             "design",
             "passes",
             "layers",
             "path",
             "character",
-            "printer",
         )
     ]
     assert 'data-section="export"' not in html

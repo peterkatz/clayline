@@ -37,7 +37,7 @@ You can draw in any vector app and save as SVG, or draw straight onto the bed in
 
 ### Drawing inside Clayline
 
-Press **New drawing** under 01 Design, or **Start a drawing** in the empty preview. The bed becomes a drawing surface at coil width.
+Press **New drawing** under 02 Design, or **Start a drawing** in the empty preview. The bed becomes a drawing surface at coil width.
 
 - Tap a point, then the next, for a straight line that keeps chaining. **Enter** or **Esc** ends the line; tap the first point to close a loop.
 - Drag on empty bed to draw freehand. It settles into editable points when you let go.
@@ -56,7 +56,11 @@ Nothing plans while you draw. Press **Done**, then **Slice job**.
 
 ## The workflow, top to bottom
 
-### 01 Design
+### 01 Printer
+
+Choose your printer. **Clay flow** scales how much clay is pushed per millimetre: above 1.00 lays a fatter coil, below it a leaner one. **Start charge** is the push of clay the printer makes over the bed centre before the first line. Leave it blank for the printer's normal amount, type a smaller number, or type 0 to skip it. **Start** chooses how the print begins: from that pile, or with a lead-in ring laid round the piece first. See [Printing](printing.md) for how these work together at the start of a print.
+
+### 02 Design
 
 Drop one or more SVG files on the box, or click it to choose them. Each file becomes one pass, in the order you add them. The line under the box tells you the file's size and that its placement lives in Passes.
 
@@ -73,19 +77,27 @@ A file with filled shapes, text or a placed picture gets lines made from what it
 
 Until you've opened a drawing from a folder of your own, choosing files starts in the gallery too. After that it starts in your own folder, wherever you last opened a drawing, and the gallery button always takes you back.
 
-### 02 Passes
+### 03 Passes
 
 Each row is one pass through a design, and each pass prints once. Pass 1 is the bottom tier; every row after it builds upward.
 
-For each row you can set **Size**, nudge it in **X** and **Y**, and **Rotate** it. **Passes** sets how many times the design prints, one pass on top of the other, which is how a flat drawing becomes a tile with height: type 60 for 60 tiers. A job prints up to 100 passes. **Re-center** puts it back on the middle of the bed. **Repeat pass** adds the same design as a row of its own just above, to move or turn separately. **Edit drawing** opens it on the bed, and **Save SVG…** writes that one pass back out as a drawing file. Drag the grip at the left of a row, or use the arrows, to change the print order: earlier rows print first.
+Each row holds the design's name and **Passes**, which sets how many times the design prints, one pass on top of the other, which is how a flat drawing becomes a tile with height: type 60 for 60 tiers. A job prints up to 100 passes. **Repeat pass** adds the same design as a row of its own just above, to move or turn separately. **Edit drawing** opens it on the bed, and **Save SVG…** writes that one pass back out as a drawing file. Drag the grip at the left of a row, or use the arrows, to change the print order: earlier rows print first.
 
 Passes are always tiers. Even when two rows hold different designs, the second prints one layer height above the first, so a job with three rows finishes three layers tall. To print two separate tiles, slice them as two jobs.
 
-Once designs are loaded, a **Bed map** shows where every pass sits on the printer bed and whether it fits, checked live before you slice. **Pause between passes** adds a timed pause after every pass except the last, for a look or a canvas change.
+Once designs are loaded, a **Bed map** shows where every pass sits on the printer bed and whether it fits, checked live before you slice. Click a shape, or its row, and a box under the map sizes and places it: drag the shape to move it, the circle to turn it, the square to resize, or type the numbers.
+
+| Setting | What it does |
+|---|---|
+| **Width**, **Height** | The shape's size. Type one and the other follows, so it keeps its proportions. A single straight line has just **Size**. |
+| **Left/right**, **Front/back** | How far the shape sits from the middle of the bed. Above 0 is to the right, or toward the back. |
+| **Turn** | How far the shape is turned, in degrees. |
+| **Re-center** | Puts the shape back on the middle of the bed. |
+ **Pause between passes** adds a timed pause after every pass except the last, for a look or a canvas change.
 
 ![The Petal flower loaded and placed, before slicing](images/petal-flower-loaded.png)
 
-### 03 Layers
+### 04 Layers
 
 This section sets the physical coil and how each pass rises from the bed.
 
@@ -123,7 +135,7 @@ Three switches shape how passes build on each other:
 
 Under **Advanced**, **Measured coil width** is where a calibration result goes: if a laid test line comes out wider or narrower than the nozzle, choose Measured and enter the real width.
 
-### 04 Path
+### 05 Path
 
 How closely the path follows the drawing and joins its lines.
 
@@ -135,13 +147,9 @@ How closely the path follows the drawing and joins its lines.
 | **Draw touching rings in one stroke** | Where closed rings touch, the stroke hops across the touching point and keeps flowing. A grid of tangent rings prints as one stroke with no travels. |
 | **Protect the thread** | Adds extra clay where the thread starts, finishes, crosses clay, or bridges a gap, by slowing the nozzle there so the extruder keeps its normal pace. Off, +50%, or +100%. |
 
-### 05 Character
+### 06 Character
 
 A gentle hand-made rhythm, off by default. **Hand ripple · flow** pulses how much clay flows so the coil swells and thins like a hand-rolled one. **Hand ripple · height** waves the nozzle height for a hand-made surface. **Ripple length** sets how long each wave is.
-
-### 06 Printer
-
-Choose your printer. **Clay flow** scales how much clay is pushed per millimetre: above 1.00 lays a fatter coil, below it a leaner one. **Start charge** is the push of clay the printer makes over the bed centre before the first line. Leave it blank for the printer's normal amount, type a smaller number, or type 0 to skip it. **Start** chooses how the print begins: from that pile, or with a lead-in ring laid round the piece first. See [Printing](printing.md) for how these work together at the start of a print.
 
 ### Slice job
 
@@ -149,7 +157,7 @@ Builds the toolpath, checks it, and draws both previews. Nothing prints from her
 
 ### Saving your project
 
-**Save project…** under 01 Design, or **File → Save Project…** (Command-S), writes the whole job to one file: every pass, the drawing inside it, any photo you placed to trace, and every setting from the nozzle to the hand ripple in the line. **Open project…**, or **File → Open Project…** (Shift-Command-O), brings it all back as you left it, on this Mac or another. If the job was sliced when you saved it, Clayline slices it again so the preview is waiting for you. **File → Open Recent** lists the last ten projects you opened or saved, and models, drawings and print files you opened, newest first; choose one to open it again. You can also drop a saved project on the box under 01 Design.
+**Save project…** under 02 Design, or **File → Save Project…** (Command-S), writes the whole job to one file: every pass, the drawing inside it, any photo you placed to trace, and every setting from the nozzle to the hand ripple in the line. **Open project…**, or **File → Open Project…** (Shift-Command-O), brings it all back as you left it, on this Mac or another. If the job was sliced when you saved it, Clayline slices it again so the preview is waiting for you. **File → Open Recent** lists the last ten projects you opened or saved, and models, drawings and print files you opened, newest first; choose one to open it again. You can also drop a saved project on the box under 02 Design.
 
 A print file is not a project. It holds the finished path for the machine, not the drawings you would go on editing, so keep the project beside it. **File → Export G-code…** (Shift-Command-E) is the one that writes a print file. **File → Export Mesh…** writes the sliced coils themselves as an OBJ, the same object the slice window shows, for a render or another program; it is not a print file either.
 

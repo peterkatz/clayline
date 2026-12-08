@@ -619,6 +619,9 @@ const exposed = WEAVE_SOURCE.replace(
 );
 vm.runInThisContext(exposed, { filename: "weave.js" });
 if (TESSELLATIONS) {
+  // Draw in Clay's SVG reading, which the wall's Outline view reads an SVG
+  // shape with (requested 2026-12-07), loaded before it as index.html does.
+  vm.runInThisContext(fs.readFileSync(`${STATIC}/draw-core.js`, "utf8"), { filename: "draw-core.js" });
   // The wall's panel, whole and unchanged, after Mesh Mode as index.html has it.
   vm.runInThisContext(fs.readFileSync(`${STATIC}/tessellations.js`, "utf8"), { filename: "tessellations.js" });
 }

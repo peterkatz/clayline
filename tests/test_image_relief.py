@@ -23,6 +23,7 @@ from clayline.image_relief import (
     image_info,
     image_preview_png,
     image_to_payload,
+    single_image_height_mm,
 )
 
 
@@ -257,6 +258,127 @@ def test_single_stamp_crosses_wrap_as_one_surface_mm_stencil() -> None:
     )
 
 
+def test_skew_leans_a_single_stamp_so_its_top_slides_toward_decreasing_around() -> None:
+    """Skew for an Image placed once (requested 2026-12-06)."""
+    white = np.full((4, 4), 255, dtype=np.uint8)
+    upright = uploaded(white, placement="once", width_mm=20, height_mm=20)
+    leaning = replace(upright, skew_deg=45)
+    # 5 mm up from the stamp's middle, a 45° lean moves its box 5 mm back.
+    around = np.array([-0.12, 0.08])
+    _, straight = evaluate_image(upright, around, 5, 100, 100, joins_round=False)
+    _, leaned = evaluate_image(leaning, around, 5, 100, 100, joins_round=False)
+    assert straight == pytest.approx([0, 1])
+    assert leaned == pytest.approx([1, 0])
+    # Below the middle it leans the other way, and the middle row stays put.
+    _, below = evaluate_image(leaning, np.array([0.12, -0.08]), -5, 100, 100, joins_round=False)
+    assert below == pytest.approx([1, 0])
+    _, middle = evaluate_image(leaning, np.array([-0.09, 0.09]), 0, 100, 100, joins_round=False)
+    assert middle == pytest.approx([1, 1])
+
+
+def test_skew_shears_the_stamp_its_coverage_and_its_feather_about_its_middle() -> None:
+    values = ((np.arange(16)[:, None] * 7 + np.arange(16)[None, :] * 13) % 256).astype(np.uint8)
+    upright = uploaded(
+        values,
+        placement="once",
+        width_mm=30,
+        height_mm=24,
+        rotation_deg=20,
+        offset_height_mm=10,
+        feather_mm=3,
+    )
+    skew = 25.0
+    leaning = replace(upright, skew_deg=skew)
+    around = np.linspace(-0.3, 0.3, 61)
+    heights = np.linspace(-8, 28, 61)
+    relief, alpha = evaluate_image(leaning, around, heights, 100, 100, joins_round=False)
+    # The same as the upright stamp read that much further along: the lean
+    # grows with the height above the stamp's middle (10 mm up here).
+    moved = around + np.tan(np.deg2rad(skew)) * (heights - 10) / 100
+    expected_relief, expected_alpha = evaluate_image(
+        upright, moved, heights, 100, 100, joins_round=False
+    )
+    assert alpha.any() and not alpha.all()
+    assert relief == pytest.approx(expected_relief, abs=1e-9)
+    assert alpha == pytest.approx(expected_alpha, abs=1e-9)
+
+
+def test_repeat_ignores_skew() -> None:
+    effect = ImageEffect(source_id="51-hex-truchet", repeats=7, height_mm=28, rotation_deg=17)
+    around = np.linspace(-0.2, 1.2, 57)
+    heights = np.linspace(3, 61, 57)
+    plain = evaluate_image(effect, around, heights, 140, 370)
+    leaning = evaluate_image(replace(effect, skew_deg=30), around, heights, 140, 370)
+    assert np.array_equal(plain[0], leaning[0]) and np.array_equal(plain[1], leaning[1])
+
+
+def test_skew_is_left_out_of_saved_images_while_upright() -> None:
+    upright = ImageEffect(source_id="51-hex-truchet", placement="once")
+    assert "skew_deg" not in image_to_payload(upright)
+    assert image_from_payload(image_to_payload(upright)) == upright
+    leaning = replace(upright, skew_deg=-12.5)
+    payload = image_to_payload(leaning)
+    assert payload["skew_deg"] == -12.5
+    assert image_from_payload(payload) == leaning
+    # The whole range the Skew slider reaches is accepted.
+    assert ImageEffect(skew_deg=60).skew_deg == 60.0
+    assert ImageEffect(skew_deg=-60).skew_deg == -60.0
+
+
+def test_keep_proportions_lays_a_single_image_at_its_pictures_own_shape() -> None:
+    """A single Image keeps its picture's proportions (requested 2026-12-06)."""
+    # Twice as wide as it is tall: 4 rows of 8 columns.
+    values = ((np.arange(4)[:, None] * 60 + np.arange(8)[None, :] * 30) % 256).astype(np.uint8)
+    # The Height saved with it is deliberately wrong: keeping proportions ignores it.
+    kept = uploaded(values, placement="once", width_mm=40, height_mm=90, keep_proportions=True)
+    assert single_image_height_mm(kept) == 20
+    # 20 mm tall about its middle: 9 mm up or down is on it, 11 mm is not.
+    _, up_and_down = evaluate_image(kept, 0, np.array([9.0, 11.0, -9.0, -11.0]), 100, 100)
+    assert up_and_down == pytest.approx([1, 0, 1, 0])
+    # Still 40 mm wide along a 100 mm ring.
+    _, across = evaluate_image(kept, np.array([0.19, 0.21, -0.19, -0.21]), 0, 100, 100)
+    assert across == pytest.approx([1, 0, 1, 0])
+    # Exactly the stamp a Height of 20 mm lays, its feather, turn and lean too.
+    stretched = replace(kept, keep_proportions=False, height_mm=20)
+    assert single_image_height_mm(stretched) == 20
+    around = np.linspace(-0.3, 0.3, 61)
+    heights = np.linspace(-14, 14, 61)
+    for extra in ({}, {"feather_mm": 3.0, "rotation_deg": 25.0, "skew_deg": 15.0}):
+        relief, alpha = evaluate_image(replace(kept, **extra), around, heights, 100, 100)
+        same_relief, same_alpha = evaluate_image(
+            replace(stretched, **extra), around, heights, 100, 100
+        )
+        assert alpha.any() and not alpha.all()
+        assert np.array_equal(relief, same_relief) and np.array_equal(alpha, same_alpha)
+    # Without the box the saved Height is what it is laid at, as before.
+    assert single_image_height_mm(replace(kept, keep_proportions=False)) == 90
+
+
+def test_repeat_ignores_keep_proportions() -> None:
+    effect = ImageEffect(source_id="51-hex-truchet", repeats=7, height_mm=28, rotation_deg=17)
+    around = np.linspace(-0.2, 1.2, 57)
+    heights = np.linspace(3, 61, 57)
+    plain = evaluate_image(effect, around, heights, 140, 370)
+    kept = evaluate_image(replace(effect, keep_proportions=True), around, heights, 140, 370)
+    assert np.array_equal(plain[0], kept[0]) and np.array_equal(plain[1], kept[1])
+
+
+def test_keep_proportions_is_left_out_of_saved_images_while_off() -> None:
+    """Every Image saved before Keep proportions reads back unchanged."""
+    saved = ImageEffect(source_id="51-hex-truchet", placement="once", width_mm=36, height_mm=52)
+    payload = image_to_payload(saved)
+    assert "keep_proportions" not in payload
+    restored = image_from_payload(payload)
+    assert restored.keep_proportions is False
+    assert (restored.width_mm, restored.height_mm) == (36, 52)
+    assert image_to_payload(restored) == payload
+    kept = replace(saved, keep_proportions=True)
+    kept_payload = image_to_payload(kept)
+    assert kept_payload["keep_proportions"] is True
+    assert image_from_payload(kept_payload) == kept
+    assert image_from_payload({**payload, "keep_proportions": False}) == saved
+
+
 def test_color_alpha_and_inversion_do_not_displace_transparent_pixels() -> None:
     rgba = np.array([[[255, 255, 255, 255], [0, 0, 0, 0]]], dtype=np.uint8)
     effect = uploaded(rgba, placement="once", width_mm=100, height_mm=100)
@@ -314,7 +436,15 @@ def test_empty_or_disabled_image_has_no_coverage() -> None:
     [
         {"repeats": True},
         {"rotation_deg": float("nan")},
+        {"skew_deg": 61},
+        {"skew_deg": -60.5},
+        {"skew_deg": float("inf")},
+        {"skew_deg": float("nan")},
+        {"skew_deg": True},
         {"enabled": 1},
+        {"keep_proportions": 1},
+        {"keep_proportions": "yes"},
+        {"keep_proportions": None},
         {"width_mm": 0},
         {"height_mm": -1},
         {"data_base64": "not base64"},

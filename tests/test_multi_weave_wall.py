@@ -333,7 +333,7 @@ def test_two_thinning_tracks_are_held_at_a_quarter_and_say_so() -> None:
         len(sliced.layers) - 1,
     )
     assert held[0].message.startswith(
-        f"Layers 1\N{EN DASH}{len(sliced.layers)}: the extrusion tracks of Weaves 2 and 3, "
+        f"Layers 1\N{EN DASH}{len(sliced.layers)}: the clay tracks of Weaves 2 and 3, "
         "added to the wall's own clay, ask for less than a quarter"
     )
     assert any(
@@ -349,7 +349,7 @@ def test_a_swelling_track_held_at_three_times_names_its_weave() -> None:
         extra_weaves=(_fine(wave_on=False), _fine(extrusion=_flat_track(1.8))),
     )
     (warning,) = analyze_clay_hold(sliced, pattern)
-    assert "Weave 3's extrusion track" in warning.message
+    assert "Weave 3's clay track" in warning.message
     assert "more than three times" in warning.message
     assert analyze_clay_hold(sliced, replace(pattern, extra_weaves=())) == ()
 
@@ -370,9 +370,9 @@ def test_the_hold_names_only_the_weaves_whose_own_track_pushed_that_way() -> Non
     }
     every = f"Layers 1\N{EN DASH}{len(sliced.layers)}"
     weave_two_alone = (
-        "Weave 2's extrusion track, added to the wall's own clay, asks for less than a "
+        "Weave 2's clay track, added to the wall's own clay, asks for less than a "
         "quarter of a plain coil's clay there, so the thinning is held back. "
-        "A gentler extrusion track prints as drawn."
+        "A gentler clay track prints as drawn."
     )
 
     def said(*extras: ExtraWeave) -> list[tuple[int, int, str]]:
@@ -394,9 +394,9 @@ def test_the_hold_names_only_the_weaves_whose_own_track_pushed_that_way() -> Non
         (
             0,
             1,
-            "Layers 1\N{EN DASH}2: the extrusion tracks of Weaves 2 and 3, added to the "
+            "Layers 1\N{EN DASH}2: the clay tracks of Weaves 2 and 3, added to the "
             "wall's own clay, ask for less than a quarter of a plain coil's clay there, so the "
-            "thinning is held back. Gentler extrusion tracks print as drawn.",
+            "thinning is held back. Gentler clay tracks print as drawn.",
         ),
         (2, last, f"Layers 3\N{EN DASH}{len(sliced.layers)}: {weave_two_alone}"),
     ]
@@ -712,7 +712,7 @@ def test_weave_one_switched_off_adds_nothing_to_a_held_clay() -> None:
 
     (held,) = analyze_clay_hold(sliced, on)
     assert held.code is FormWarningCode.EXTRA_WEAVE_CLAY_HELD
-    assert "Weave 2's extrusion track" in held.message
+    assert "Weave 2's clay track" in held.message
     assert analyze_clay_hold(sliced, parked) == ()
     for ring in _rings(sliced):
         modulated = modulate_ring(ring, parked)

@@ -22,6 +22,7 @@ from clayline.wave import (
     held_flow,
     held_phase_shift,
     image_ring_fields,
+    modulate_ring,
     pattern_layer_is_active,
     printed_weaves,
     profile_amplitude_scale,
@@ -29,9 +30,17 @@ from clayline.wave import (
     ring_curvature_scales,
     settings_wave_count,
     shapes_clay,
+    turned_phase,
 )
 from clayline.weave_bottom import takes_turns
 from clayline.weave_models import Pattern, Ring, SeamPolicy, SlicedForm, WeaveSettings
+
+
+def _whole_count(count: object) -> bool:
+    """A lap's wave count: a whole number, below 1 only for a turned weave."""
+
+    return isinstance(count, (int, np.integer)) and not isinstance(count, bool)
+
 
 # This dimensionless ratio becomes ``layer_height / bead_width`` for each
 # slice.  It is a physical clay-overhang limit, deliberately named because it
@@ -142,8 +151,11 @@ class ZBlendPoint:
             raise ValueError("z-blend point values must be finite")
         if self.source_layer_index < 0 or self.target_layer_index < 0:
             raise ValueError("z-blend layer provenance cannot be negative")
-        if self.wave_count < 1:
-            raise ValueError("z-blend wave count must be positive")
+        # A weave turned by Rotate can fit no whole wave round a lap, or run
+        # its waves the other way round (clayline.wave.turned_wave_count):
+        # every count is still whole, and an unturned one at least 1.
+        if not _whole_count(self.wave_count):
+            raise ValueError("z-blend wave count must be a whole number")
         if not 0.0 <= self.revolution_u <= 1.0:
             raise ValueError("z-blend revolution u must be in [0, 1]")
         if (
@@ -185,10 +197,10 @@ class ZBlendRevolution:
     def __post_init__(self) -> None:
         if self.index < 0 or self.source_layer_index < 0 or self.target_layer_index < 0:
             raise ValueError("z-blend revolution indices cannot be negative")
-        if self.wave_count < 1 or len(self.points) < 2:
+        if not _whole_count(self.wave_count) or len(self.points) < 2:
             raise ValueError("a z-blend revolution needs a wave count and at least two points")
-        if any(count < 1 for count in self.extra_wave_counts):
-            raise ValueError("every extra weave needs a positive wave count")
+        if not all(_whole_count(count) for count in self.extra_wave_counts):
+            raise ValueError("every extra weave needs a whole wave count")
         if any(len(point.extra_weaves) != len(self.extra_wave_counts) for point in self.points):
             raise ValueError("every revolution point must carry each extra weave")
         if self.points[0].revolution_u != 0.0 or self.points[-1].revolution_u != 1.0:
@@ -699,7 +711,7 @@ def _wall_revolutions(
             pattern_active = previous_pattern_active = True
         wave_count = _closed_wave_count(source, pattern.settings)
         laps = tuple(
-            _extra_lap(extra, source, cursor, revolution_index, pattern_line_count)
+            _extra_lap(extra, source, cursor, revolution_index, pattern_line_count, target=target)
             for extra, cursor in zip(extras, extra_cursors, strict=True)
         )
         hold_outline = source.provenance.layer_index in hold_outline_layers
@@ -759,7 +771,11 @@ def _seeded_cursor(first: Ring, settings: WeaveSettings, source_layer_offset: in
     whole spiral; on the band at the foot of a form it is zero.
     """
 
-    cursor = float(first.provenance.layer_index + source_layer_offset) * settings.twist
+    layer = float(first.provenance.layer_index + source_layer_offset)
+    cursor = layer * settings.twist
+    if settings.rotate_deg != 0.0:
+        # A turned weave starts where its height up the pot puts its waves.
+        cursor = cursor + turned_phase(first, settings, layer)
     if not settings.hold_wave_count:
         return cursor
     shift = held_phase_shift(first, settings, _closed_wave_count(first, settings))
@@ -770,7 +786,7 @@ def _seeded_cursor(first: Ring, settings: WeaveSettings, source_layer_offset: in
 
 @dataclass(frozen=True, slots=True)
 class _ExtraLap:
-    """One printed extra weave over one lap: its count, start and rhythm."""
+    """One printed extra weave over one lap: its count, start, climb and rhythm."""
 
     weave: Pattern
     wave_count: int
@@ -780,6 +796,8 @@ class _ExtraLap:
     tracked: bool
     line_index: int
     line_count: int
+    # Its Twist over the lap, and its climb when turned (_lap_climb).
+    climb: float
 
 
 def _extra_lap(
@@ -788,8 +806,13 @@ def _extra_lap(
     phase_start: float,
     line_index: int,
     pattern_line_count: int,
+    *,
+    target: Ring | None = None,
 ) -> _ExtraLap:
     """An extra weave's lap, counted on ``ring`` with its own Skip layers.
+
+    ``target`` is the ring the lap climbs to; None on the level rim, which
+    climbs to no ring.
 
     A plain line of one weave never switches another off, and each weave
     eases in and out over the same first 5% of a lap as Weave 1.
@@ -813,6 +836,7 @@ def _extra_lap(
         tracked=shapes_clay(weave),
         line_index=line_index,
         line_count=pattern_line_count,
+        climb=_lap_climb(ring, target, weave.settings, line_index),
     )
 
 
@@ -835,7 +859,7 @@ def _extra_lap_samples(
     """
 
     settings = lap.weave.settings
-    phases = lap.phase_start + u * (lap.wave_count + settings.twist)
+    phases = lap.phase_start + u * (lap.wave_count + lap.climb)
     extrusion_phases = phases + settings.extrusion_phase_offset
     values = np.asarray(evaluate_curve(lap.weave.wave, phases), dtype=np.float64)
     if lap.previous_pattern_active == lap.pattern_active:
@@ -969,6 +993,24 @@ def build_zblend_path(
     hint = zblend_disabled_hint(sliced, pattern.settings.seam)
     if hint is not None:
         raise ZBlendGeometryError(hint)
+    if any(ring.wall is not None for layer in sliced.layers for ring in layer.rings):
+        # A wall tile.  Its waves run up its face at the wavelength as it is, so
+        # their count round a lap need not be whole (settings_wave_count), and
+        # Vase mode's lap reads a whole one only for its records
+        # (_closed_wave_count stands one in).  A tile whose Weaves or Images
+        # show winds the plain tile's spiral, and its face is then laid on that
+        # spiral as the layers lay it (requested 2026-12-07: a wall tile prints
+        # in Vase mode with its Weaves and Images).
+        from clayline.wall_pattern import lays_anything
+
+        if lays_anything(pattern):
+            plain = build_zblend_path(
+                sliced,
+                _silenced_wall_pattern(pattern),
+                top_follow_slope_headroom=top_follow_slope_headroom,
+                hold_outline_layers=hold_outline_layers,
+            )
+            return _with_wall_face(plain, sliced, pattern)
 
     crown_layer_index = _crown_split_layer_index(sliced)
     # "Follow the top edge" (the crown) is its own choice, distinct from vase
@@ -1341,6 +1383,252 @@ def _with_image_relief(
     return output
 
 
+def _silenced_wall_pattern(pattern: Pattern) -> Pattern:
+    """``pattern`` with every Weave and Image laying nothing, and nothing else changed.
+
+    Each weave keeps its place among the weaves that print, its wavelength,
+    twist and Skip layers, so the spiral wound with it has the plain tile's
+    laps, heights and records.  Only depth, clay track and Clay along the wall
+    are made plain, and the Images are left out.
+    """
+
+    plain_track = Pattern().extrusion
+    return replace(
+        pattern,
+        extrusion=plain_track,
+        settings=replace(pattern.settings, amplitude=0.0, flow_lobes=1.0, flow_coves=1.0),
+        extra_weaves=tuple(
+            replace(extra, amplitude=0.0, extrusion=plain_track, flow_lobes=1.0, flow_coves=1.0)
+            for extra in pattern.extra_weaves
+        ),
+        images=(),
+    )
+
+
+# The columns of one wall-tile layer's face as _wall_face_layer lays them out,
+# one row per ring sample: how far the pattern moves the sample (across, then
+# out), Weave 1's wave and clay-track phases, the clay multiplier, Weave 1's
+# amplitude and Skip-layers scales, its Clay along the wall, the Images' push
+# and their clay; then five for each printed extra weave (wave phase,
+# clay-track phase, amplitude scale, Skip-layers scale, Clay along the wall).
+(
+    _FACE_MOVE_X,
+    _FACE_MOVE_Y,
+    _FACE_WAVE_PHASE,
+    _FACE_EXTRUSION_PHASE,
+    _FACE_FLOW,
+    _FACE_AMPLITUDE,
+    _FACE_PATTERN,
+    _FACE_CURVATURE,
+    _FACE_IMAGE_MOVE,
+    _FACE_IMAGE_FLOW,
+) = range(10)
+_FACE_COLUMNS = 10
+_FACE_EXTRA_COLUMNS = 5
+
+
+def _layered_rhythm_scale(settings: WeaveSettings, layer_index: int, layer_count: int) -> float:
+    """One weave's Skip layers on one layer, counted as a layered wall counts them."""
+
+    if not settings.layer_skip_enabled:
+        return 1.0
+    return 1.0 if pattern_layer_is_active(settings, layer_index, layer_count) else 0.0
+
+
+def _wall_face_layer(
+    ring: Ring,
+    layered: Pattern,
+    *,
+    layer_coordinate: int,
+    profile_scale: float,
+    pattern_scale: float,
+    extra_pattern_scales: tuple[float, ...],
+) -> np.ndarray:
+    """One layer of a wall tile's face as the layered print lays it, sample by sample.
+
+    ``layered`` is the pattern with Vase mode off, so Fade is counted as the
+    layers count it.  Every scale is weighted by how much of the face the
+    sample is on, as the layered ring weights its clay: the back keeps a
+    plain coil.  Columns as named above (_FACE_COLUMNS).
+    """
+
+    if ring.wall is None:
+        raise AssertionError("only a wall tile's ring has a face")
+    modulated = modulate_ring(
+        ring,
+        layered,
+        layer_coordinate=layer_coordinate,
+        profile_scale=profile_scale,
+        pattern_scale=pattern_scale,
+        extra_pattern_scales=extra_pattern_scales,
+    )
+    weight = np.asarray(ring.wall.weight, dtype=np.float64)
+    count = len(ring.points)
+    nothing = np.zeros(count, dtype=np.float64)
+    columns: list[np.ndarray] = [
+        modulated.points[:, 0] - ring.points[:, 0],
+        modulated.points[:, 1] - ring.points[:, 1],
+        modulated.wave_phase,
+        modulated.extrusion_phase,
+        modulated.extrusion_multiplier,
+        modulated.amplitude_scale * profile_scale * modulated.pattern_scale * weight,
+        modulated.pattern_scale * weight,
+        modulated.curvature_flow_scale,
+        nothing if modulated.image_displacement is None else modulated.image_displacement * weight,
+        nothing if modulated.image_flow_delta is None else modulated.image_flow_delta * weight,
+    ]
+    for phase, extrusion_phase, amplitude, scale, lobes in zip(
+        modulated.extra_wave_phases,
+        modulated.extra_extrusion_phases,
+        modulated.extra_amplitude_scales,
+        modulated.extra_pattern_scales,
+        modulated.extra_curvature_flow_scales,
+        strict=True,
+    ):
+        reach = amplitude * profile_scale * scale * weight
+        columns.extend((phase, extrusion_phase, reach, scale * weight, lobes))
+    return np.column_stack(
+        [np.broadcast_to(np.asarray(column, dtype=np.float64), (count,)) for column in columns]
+    )
+
+
+def _with_wall_face(path: ZBlendPath, sliced: SlicedForm, pattern: Pattern) -> ZBlendPath:
+    """Lay a wall tile's Weaves and Images on its plain spiral, as the layers lay them.
+
+    ``path`` is the tile's spiral wound with every Weave and Image silenced
+    (:func:`_silenced_wall_pattern`).  Each layer's ring is laid exactly as
+    the layered print lays it (:func:`clayline.wave.modulate_ring`, with Skip
+    layers and Fade counted as the layers count them), and each lap moves
+    from its own layer's laid ring to the next one's as it climbs, carrying
+    every weave's clay track, Clay along the wall and the Images' clay with
+    it.  So the face carries the layers' relief, and the back, which the
+    pattern never moves, stays the plain tile's, coil and clay.  The level
+    last lap round the top is the top layer as laid.  Every height is the
+    plain spiral's (requested 2026-12-07).
+    """
+
+    crown_layer_index = _crown_split_layer_index(sliced)
+    track = _track_rings(sliced, crown_layer_index)
+    rings = {ring.provenance.layer_index: ring for ring in track}
+    weave_one, extras = printed_weaves(pattern)
+    layered = replace(pattern, settings=replace(pattern.settings, z_blend=False))
+    layer_count = len(sliced.layers)
+    bottom_z = sliced.layers[0].z
+    top_z = sliced.layers[-1].z
+    faces: dict[int, np.ndarray] = {}
+
+    def face(layer_index: int) -> np.ndarray:
+        if layer_index not in faces:
+            ring = rings[layer_index]
+            faces[layer_index] = _wall_face_layer(
+                ring,
+                layered,
+                layer_coordinate=layer_index + sliced.source_layer_start,
+                profile_scale=profile_amplitude_scale(ring.z, bottom_z, top_z, pattern.settings),
+                pattern_scale=_layered_rhythm_scale(pattern.settings, layer_index, layer_count),
+                extra_pattern_scales=tuple(
+                    _layered_rhythm_scale(extra.settings, layer_index, layer_count)
+                    for extra in extras
+                ),
+            )
+        return faces[layer_index]
+
+    revolutions: list[ZBlendRevolution] = []
+    for revolution in path.revolutions:
+        source = face(revolution.source_layer_index)
+        target = face(revolution.target_layer_index)
+        if len(revolution.points) != len(source) or len(source) != len(target):
+            raise ZBlendGeometryError(
+                "A wall tile's layers need matching samples to lay its face in Vase mode."
+            )
+        u = np.asarray([point.revolution_u for point in revolution.points], dtype=np.float64)
+        if revolution.is_level_rim:
+            blend = np.zeros_like(u)
+        elif revolution.holds_source_outline:
+            blend = _outline_blend(u)
+        else:
+            blend = u
+        laid = (1.0 - blend)[:, None] * source + blend[:, None] * target
+        wave_values = np.asarray(
+            evaluate_curve(weave_one.wave, laid[:, _FACE_WAVE_PHASE]), dtype=np.float64
+        )
+        extra_values = tuple(
+            np.asarray(
+                evaluate_curve(extra.wave, laid[:, _FACE_COLUMNS + position * _FACE_EXTRA_COLUMNS]),
+                dtype=np.float64,
+            )
+            for position, extra in enumerate(extras)
+        )
+        points: list[ZBlendPoint] = []
+        for index, point in enumerate(revolution.points):
+            row = laid[index]
+            records: list[ZBlendExtraWeave] = []
+            for position in range(len(extras)):
+                first = _FACE_COLUMNS + position * _FACE_EXTRA_COLUMNS
+                records.append(
+                    ZBlendExtraWeave(
+                        wave_phase=float(row[first]),
+                        extrusion_phase=float(row[first + 1]),
+                        wave_value=float(extra_values[position][index]),
+                        amplitude_scale=max(0.0, float(row[first + 2])),
+                        pattern_scale=min(1.0, max(0.0, float(row[first + 3]))),
+                        curvature_flow_scale=max(0.0, float(row[first + 4])),
+                    )
+                )
+            points.append(
+                replace(
+                    point,
+                    x=point.x + float(row[_FACE_MOVE_X]),
+                    y=point.y + float(row[_FACE_MOVE_Y]),
+                    wave_phase=float(row[_FACE_WAVE_PHASE]),
+                    extrusion_phase=float(row[_FACE_EXTRUSION_PHASE]),
+                    wave_value=float(wave_values[index]),
+                    extrusion_multiplier=float(row[_FACE_FLOW]) * point.thickness_flow_scale,
+                    amplitude_scale=max(0.0, float(row[_FACE_AMPLITUDE])),
+                    pattern_scale=min(1.0, max(0.0, float(row[_FACE_PATTERN]))),
+                    curvature_flow_scale=max(0.0, float(row[_FACE_CURVATURE])),
+                    image_displacement=float(row[_FACE_IMAGE_MOVE]),
+                    image_flow_delta=float(row[_FACE_IMAGE_FLOW]),
+                    extra_weaves=tuple(records),
+                )
+            )
+        if revolutions:
+            # The two samples are one point of the same layer's laid ring:
+            # copying keeps the last bit of arithmetic from parting them.
+            previous = revolutions[-1].points[-1]
+            points[0] = replace(
+                points[0],
+                x=previous.x,
+                y=previous.y,
+                wave_phase=previous.wave_phase,
+                extrusion_phase=previous.extrusion_phase,
+                wave_value=previous.wave_value,
+                extrusion_multiplier=previous.extrusion_multiplier,
+                amplitude_scale=previous.amplitude_scale,
+                pattern_scale=previous.pattern_scale,
+                curvature_flow_scale=previous.curvature_flow_scale,
+                image_displacement=previous.image_displacement,
+                image_flow_delta=previous.image_flow_delta,
+                extra_weaves=previous.extra_weaves,
+            )
+        revolutions.append(replace(revolution, points=tuple(points)))
+
+    top_follow = path.top_follow
+    if top_follow is not None and crown_layer_index is not None:
+        # The rim's contour is drawn over the face as laid.
+        top_follow = _top_follow_plan(
+            sliced,
+            pattern,
+            reference=track[-1],
+            first_layer_index=crown_layer_index,
+            terminal=revolutions[-1].points,
+            support_scale=top_follow.support_scale,
+            slope_clamped=top_follow.slope_clamped,
+            slope_headroom=top_follow.slope_headroom,
+        )
+    return ZBlendPath(form_id=path.form_id, revolutions=tuple(revolutions), top_follow=top_follow)
+
+
 def _outline_blend(u: np.ndarray) -> np.ndarray:
     """Hold the fused wall under its new branch and merge near the seam."""
     t = np.clip((u - 0.90) / 0.10, 0.0, 1.0)
@@ -1377,6 +1665,8 @@ def _blend_revolution(
             f"({source.sample_count} and {target.sample_count}); reslice the form before "
             "enabling Z-blend."
         )
+    # Weave 1's Twist over the lap, and its climb when turned.
+    climb = _lap_climb(source, target, pattern.settings, source.provenance.layer_index)
     # ``pattern`` is Weave 1 as it prints (clayline.wave.printed_weaves), so
     # its Clay along the wall is silent while it is switched off.
     source_scale, source_flow_scale = ring_curvature_scales(source, pattern.settings)
@@ -1464,7 +1754,7 @@ def _blend_revolution(
                 layer_coordinate=(float(source.provenance.layer_index + source_layer_offset) + u),
                 revolution_u=u,
                 wave_count=wave_count,
-                phase=phase_start + u * (wave_count + pattern.settings.twist),
+                phase=phase_start + u * (wave_count + climb),
                 amplitude_scale=(1.0 - wall_u) * source_scale[index] + wall_u * target_scale[index],
                 profile_scale=profile_amplitude_scale(
                     nominal_z,
@@ -1512,6 +1802,7 @@ def _level_rim_revolution(
 ) -> tuple[ZBlendPoint, ...]:
     # Weave 1 as it prints, as on every lap below it.
     form_scale, form_flow_scale = ring_curvature_scales(top, pattern.settings)
+    climb = _lap_climb(top, None, pattern.settings, top.provenance.layer_index)
     rim_u = np.asarray(top.u, dtype=np.float64)
     extra_fades: list[np.ndarray] = []
     extra_lobes: list[np.ndarray] = []
@@ -1560,7 +1851,7 @@ def _level_rim_revolution(
                 layer_coordinate=float(layer + source_layer_offset) + u,
                 revolution_u=u,
                 wave_count=wave_count,
-                phase=phase_start + u * (wave_count + pattern.settings.twist),
+                phase=phase_start + u * (wave_count + climb),
                 amplitude_scale=amplitude_scale,
                 profile_scale=profile_amplitude_scale(
                     top.z,
@@ -1951,13 +2242,57 @@ def _interpolated_unit_normal(
     return blended / length
 
 
+def _lap_climb(source: Ring, target: Ring | None, settings: WeaveSettings, layer: float) -> float:
+    """How many waves one weave gains over a lap from ``source`` up to ``target``.
+
+    Twist alone on an unturned weave, the number it always was.  A turned
+    weave (Rotate, requested 2026-12-07) also gains what its height up the
+    pot gains between the two rings (:func:`clayline.wave.turned_phase`), so
+    every lap starts where the layered print lays its layer.  The level rim
+    climbs to no ring and gains Twist alone.  Only the difference counts, so
+    ``layer`` (which only a ring with no surface heights reads) needs only be
+    the same count for both rings, one layer apart.
+    """
+
+    if settings.rotate_deg == 0.0 or target is None:
+        return settings.twist
+    return (
+        settings.twist
+        + turned_phase(target, settings, layer + 1.0)
+        - turned_phase(source, settings, layer)
+    )
+
+
 def _closed_wave_count(ring: Ring, settings: WeaveSettings) -> int:
+    if ring.wall is not None:
+        # Only a wall tile's plain spiral is wound here: a tile whose Weaves or
+        # Images show winds it with them silenced, and its face is laid after
+        # (_with_wall_face).  So no point or clay depends on this count: it
+        # only fills the lap's records.
+        return _wall_stand_in_count(ring, settings)
     # Held or the ring's own: with Keep the same number of waves off this is
     # ring_wave_count(ring, settings.wavelength), the count every lap had.
     result = settings_wave_count(ring, settings)
     if not isinstance(result, int):
         raise AssertionError("z-blend eligibility must guarantee a closed ring")
     return result
+
+
+def _wall_stand_in_count(ring: Ring, settings: WeaveSettings) -> int:
+    """The whole count that stands in on one lap of a plain wall tile.
+
+    A wall tile's own count is how many waves fit up its face, which need not
+    be whole.  Every weave on a tile's spiral as it is wound here lays nothing
+    (a tile whose Weaves or Images show is wound with them silenced, and its
+    face laid after by :func:`_with_wall_face`, at the wall's own phase), so
+    the waves' phase it sets moves no point and changes no clay: its wave is
+    flat or has no depth, and its clay track and Clay along the wall are
+    plain.  The nearest whole count, by the half-up
+    rule a closed ring's count is fitted by, keeps the lap's records and the
+    page's "waves" label next to what the tile shows printed in layers.
+    """
+
+    return max(1, math.floor(float(settings_wave_count(ring, settings)) + 0.5))
 
 
 def _layer_span_text(sliced: SlicedForm, first: int, last: int) -> str:

@@ -35,30 +35,41 @@
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 7 5 5-5 5"/><path d="M19 12h-8a6 6 0 0 0-6 6"/></svg>
           </button>
         </div>
-        <nav class="unit-switch" aria-label="Display units" title="How dimensions are shown everywhere in the studio. Files and G-code stay millimetres inside.">
+        <nav class="unit-switch" aria-label="Display units" title="Shows the numbers in millimetres or inches. Print files are always in millimetres.">
           <button type="button" data-unit-choice="mm" class="is-active" aria-pressed="true">mm</button>
           <button type="button" data-unit-choice="in" aria-pressed="false">in</button>
         </nav>
-        <span class="header-rule" aria-hidden="true"></span>
-        <span class="hardware-note" title="Clayline writes motion files (G-code) for clay paste printers. Always review travels, clearance and flow in the preview before running a file on the machine.">Makes G-code for clay printers · review before running</span>
       </div>
     </header>
 
     <main class="workspace" id="tilesWorkspace" data-mode-panel="tiles">
-      <aside class="parameter-rail" aria-label="Toolpath parameters">
+      <aside class="parameter-rail" aria-label="Settings">
         <div class="rail-heading">
           <div>
             <p class="eyebrow">Workflow</p>
             <h1>From drawing to print</h1>
           </div>
-          <button class="icon-button" id="resetButton" type="button" title="Reset every setting to the shared Clayline defaults" aria-label="Reset parameters">
+          <button class="icon-button" id="resetButton" type="button" title="Reset every setting to the shared Clayline defaults" aria-label="Reset settings">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8v-4m0 0h4M4 4l3.2 3.2a7 7 0 1 1-1.5 7.6"/></svg>
           </button>
         </div>
 
         <div class="rail-scroll">
-        <section class="rail-section is-active" data-section="design">
+        <section class="rail-section" data-section="printer">
           <div class="section-index">01</div>
+          <div class="section-body">
+            <h2>Printer</h2>
+            <label class="field" title="Your printer. Bed size, speeds and how it starts and finishes a print all come from this. “Not tested yet” means Clayline hasn't been tried on that printer."><span>Printer</span><select id="profile"><option value="potterbot-xl" selected>PotterBot 10 XL</option><option value="generic-reprap-paste">Generic RepRap paste · not tested yet</option><option value="generic-marlin-paste">Generic Marlin paste · not tested yet</option></select></label>
+            <div class="profile-fact"><span class="fact-mark"></span><span id="profileFact">381 × 381 mm bed</span></div>
+            <label class="field" title="Flow multiplier. Scales how much clay is pushed per millimetre: above 1× lays a fatter bead, below 1× a leaner one. Tune it on the calibration flow ladder before a long print."><span>Clay flow <output id="flowOutput">1.00×</output></span><input id="flow" type="range" value="1" min="0.5" max="1.5" step="0.01"></label>
+            <label class="field" title="How the print begins. Pile at centre pushes the start charge on one spot over the middle of the bed, where the piece goes. Lead-in ring lays a ring of clay on the bed around the piece first and runs straight into the piece's first line without stopping, so the clay is flowing at full pressure when the piece starts. The start charge is pushed where the ring begins, outside the piece. The ring is used only where the piece starts on its outside edge. A piece that starts inside its own outline, a draped thread, or any drawing with Protect the thread on, starts from the pile as before, and Clayline says so."><span>Start</span><select id="drawStartStyle"><option value="pile" selected>Pile at centre</option><option value="ring">Lead-in ring</option></select></label>
+            <label class="field" id="drawLeadInLapsField" title="How many times the ring goes round the piece. More laps give the clay longer to come up to pressure." hidden><span>Ring laps</span><input id="drawLeadInLaps" type="number" value="2" min="1" max="10" step="1"></label>
+            <label class="field" id="drawLeadInDistanceField" title="How far the ring stands from the outside of everything in the first pass. It is pulled in closer when the bed is too small for it." hidden><span>Ring distance (mm)</span><input id="drawLeadInDistance" type="number" value="15" min="1" max="100" step="1"></label>
+            <label class="field" title="Start charge before the first line, in the printer's E units. The profile's start block pushes this much clay out over the bed centre before printing so the barrel is under pressure. With a lead-in ring it is pushed where the ring begins instead. Blank keeps the profile's own charge; 0 skips the charge entirely. The profile's amount shows as the placeholder."><span>Start charge (E)</span><input id="startCharge" type="number" min="0" step="100" placeholder="profile"></label>
+          </div>
+        </section>
+        <section class="rail-section is-active" data-section="design">
+          <div class="section-index">02</div>
           <div class="section-body">
             <h2>Design</h2>
             <p class="section-copy">Drop in a drawing — lines, shapes or text. Shapes become lines you can check before slicing.</p>
@@ -83,7 +94,7 @@
         </section>
 
         <section class="rail-section" data-section="passes">
-          <div class="section-index">02</div>
+          <div class="section-index">03</div>
           <div class="section-body">
             <h2>Passes</h2>
             <p class="section-copy">Each row prints once. Pass 1 is the bottom tier; every row after it builds upward.</p>
@@ -93,7 +104,9 @@
             <figure class="bed-map" id="bedMapPanel" hidden>
               <figcaption class="bed-map-head"><span title="Where each pass sits on the printer bed, checked live before slicing — hover the shape here or its row above to see it highlighted.">Bed map</span><span id="bedMapCaption" title="Space the layout needs versus the bed of the selected printer.">—</span></figcaption>
               <svg id="bedMapSvg" viewBox="0 0 100 100" role="img" aria-label="Passes placed on the printer bed"></svg>
+              <p class="field-hint bed-map-hint" id="bedMapHint">Drag the shape to move it, the circle to turn it, the square to resize, or type the numbers below.</p>
             </figure>
+            <div class="shape-box" id="shapeBox" role="group" aria-label="Selected shape" hidden></div>
             <div class="fit-banner" id="fitBanner" role="status" aria-live="polite" hidden>
               <p id="fitBannerText"></p>
               <div class="fit-banner-actions" id="fitBannerActions"></div>
@@ -104,27 +117,27 @@
         </section>
 
         <section class="rail-section" data-section="layers">
-          <div class="section-index">03</div>
+          <div class="section-index">04</div>
           <div class="section-body">
             <h2>Layers</h2>
             <p class="section-copy">Set the physical coil and how each pass rises from the bed.</p>
             <div class="control-grid two-up">
               <label class="field" title="Nozzle opening (mm). The sizes listed come from the selected printer's profile. Automatic coil width follows this value."><span>Nozzle opening (mm)</span><select id="nozzle"><option>3.5</option><option>4.13</option><option selected>5</option><option>6.4</option></select></label>
-              <label class="field" title="Starting heuristic: 30% of the nozzle (5 mm → 1.5 mm). It follows nozzle changes until you type a measured value. Clay, pressure, speed, and standoff can require a different layer height."><span><span class="field-word">Layer height (mm)</span> <button type="button" class="follow-chip" id="layerHeightFollowChip" aria-pressed="true" title="Starting at 30% of the nozzle. Type a measured value to take over; click to follow again.">auto</button></span><input id="layerHeight" type="number" value="1.5" min="0.1" step="0.01"></label>
+              <label class="field" title="Starts at 30% of the nozzle (5 mm → 1.5 mm) and follows the nozzle until you type your own number. Your clay, pressure and speed may call for a different height."><span><span class="field-word">Layer height (mm)</span> <button type="button" class="follow-chip" id="layerHeightFollowChip" aria-pressed="true" title="Starting at 30% of the nozzle. Type a measured value to take over; click to follow again.">auto</button></span><input id="layerHeight" type="number" value="1.5" min="0.1" step="0.01"></label>
             </div>
-            <fieldset class="segmented" aria-label="Z mode">
+            <fieldset class="segmented" aria-label="Calibrated or Drape">
               <label title="Calibrated — the nozzle rides at layer height and steps up precisely each pass. The default starting mode."><input type="radio" name="zMode" value="calibrated" checked><span>Calibrated</span></label>
               <label title="Drape — the nozzle rides high above the work and the coil falls onto the canvas. The openwork technique."><input type="radio" name="zMode" value="drape"><span>Drape</span></label>
             </fieldset>
-            <p class="mode-note z-mode-note" id="modeNote">Nozzle Z follows calibrated layer height.</p>
-            <label class="field" title="Work surface offset (mm). How high the surface you print on sits above the printer's Z zero — a board, canvas, or slab on the bed. Added to every nozzle height in both Z modes; first layer height and standoff stay relative to that surface. 0 = printing straight on the bed."><span>Work surface above Z zero (mm)</span><input id="bedOffset" type="number" value="0" min="0" step="0.5"></label>
+            <p class="mode-note z-mode-note" id="modeNote">The nozzle rides at your layer height.</p>
+            <label class="field" title="How high the surface you print on sits above the bed — a board, canvas or slab. Every nozzle height is raised by this much. 0 means printing straight on the bed."><span>Work surface above Z zero (mm)</span><input id="bedOffset" type="number" value="0" min="0" step="0.5"></label>
             <div class="z-mode-panel calibrated-only" id="calibratedModePanel">
               <label class="field" title="First layer height (mm). Bed squish only: nozzle height for the very first pass. Follows layer height until you change it, and never affects the spacing of later passes."><span>First layer height (mm)</span><input id="firstLayerHeight" type="number" value="1.5" min="0.1" step="0.01"></label>
             </div>
             <div class="z-mode-panel drape-only" id="drapeModePanel" hidden>
               <div class="control-grid two-up">
                 <label class="field" title="Standoff (mm). How high the nozzle rides above the canvas while the coil falls. The verified setup uses 20 mm."><span>Nozzle height above canvas (mm)</span><input id="standoff" type="number" value="20" min="0" step="1"></label>
-                <label class="field" title="Z step per pass (mm). How much the nozzle rises after each pass. Follows coil height until you change it; 0 keeps the nozzle fixed while the stack grows up toward it."><span>Raise nozzle each pass (mm)</span><input id="zStep" type="number" value="2" min="0" step="0.1"></label>
+                <label class="field" title="How far the nozzle goes up after each pass. It follows coil height until you change it; 0 keeps the nozzle still while the stack grows up toward it."><span>Raise nozzle each pass (mm)</span><input id="zStep" type="number" value="2" min="0" step="0.1"></label>
               </div>
             </div>
             <div class="coil-readout" id="coilReadout">
@@ -138,9 +151,9 @@
               <p class="coil-verdict" id="coilVerdict">Welds solidly.</p>
             </div>
             <p class="field-hint" id="passMath">Traces the design once.</p>
-            <label class="switch-row" id="alternateRow" title="Alternate direction. Every other pass runs the path backwards so flow asymmetry doesn't pile up on one side."><span><strong>Alternate direction each pass</strong><small id="alternateHint">Available with two or more passes.</small></span><input id="alternate" type="checkbox" role="switch" checked></label>
+            <label class="switch-row" id="alternateRow" title="Every other pass runs the path backwards, so the clay doesn't pile up on one side."><span><strong>Alternate direction each pass</strong><small id="alternateHint">Available with two or more passes.</small></span><input id="alternate" type="checkbox" role="switch" checked></label>
             <label class="switch-row" id="helicalRow" title="Seamless spiral. The nozzle climbs height continuously around each closed loop instead of stepping up pass by pass, so a tall vessel has no seam where layers meet. Needs Calibrated mode and every stroke closed into a loop."><span><strong>Seamless spiral</strong><small id="helicalHint">The nozzle climbs continuously, so a tall closed shape has no layer seam.</small></span><input id="helical" type="checkbox" role="switch"></label>
-            <label class="switch-row" id="settleValleysRow" title="Settle into valleys. Where the design crosses open gaps in earlier passes, the nozzle sinks and lays clay on what is really there instead of bridging in air. It only sinks where the nozzle fits."><span><strong>Settle into valleys</strong><small id="settleValleysHint">Where the design crosses open gaps in earlier passes, the nozzle sinks and lays clay on what is really there instead of bridging in air. It only sinks where the nozzle fits.</small></span><input id="settleValleys" type="checkbox" role="switch"></label>
+            <label class="switch-row" id="settleValleysRow" title="Settle into valleys. Where the design crosses open gaps in earlier passes, the nozzle sinks and lays clay on what is really there instead of bridging in air. It only sinks where the nozzle fits."><span><strong>Settle into valleys</strong><small id="settleValleysHint">The nozzle sinks into gaps in earlier passes instead of bridging them.</small></span><input id="settleValleys" type="checkbox" role="switch"></label>
             <details class="advanced-controls layer-advanced" id="layerAdvanced">
               <summary>Advanced</summary>
               <div class="advanced-panel">
@@ -157,18 +170,18 @@
         </section>
 
         <section class="rail-section" data-section="path">
-          <div class="section-index">04</div>
+          <div class="section-index">05</div>
           <div class="section-body">
             <h2>Path</h2>
             <p class="section-copy">Choose how closely the path follows the drawing and joins its lines.</p>
             <div class="control-grid two-up path-control-grid">
-              <label class="field" title="Curve smoothness (flatten tolerance, mm). Curves are traced within this distance of the drawn line. Range 0.02–0.5 mm; under a 3.5–10 mm clay bead anything finer than 0.1 mm is invisible, and coarser values make lighter G-code."><span>Follow curves within <output id="flattenOutput">0.10 mm</output></span><input id="flattenTol" type="range" min="0.02" max="0.5" value="0.1" step="0.01"></label>
-              <label class="field" title="Weld tolerance (mm). Line ends within this distance count as the same point, so slightly rough hand-drawn corners still join into one continuous stroke. Default 0.25 mm."><span>Join ends that nearly touch (mm)</span><input id="weldTol" type="number" value="0.25" min="0" step="0.05"></label>
+              <label class="field" title="How closely the path follows your curves, from 0.02 to 0.5 mm. Under a 3.5–10 mm coil anything finer than 0.1 mm can't be seen, and a bigger number makes a smaller print file."><span>Follow curves within <output id="flattenOutput">0.10 mm</output></span><input id="flattenTol" type="range" min="0.02" max="0.5" value="0.1" step="0.01"></label>
+              <label class="field" title="Line ends closer than this are joined into one stroke, so slightly rough hand-drawn corners still meet. Default 0.25 mm."><span>Join ends that nearly touch (mm)</span><input id="weldTol" type="number" value="0.25" min="0" step="0.05"></label>
               <label class="field field-wide" title="How deeply two touching coils press into each other where they meet side by side, entered as a percentage of effective coil width."><span>Side-by-side join (%) <output id="overlapOutput">20%</output></span><input id="overlap" type="number" value="20" min="0" max="100" step="5" aria-describedby="overlapComputed"></label>
             </div>
             <p class="computed-line" id="overlapComputed">= 1.0 mm on your 5 mm coil.</p>
-            <label class="switch-row" id="kissRow" title="Kiss-hop. Where closed rings touch, the stroke hops across the touch point and keeps flowing — a grid of tangent rings becomes one continuous stroke with no travel moves.">
-              <span><strong>Draw touching rings in one stroke</strong><small id="kissHint">Merge tangent loops with short fuse hops (kiss-hop).</small></span>
+            <label class="switch-row" id="kissRow" title="Where two rings touch, the line crosses over at the touch point and keeps going, so a grid of touching rings prints as one line with no lifts.">
+              <span><strong>Draw touching rings in one stroke</strong><small id="kissHint">Add a drawing with rings to use this.</small></span>
               <input id="kiss" type="checkbox" role="switch">
             </label>
             <div class="protection-control">
@@ -184,7 +197,7 @@
         </section>
 
         <section class="rail-section" data-section="character">
-          <div class="section-index">05</div>
+          <div class="section-index">06</div>
           <div class="section-body">
             <h2>Character</h2>
             <p class="section-copy">Add a gentle hand-made rhythm to flow or height. Both are off by default.</p>
@@ -197,24 +210,11 @@
           </div>
         </section>
 
-        <section class="rail-section" data-section="printer">
-          <div class="section-index">06</div>
-          <div class="section-body">
-            <h2>Printer</h2>
-            <label class="field" title="Printer profile. Bed size, speeds, start/end blocks and the extrusion model all come from this. “Verified” means proven on the real machine."><span>Printer</span><select id="profile"><option value="potterbot-xl" selected>PotterBot 10 XL · verified reference</option><option value="generic-reprap-paste">Generic RepRap paste · unverified</option><option value="generic-marlin-paste">Generic Marlin paste · unverified</option></select></label>
-            <div class="profile-fact"><span class="fact-mark"></span><span id="profileFact">Absolute E · 1.75 mm virtual filament · 381 × 381 mm work area</span></div>
-            <label class="field" title="Flow multiplier. Scales how much clay is pushed per millimetre: above 1× lays a fatter bead, below 1× a leaner one. Tune it on the calibration flow ladder before a long print."><span>Clay flow <output id="flowOutput">1.00×</output></span><input id="flow" type="range" value="1" min="0.5" max="1.5" step="0.01"></label>
-            <label class="field" title="How the print begins. Pile at centre pushes the start charge on one spot over the middle of the bed, where the piece goes. Lead-in ring lays a ring of clay on the bed around the piece first and runs straight into the piece's first line without stopping, so the clay is flowing at full pressure when the piece starts. The start charge is pushed where the ring begins, outside the piece. The ring is used only where the piece starts on its outside edge. A piece that starts inside its own outline, a draped thread, or any drawing with Protect the thread on, starts from the pile as before, and Clayline says so."><span>Start</span><select id="drawStartStyle"><option value="pile" selected>Pile at centre</option><option value="ring">Lead-in ring</option></select></label>
-            <label class="field" id="drawLeadInLapsField" title="How many times the ring goes round the piece. More laps give the clay longer to come up to pressure." hidden><span>Ring laps</span><input id="drawLeadInLaps" type="number" value="2" min="1" max="10" step="1"></label>
-            <label class="field" id="drawLeadInDistanceField" title="How far the ring stands from the outside of everything in the first pass. It is pulled in closer when the bed is too small for it." hidden><span>Ring distance (mm)</span><input id="drawLeadInDistance" type="number" value="15" min="1" max="100" step="1"></label>
-            <label class="field" title="Start charge before the first line, in the printer's E units. The profile's start block pushes this much clay out over the bed centre before printing so the barrel is under pressure. With a lead-in ring it is pushed where the ring begins instead. Blank keeps the profile's own charge; 0 skips the charge entirely. The profile's amount shows as the placeholder."><span>Start charge (E)</span><input id="startCharge" type="number" min="0" step="100" placeholder="profile"></label>
-          </div>
-        </section>
 
         </div>
 
         <div class="slice-dock">
-          <button class="primary-button" id="sliceButton" type="button" disabled title="Build the toolpath: plans strokes, audits the exact export trace, and renders both previews. Nothing prints from here — it only prepares the file.">
+          <button class="primary-button" id="sliceButton" type="button" disabled title="Build the toolpath and show it in both previews.">
             <span>Slice job</span>
             <span class="slice-sub" id="slicePassSub">· 1 pass</span>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-5-5 5 5-5 5"/></svg>
@@ -223,7 +223,7 @@
         </div>
       </aside>
 
-      <section class="preview-shell" aria-label="Toolpath preview">
+      <section class="preview-shell" aria-label="Print preview">
         <div class="preview-toolbar">
           <div class="tabs" role="tablist" aria-label="Preview mode">
             <button id="planTab" class="tab is-active" type="button" role="tab" aria-selected="true" aria-controls="planView" tabindex="0" data-view="plan" title="2D plan — the bed from above with the whole page layout. Click a line to select its page.">2D plan</button>
@@ -232,7 +232,7 @@
           <div class="preview-actions">
             <nav class="unit-switch draw-surface-switch" id="drawSurfaceSwitch" aria-label="Bed surface">
               <button type="button" data-draw-surface="draw" aria-pressed="false" title="Draw on the bed — your designs at coil width, in millimetres, editable. Nothing plans while you draw.">Draw</button>
-              <button type="button" data-draw-surface="sliced" class="is-active" aria-pressed="true" title="The audited path from the last slice. Read-only — slice again after an edit.">Sliced</button>
+              <button type="button" data-draw-surface="sliced" class="is-active" aria-pressed="true" title="The path from your last slice. Slice again after you change something.">Sliced</button>
             </nav>
             <nav class="unit-switch draw-tool-switch" id="drawToolSwitch" aria-label="Drawing tool" hidden>
               <button type="button" data-draw-tool="draw" class="is-active" aria-pressed="true" title="Tap to place points, drag on empty bed to draw freely, pull any line to bend it into an arc the nozzle can turn. Hold Space over a line to move or resize the whole line; drag it without Space to bend it.">Lines</button>
@@ -249,7 +249,7 @@
             <button class="secondary-button compact-button draw-tray-button" id="drawTrayButton" type="button" hidden aria-expanded="false" aria-controls="drawTray" title="Show the rest of the drawing tools: how many sides a shape has, mirroring and repeating lines around a centre, and how wide a rounded corner is in millimetres.">Shape &amp; repeat<span class="draw-tray-caret" aria-hidden="true">▾</span></button>
             <button class="secondary-button compact-button draw-tray-button draw-fill-button" id="drawFillButton" type="button" hidden aria-haspopup="menu" aria-expanded="false" aria-controls="drawFillMenu" aria-pressed="false" aria-label="Fill" data-fill-show="none" title="Fill a closed area with coil, the way a cup bottom is filled: pick Concentric or Straight rows, then click inside the area. Shortcut: F with the pointer in the area."><svg class="draw-fill-swatch" viewBox="0 0 12 12" aria-hidden="true"><rect class="swatch-edge" x="0.5" y="0.5" width="11" height="11" rx="1"/><g class="swatch-concentric"><rect x="3" y="3" width="6" height="6"/><rect x="5.25" y="5.25" width="1.5" height="1.5"/></g><g class="swatch-rows"><path d="M1 5L5 1M1 11L11 1M5 11L11 5"/></g><g class="swatch-clear"><path d="M1.5 10.5L10.5 1.5"/></g></svg>Fill<span class="draw-tray-caret" aria-hidden="true">▾</span></button>
             <button class="secondary-button compact-button draw-done-button" id="drawDoneButton" type="button" hidden title="Finish the drawing and go back to the sliced path. Edits are already kept — slice again before export.">Done</button>
-            <span class="nominal-chip" id="nominalChip" title="Which Z geometry the preview shows. Drape previews are nominal — physical bead placement depends on how the coil falls.">Calibrated Z geometry</span>
+            <span class="nominal-chip" id="nominalChip" title="Which mode this preview shows. A Drape preview is approximate: where the coil really lands depends on how it falls.">Calibrated</span>
             <span class="nominal-chip laid-twice-legend" id="laidTwiceLegend" hidden title="Stretches where lines were drawn on top of each other. The nozzle goes back over them faster, laying less clay each time, so they do not build up.">Lighter: laid twice, half clay each time</span>
             <button class="icon-button" id="fitButton" type="button" title="Reset 3D view" aria-label="Reset 3D view" hidden>
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H3v5M16 3h5v5M8 21H3v-5m13 5h5v-5"/></svg>
@@ -280,7 +280,7 @@
           </div>
           <div class="loading-state" id="loadingState" role="status" aria-live="polite" hidden>
             <div class="clay-spinner" aria-hidden="true"><span></span><span></span><span></span></div>
-            <p id="loadingLabel">Flattening centerlines…</p>
+            <p id="loadingLabel">Smoothing your curves…</p>
           </div>
           <div class="error-state" id="errorState" role="alert" hidden>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8v5m0 3.5v.5M4.7 19h14.6L12 5 4.7 19Z"/></svg>
@@ -346,12 +346,12 @@
             </p>
           </div>
         </div>
-        <div class="scrub-dock" id="scrubDock" aria-label="Toolpath scrubber" hidden>
+        <div class="scrub-dock" id="scrubDock" aria-label="Preview playback" hidden>
           <div class="scrub-top">
             <div class="scrub-passes" id="scrubPasses" role="group" aria-label="Show passes">
               <span class="scrub-passes-label">Passes</span>
               <div class="scrub-chip-row" id="scrubChipRow"></div>
-              <span class="scrub-pass-hint" id="scrubPassHint" hidden>All passes share one nominal Z here — isolating a pass is the only way to see print order.</span>
+              <span class="scrub-pass-hint" id="scrubPassHint" hidden>Every pass is drawn at the same height here. Show one pass at a time to see the print order.</span>
             </div>
             <p class="scrub-readout" id="scrubReadout">—</p>
           </div>
@@ -372,8 +372,7 @@
           </div>
         </div>
         <footer class="preview-footer">
-          <span id="coordinateReadout">Work area · X 17–398 · Y 12–393 mm</span>
-          <span>Preview derives from the exact export trace</span>
+          <span id="coordinateReadout">Bed 381 × 381 mm</span>
         </footer>
       </section>
 
@@ -386,10 +385,6 @@
           </button>
         </div>
         <p class="quiet-empty" id="inspectorQuiet">Slice to see the numbers.</p>
-        <section class="safety-callout" id="safetyCallout" hidden>
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5 20 7v5.2c0 4.3-3.2 7.4-8 8.8-4.8-1.4-8-4.5-8-8.8V7l8-3.5Z"/><path d="m8.5 12 2.2 2.2 4.8-5"/></svg>
-          <div><strong>Motion file, not a promise</strong><p>Review travels, clearance, flow and the real machine setup before running G-code.</p></div>
-        </section>
         <section class="report-summary" id="reportSummary" hidden>
           <div class="metric" title="Ordered physical passes in this job."><span>Passes</span><strong id="statPages">—</strong></div>
           <div class="metric" title="Continuous strokes in the plan — 1 means the whole design draws without stopping. Repeats over passes count as passes, never as extra strokes."><span>Strokes</span><strong id="statStrokes">—</strong></div>
@@ -398,7 +393,7 @@
           <div class="metric" title="Estimated printing time, including travels."><span>Print time</span><strong id="statTime">—</strong></div>
           <div class="metric" title="Total extruded clay volume."><span>Clay volume</span><strong id="statVolume">—</strong></div>
           <div class="metric" title="Estimated wet clay weight (1.8 g/cm³)."><span>Wet weight</span><strong id="statWeight">—</strong></div>
-          <div class="metric" title="How tall the finished piece builds. In drape mode this is the physical estimate — passes × coil height — because nominal nozzle Z cannot measure a draped stack."><span>Stack height</span><strong id="statStack">—</strong><em class="stat-tag" id="statStackTag" hidden title="Physical estimate: passes × coil height. The falling coil's exact stack depends on how it lands.">estimated</em></div>
+          <div class="metric" title="How tall the finished piece builds. In Drape mode this is an estimate (passes × coil height), because a draped stack can't be measured exactly."><span>Stack height</span><strong id="statStack">—</strong><em class="stat-tag" id="statStackTag" hidden title="Physical estimate: passes × coil height. The falling coil's exact stack depends on how it lands.">estimated</em></div>
         </section>
         <p class="construction-line laid-twice-note" id="laidTwiceNote" hidden></p>
         <section class="construction-block" id="constructionBlock" hidden>
@@ -411,29 +406,29 @@
           </div>
         </section>
         <details class="audit-details" id="auditDetails">
-          <summary title="Exact totals, profile facts and every parameter used for this slice — the audit trail behind the preview.">Path, profile and parameters</summary>
+          <summary title="The path lengths, the printer and every setting this slice used, so you can compare one print with another.">Totals and settings</summary>
           <div class="audit-grid">
             <span>Print path</span><strong id="printPathMetric">—</strong>
             <span>Travel length</span><strong id="travelPathMetric">—</strong>
-            <span>Profile</span><strong id="reportProfile">—</strong>
+            <span>Printer</span><strong id="reportProfile">—</strong>
           </div>
           <div class="parameter-dump" id="parameterDump"></div>
-          <p class="warning-type-summary" id="warningTypeSummary">Warning counts by type appear after Slice.</p>
+          <p class="warning-type-summary" id="warningTypeSummary" hidden></p>
         </details>
         <section class="warning-section" id="warningSection" hidden>
           <div class="subheading"><h3 title="Only actionable findings — things you might want to change. Expected construction contact lives in the Construction block above.">Warnings</h3><span id="warningScope" title="Findings with one cause collapse into a single group; expand a group to visit each spot.">grouped by cause</span></div>
-          <div class="warning-list" id="warningList"><p class="quiet-empty">Anything worth a look before printing appears here, grouped by cause. Click a row to see the spot in the preview.</p></div>
+          <div class="warning-list" id="warningList"><p class="quiet-empty">Nothing to look at yet.</p></div>
         </section>
         <section class="page-sequence" id="pageSequence" hidden>
-          <div class="subheading"><h3>Pass sequence</h3><span id="pageSequenceMode">complete each</span></div>
+          <div class="subheading"><h3>Pass sequence</h3><span id="pageSequenceMode">first to last</span></div>
           <ol id="pageSequenceList"></ol>
         </section>
         <div class="export-actions" id="exportActions" hidden>
-          <button class="secondary-button" id="downloadButton" type="button" disabled title="Save the audited G-code exactly as previewed — nothing is re-planned at download time.">
+          <button class="secondary-button" id="downloadButton" type="button" disabled title="Save the print file for your printer.">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m0 0 4-4m-4 4-4-4M5 19h14"/></svg>
             Download G-code
           </button>
-          <p id="exportIdentity">Slice once to create an audited export.</p>
+          <p id="exportIdentity">Slice to make the print file.</p>
           <div class="split-download-list" id="splitDownloadList"></div>
         </div>
       </aside>
@@ -452,14 +447,48 @@
         </div>
 
         <div class="rail-scroll">
-          <section class="rail-section weave-section is-active" data-weave-section="form">
+          <section class="rail-section weave-section" data-weave-section="printer">
             <div class="section-index">01</div>
+            <div class="section-body">
+              <h2>Printer</h2>
+              <p class="section-copy">The printer, the nozzle you fitted, and the coil it lays.</p>
+              <div class="control-grid">
+                <label class="field"><span>Printer</span><select id="weaveProfile"><option value="potterbot-xl" selected>PotterBot 10 XL · tested by Clayline</option><option value="generic-reprap-paste">Generic RepRap paste · not tested yet</option><option value="generic-marlin-paste">Generic Marlin paste · not tested yet</option></select></label>
+              </div>
+              <p class="profile-fact" id="weaveProfileFact">The printer sets the speeds, the work area and the start and end of the print.</p>
+              <div class="control-grid">
+                <label class="field" title="Nozzle opening. Hardware, so it's always millimetres regardless of the display unit. The sizes listed come from the selected printer's profile. Coil width and coil height follow the nozzle until you type your own values."><span>Nozzle opening</span><select id="weaveNozzle"><option value="5" selected>⌀ 5 mm</option></select></label>
+                <label class="field"><span>Clay flow <output id="weaveFlowOutput">1.00×</output></span><input id="weaveFlow" type="range" value="1" min="0.5" max="1.5" step="0.01"></label>
+                <label class="field" title="How the print begins. Pile at centre pushes the start charge on one spot over the middle of the bed, where the piece goes. Lead-in ring lays a ring of clay on the bed around the piece first and runs straight into the piece's first line without stopping, so the clay is flowing at full pressure when the piece starts. The start charge is pushed where the ring begins, outside the piece. The ring is used only where the piece starts on its outside edge. With 3 bottom layers or more and supports off, the piece starts on its rim wherever it can: the bottom layer on the bed lays its wall first, then its floor, going in and back out where it would otherwise begin in its middle; the layers above it, and the floor you see inside, are laid as before. A piece that still starts inside, such as a single bottom layer, which begins in its middle, or a wall with a support base round it, starts from the pile as before, and Clayline says so."><span>Start</span><select id="weaveStartStyle"><option value="pile">Pile at centre</option><option value="ring" selected>Lead-in ring</option></select></label>
+                <label class="field" id="weaveLeadInLapsField" title="How many times the ring goes round the piece. More laps give the clay longer to come up to pressure."><span>Ring laps</span><input id="weaveLeadInLaps" type="number" value="2" min="1" max="10" step="1"></label>
+                <label class="field" id="weaveLeadInDistanceField" title="How far the ring stands from the outside of the first layer, clay to clay. It is pulled in closer when the bed is too small for it."><span>Ring distance (mm)</span><input id="weaveLeadInDistance" type="number" value="15" min="1" max="100" step="1"></label>
+                <label class="field" title="How much clay is pushed out over the middle of the bed before the first line, so the clay is under pressure when printing starts. With a lead-in ring it is pushed where the ring begins instead. Leave it blank to use the printer's own amount, shown greyed in the box; 0 pushes none."><span>Start charge (E)</span><input id="weaveStartCharge" type="number" min="0" step="100" placeholder="printer's amount"></label>
+              </div>
+              <label class="switch-row" id="weaveKeepFlowingRow" title="On every crossing from one line to the next, the lift, the move across and the lowering, the ram keeps pushing clay at the rate it prints, and every line starts and ends at full flow. The clay laid on the way counts in the clay, weight and time, and shows as clay in the preview. Turn it off to stop the push on every crossing as before: each line then ends with a short stretch of no clay and the next one builds up slowly.">
+                <span><strong>Keep clay flowing on crossings</strong><small id="weaveKeepFlowingHint">The ram keeps pushing at the print rate while the nozzle crosses, so the next line starts at full pressure.</small></span>
+                <input id="weaveKeepFlowing" type="checkbox" role="switch" checked aria-describedby="weaveKeepFlowingHint">
+              </label>
+              <div class="control-grid two-up">
+                <label class="field" title="Starts at 30% of the nozzle (5 mm → 1.5 mm). It follows nozzle changes until you type your own value; your clay and printer may want a different layer height."><span><span class="field-word">Layer height (mm)</span> <button type="button" class="follow-chip" id="weaveLayerHeightFollow" aria-pressed="true" title="Starting at 30% of the nozzle. Type a measured value to take over; click to follow again.">auto</button></span><input id="weaveLayerHeight" type="number" value="1.5" min="0.1" step="0.1"></label>
+                <label class="field"><span>First layer height (mm)</span><input id="weaveFirstLayer" type="number" value="1.5" min="0.1" step="0.1"></label>
+              </div>
+              <details class="advanced-controls">
+                <summary>Advanced</summary>
+                <div class="control-grid two-up">
+                  <label class="field" title="Coil width (mm). Follows the nozzle until you type your own. Sensible range ≈ 0.8–1.5 × the nozzle opening."><span><span class="field-word">Coil width (mm)</span> <button type="button" class="follow-chip" id="weaveBeadWidthFollow" aria-pressed="true" title="Following the nozzle diameter. Type a value to take over; click to follow again.">auto</button></span><input id="weaveBeadWidth" type="number" value="5" min="0.1" step="0.1"></label>
+                </div>
+                <p class="field-hint" id="weaveBeadWidthHint">Set by the nozzle size. Change only if your clay behaves differently. Coil width is flow, not the hole — pushing more clay per millimetre lays a fatter coil than the nozzle; less stretches it thinner.</p>
+              </details>
+            </div>
+          </section>
+          <section class="rail-section weave-section is-active" data-weave-section="form">
+            <div class="section-index">02</div>
             <div class="section-body">
               <h2>Form</h2>
               <div class="inches-banner" id="weaveInchesBanner" hidden role="status">
                 <span id="weaveInchesBannerText"></span>
                 <div class="inches-banner-actions">
-                  <button type="button" id="weaveInchesBannerApply" class="secondary-button compact-button" title="Fills the Scale control with 25.4 — the same visible control, nothing hidden. Undo by setting Scale back to 1.">×25.4 → <span id="weaveInchesBannerApplyValue"></span></button>
+                  <button type="button" id="weaveInchesBannerApply" class="secondary-button compact-button" title="Sets Scale factor to 25.4 for a model drawn in inches. Set it back to 1 to undo.">×25.4 → <span id="weaveInchesBannerApplyValue"></span></button>
                   <button type="button" id="weaveInchesBannerDismiss" class="secondary-button compact-button">Keep millimetres</button>
                 </div>
               </div>
@@ -487,16 +516,16 @@
                 <p class="field-hint" id="weaveFromPrintText" aria-live="polite"></p>
                 <button class="secondary-button compact-button" id="weaveFromPrintChoose" type="button" title="Open the model this print file was sliced from, in place of the form made from it. It is placed as it printed." hidden>Choose the model…</button>
               </div>
-              <div class="model-size-line" id="weaveModelSize" hidden title="The placed size on the bed — width × depth × height. Type a new height and the form rescales uniformly; nothing hidden, same honest rescale.">
+              <div class="model-size-line" id="weaveModelSize" hidden title="The form's size on the bed — width × depth × height. Type a new height and the whole form scales to match.">
                 <span id="weaveSizeText"></span>
                 <label class="height-edit"><span>height</span><input id="weaveHeightEdit" type="number" min="0.1" step="0.5" data-unit="mm"><span id="weaveHeightUnit">mm</span></label>
               </div>
-              <p class="field-hint" id="weaveModelFacts">Mesh units and watertightness appear once the mesh loads.</p>
+              <p class="field-hint" id="weaveModelFacts">The model's size and any holes in it show once it loads.</p>
               <p class="field-hint" title="Drag the form to slide it, a ring to turn it, the corner cube to resize it. Drag empty space to turn the view. The exact numbers are under Advanced.">Click the form to move, turn or resize it.</p>
               <details class="advanced-controls">
                 <summary>Advanced</summary>
                 <div class="control-grid">
-                  <label class="field" title="Which source axis points upward before placement. Rhino OBJ exports are usually Y up — if the sliced rings look like a tangled contour map instead of stacked walls, flip this."><span>Up axis</span><select id="weaveUpAxis"><option value="z" selected>Z up</option><option value="y">Y up</option></select></label>
+                  <label class="field" title="Which way is up in the file. Most models are Z up; Rhino OBJ files are usually Y up. If the sliced layers look like a tangled contour map instead of stacked walls, switch this."><span>Up axis</span><select id="weaveUpAxis"><option value="z" selected>Z up</option><option value="y">Y up</option></select></label>
                 </div>
                 <div class="control-grid two-up">
                   <label class="field" title="Multiplies the file's own size. To hit an exact height, type it in the size line above."><span>Scale factor</span><input id="weaveScale" type="number" value="1" min="0.0001" step="0.01"></label>
@@ -505,9 +534,9 @@
                   <label class="field" title="Stretches the placed form's height on top of Scale factor. If a height is typed above, that height wins and this resizes the footprint needed to reach it instead. 1 leaves it alone."><span>Height ×</span><input id="weaveScaleZ" type="number" value="1" min="0.0001" step="0.01"></label>
                   <label class="field" title="Nudge the placed mesh along the printer X axis."><span>X nudge (mm)</span><input id="weaveOffsetX" type="number" value="0" step="1"></label>
                   <label class="field" title="Nudge the placed mesh along the printer Y axis."><span>Y nudge (mm)</span><input id="weaveOffsetY" type="number" value="0" step="1"></label>
-                  <label class="field" title="Spin about the printer Z axis, in degrees. Real geometry; the sliced rings rotate, not just the picture."><span>Rotate Z (°)</span><input id="weaveRotate" type="number" value="0" step="any"></label>
-                  <label class="field" title="Spin about the printer X axis, in degrees. Applied before Rotate Z."><span>Rotate X (°)</span><input id="weaveRotateX" type="number" value="0" step="any"></label>
-                  <label class="field" title="Spin about the printer Y axis, in degrees. Applied before Rotate Z, after Rotate X."><span>Rotate Y (°)</span><input id="weaveRotateY" type="number" value="0" step="any"></label>
+                  <label class="field" title="Turn the form round as it stands on the bed, in degrees. The form itself turns, not just the picture."><span>Turn on bed (°)</span><input id="weaveRotate" type="number" value="0" step="any"></label>
+                  <label class="field" title="Tip the form forward or back, in degrees. Applied before Turn on bed."><span>Tip forward (°)</span><input id="weaveRotateX" type="number" value="0" step="any"></label>
+                  <label class="field" title="Tip the form side to side, in degrees. Applied after Tip forward and before Turn on bed."><span>Tip sideways (°)</span><input id="weaveRotateY" type="number" value="0" step="any"></label>
                 </div>
                 <button class="secondary-button compact-button" id="weaveResetPlacement" type="button" title="Zero every nudge and rotation and set every stretch back to 1 — back to the file's own placement.">Reset placement</button>
                 <input id="weaveFitHeight" type="hidden" data-unit="mm">
@@ -515,40 +544,6 @@
             </div>
           </section>
 
-          <section class="rail-section weave-section" data-weave-section="printer">
-            <div class="section-index">02</div>
-            <div class="section-body">
-              <h2>Printer and coil</h2>
-              <p class="section-copy">The printer, the nozzle you fitted, and the coil it lays.</p>
-              <div class="control-grid">
-                <label class="field"><span>Printer</span><select id="weaveProfile"><option value="potterbot-xl" selected>PotterBot 10 XL · verified reference</option><option value="generic-reprap-paste">Generic RepRap paste · unverified</option><option value="generic-marlin-paste">Generic Marlin paste · unverified</option></select></label>
-              </div>
-              <p class="profile-fact" id="weaveProfileFact">Profile truth supplies speeds, bounds, start/end blocks, and pressure travel.</p>
-              <div class="control-grid">
-                <label class="field" title="Nozzle opening. Hardware, so it's always millimetres regardless of the display unit. The sizes listed come from the selected printer's profile. Coil width and coil height follow the nozzle until you type your own values."><span>Nozzle opening</span><select id="weaveNozzle"><option value="5" selected>⌀ 5 mm</option></select></label>
-                <label class="field"><span>Clay flow <output id="weaveFlowOutput">1.00×</output></span><input id="weaveFlow" type="range" value="1" min="0.5" max="1.5" step="0.01"></label>
-                <label class="field" title="How the print begins. Pile at centre pushes the start charge on one spot over the middle of the bed, where the piece goes. Lead-in ring lays a ring of clay on the bed around the piece first and runs straight into the piece's first line without stopping, so the clay is flowing at full pressure when the piece starts. The start charge is pushed where the ring begins, outside the piece. The ring is used only where the piece starts on its outside edge. With 3 bottom layers or more and supports off, the piece starts on its rim wherever it can: the bottom layer on the bed lays its wall first, then its floor, going in and back out where it would otherwise begin in its middle; the layers above it, and the floor you see inside, are laid as before. A piece that still starts inside, such as a single bottom layer, which begins in its middle, or a wall with a support base round it, starts from the pile as before, and Clayline says so."><span>Start</span><select id="weaveStartStyle"><option value="pile">Pile at centre</option><option value="ring" selected>Lead-in ring</option></select></label>
-                <label class="field" id="weaveLeadInLapsField" title="How many times the ring goes round the piece. More laps give the clay longer to come up to pressure."><span>Ring laps</span><input id="weaveLeadInLaps" type="number" value="2" min="1" max="10" step="1"></label>
-                <label class="field" id="weaveLeadInDistanceField" title="How far the ring stands from the outside of the first layer, clay to clay. It is pulled in closer when the bed is too small for it."><span>Ring distance (mm)</span><input id="weaveLeadInDistance" type="number" value="15" min="1" max="100" step="1"></label>
-                <label class="field" title="Start charge before the first line, in the printer's E units. The profile's start block pushes this much clay out over the bed centre before printing so the barrel is under pressure. With a lead-in ring it is pushed where the ring begins instead. Blank keeps the profile's own charge; 0 skips the charge entirely. The profile's amount shows as the placeholder."><span>Start charge (E)</span><input id="weaveStartCharge" type="number" min="0" step="100" placeholder="profile"></label>
-              </div>
-              <label class="switch-row" id="weaveKeepFlowingRow" title="On every crossing from one line to the next, the lift, the move across and the lowering, the ram keeps pushing clay at the rate it prints, and every line starts and ends at full flow. The clay laid on the way counts in the clay, weight and time, and shows as clay in the preview. Turn it off to stop the push on every crossing as before: each line then ends with a short stretch of no clay and the next one builds up slowly.">
-                <span><strong>Keep clay flowing on crossings</strong><small id="weaveKeepFlowingHint">The ram keeps pushing at the print rate while the nozzle crosses, so the next line starts at full pressure.</small></span>
-                <input id="weaveKeepFlowing" type="checkbox" role="switch" checked aria-describedby="weaveKeepFlowingHint">
-              </label>
-              <div class="control-grid two-up">
-                <label class="field" title="Starting heuristic: 30% of the nozzle (5 mm → 1.5 mm). It follows nozzle changes until you type a measured value; clay and machine setup can require a different layer height."><span><span class="field-word">Layer height (mm)</span> <button type="button" class="follow-chip" id="weaveLayerHeightFollow" aria-pressed="true" title="Starting at 30% of the nozzle. Type a measured value to take over; click to follow again.">auto</button></span><input id="weaveLayerHeight" type="number" value="1.5" min="0.1" step="0.1"></label>
-                <label class="field"><span>First layer height (mm)</span><input id="weaveFirstLayer" type="number" value="1.5" min="0.1" step="0.1"></label>
-              </div>
-              <details class="advanced-controls">
-                <summary>Advanced</summary>
-                <div class="control-grid two-up">
-                  <label class="field" title="Coil width (mm). Follows the nozzle until you type your own. Sensible range ≈ 0.8–1.5 × the nozzle opening."><span><span class="field-word">Coil width (mm)</span> <button type="button" class="follow-chip" id="weaveBeadWidthFollow" aria-pressed="true" title="Following the nozzle diameter. Type a value to take over; click to follow again.">auto</button></span><input id="weaveBeadWidth" type="number" value="5" min="0.1" step="0.1"></label>
-                </div>
-                <p class="field-hint" id="weaveBeadWidthHint">Set by the nozzle size. Change only if your clay behaves differently. Coil width is flow, not the hole — pushing more clay per millimetre lays a fatter coil than the nozzle; less stretches it thinner.</p>
-              </details>
-            </div>
-          </section>
 
           <section class="rail-section weave-section" data-weave-section="wall">
             <div class="section-index">03</div>
@@ -561,13 +556,13 @@
               </label>
               <div class="nested-option" id="weaveLevelRimNest" hidden>
                 <label class="switch-row" id="weaveFollowTopRow">
-                  <span><strong>Z-blend</strong><small id="weaveFollowTopHint">Z relief grows from planar lower rows through the wall to one continuous top path. Any rim the clay cannot reach remains visible as the faded, ghosted source form — never emitted as a thread.</small></span>
+                  <span><strong>Z-blend</strong><small id="weaveFollowTopHint">The lower wall stays level, then the coil rises and falls to follow the form's top edge. Any part of the rim the clay can't reach shows as a faded ghost of the form and isn't printed.</small></span>
                   <input id="weaveFollowTop" type="checkbox" role="switch" checked aria-describedby="weaveFollowTopHint">
                 </label>
-                <label class="field zblend-reach-control" id="weaveTopFollowSlopeField" title="How steeply the continuous coil may climb while following the source rim. Higher values reach more profile with less clay support underneath.">
+                <label class="field zblend-reach-control" id="weaveTopFollowSlopeField" title="How steeply the coil may climb to follow the top edge. Higher reaches more of the edge, with less clay holding it up.">
                   <span>Z-blend reach (experimental) <output id="weaveTopFollowSlopeOutput">1.00×</output></span>
                   <input id="weaveTopFollowSlope" type="range" value="1" min="1" max="3" step="0.25" aria-describedby="weaveTopFollowSlopeHint weaveZBlendReachReadout">
-                  <small class="zblend-reach-hint" id="weaveTopFollowSlopeHint">1.00× uses the existing geometric climb limit.</small>
+                  <small class="zblend-reach-hint" id="weaveTopFollowSlopeHint">1.00× is the usual climb for this coil and layer height.</small>
                 </label>
                 <p class="physical-readout zblend-reach-readout" id="weaveZBlendReachReadout" aria-live="polite">Slice a split-top form to measure how much rim relief the continuous coil can reach.</p>
                 <label class="switch-row" id="weaveLevelRimRow">
@@ -647,6 +642,10 @@
                 <button type="button" data-twist-preset="0.1" title="Turn the waveform gradually into a rising spiral.">Spiral · +0.1</button>
               </div>
               <p class="field-hint" id="weaveTwistHint">Turns the wave a little further round the wall on each layer.</p>
+              <div class="control-grid weave-rotate-controls">
+                <label class="field" id="weaveWaveRotateField" title="Turns the whole weave on the pot by this many degrees: at 0 its ridges stand upright, at 90 they lie level round the pot. The waves keep their spacing across the ridges, and each layer still holds a whole number of waves so the seam closes. Twist is different: it slides each layer's wave a little further round, which leans the ridges but packs them closer together."><span>Rotate <output id="weaveWaveRotateOutput">0°</output></span><input id="weaveWaveRotate" type="range" value="0" min="-180" max="180" step="1" aria-describedby="weaveWaveRotateHint"></label>
+              </div>
+              <p class="field-hint" id="weaveWaveRotateHint">Rotate turns the whole weave, keeping its waves the same size.</p>
 
               <div class="scope-subhead" id="weavePatternPreviewHead" title="The pot's wall unrolled flat, like a fabric swatch: several neighbouring layers of the wave drawn side by side, so you can see ribs lining up, crests staggering, or the pattern drifting where the wave count changes — before any clay moves."><span>Pattern preview</span><strong id="weaveStripLabel">from the sliced form</strong></div>
               <div class="unrolled-frame">
@@ -666,22 +665,22 @@
 
               <details class="advanced-controls weave-clay-flow-group">
                 <summary>Clay flow</summary>
-              <div class="scope-subhead" title="More or less clay on the form's own lobes and in its coves, even with a flat wave. It scales this weave's extrusion track, adds to the other weaves' clay and pauses on this weave's plain layers. On a Flat track it adds the same clay on any weave."><span>Clay along the wall</span><strong>on lobes and in coves</strong></div>
+              <div class="scope-subhead" title="More or less clay on the form's own lobes and in its coves, even with a flat wave. It scales this weave's clay track, adds to the other weaves' clay and pauses on this weave's plain layers. On a Flat track it adds the same clay on any weave."><span>Clay along the wall</span><strong>on lobes and in coves</strong></div>
               <div class="control-grid two-up">
                 <label class="field" title="Push less or more clay on outward lobes. Zero leaves flow unchanged."><span>Flow on lobes <output id="weaveFlowLobesOutput">unchanged</output></span><input id="weaveFlowLobes" type="range" value="0" min="-0.75" max="2" step="0.05"></label>
                 <label class="field" title="Push less or more clay in inward coves. Zero leaves flow unchanged."><span>Flow in coves <output id="weaveFlowCovesOutput">unchanged</output></span><input id="weaveFlowCoves" type="range" value="0" min="-0.75" max="2" step="0.05"></label>
               </div>
-              <div class="scope-subhead"><span>Extrusion track</span><strong>Flat is even clay</strong></div>
+              <div class="scope-subhead"><span>Clay track</span><strong>Flat is even clay</strong></div>
               <div class="scope-frame extrusion-frame">
-                <canvas id="weaveExtrusionCanvas" width="640" height="150" tabindex="0" aria-label="Editable periodic extrusion curve" title="Click blank space to add a point. Right-click a point to delete it; two points are always kept."></canvas>
+                <canvas id="weaveExtrusionCanvas" width="640" height="150" tabindex="0" aria-label="Editable clay curve" title="Click blank space to add a point. Right-click a point to delete it; two points are always kept."></canvas>
               </div>
-              <div class="preset-row" id="weaveExtrusionPresets" role="group" aria-label="Extrusion presets">
+              <div class="preset-row" id="weaveExtrusionPresets" role="group" aria-label="Clay presets">
                 <button type="button" data-extrusion-preset="flat" class="is-active">Flat</button>
                 <button type="button" data-extrusion-preset="ridge-boost" title="Swells the clay on the wave's crests, so the ridges stand proud.">Ridge boost</button>
                 <button type="button" data-extrusion-preset="trough-boost" title="Swells the clay in the wave's troughs — valleys round into soft beads instead of creases.">Trough boost</button>
                 <label class="compact-field" id="weaveExtrusionPhaseField" title="Slides the swell round the wall so it lands on the crest, in the trough, or between: 0 to 0.99 of one wave."><span>Phase</span><input id="weaveExtrusionPhase" type="number" value="0" min="0" max="0.99" step="0.01" aria-describedby="weaveExtrusionPhaseHint"></label>
               </div>
-              <p class="dependent-control-hint" id="weaveExtrusionPhaseHint" hidden>Extrusion phase has no effect while the extrusion track is flat.</p>
+              <p class="dependent-control-hint" id="weaveExtrusionPhaseHint" hidden>Phase has no effect while the clay track is flat.</p>
               </details>
               <details class="advanced-controls weave-layer-rhythm-group">
                 <summary>Layer rhythm</summary>
@@ -759,6 +758,10 @@
                     <label class="image-inline-check"><input id="weaveImageShowJoin" type="checkbox" checked><span>Show the joins in the middle</span></label>
                   </details>
                   <label class="field"><span>Placement</span><select data-image-key="placement"><option value="repeat">Repeat around</option><option value="once">Place once</option></select></label>
+                  <div class="image-fit-wall-row" data-wall-only>
+                    <button type="button" class="secondary-button compact-button" id="weaveImageFitWall" title="Stretch the Image over the whole wall, centred and upright. It keeps fitting as the wall changes size, until you resize it.">Fit to wall</button>
+                    <p class="field-hint" id="weaveImageFitWallHint" aria-live="polite"></p>
+                  </div>
                   <label class="field" data-image-placement="repeat"><span>Repeat sizing</span><select data-image-key="repeat_size_mode"><option value="proportional">Pattern size · Keep proportions</option><option value="manual">Set repeats &amp; height</option></select></label>
                   <label class="field" data-image-sizing="proportional"><span>Pattern size (mm)</span><input data-image-key="pattern_size_mm" type="number" min="0.1" step="any" value="40" data-unit="mm"><small>Target width of one copy at the widest ring. Whole copies fit automatically; narrower parts compress the wrap.</small></label>
                   <div class="control-grid two-up">
@@ -766,7 +769,10 @@
                     <label class="field" data-image-placement="once"><span>Width (mm)</span><input data-image-key="width_mm" type="number" min="0.1" step="any" value="40" data-unit="mm"></label>
                     <label class="field" id="weaveImageHeightField"><span id="weaveImageHeightLabel">Repeat height along wall (mm)</span><input data-image-key="height_mm" type="number" min="0.1" step="any" value="40" data-unit="mm"><small id="weaveImageHeightHint">Changes vertical stretch. Amplitude sets relief depth.</small></label>
                   </div>
-                  <label class="image-inline-check" data-image-placement="once"><input id="weaveImageAspectLock" type="checkbox" checked><span>Keep image proportions when resizing</span></label>
+                  <label class="image-inline-check" data-image-placement="once" title="The Image takes its picture's own shape, and Height follows Width. Untick to set Width and Height separately."><input id="weaveImageAspectLock" data-image-key="keep_proportions" type="checkbox" checked><span>Keep image proportions when resizing</span></label>
+                  <label class="field" data-image-placement="once" title="Drag to grow or shrink the Image about its middle. It keeps its proportions."><span>Scale (%) <output id="weaveImageScaleOutput">100%</output></span><input id="weaveImageScale" type="range" min="25" max="400" step="1" value="100"></label>
+                  <label class="field"><span>Rotate <output id="weaveImageRotationOutput">0°</output></span><input data-image-key="rotation_deg" type="range" min="-180" max="180" step="1" value="0"></label>
+                  <label class="field" data-image-placement="once" title="Lean the Image sideways: its top slides one way and its bottom the other."><span>Skew (°) <output id="weaveImageSkewOutput">0°</output></span><input data-image-key="skew_deg" type="range" min="-60" max="60" step="1" value="0"></label>
                   <p class="physical-readout" id="weaveImageFit" aria-live="polite">Repeat rotation fits automatically to close around the form.</p>
                   <label class="field"><span>Amplitude <output id="weaveImageAmplitudeOutput">0.0 mm</output></span><input data-image-key="amplitude" type="range" min="0" max="15" step="0.1" value="0"></label>
                   <label class="field" data-image-placement="once"><span>Edge feather (mm)</span><input data-image-key="feather_mm" type="number" min="0" step="0.5" value="0" data-unit="mm"><small>Ease the stamp's perimeter back to the wall.</small></label>
@@ -774,7 +780,6 @@
                     <label class="field"><span>Position around (°)</span><input data-image-key="offset_around_deg" type="number" step="1" value="0"></label>
                     <label class="field"><span>Position up (mm)</span><input data-image-key="offset_height_mm" type="number" step="1" value="0" data-unit="mm"></label>
                   </div>
-                  <label class="field"><span>Rotate <output id="weaveImageRotationOutput">0°</output></span><input data-image-key="rotation_deg" type="range" min="-180" max="180" step="1" value="0"></label>
                   <div class="image-transform-row">
                     <label class="image-inline-check"><input data-image-key="flip_x" type="checkbox"><span>Flip left / right</span></label>
                     <label class="image-inline-check"><input data-image-key="flip_y" type="checkbox"><span>Flip up / down</span></label>
@@ -793,9 +798,9 @@
                     <label class="field"><span>Flow on lobes <output data-image-output="flow_lobes">unchanged</output></span><input data-image-key="flow_lobes" data-image-offset="1" type="range" min="-0.75" max="2" step="0.05" value="0"></label>
                     <label class="field"><span>Flow in coves <output data-image-output="flow_coves">unchanged</output></span><input data-image-key="flow_coves" data-image-offset="1" type="range" min="-0.75" max="2" step="0.05" value="0"></label>
                   </div>
-                  <div class="scope-subhead"><span>Extrusion track</span><strong>Flat is even clay</strong></div>
-                  <div class="scope-frame extrusion-frame"><canvas id="weaveImageExtrusion" width="640" height="150" tabindex="0" aria-label="Editable Image extrusion curve from ridge to trough and back" title="Drag points, click to add, right-click to remove."></canvas></div>
-                  <div class="preset-row" id="weaveImageExtrusionPresets" role="group" aria-label="Image extrusion presets">
+                  <div class="scope-subhead"><span>Clay track</span><strong>Flat is even clay</strong></div>
+                  <div class="scope-frame extrusion-frame"><canvas id="weaveImageExtrusion" width="640" height="150" tabindex="0" aria-label="Editable Image clay curve from ridge to trough and back" title="Drag points, click to add, right-click to remove."></canvas></div>
+                  <div class="preset-row" id="weaveImageExtrusionPresets" role="group" aria-label="Image clay presets">
                     <button type="button" data-image-extrusion="flat">Flat</button><button type="button" data-image-extrusion="ridge-boost">Ridge boost</button><button type="button" data-image-extrusion="trough-boost">Trough boost</button>
                     <label class="compact-field"><span>Phase</span><input data-image-key="extrusion_phase_offset" type="number" min="0" max="0.99" step="0.01" value="0"></label>
                   </div>
@@ -840,7 +845,7 @@
               </label>
               <p class="dependent-control-hint" id="weaveHollowNotice" hidden>This model is hollow inside, so the fill stays in its wall. Turn on Ignore hollows to fill across it.</p>
               <p class="dependent-control-hint" id="weaveInteriorLockHint" hidden>A solid or infill interior needs discrete layers. Turn Vase mode · spiral rise off to fill the interior.</p>
-              <p class="dependent-control-hint" id="weaveInteriorProfileBlendHint" hidden>This pattern was fitted with profile blend, which rides the wall up and down in Z while a filled interior lays its fill flat. Profile blend is off for this print; choose Hollow to have it back.</p>
+              <p class="dependent-control-hint" id="weaveInteriorProfileBlendHint" hidden>This texture raises and lowers the wall as it climbs, which a filled interior can't follow. That part is off for this print; choose Hollow to have it back.</p>
               <div class="weave-control-block" id="weaveSolidBlock" hidden>
                 <div class="scope-subhead"><span>Solid</span><strong>dense on every layer</strong></div>
                 <fieldset class="segmented" id="weaveSolidPatternControl" aria-label="Solid fill pattern" aria-describedby="weaveSolidPatternHint" title="Crossing alternates the middle layers 45° and 135°, which bonds stronger. Spiral rings every layer instead, and reads as thrown pottery. Either way the bed face and the show face are spiralled.">
@@ -864,7 +869,7 @@
                 <div class="control-grid two-up">
                   <label class="field" title="Dense fill over the bed and over any part of the form with open air below it, such as the underside of a shelf or a flare, this many layers thick. The whole layer goes dense, not only the part over the open air. Zero leaves an open lattice base."><span>Base layers</span><input id="weaveInfillBaseLayers" type="number" value="0" min="0" step="1" inputmode="numeric"><small>floor skin</small></label>
                   <label class="field" title="Dense fill under any part of the form that has open air above it, the top and any shelf or dome on the way up, this many layers thick. The whole layer goes dense, not only the part under the open air. A layer under a wall that steps inward by more than half a coil goes dense too, so that wall has something to stand on. Zero leaves the form open at the top."><span>Roof layers</span><input id="weaveInfillCapLayers" type="number" value="0" min="0" step="1" inputmode="numeric"><small>roof skin</small></label>
-                  <label class="field" title="Just below each roof skin, rib spacing halves each layer so the roof has something to land on. Existing ribs stay exactly where they are; the new lines land midway. This is a ceiling, not a promise: the halving stops once the ribs reach the dense skin's own spacing, and stops early if the form has fewer sparse layers below the roof — so the ramp is often shorter than the number you type."><span>Roof ramp layers</span><input id="weaveInfillRampLayers" type="number" value="3" min="0" step="1" inputmode="numeric" aria-describedby="weaveInfillRampHint"><small>at most, below each roof</small><small class="dependent-control-hint" id="weaveInfillRampHint" hidden>No effect while Roof layers is 0.</small></label>
+                  <label class="field" title="Just below each roof skin, rib spacing halves each layer so the roof has something to land on. Existing ribs stay exactly where they are; the new lines land midway. This is the most layers it will use: the halving stops once the ribs reach the dense skin's own spacing, and stops early if the form has fewer sparse layers below the roof — so the ramp is often shorter than the number you type."><span>Roof ramp layers</span><input id="weaveInfillRampLayers" type="number" value="3" min="0" step="1" inputmode="numeric" aria-describedby="weaveInfillRampHint"><small>at most, below each roof</small><small class="dependent-control-hint" id="weaveInfillRampHint" hidden>No effect while Roof layers is 0.</small></label>
                 </div>
               </div>
               <div class="scope-subhead"><span>Bottom</span><strong>spirals under the wall</strong></div>
@@ -968,9 +973,9 @@
             <div class="section-body">
               <h2>Print</h2>
               <p class="section-copy">Which layers print, and how separate pieces take turns.</p>
-              <div class="weave-fact-line" id="weaveSliceFacts" aria-live="polite"><span>Layers —</span><span>Rings —</span><span>Samples —</span></div>
+              <div class="weave-fact-line" id="weaveSliceFacts" aria-live="polite"><span>Layers —</span></div>
               <label class="switch-row">
-                <span><strong>Print selected layers</strong><small>Layer numbers are one-based; both ends included. The selected wall band is rebased to the bed.</small></span>
+                <span><strong>Print selected layers</strong><small>Layer numbers are one-based; both ends included. The lowest layer you choose prints on the bed.</small></span>
                 <input id="weaveRangeEnabled" type="checkbox" role="switch" disabled>
               </label>
               <div class="control-grid two-up">
@@ -1016,10 +1021,10 @@
               </div>
             </details>
             <span class="nominal-chip weave-flow-legend" id="weaveFlowLegend" hidden>flow —</span>
-            <button class="icon-button" id="weaveFlowColorButton" type="button" title="This path has no local flow variation to color." aria-label="Color by clay flow" aria-pressed="false" disabled>
+            <button class="icon-button" id="weaveFlowColorButton" type="button" title="Every part of this path lays the same amount of clay, so there is nothing to color." aria-label="Color by clay flow" aria-pressed="false" disabled>
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5c3.2 4.1 6 7.2 6 10.6a6 6 0 1 1-12 0c0-3.4 2.8-6.5 6-10.6Z"/><path d="M9.5 14a2.6 2.6 0 0 0 2.4 2.7"/></svg>
             </button>
-            <button class="icon-button" id="weaveGcodeButton" type="button" title="Review the exact exported G-code beside the preview — the same bytes Download saves, line-synced with the scrubber." aria-label="Toggle the G-code review panel" aria-pressed="false" disabled>
+            <button class="icon-button" id="weaveGcodeButton" type="button" title="Read the G-code beside the preview. It is the file Download saves, and it follows the scrubber." aria-label="Toggle the G-code review panel" aria-pressed="false" disabled>
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4H6.5A1.5 1.5 0 0 0 5 5.5v13A1.5 1.5 0 0 0 6.5 20H8m8-16h1.5A1.5 1.5 0 0 1 19 5.5v13a1.5 1.5 0 0 1-1.5 1.5H16M9.5 9l-2 3 2 3m5-6 2 3-2 3"/></svg>
             </button>
             <span class="nominal-chip weave-tool-readout" id="weavePreviewToolReadout" hidden aria-live="polite"></span>
@@ -1033,7 +1038,7 @@
           <div class="empty-state" id="weaveEmptyState">
             <svg class="weave-empty-illustration" viewBox="0 0 200 180" aria-hidden="true"><path d="M51 134c4-19 12-32 14-51 2-16-4-31 0-42 8-20 62-20 70 0 4 11-2 26 0 42 2 19 10 32 14 51"/><path d="M56 118c25 8 63 8 88 0M61 91c22 7 56 7 78 0M64 62c21 6 51 6 72 0"/></svg>
             <h2 id="weaveEmptyTitle">Load a base mesh</h2>
-            <p id="weaveEmptyText">Clayline slices it into real rings before any pattern is applied.</p>
+            <p id="weaveEmptyText">Clayline slices it into layers first, then the pattern goes on.</p>
             <div class="empty-actions">
               <button class="secondary-button" id="weaveEmptyChooseModelButton" type="button" title="Open the model this print file was sliced from. It is placed as it printed." hidden>Choose the model…</button>
               <button class="secondary-button" id="weaveEmptyOpenProjectButton" type="button" title="Open a project file saved by Clayline. It brings back the design and every setting.">Open project…</button>
@@ -1042,7 +1047,7 @@
           <div class="weave-loading-state" id="weaveLoadingState" role="status" aria-live="polite" hidden>
             <div class="weave-skeleton skeleton-form" aria-hidden="true"></div>
             <div class="weave-skeleton skeleton-line" aria-hidden="true"></div>
-            <p id="weaveLoadingLabel">Reading mesh triangles…</p>
+            <p id="weaveLoadingLabel">Reading your model…</p>
           </div>
           <div class="error-state" id="weaveErrorState" role="alert" hidden>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8v5m0 3.5v.5M4.7 19h14.6L12 5 4.7 19Z"/></svg>
@@ -1055,12 +1060,12 @@
           <div class="weave-active-state" id="weaveActiveState" hidden>
             <div id="weaveToolpathHost" class="weave-toolpath-host" aria-label="Mesh Mode toolpath preview"></div>
             <ul class="weave-support-legend" id="weaveSupportLegend" aria-label="Support preview legend" hidden>
-              <li id="weaveSupportLegendNeeds" hidden><button id="weaveSupportWarningsToggle" type="button" aria-pressed="true" aria-label="Span warnings (red dots)" aria-controls="weaveToolpathHost"><i class="support-key-needs" aria-hidden="true"></i><span id="weaveSupportWarningsLabel">Span warnings on</span></button></li>
+              <li id="weaveSupportLegendNeeds" hidden><button id="weaveSupportWarningsToggle" type="button" aria-pressed="true" aria-label="Overhang warnings (red dots)" aria-controls="weaveToolpathHost"><i class="support-key-needs" aria-hidden="true"></i><span id="weaveSupportWarningsLabel">Overhang dots on</span></button></li>
               <li id="weaveSupportLegendClay" hidden><i class="support-key-clay" aria-hidden="true"></i><span id="weaveSupportLegendClayLabel">Added support clay</span></li>
               <li id="weaveSupportLegendGuide" hidden><i class="support-key-guide" aria-hidden="true"></i>Where a curtain will go</li>
             </ul>
             <p class="surface-pick-hint" id="weaveSurfacePickHint" role="status" aria-live="polite" hidden>Click the surface that should sit on the bed. Esc cancels.</p>
-            <div class="transient-stamp" id="weaveTransientStamp" role="status" aria-live="polite" aria-atomic="true" aria-busy="false" hidden title="A quick sketch of the change while you drag — release to rebuild the exact final path.">
+            <div class="transient-stamp" id="weaveTransientStamp" role="status" aria-live="polite" aria-atomic="true" aria-busy="false" hidden title="A quick sketch while you drag. Let go and Clayline redraws the real path.">
               <span>Rough preview</span>
               <span class="transient-working" id="weaveTransientWorking" hidden>
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h10M7 21h10M8 3c0 4 1.6 6.2 4 9-2.4 2.8-4 5-4 9m8-18c0 4-1.6 6.2-4 9 2.4 2.8 4 5 4 9"/></svg>
@@ -1068,7 +1073,7 @@
               </span>
             </div>
           </div>
-          <aside class="gcode-panel" id="weaveGcodePanel" hidden aria-label="Exact exported G-code, line-synced with the scrubber">
+          <aside class="gcode-panel" id="weaveGcodePanel" hidden aria-label="The G-code, following the scrubber">
             <div class="gcode-panel-head">
               <strong>Exported G-code</strong>
               <span class="gcode-panel-meta" id="weaveGcodeMeta">—</span>
@@ -1082,12 +1087,12 @@
                 <div class="gcode-lines" id="weaveGcodeLines"></div>
               </div>
             </div>
-            <p class="gcode-panel-foot">Same bytes as Download · click a line to move the playhead</p>
+            <p class="gcode-panel-foot">This is the file Download saves · click a line to jump to it in the preview</p>
           </aside>
         </div>
         <footer class="preview-footer">
           <span id="weaveCoordinateReadout">Work area from selected printer profile</span>
-          <span id="weavePreviewTruth">The preview is the exact path the export writes</span>
+          <span id="weavePreviewTruth">This is the path your printer will follow.</span>
         </footer>
       </section>
 
@@ -1106,7 +1111,7 @@
           <p class="physical-readout" id="weaveSupportBasis" hidden></p>
           <p class="physical-readout" id="weaveSupportAdded" hidden></p>
           <p class="field-hint" id="weaveSupportCurtainTarget" hidden></p>
-          <label class="switch-row"><span>Show span warnings (red dots)</span><input id="weaveShowSupportNeeds" type="checkbox" role="switch" checked></label>
+          <label class="switch-row"><span>Show overhang warnings (red dots)</span><input id="weaveShowSupportNeeds" type="checkbox" role="switch" checked></label>
           <label class="switch-row" id="weaveSupportColorRow" hidden><span>Color supports blue</span><input id="weaveSupportColors" type="checkbox" role="switch" checked></label>
               <div class="warning-detail weave-support-diagnostic" id="weaveSupportDiagnostic" hidden>
                 <p class="warning-raw" id="weaveSupportDiagnosticMessage"></p>
@@ -1140,13 +1145,13 @@
           <div class="metric"><span>Stack height</span><strong id="weaveStatStack">—</strong></div>
         </section>
         <details class="audit-details" id="weaveAuditDetails">
-          <summary>Path, mesh, profile and pattern</summary>
-          <div class="audit-grid" id="weaveAuditGrid"><span>State</span><strong>No final path yet</strong></div>
+          <summary title="Where the print stands, how much clay it lays, how far it travels, the printer, and every setting of this job.">Job details</summary>
+          <div class="audit-grid" id="weaveAuditGrid"><span>Status</span><strong>Not sliced yet</strong></div>
           <div class="parameter-dump" id="weaveParameterDump"></div>
         </details>
         <section class="warning-section" id="weaveWarningSection" hidden>
-          <div class="subheading"><h3>Warnings</h3><span id="weaveWarningScope">source layers</span></div>
-          <div class="warning-list" id="weaveWarningList"><p class="quiet-empty">Mesh facts and final-path warnings appear here.</p></div>
+          <div class="subheading"><h3>Warnings</h3><span id="weaveWarningScope">on your form</span></div>
+          <div class="warning-list" id="weaveWarningList"><p class="quiet-empty">Anything worth a look before printing appears here.</p></div>
         </section>
         <div class="export-actions" id="weaveExportActions" hidden>
           <button class="secondary-button" id="weaveDownloadButton" type="button" disabled>
@@ -1165,20 +1170,22 @@
             <p class="eyebrow">Wall workflow</p>
             <h1>From sculpture to wall</h1>
           </div>
-          <button class="icon-button" id="tessResetButton" type="button" title="Put the wall, the tiles, the tile design and the printer settings back to where they started. The relief stays loaded, and so do the File type, Print files and Save into choices." aria-label="Reset Tessellations settings">
+          <button class="icon-button" id="tessResetButton" type="button" title="Put the wall, the tiles and the tile design back to where they started. The relief stays loaded, and so do the File type, Print files and Save into choices. Printer settings are shared with Mesh Mode and stay as they are." aria-label="Reset Tessellations settings">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8v-4m0 0h4M4 4l3.2 3.2a7 7 0 1 1-1.5 7.6"/></svg>
           </button>
         </div>
 
         <div class="rail-scroll">
+          <!-- Mesh Mode's Printer panel sits here while the wall is showing (requested 2026-12-06). -->
+          <div class="tess-printer-host" id="tessPrinterHost"></div>
           <section class="rail-section tess-section is-active" data-section="relief">
-            <div class="section-index">01</div>
+            <div class="section-index">02</div>
             <div class="section-body">
               <h2>Relief</h2>
               <p class="section-copy">Load the sculpture that will cover the wall, or start from a blank one.</p>
-              <label class="drop-zone" id="tessDropZone" for="tessFileInput" title="Load one relief: a 3D model with a sculpted face and a flat back (STL, OBJ, PLY or 3MF), or a picture whose lightest parts stand highest off the wall.">
+              <label class="drop-zone" id="tessDropZone" for="tessFileInput" title="A 3D model with a sculpted face and a flat back (STL, OBJ, PLY or 3MF) becomes the relief. A picture goes on a blank wall of its proportions as an Image, ready to size under Images.">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5M5 14v4.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V14"/></svg>
-                <span><strong>Drop a relief here</strong><small>a 3D model · or a picture, light is high</small></span>
+                <span><strong>Drop a relief here</strong><small>a 3D model · or a picture, as an Image</small></span>
                 <input id="tessFileInput" type="file" accept=".stl,.obj,.ply,.3mf,.png,.jpg,.jpeg,.tif,.tiff,.webp,.bmp,.heic,.heif,model/stl,model/obj,model/3mf,image/png,image/jpeg,image/tiff,image/webp,image/bmp,image/heic,image/heif">
               </label>
               <button class="secondary-button compact-button tess-blank-button" id="tessBlankButton" type="button" title="Start a wall with no sculpture on it: a flat face at the size and number of tiles you choose, ready for Weaves and Images.">New blank relief</button>
@@ -1194,88 +1201,158 @@
           </section>
 
           <section class="rail-section tess-section" data-section="size">
-            <div class="section-index">02</div>
+            <div class="section-index">03</div>
             <div class="section-body">
               <h2>Wall</h2>
               <p class="section-copy">The size of the whole piece on the wall, after firing.</p>
               <div class="control-grid two-up">
                 <label class="field" title="How wide the finished piece is on the wall, after firing, from the outer edge of the first tile to the outer edge of the last. A loaded relief keeps its proportions, so its height follows. A blank relief takes any width."><span>Width (mm)</span><input id="tessWallWidth" type="number" value="600" min="20" step="1" data-unit="mm"></label>
                 <label class="field" title="How tall the finished piece is on the wall, after firing, from the bottom edge of the bottom row to the top edge of the top row. A loaded relief keeps its proportions, so its width follows. A blank relief takes any height."><span>Height (mm)</span><input id="tessWallHeight" type="number" min="20" step="1" data-unit="mm"></label>
-                <label class="field" id="tessReliefDepthField" for="tessReliefDepth" title="How far the highest point of the relief stands above its lowest, after firing. For a 3D model it starts in proportion to the sculpture; for a picture, three coil widths deep. A shallower relief keeps more of its steep edges."><span>Relief depth (mm) <button type="button" class="follow-chip" id="tessReliefDepthFollow" aria-pressed="true" title="Clayline's starting depth: in proportion to a 3D model, three coil widths for a picture. Type a depth to take over; click to follow again.">auto</button></span><input id="tessReliefDepth" type="number" min="0" step="0.5" data-unit="mm"></label>
+                <label class="field" id="tessReliefDepthField" for="tessReliefDepth" title="How far the highest point of the relief stands above its lowest, after firing. It starts in proportion to the sculpture. A shallower relief keeps more of its steep edges."><span>Relief depth (mm) <button type="button" class="follow-chip" id="tessReliefDepthFollow" aria-pressed="true" title="Clayline's starting depth, in proportion to the sculpture. Type a depth to take over; click to follow again.">auto</button></span><input id="tessReliefDepth" type="number" min="0" step="0.5" data-unit="mm"></label>
                 <label class="field" title="How much your clay shrinks from wet to fired, as a percentage. Every tile is printed that much larger, so the fired wall comes out at the size above."><span>Clay shrinkage (%)</span><input id="tessShrinkage" type="number" value="0" min="0" max="30" step="0.5"></label>
               </div>
               <p class="field-hint" id="tessShrinkageHint">Clay shrinks as it dries and fires. Enter your clay's total shrinkage and every tile is printed that much larger.</p>
+              <p class="control-label tess-outline-label" id="tessOutlineLabel">Outline</p>
+              <fieldset class="segmented tess-outline-control" id="tessOutlineControl" aria-labelledby="tessOutlineLabel" aria-describedby="tessOutlineHint" title="The shape of the whole piece on the wall. Rectangle fills the width and height. Oval fills them too, and is a circle when they are equal. Follow the relief takes the outline of a 3D model whose back is not a rectangle. Drawn is a line you shape yourself in the Outline view. The tiles are laid as always, then cut by the outline: the tiles it cuts print as part tiles.">
+                <label><input type="radio" name="tessOutline" value="rectangle" checked><span>Rectangle</span></label>
+                <label><input type="radio" name="tessOutline" value="oval"><span>Oval</span></label>
+                <label><input type="radio" name="tessOutline" value="relief"><span>Follow the relief</span></label>
+                <label><input type="radio" name="tessOutline" value="drawn"><span>Drawn</span></label>
+              </fieldset>
+              <p class="field-hint" id="tessOutlineHint" aria-live="polite" hidden></p>
               <p class="field-hint" id="tessWallReadout" aria-live="polite"></p>
             </div>
           </section>
 
           <section class="rail-section tess-section" data-section="grid">
-            <div class="section-index">03</div>
+            <div class="section-index">04</div>
             <div class="section-body">
               <h2>Tiles</h2>
-              <p class="section-copy">How the wall is cut into tiles. Give a count, or a tile size.</p>
+              <p class="section-copy">How the wall is cut into tiles.</p>
+              <!-- The tiles' shape (requested 2026-12-07). -->
+              <p class="control-label tess-shape-label" id="tessShapeLabel">Tile shape</p>
+              <fieldset class="segmented tess-shape-control" id="tessShapeControl" aria-labelledby="tessShapeLabel" title="How the wall is cut. Rectangles make a plain grid. Bricks move every other row half a tile along, with part bricks at the wall's sides. Triangles point up, then down, with their tips cut flat. Hexagons nest each row into the one below and print standing on an upright side. Diamonds have their top and bottom points cut flat so each stands on a flat, and the wall's sides zigzag with the tiles; wide diamonds are turned a quarter, so their sides are the flats and the wall's top and bottom zigzag. Fish scales have a shallow round bottom and a pointed top, each row nesting into the one below; each prints standing on a straight side. Hexagons, fish scales and wide diamonds take a cleat or a ledge; triangles, tall diamonds and leaning bricks have flat backs.">
+                <label><input type="radio" name="tessShape" value="rectangle" checked><span>Rectangles</span></label>
+                <label><input type="radio" name="tessShape" value="brick"><span>Bricks</span></label>
+                <label><input type="radio" name="tessShape" value="triangle"><span>Triangles</span></label>
+                <label><input type="radio" name="tessShape" value="hexagon"><span>Hexagons</span></label>
+                <label><input type="radio" name="tessShape" value="diamond"><span>Diamonds</span></label>
+                <label><input type="radio" name="tessShape" value="fish_scale"><span>Fish scales</span></label>
+              </fieldset>
+              <div class="tess-bricks" id="tessBricksGroup" hidden>
+                <p class="control-label tess-brick-kind-label" id="tessBrickKindLabel">Bricks</p>
+                <fieldset class="segmented tess-brick-kind-control" id="tessBrickKindControl" aria-labelledby="tessBrickKindLabel" title="Level bricks have upright ends and print like any tile. Leaning bricks have slanted ends, like the bricks of the pyramid on a dollar bill: each prints on a long side and has a flat back.">
+                  <label><input type="radio" name="tessBrickKind" value="level" checked><span>Level</span></label>
+                  <label><input type="radio" name="tessBrickKind" value="leaning"><span>Leaning</span></label>
+                </fieldset>
+                <div class="control-grid">
+                  <label class="field" id="tessBrickLeanField" title="How far each brick's ends slant from upright, in degrees. Below 0 they slant the other way. At a 5 mm coil and 1.5 mm layers, up to about 39° prints with no warning and up to about 47° with one." hidden><span>Lean (°)</span><input id="tessBrickLean" type="number" value="30" min="-89" max="89" step="1"></label>
+                </div>
+              </div>
+              <!-- Diamonds: tall, or turned a quarter to stand on a side (requested 2026-12-07). -->
+              <div class="tess-diamonds" id="tessDiamondsGroup" hidden>
+                <p class="control-label tess-diamond-kind-label" id="tessDiamondKindLabel">Diamonds</p>
+                <fieldset class="segmented tess-diamond-kind-control" id="tessDiamondKindControl" aria-labelledby="tessDiamondKindLabel" title="Tall diamonds have their flats at the top and bottom and print standing on the bottom or top one. Wide diamonds are the same shape turned a quarter: their flats are their sides, and each prints standing on its left or right one.">
+                  <label><input type="radio" name="tessDiamondKind" value="tall" checked><span>Tall</span></label>
+                  <label><input type="radio" name="tessDiamondKind" value="wide"><span>Wide</span></label>
+                </fieldset>
+              </div>
+              <!-- Triangles and diamonds: the flat their points are cut to (requested 2026-12-07). -->
+              <div class="control-grid" id="tessPointFlatGroup" hidden>
+                <label class="field" id="tessPointFlatField" for="tessPointFlat" title="How wide each triangle's tips, or each diamond's two points, are cut, after firing, so every tile has a flat to stand on and a flat to finish on. A wider flat makes the tiles smaller. A wide diamond's cleat or ledge runs along this flat, so with one chosen the flat starts long enough for its rail."><span>Flat at the points (mm) <button type="button" class="follow-chip" id="tessPointFlatFollow" aria-pressed="true" title="The narrowest flat that prints: four coil widths, or on wide diamonds with a cleat or a ledge, the narrowest that holds its groove. Type a width to take over; click to follow again.">auto</button></span><input id="tessPointFlat" type="number" min="1" step="0.5" data-unit="mm"></label>
+              </div>
+              <!-- Tile sizes: all the same, in steps or smoothly around a point on the wall (requested 2026-12-07). -->
+              <p class="control-label tess-sizes-label" id="tessTileSizesLabel">Tile sizes</p>
+              <fieldset class="segmented tess-sizes-control" id="tessTileSizesControl" aria-labelledby="tessTileSizesLabel" title="All the same cuts the wall into tiles of one size. In steps keeps the tiles near a point you place on the wall whole, and splits the tiles further out into four smaller tiles, then four again. Smoothly makes the tiles biggest at the point and smaller little by little further out, each standing on one of its own edges at its own angle. Across and Up set the biggest tiles.">
+                <label><input type="radio" name="tessTileSizes" value="same" checked><span>All the same</span></label>
+                <label><input type="radio" name="tessTileSizes" value="steps"><span>In steps</span></label>
+                <label><input type="radio" name="tessTileSizes" value="smooth"><span>Smoothly</span></label>
+              </fieldset>
+              <div class="tess-steps" id="tessStepsGroup" hidden>
+                <p class="field-hint" id="tessStepsHint" aria-live="polite">Click the wall where the biggest tiles go. Tiles further out split into smaller ones.</p>
+                <div class="control-grid two-up">
+                  <label class="field" id="tessPointAcrossField" for="tessPointAcross" title="Where the biggest tiles go: how far the point is from the wall's left edge, after firing. Drag the dot on the wall, or type a distance."><span>Point across (mm)</span><input id="tessPointAcross" type="number" min="0" step="1" data-unit="mm"></label>
+                  <label class="field" id="tessPointUpField" for="tessPointUp" title="Where the biggest tiles go: how far the point is up from the wall's bottom edge, after firing. Drag the dot on the wall, or type a distance."><span>Point up (mm)</span><input id="tessPointUp" type="number" min="0" step="1" data-unit="mm"></label>
+                  <label class="field" id="tessRingField" for="tessRing" title="How far the ring reaches from the point, after firing: where the smallest tiles start in steps, or where tiles are small again when they change size smoothly. Drag the ring on the wall, or type a distance. It may reach past the wall."><span>Ring (mm)</span><input id="tessRing" type="number" min="1" step="1" data-unit="mm"></label>
+                  <label class="field" id="tessSizesField" for="tessSizes" title="How many sizes of tile the wall has, the biggest included. Each size is a quarter of the one before: half as wide and half as tall."><span>Sizes <button type="button" class="follow-chip" id="tessSizesFollow" aria-pressed="true" title="The most sizes whose smallest tiles still print, up to 4. Type a number to take over; click to follow again.">auto</button></span><input id="tessSizes" type="number" min="1" max="4" step="1"></label>
+                  <label class="field" id="tessSmallestField" for="tessSmallest" title="The width of the smallest tiles, after firing: the size tiles come back to beyond the ring. Across and Up set the biggest tiles, at the point." hidden><span>Smallest tile (mm) <button type="button" class="follow-chip" id="tessSmallestFollow" aria-pressed="true" title="Half as wide as the biggest tiles. Type a width to take over; click to follow again.">auto</button></span><input id="tessSmallest" type="number" min="1" step="1" data-unit="mm"></label>
+                </div>
+              </div>
               <div class="control-grid two-up">
                 <label class="field" title="How many tiles sit side by side along the wall."><span>Across</span><input id="tessColumns" type="number" value="6" min="1" max="200" step="1"></label>
                 <label class="field" title="How many rows of tiles the wall has, bottom to top."><span>Up</span><input id="tessRows" type="number" value="3" min="1" max="200" step="1"></label>
-                <label class="field" title="The width of one tile after firing. Type a size and Clayline uses the whole number of tiles that comes nearest."><span>Tile width (mm)</span><input id="tessTileWidth" type="number" min="1" step="1" data-unit="mm"></label>
-                <label class="field" title="The height of one tile after firing. Type a size and Clayline uses the whole number of rows that comes nearest."><span>Tile height (mm)</span><input id="tessTileHeight" type="number" min="1" step="1" data-unit="mm"></label>
+                <label class="field" title="The width of one tile after firing, or of the biggest tiles when they come in steps or change size smoothly. Type a width and the wall grows or shrinks to fit the same number of tiles across. A loaded relief keeps its proportions, so its height follows."><span>Tile width (mm)</span><input id="tessTileWidth" type="number" min="1" step="1" data-unit="mm"></label>
+                <label class="field" title="The height of one tile after firing, or of the biggest tiles when they come in steps or change size smoothly. Type a height and the wall grows or shrinks to fit the same number of rows. A loaded relief keeps its proportions, so its width follows."><span>Tile height (mm)</span><input id="tessTileHeight" type="number" min="1" step="1" data-unit="mm"></label>
                 <label class="field" title="The space left between neighbouring tiles on the wall, after firing."><span>Gap between tiles (mm)</span><input id="tessJoint" type="number" value="3" min="0" max="50" step="0.5" data-unit="mm"></label>
               </div>
+              <p class="field-hint" id="tessGridHint">Give a count and the tiles fit the wall, or a tile size and the wall fits the tiles.</p>
               <p class="field-hint" id="tessGridReadout" aria-live="polite"></p>
             </div>
           </section>
 
           <section class="rail-section tess-section" data-section="hanging">
-            <div class="section-index">04</div>
+            <div class="section-index">05</div>
             <div class="section-body">
               <h2>Tile design</h2>
               <p class="section-copy">How each tile hangs on the wall.</p>
               <fieldset class="segmented tess-design-control" id="tessDesignControl" aria-label="Tile design" aria-describedby="tessDesignHint">
                 <label><input type="radio" name="tessDesign" value="cleat" checked><span>Cleat tile</span></label>
+                <label><input type="radio" name="tessDesign" value="ledge"><span>Ledge tile</span></label>
                 <label><input type="radio" name="tessDesign" value="flat"><span>Flat tile</span></label>
+                <label title="An experiment: each layer is one coil laid along the tile's face, back and forth in one unbroken line. Nothing checks whether it stands while it prints."><input type="radio" name="tessDesign" value="line"><span>One-line tile <small class="experimental-mark tess-experimental">experimental</small></span></label>
               </fieldset>
               <p class="field-hint" id="tessDesignHint">A groove along the back hooks over a wooden rail whose top edge is cut at 45°. One rail carries a whole row.</p>
-              <div class="control-grid two-up" id="tessRailFields">
-                <label class="field" title="How thick the rail is, from the wall out. A 1 × 2 board is 19 mm. The rail is not fired, so this is its real size."><span>Rail thickness (mm)</span><input id="tessRailThickness" type="number" value="19" min="5" max="60" step="0.5" data-unit="mm"></label>
-                <label class="field" title="How tall the rail is, from its bottom edge to the top of its cut edge. A 1 × 2 board is 38 mm."><span>Rail height (mm)</span><input id="tessRailHeight" type="number" value="38" min="10" max="150" step="0.5" data-unit="mm"></label>
-              </div>
-              <p class="field-hint tess-caution" id="tessShrinkageCaution" role="status" hidden>With shrinkage at 0 the groove fires too small for the rail. Enter your clay's shrinkage under Wall before you print cleat tiles.</p>
-              <div class="control-grid">
-                <label class="field" for="tessBodyDepth" title="How far the lowest part of a tile's face stands off the wall, after firing. The relief is added on top of it. It starts at the depth this tile design is drawn for."><span>Tile depth (mm) <button type="button" class="follow-chip" id="tessBodyDepthFollow" aria-pressed="true" title="The depth this tile design is drawn for. Type a depth to take over; click to follow again.">auto</button></span><input id="tessBodyDepth" type="number" min="1" step="0.5" data-unit="mm"></label>
-              </div>
-              <details class="advanced-controls" id="tessRailAdvanced">
-                <summary>Advanced</summary>
-                <div class="control-grid">
-                  <label class="field" title="Room left around the rail inside the groove after firing, so a tile still slides on when the clay has warped a little."><span>Room around the rail (mm)</span><input id="tessRailClearance" type="number" value="2" min="0" max="10" step="0.5" data-unit="mm"></label>
+              <!-- The folded heading's line, kept by tessellations.js and read by studio-controls.js. -->
+              <span id="tessDesignSummary" hidden></span>
+              <p class="field-hint tess-caution" id="tessDesignMadeFlat" role="status" hidden>These tiles are flat for now.</p>
+              <div class="tess-hanger-size" id="tessHangerSize">
+                <div class="scope-subhead tess-hanger-heading"><span id="tessHangerHeading">Cleat size</span></div>
+                <p class="field-hint tess-rail-hint">The wooden rail, measured as it sits on the wall.</p>
+                <!-- The rail seen from the side, so each box says which way it measures (requested 2026-12-07). -->
+                <figure class="tess-rail-figure" aria-hidden="true">
+                  <svg viewBox="0 0 250 132">
+                    <defs><marker id="tessRailArrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L8 4 L0 8 z"></path></marker></defs>
+                    <rect class="tess-rail-wall" x="0" y="2" width="14" height="128"></rect>
+                    <text class="tess-rail-word" x="9" y="66" transform="rotate(-90 9 66)" text-anchor="middle">wall</text>
+                    <polygon class="tess-rail-groove tess-rail-cleat" points="14,56 62,8 62,114 14,114"></polygon>
+                    <polygon class="tess-rail-groove tess-rail-ledge" points="14,14 62,14 62,114 14,114"></polygon>
+                    <polygon class="tess-rail-wood tess-rail-cleat" points="14,62 54,22 54,106 14,106"></polygon>
+                    <rect class="tess-rail-wood tess-rail-ledge" x="14" y="22" width="40" height="84"></rect>
+                    <text class="tess-rail-word" x="34" y="98" text-anchor="middle">rail</text>
+                    <line class="tess-rail-measure" x1="15" y1="121" x2="53" y2="121"></line>
+                    <text class="tess-rail-label" x="70" y="125">out from the wall</text>
+                    <line class="tess-rail-measure" x1="74" y1="23" x2="74" y2="105"></line>
+                    <text class="tess-rail-label" x="82" y="68">up the wall</text>
+                    <text class="tess-rail-label tess-rail-room" x="70" y="12">room around it, in the groove</text>
+                  </svg>
+                </figure>
+                <div class="control-grid two-up" id="tessRailFields">
+                  <label class="field" title="How far the rail stands out from the wall. A 1 × 2 board screwed flat to the wall stands 19 mm out. The rail is not fired, so this is its real size."><span>Out from the wall (mm)</span><input id="tessRailThickness" type="number" value="19" step="0.5" data-unit="mm"></label>
+                  <label class="field" title="How tall the rail is, from its bottom edge to its top edge. A 1 × 2 board screwed flat to the wall is 38 mm tall."><span>Up the wall (mm)</span><input id="tessRailHeight" type="number" value="38" step="0.5" data-unit="mm"></label>
                 </div>
-              </details>
-            </div>
-          </section>
-
-          <section class="rail-section tess-section" data-section="weaves">
-            <div class="section-index">05</div>
-            <div class="section-body">
-              <h2>Weaves and Images</h2>
-              <p class="section-copy">Lay Mesh Mode's Weaves and Images on the wall's face. They run on from tile to tile.</p>
-              <label class="switch-row" id="tessPatternRow" title="Lays the Weaves and Images below on the face of every tile, as one pattern over the whole wall. Waves run up each tile, and Twist steps them across it layer by layer: at Twist 0 the ridges run level along the wall. An Image hangs upright, and its Position starts from the middle of the wall. Skip layers and the fades count each tile's own layers. The same Weaves and Images are Mesh Mode's: a change here shows there too."><span><strong>Weaves and Images</strong><small id="tessPatternHint">Off: the wall prints as the relief alone.</small></span><input id="tessPattern" type="checkbox" role="switch"></label>
-            </div>
-          </section>
-          <div class="tess-pattern-host" id="tessPatternHost" hidden></div>
-
-          <section class="rail-section tess-section" data-section="coil">
-            <div class="section-index">06</div>
-            <div class="section-body">
-              <h2>Printer and coil</h2>
-              <p class="section-copy">The printer and the coil the tiles are drawn for.</p>
+                <div class="control-grid">
+                  <label class="field" id="tessRailClearanceField" title="Room left around the rail inside the tile's groove after firing, so a tile still slides on when the clay has warped a little."><span>Room around it (mm)</span><input id="tessRailClearance" type="number" value="2" step="0.5" data-unit="mm"></label>
+                </div>
+                <p class="field-hint" id="tessHangerNeeds" aria-live="polite" title="What this hanger needs, worked out from the rail, the room around it and the coil width: the least tile size after firing. A cleat's sloped hook needs a rail two and a half coils thick; on a thinner rail the hook's top is square and rests on the rail's top edge. When the tiles don't fit it, the tiles are made flat, and Warnings says why." hidden></p>
+              </div>
+              <!-- A one-line tile's brackets (requested 2026-12-07). -->
+              <div class="tess-brackets" id="tessBracketsGroup" hidden>
+                <label class="tess-bracket-check" id="tessBracketsRow" title="Two short upright walls, one at each end of the tile, laid in the same line as its face. They help the tile stand while it prints. Once the tile is firm, wire them off."><input id="tessBrackets" type="checkbox" checked><span>Brackets to wire off</span></label>
+                <label class="field" id="tessBracketLengthField" title="How far each bracket runs straight back from the face, after firing. Longer brackets stand steadier and take more clay to wire off."><span>Bracket length (mm)</span><input id="tessBracketLength" type="number" value="30" min="5" max="150" step="1" data-unit="mm"></label>
+              </div>
+              <p class="field-hint tess-caution" id="tessShrinkageCaution" role="status" hidden>With shrinkage at 0 the hook on the back fires too small for the rail. Enter your clay's shrinkage under Wall before you print.</p>
               <div class="control-grid">
-                <label class="field" title="The printer the tiles will be printed on. Clayline checks that one tile fits it."><span>Printer</span><select id="tessProfile"><option value="potterbot-xl" selected>PotterBot 10 XL · verified reference</option></select></label>
+                <label class="field" id="tessBodyDepthField" for="tessBodyDepth" title="How far the lowest part of a tile's face stands off the wall, after firing. The relief is added on top of it. It starts at the depth this tile design is drawn for."><span>Tile depth (mm) <button type="button" class="follow-chip" id="tessBodyDepthFollow" aria-pressed="true" title="The depth this tile design is drawn for. Type a depth to take over; click to follow again.">auto</button></span><input id="tessBodyDepth" type="number" min="1" step="0.5" data-unit="mm"></label>
               </div>
-              <div class="control-grid two-up">
-                <label class="field" title="The width of the coil your printer lays, in millimetres. Use the Coil width you print with in Mesh Mode."><span><span class="field-word">Coil width (mm)</span></span><input id="tessCoil" type="number" value="5" min="1" max="15" step="0.1"></label>
-                <label class="field" title="The height of one layer, in millimetres. Use the Layer height you print with in Mesh Mode."><span><span class="field-word">Layer height (mm)</span></span><input id="tessLayer" type="number" value="1.5" min="0.3" max="6" step="0.1"></label>
-              </div>
-              <p class="field-hint" id="tessCoilHint">Each file is drawn half a coil inside the clay, so a tile comes out at its true size only at this coil width. Print with the same Coil width and Layer height in Mesh Mode.</p>
-              <details class="advanced-controls">
+              <!-- Which edge a tile stands on while it prints (requested 2026-12-07). -->
+              <p class="control-label tess-edge-label" id="tessStandOnLabel">Prints standing on</p>
+              <fieldset class="segmented tess-edge-control" id="tessStandOnControl" aria-labelledby="tessStandOnLabel" title="The edge of the tile that stands on the printer. It decides which way the relief leans while the tile prints, and which way the coil lines run on the wall: on the bottom or top edge they run across the wall.">
+                <label><input type="radio" name="tessStandOn" value="left" checked><span>Left edge</span></label>
+                <label><input type="radio" name="tessStandOn" value="bottom"><span>Bottom edge</span></label>
+                <label><input type="radio" name="tessStandOn" value="right"><span>Right edge</span></label>
+                <label><input type="radio" name="tessStandOn" value="top"><span>Top edge</span></label>
+              </fieldset>
+              <details class="advanced-controls" id="tessRailAdvanced">
                 <summary>Advanced</summary>
                 <div class="control-grid">
                   <label class="field" title="How far one layer of clay may sit to the side of the layer below it, as a share of the coil width. Edges of the relief that climb faster than this are eased into slopes, so no coil is laid over nothing."><span>Most a layer may lean (coil widths)</span><input id="tessLean" type="number" value="0.4" min="0.1" max="0.6" step="0.05"></label>
@@ -1283,6 +1360,16 @@
               </details>
             </div>
           </section>
+
+          <section class="rail-section tess-section" data-section="weaves">
+            <div class="section-index">06</div>
+            <div class="section-body">
+              <h2>Weaves and Images</h2>
+              <p class="section-copy">Lay Mesh Mode's Weaves and Images on the wall's face. They run on from tile to tile.</p>
+              <label class="switch-row" id="tessPatternRow" title="Lays the Weaves and Images below on the face of every tile, as one pattern over the whole wall. Waves run up each tile, and Twist steps them across it layer by layer: at Twist 0 the ridges run level along the wall. An Image hangs upright, and its Position starts from the middle of the wall. Skip layers and the fades count each tile's own layers. The same Weaves and Images are Mesh Mode's: a change here shows there too."><span><strong>Weaves and Images</strong><small id="tessPatternHint">Off: the wall prints as the relief alone.</small></span><input id="tessPattern" type="checkbox" role="switch"></label>
+            </div>
+          </section>
+          <div class="tess-pattern-host" id="tessPatternHost" hidden></div>
 
           <section class="rail-section tess-section" data-section="files">
             <div class="section-index">07</div>
@@ -1294,13 +1381,14 @@
                 <label><input type="radio" name="tessFileType" value="stl"><span>STL</span></label>
               </fieldset>
               <p class="field-hint" id="tessFileTypeHint">Both kinds hold the tile in millimetres, at the size it prints.</p>
-              <label class="switch-row" id="tessPrintFilesRow" title="Saves a print file beside every tile, ready for the printer. Each one is what Mesh Mode would make if you opened that tile and sliced it as it stands: your clay flow, your start, the interior and the rest come from Mesh Mode as it is set now. Weaves and Images are laid only when they are switched on for this wall. The printer, the coil width and the layer height are this wall's."><span><strong>Print files</strong><small id="tessPrintFilesHint">One beside each tile, sliced the way Mesh Mode is set now.</small></span><input id="tessPrintFiles" type="checkbox" role="switch" checked></label>
+              <label class="switch-row" id="tessPrintFilesRow" title="Saves a print file beside every tile, ready for the printer. Each one is what Mesh Mode would make if you opened that tile and sliced it as it stands: your clay flow, your start, the interior and the rest come from Mesh Mode as it is set now. Weaves and Images are laid only when they are switched on for this wall."><span><strong>Print files</strong><small id="tessPrintFilesHint">One beside each tile, sliced the way Mesh Mode is set now.</small></span><input id="tessPrintFiles" type="checkbox" role="switch" checked></label>
               <p class="field-hint tess-caution" id="tessPrintFilesCaution" role="status" hidden></p>
             </div>
           </section>
         </div>
 
         <div class="slice-dock tess-slice-dock">
+          <p class="tess-clay-readout" id="tessClayReadout" aria-live="polite" hidden></p>
           <div class="tess-save-into">
             <label class="field" title="The folder the tiles are saved into. Clayline makes a new folder inside it for each wall, so two sets of tiles never mix."><span>Save into</span><input id="tessFolder" type="text" spellcheck="false" autocomplete="off" autocapitalize="off"></label>
             <button class="secondary-button compact-button" id="tessChooseFolder" type="button" title="Pick the folder the tiles are saved into." hidden>Choose…</button>
@@ -1320,6 +1408,11 @@
             <p class="eyebrow">Wall preview</p>
             <strong id="tessPreviewTitle">No relief loaded</strong>
           </div>
+          <div class="tabs tess-view-tabs" id="tessViewTabs" role="tablist" aria-label="Wall preview">
+            <button id="tessWallTab" class="tab is-active" type="button" role="tab" aria-selected="true" aria-controls="tessWallState" tabindex="0" data-tess-look="wall" title="The wall as a flat picture, with each tile and its name. Click a tile to pick it.">Wall</button>
+            <button id="tess3dTab" class="tab" type="button" role="tab" aria-selected="false" aria-controls="tess3dState" tabindex="-1" data-tess-look="3d" title="The whole wall in the round. Drag to turn it, scroll to zoom, right-drag or shift-drag to slide it. Double-click returns it to the view it opened with.">3D</button>
+            <button id="tessOutlineTab" class="tab" type="button" role="tab" aria-selected="false" aria-controls="tessOutlineState" tabindex="-1" data-tess-look="outline" title="The wall's outline as a line of points you can shape: click the line to add a point, drag a point to move it, and double-click a point or press Delete to take it away.">Outline</button>
+          </div>
           <div class="preview-actions">
             <span class="nominal-chip tess-status-chip" id="tessResponseState">Empty</span>
           </div>
@@ -1330,7 +1423,7 @@
             <h2>Load a relief</h2>
             <p>Clayline cuts it into tiles you print one at a time and hang as one piece.</p>
             <div class="empty-actions">
-              <button class="secondary-button" id="tessEmptyChooseButton" type="button" title="Choose a 3D model of a relief, or a picture whose lightest parts stand highest off the wall.">Choose a relief…</button>
+              <button class="secondary-button" id="tessEmptyChooseButton" type="button" title="Choose a 3D model to be the relief, or a picture to lay on a blank wall as an Image.">Choose a relief…</button>
               <button class="secondary-button" id="tessEmptyBlankButton" type="button" title="Start a wall with no sculpture on it: a flat face at the size and number of tiles you choose, ready for Weaves and Images.">New blank relief</button>
             </div>
           </div>
@@ -1345,12 +1438,39 @@
             <p id="tessErrorMessage"></p>
             <ul class="tess-problem-list" id="tessProblemList"></ul>
           </div>
-          <div class="tess-wall-state" id="tessWallState" hidden>
+          <div class="tess-wall-state" id="tessWallState" role="tabpanel" aria-labelledby="tessWallTab" hidden>
             <div class="tess-wall" id="tessWall">
               <img id="tessWallPicture" alt="The wall as it will print">
               <div class="tess-wall-grid" id="tessWallGrid" role="group" aria-label="Tiles on the wall" tabindex="0"></div>
+              <p class="tess-turn-caption" id="tessTurnCaption" hidden></p>
             </div>
             <div class="transient-stamp" id="tessWorking" role="status" aria-live="polite" hidden><span>Working…</span></div>
+          </div>
+          <div class="tess-3d-state" id="tess3dState" role="tabpanel" aria-labelledby="tess3dTab" hidden>
+            <div class="tess-3d-view" id="tess3dView" role="img" aria-label="The whole wall in the round"></div>
+            <div class="tess-3d-views" id="tess3dViews" role="group" aria-label="Look at the wall" hidden>
+              <button class="secondary-button compact-button" type="button" data-tess-view="front" title="Look at the wall straight on, from in front.">Front</button>
+              <button class="secondary-button compact-button" type="button" data-tess-view="side" title="Look along the wall from its right end, to see the backs of the tiles from the side.">Side</button>
+              <button class="secondary-button compact-button" type="button" data-tess-view="back" title="Look at the wall from behind, to see the backs of the tiles.">Back</button>
+            </div>
+            <p class="tess-3d-note" id="tess3dNote" role="status" hidden>This computer can't show the wall in 3D. Wall shows it flat, with every tile.</p>
+            <div class="transient-stamp" id="tess3dWorking" role="status" aria-live="polite" hidden><span>Working…</span></div>
+          </div>
+          <div class="tess-outline-state" id="tessOutlineState" role="tabpanel" aria-labelledby="tessOutlineTab" hidden>
+            <div class="tess-outline-tools" id="tessOutlineTools" role="group" aria-label="Shape the outline">
+              <button class="secondary-button compact-button" id="tessOutlineOval" type="button" title="Start the outline again as an oval through a few points, smoothly curved, filling the wall's width and height.">Start from an oval</button>
+              <button class="secondary-button compact-button" id="tessOutlineCurrent" type="button" title="Start the drawn outline from the outline the wall has now: its rectangle's corners, its oval, or the sculpture's own outline.">Start from this outline</button>
+              <button class="secondary-button compact-button" id="tessOutlineSvgButton" type="button" title="Use a shape from an SVG file as the outline: its largest closed shape, scaled to fit the wall and centred on it.">Load an SVG shape…</button>
+              <input id="tessOutlineSvgInput" type="file" accept=".svg,image/svg+xml" hidden>
+              <label class="tess-outline-smooth" title="Smooth curves the line through every point. Off, the points are joined by straight lines."><input id="tessOutlineSmooth" type="checkbox" role="switch"><span>Smooth</span></label>
+            </div>
+            <p class="tess-outline-hint" id="tessOutlineSays" role="status" aria-live="polite"></p>
+            <div class="tess-outline-room" id="tessOutlineRoom">
+              <div class="tess-wall tess-outline-wall" id="tessOutlineWall">
+                <img id="tessOutlinePicture" alt="" hidden>
+                <div class="tess-outline-edit" id="tessOutlineEdit" role="group" aria-label="The wall's outline" tabindex="0"></div>
+              </div>
+            </div>
           </div>
         </div>
         <footer class="preview-footer">
@@ -1381,6 +1501,8 @@
         <section class="tess-tile-card" id="tessTileCard" aria-labelledby="tessTileName" hidden>
           <div class="subheading"><h3 id="tessTileName">Pick a tile</h3><span id="tessTilePlace"></span></div>
           <p class="field-hint" id="tessTileHint">Click a tile on the wall to print it or save its file.</p>
+          <p class="field-hint" id="tessTileEdge" aria-live="polite"></p>
+          <p class="field-hint tess-tile-sag-note" id="tessTileSag" aria-live="polite" hidden></p>
           <div class="tess-tile-actions">
             <button class="secondary-button compact-button" id="tessOpenTileButton" type="button" disabled title="Opens this tile in Mesh Mode at its true size, ready to slice and print.">Open in Mesh Mode</button>
             <button class="secondary-button compact-button" id="tessSaveTileButton" type="button" disabled title="Saves the file for this one tile.">Save this tile…</button>
@@ -1464,6 +1586,7 @@
     <script src="/static/lay-flat.js" defer></script>
     <script src="/static/viewport3d.js" defer></script>
     <script src="/static/weave.js" defer></script>
+    <script src="/static/tess-view3d.js" defer></script>
     <script src="/static/tessellations.js" defer></script>
     <script src="/static/studio-controls.js" defer></script>
   </body>

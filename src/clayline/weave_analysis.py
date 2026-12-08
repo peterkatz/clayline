@@ -22,10 +22,10 @@ from clayline.wave import (
     printed_extra_numbers,
     printed_weaves,
     profile_amplitude_scale,
-    ring_wave_count,
     settings_wave_count,
     shapes_clay,
     spiral_stand_ins,
+    unheld_wave_count,
 )
 from clayline.weave_models import (
     FormWarning,
@@ -240,8 +240,10 @@ def _held_fineness_warnings(
         for ring in layer.rings:
             if not ring.closed:
                 continue
-            held = settings_wave_count(ring, settings)
-            if held <= ring_wave_count(ring, settings.wavelength):
+            # A turned weave's counts can be 0 or run the other way round
+            # (clayline.wave.turned_wave_count): only their size crowds.
+            held = abs(settings_wave_count(ring, settings))
+            if held <= abs(unheld_wave_count(ring, settings)):
                 continue
             part = ring.hold_circumference
             points_per_wave = ring.sample_count / held
@@ -988,17 +990,17 @@ def _clay_hold_subject(named: tuple[tuple[int, bool, bool], ...]) -> tuple[str, 
 
     if tracks and walls and tracks == walls:
         if len(tracks) == 1:
-            who = f"Weave {tracks[0]}'s extrusion track and Clay along the wall"
+            who = f"Weave {tracks[0]}'s clay track and Clay along the wall"
         else:
-            who = f"the extrusion tracks and Clay along the wall of {weaves(tracks)}"
+            who = f"the clay tracks and Clay along the wall of {weaves(tracks)}"
         asks = "ask"
     else:
         parts: list[str] = []
         if tracks:
             parts.append(
-                f"Weave {tracks[0]}'s extrusion track"
+                f"Weave {tracks[0]}'s clay track"
                 if len(tracks) == 1
-                else f"the extrusion tracks of {weaves(tracks)}"
+                else f"the clay tracks of {weaves(tracks)}"
             )
         if walls:
             parts.append(
@@ -1012,16 +1014,16 @@ def _clay_hold_subject(named: tuple[tuple[int, bool, bool], ...]) -> tuple[str, 
         asks = "ask" if len(parts) > 1 or len(tracks) > 1 else "asks"
     if not walls:
         fix = (
-            "A gentler extrusion track prints"
+            "A gentler clay track prints"
             if len(tracks) == 1
-            else "Gentler extrusion tracks print"
+            else "Gentler clay tracks print"
         )
     elif not tracks:
         fix = "Gentler Clay along the wall prints"
     elif len(tracks) == 1:
-        fix = "A gentler extrusion track or Clay along the wall prints"
+        fix = "A gentler clay track or Clay along the wall prints"
     else:
-        fix = "Gentler extrusion tracks or Clay along the wall print"
+        fix = "Gentler clay tracks or Clay along the wall print"
     return who, asks, fix
 
 

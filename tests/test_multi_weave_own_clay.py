@@ -429,10 +429,10 @@ def test_two_weaves_thinning_in_the_coves_are_held_at_a_quarter_and_named() -> N
         (pattern.extra_weaves[0], replace(pattern.extra_weaves[1], extrusion=_flat(0.6)))
     ):
         assert (
-            "Weave 3's extrusion track and the Clay along the wall of Weaves 2 and 3, added to "
+            "Weave 3's clay track and the Clay along the wall of Weaves 2 and 3, added to "
             "the wall's own clay, ask for less than a quarter"
         ) in message and message.endswith(
-            "A gentler extrusion track or Clay along the wall prints as drawn."
+            "A gentler clay track or Clay along the wall prints as drawn."
         ), message
     for message in said(
         (
@@ -441,10 +441,10 @@ def test_two_weaves_thinning_in_the_coves_are_held_at_a_quarter_and_named() -> N
         )
     ):
         assert (
-            "the extrusion tracks and Clay along the wall of Weaves 2 and 3, added to the "
+            "the clay tracks and Clay along the wall of Weaves 2 and 3, added to the "
             "wall's own clay, ask for less than a quarter"
         ) in message and message.endswith(
-            "Gentler extrusion tracks or Clay along the wall print as drawn."
+            "Gentler clay tracks or Clay along the wall print as drawn."
         ), message
 
     result = sliced.modulate(pattern, **QUIET)
@@ -472,8 +472,8 @@ def test_the_hold_names_only_the_part_of_each_weaves_clay_that_pushed_that_way()
     assert messages
     for message in messages:
         assert message.endswith(
-            ": Weave 2's extrusion track, added to the wall's own clay, asks for "
-            f"{held} A gentler extrusion track prints as drawn."
+            ": Weave 2's clay track, added to the wall's own clay, asks for "
+            f"{held} A gentler clay track prints as drawn."
         ), message
     assert said(swelling) == said(_extra(extrusion=_flat(2.4)))
     pushed = {
@@ -494,8 +494,8 @@ def test_the_hold_names_only_the_part_of_each_weaves_clay_that_pushed_that_way()
     assert messages
     assert any(
         message.endswith(
-            ": Weave 2's extrusion track and Weave 3's Clay along the wall, added to the wall's "
-            f"own clay, ask for {held} A gentler extrusion track or Clay along the wall prints "
+            ": Weave 2's clay track and Weave 3's Clay along the wall, added to the wall's "
+            f"own clay, ask for {held} A gentler clay track or Clay along the wall prints "
             "as drawn."
         )
         for message in messages
@@ -507,8 +507,8 @@ def test_the_hold_names_only_the_part_of_each_weaves_clay_that_pushed_that_way()
     assert messages
     for message in messages:
         assert message.endswith(
-            ": Weave 2's extrusion track and Clay along the wall, added to the wall's own clay, "
-            f"ask for {held} A gentler extrusion track or Clay along the wall prints as drawn."
+            ": Weave 2's clay track and Clay along the wall, added to the wall's own clay, "
+            f"ask for {held} A gentler clay track or Clay along the wall prints as drawn."
         ), message
 
 
@@ -517,9 +517,9 @@ def test_the_hold_warning_words_each_mix_of_tracks_and_clay_along_the_wall() -> 
 
     track, wall, both = (True, False), (False, True), (True, True)
     assert _clay_hold_subject(((2, *track),)) == (
-        "Weave 2's extrusion track",
+        "Weave 2's clay track",
         "asks",
-        "A gentler extrusion track prints",
+        "A gentler clay track prints",
     )
     assert _clay_hold_subject(((3, *wall),)) == (
         "Weave 3's Clay along the wall",
@@ -527,14 +527,14 @@ def test_the_hold_warning_words_each_mix_of_tracks_and_clay_along_the_wall() -> 
         "Gentler Clay along the wall prints",
     )
     assert _clay_hold_subject(((2, *both),)) == (
-        "Weave 2's extrusion track and Clay along the wall",
+        "Weave 2's clay track and Clay along the wall",
         "ask",
-        "A gentler extrusion track or Clay along the wall prints",
+        "A gentler clay track or Clay along the wall prints",
     )
     assert _clay_hold_subject(((2, *track), (3, *track))) == (
-        "the extrusion tracks of Weaves 2 and 3",
+        "the clay tracks of Weaves 2 and 3",
         "ask",
-        "Gentler extrusion tracks print",
+        "Gentler clay tracks print",
     )
     assert _clay_hold_subject(((2, *wall), (3, *wall))) == (
         "the Clay along the wall of Weaves 2 and 3",
@@ -542,24 +542,24 @@ def test_the_hold_warning_words_each_mix_of_tracks_and_clay_along_the_wall() -> 
         "Gentler Clay along the wall prints",
     )
     assert _clay_hold_subject(((2, *both), (3, *both))) == (
-        "the extrusion tracks and Clay along the wall of Weaves 2 and 3",
+        "the clay tracks and Clay along the wall of Weaves 2 and 3",
         "ask",
-        "Gentler extrusion tracks or Clay along the wall print",
+        "Gentler clay tracks or Clay along the wall print",
     )
     assert _clay_hold_subject(((2, *track), (3, *wall))) == (
-        "Weave 2's extrusion track and Weave 3's Clay along the wall",
+        "Weave 2's clay track and Weave 3's Clay along the wall",
         "ask",
-        "A gentler extrusion track or Clay along the wall prints",
+        "A gentler clay track or Clay along the wall prints",
     )
     assert _clay_hold_subject(((2, *wall), (3, *both))) == (
-        "Weave 3's extrusion track and the Clay along the wall of Weaves 2 and 3",
+        "Weave 3's clay track and the Clay along the wall of Weaves 2 and 3",
         "ask",
-        "A gentler extrusion track or Clay along the wall prints",
+        "A gentler clay track or Clay along the wall prints",
     )
     assert _clay_hold_subject(((2, *both), (3, *track))) == (
-        "the extrusion tracks of Weaves 2 and 3, and Weave 2's Clay along the wall",
+        "the clay tracks of Weaves 2 and 3, and Weave 2's Clay along the wall",
         "ask",
-        "Gentler extrusion tracks or Clay along the wall print",
+        "Gentler clay tracks or Clay along the wall print",
     )
 
 

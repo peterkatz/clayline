@@ -77,6 +77,7 @@ const state = {
   // only once every pass has been measured, the same readiness Slice waits
   // for.  True between the open and that slice.
   pendingProjectSlice: false,
+  resliceWanted: false,
   // This Clayline's own version, for the provenance line in a saved project.
   appVersion: null,
 };
@@ -102,10 +103,10 @@ function pageColor(fileIndex) {
 }
 
 const loadingSteps = [
-  "Flattening centerlines…",
-  "Welding and ordering strokes…",
-  "Stacking passes in visible order…",
-  "Auditing the exact export trace…",
+  "Smoothing your curves…",
+  "Joining your lines…",
+  "Stacking the passes…",
+  "Checking the print file…",
 ];
 
 // Artist-language warning copy (F9.6): the primary line states what happens to
@@ -151,19 +152,19 @@ const WARNING_COPY = {
   },
   out_of_bed: {
     title: "Outside the printable area",
-    hint: "Part of the job falls off the bed. Shrink the print size, reduce tile spacing, or re-place the pages.",
+    hint: "Part of the design falls off the bed. Make it smaller, or move it on the bed map.",
   },
   assumed_units: {
     title: "No physical size in the file",
-    hint: "The SVG doesn't declare units, so 1 drawing unit = 1 mm was assumed.",
+    hint: "Clayline read each unit of your drawing as 1 mm. Set the size in Passes if that's wrong.",
   },
   over_void: {
     title: "Line above open space",
     hint: "This line sits over a gap in the tier below — draping across voids is a look; in calibrated mode it has nothing to land on.",
   },
   settle_not_applied: {
-    title: "Valley settling was kept at the safe height",
-    hint: "Clayline rejected the optional descent but kept the printable toolpath. The slice itself is still usable.",
+    title: "Settle into valleys was skipped",
+    hint: "The nozzle stays at its normal height here instead of sinking. The rest of the print is unchanged.",
   },
   lead_in_ring: {
     warning: {
@@ -498,7 +499,7 @@ function setEmptyCopy(title, message) {
   window.claylineDraw?.syncEmptyState();
 }
 
-function invalidateResult(message = "Inputs changed. Slice again to audit a new export.") {
+function invalidateResult(message = "Something changed. Slice again to see the new path.") {
   state.result = null;
   renderLaidTwice(null);
   revokeBlobUrls();
@@ -528,15 +529,22 @@ function markDirty(message) {
 //
 // User-facing slice failures arrive as HTTP 422 with detail =
 // { message, code, data }: an artist sentence with the numbers and the ways
-// out.  Programmer errors keep plain-string detail and render as-is.
+// out.  Programmer errors keep plain-string detail and render as-is.  A reply
+// with no sentence at all, or no reply, gets one plain sentence; the status
+// number goes to the log only.
 
-function structuredErrorFrom(payload, response) {
+const SLICE_FAILED_SENTENCE = "Clayline couldn't slice this design. Press Slice to try again.";
+
+function structuredErrorFrom(payload, response, fallback = SLICE_FAILED_SENTENCE) {
   const detail = payload && payload.detail;
   if (detail && typeof detail === "object" && !Array.isArray(detail)) {
+    if (!(typeof detail.message === "string" && detail.message)) {
+      console.error("Request refused without a message, status", response.status);
+    }
     return {
       message: typeof detail.message === "string" && detail.message
         ? detail.message
-        : `Slice failed with HTTP ${response.status}.`,
+        : fallback,
       code: typeof detail.code === "string" ? detail.code : "",
       data: detail.data && typeof detail.data === "object" ? detail.data : {},
       technical: typeof detail.data?.technical?.message === "string"
@@ -544,10 +552,13 @@ function structuredErrorFrom(payload, response) {
         : "",
     };
   }
+  if (!(typeof detail === "string" && detail)) {
+    console.error("Request refused without a message, status", response.status);
+  }
   return {
     message: typeof detail === "string" && detail
       ? detail
-      : `Slice failed with HTTP ${response.status}.`,
+      : fallback,
     code: "",
     data: {},
   };
@@ -560,14 +571,13 @@ function errorSuggestionsFor(code) {
 
 function showSliceError(error) {
   $("#errorMessage").textContent = error.message;
-  // What the check itself said rides along in small print, never as the headline.
+  // What the final check itself said is a record for the log, never for the
+  // screen: the headline sentence above is all the potter sees.
   const technical = $("#errorTechnical");
   const detail = String(error.technical || "");
-  // The finding comes last, after a long list of counts.
-  const finding = detail.indexOf("[ERROR");
-  const small = finding >= 0 ? detail.slice(finding) : detail;
-  technical.textContent = small.length > 400 ? `${small.slice(0, 400)}…` : small;
-  technical.hidden = !detail;
+  if (detail) console.error("Slice refused by the final check:", detail);
+  technical.textContent = "";
+  technical.hidden = true;
   const actions = $("#errorActions");
   actions.replaceChildren();
   const suggestions = errorSuggestionsFor(error.code);
@@ -588,7 +598,7 @@ async function loadProfiles() {
     payload.profiles.forEach((profile) => {
       const option = document.createElement("option");
       option.value = profile.name;
-      option.textContent = `${profile.label} · ${profile.verified ? "verified" : "community specs"}`;
+      option.textContent = profile.verified ? profile.label : `${profile.label} · not tested yet`;
       option.selected = profile.name === selected;
       select.append(option);
     });
@@ -664,12 +674,14 @@ function updateProfileFacts() {
   if (!profile) return;
   const width = profile.work_bounds.max_x - profile.work_bounds.min_x;
   const height = profile.work_bounds.max_y - profile.work_bounds.min_y;
-  const profileFacts = profile.facts || `${width} × ${height} mm work area`;
+  const units = window.claylineUnits;
+  const bedSize = `${units.fmtBare(width, 0)} × ${units.fmtBare(height, 0)} ${units.label()}`;
+  const profileFacts = profile.facts || `${bedSize} bed`;
   const trust = profile.verified
     ? ""
-    : " · community specs · not yet verified on hardware — check travels and bounds before running";
-  $("#profileFact").textContent = `${profile.extrusion_mode} E · ${profile.virtual_filament_diameter} mm virtual filament · ${profileFacts}${trust}`;
-  $("#coordinateReadout").textContent = `Work area · X ${profile.work_bounds.min_x}–${profile.work_bounds.max_x} · Y ${profile.work_bounds.min_y}–${profile.work_bounds.max_y} mm`;
+    : " · not tested on this printer yet — watch the first print closely";
+  $("#profileFact").textContent = `${profileFacts}${trust}`;
+  $("#coordinateReadout").textContent = `Bed ${bedSize}`;
 
   const nozzle = $("#nozzle");
   const previous = Number(nozzle.value);
@@ -738,7 +750,7 @@ function declaredDesignSize(svgText) {
 function updateDesignSizeHint() {
   const hint = $("#designSizeHint");
   if (!state.files.length) {
-    hint.textContent = "Add or draw a design, then set its Size and placement in Passes.";
+    hint.textContent = "Add or draw a design, then set its size and placement in Passes.";
     return;
   }
   const first = state.files[0];
@@ -746,18 +758,18 @@ function updateDesignSizeHint() {
   const sorting = first.makingLines?.phase === "sorting";
   if (Lines.isConverted(first.svg) || (passHeldByLines(first) && !sorting)) {
     const others = state.files.length > 1 ? ` · first of ${state.files.length} designs` : "";
-    hint.textContent = `${first.name}: planned Size and placement are measured in Passes${others}`;
+    hint.textContent = `${first.name}: planned size and placement are measured in Passes${others}`;
     return;
   }
   if (first.declaredSize === undefined) first.declaredSize = declaredDesignSize(first.svg);
   const size = first.declaredSize;
   const suffix = state.files.length > 1 ? ` · first of ${state.files.length} designs` : "";
   if (size && size.declared && Number.isFinite(size.widthMm) && Number.isFinite(size.heightMm)) {
-    hint.textContent = `${first.name}: ${formatMm(size.widthMm)} × ${formatMm(size.heightMm)} mm from file${suffix} · set Size and placement in Passes`;
+    hint.textContent = `${first.name}: ${formatMm(size.widthMm)} × ${formatMm(size.heightMm)} mm from file${suffix} · set size and placement in Passes`;
   } else if (size && !size.declared && Number.isFinite(size.widthMm) && Number.isFinite(size.heightMm)) {
-    hint.textContent = `${first.name}: no physical size declared — 1 unit = 1 mm, ≈ ${formatMm(size.widthMm)} × ${formatMm(size.heightMm)} mm${suffix} · set Size and placement in Passes`;
+    hint.textContent = `${first.name}: no physical size declared — 1 unit = 1 mm, ≈ ${formatMm(size.widthMm)} × ${formatMm(size.heightMm)} mm${suffix} · set size and placement in Passes`;
   } else {
-    hint.textContent = `${first.name}: planned Size and placement are measured in Passes${suffix}`;
+    hint.textContent = `${first.name}: planned size and placement are measured in Passes${suffix}`;
   }
 }
 
@@ -863,7 +875,7 @@ function setFiles(files) {
   renderPages();
   invalidateResult(
     files.length
-      ? "Design order changed. Slice to build and audit the exact export trace."
+      ? "Design order changed. Slice again."
       : "Add a drawing, tune the job, then Slice.",
   );
   updateDependencies();
@@ -2095,7 +2107,7 @@ function updatePageMeta() {
       const place = range.lo === 0 ? " (bottom)" : range.hi === effectivePageCount() - 1 ? " (top)" : "";
       parts.push(`${orderText}${place}`);
       if (zRange) {
-        parts.push(`Z ${formatMm(zRange[0])}–${formatMm(zRange[1])} ${window.claylineUnits.label()}`);
+        parts.push(`height ${formatMm(zRange[0])}–${formatMm(zRange[1])} ${window.claylineUnits.label()}`);
       }
     } else if (!measured) {
       // Nothing to say about the bed yet: the row's own line says what is going on.
@@ -2137,8 +2149,12 @@ function applyPreviewHighlight() {
 }
 
 function selectFile(index, options = {}) {
+  // A number still being typed in the shape box belongs to the shape it was
+  // typed for: it is recorded as its own step before the box moves on.
+  if ($("#shapeBox")?.contains(document.activeElement)) commitFocusedField();
   state.selectedFile = state.selectedFile === index && !options.forceSelect ? null : index;
   applyPreviewHighlight();
+  renderShapeBox();
   if (options.scroll && state.selectedFile !== null) {
     const row = document.querySelector(`#pageList .page-row[data-index="${state.selectedFile}"]`);
     row?.scrollIntoView({ block: "nearest", behavior: "smooth" });
@@ -2349,95 +2365,9 @@ function pageRow(index, stacked) {
   tagLine.className = "page-row-tag";
   tagLine.hidden = true;
   fields.append(tagLine);
-  const addField = (labelText, key, value, { mm = false, positive = false } = {}) => {
-    const label = document.createElement("label");
-    label.className = "pass-field field";
-    const caption = document.createElement("span");
-    caption.textContent = labelText;
-    label.append(caption);
-    const input = document.createElement("input");
-    input.type = "number";
-    input.step = key === "rotation" ? "0.5" : "any";
-    if (positive) input.min = "0.001";
-    if (mm) input.dataset.unit = "mm";
-    input.value = mm ? passInputValue(value) : String(value ?? 0);
-    input.addEventListener("focus", () => { drawHistoryGestureActive = true; });
-    input.addEventListener("input", (event) => {
-      if (event.isTrusted && document.activeElement === input) drawHistoryGestureActive = true;
-    });
-    input.addEventListener("change", () => {
-      let next = Number(input.value);
-      if (mm && Number.isFinite(next)) next = window.claylineUnits.toMm(next);
-      if (!Number.isFinite(next) || (positive && next <= 0)) {
-        input.setCustomValidity(positive ? "Enter a size greater than zero." : "Enter a number.");
-        input.reportValidity();
-        input.value = mm ? passInputValue(file[key]) : String(file[key] ?? 0);
-        return;
-      }
-      if (key === "sizeMm") {
-        const refusal = linesSizeRefusal(file, next);
-        if (refusal) {
-          input.setCustomValidity(refusal);
-          input.reportValidity();
-          input.value = passInputValue(file[key]);
-          return;
-        }
-      }
-      input.setCustomValidity("");
-      file[key] = next;
-      if (key === "sizeMm") {
-        file.sizePinned = true;
-        // Before the dirty mark, so Slice is off from this moment on.
-        remakeLinesIfStale(file);
-      }
-      markDirty("Pass size or placement changed. Slice again before export.");
-      renderPages();
-      drawHistoryGestureActive = false;
-      drawStateWriter?.flush();
-    });
-    input.addEventListener("blur", () => {
-      if (!drawHistoryGestureActive) return;
-      drawHistoryGestureActive = false;
-      drawStateWriter?.flush();
-    });
-    label.append(input);
-    fields.append(label);
-    return input;
-  };
-
-  const sizeInput = addField(
-    `Size (${window.claylineUnits.label()})`,
-    "sizeMm",
-    file.sizeMm,
-    { mm: true, positive: true },
-  );
-  sizeInput.closest("label")?.classList.add("page-size-field");
-  const sizeOpen = passSizeStaysOpen(file);
-  sizeInput.disabled = file.measurementStatus !== "ready" && !sizeOpen;
-  if (file.makingLines?.phase === "making") {
-    // A typed size stays in sight while its lines are made.
-    sizeInput.value = file.sizePinned ? passInputValue(file.sizeMm) : "";
-    sizeInput.placeholder = "Making lines…";
-  } else if (sizeOpen && file.measurementStatus !== "ready") {
-    sizeInput.value = passInputValue(file.sizeMm ?? linesProblemOf(file)?.target_mm);
-  } else if (passHeldByLines(file) && !file.makingLines) {
-    sizeInput.value = "";
-    sizeInput.placeholder = "";
-  } else if (file.measurementStatus === "pending") {
-    sizeInput.value = "";
-    sizeInput.placeholder = "Measuring design…";
-  } else if (file.measurementStatus === "error") {
-    sizeInput.value = "";
-    sizeInput.placeholder = "Measurement failed";
-  }
-  sizeInput.title = file.sizePinned
-    ? "Pinned size — edits preserve this requested longest side."
-    : passScaledToFit(file)
-      ? `${SIZE_TIP} Scaled to fit your bed. Type a size to change it.`
-      : SIZE_TIP;
-  addField("Nudge X", "nudgeX", file.nudgeX, { mm: true });
-  addField("Nudge Y", "nudgeY", file.nudgeY, { mm: true });
-  addField("Rotate °", "rotation", file.rotation);
+  // Size, place and turn live in the shape box under the bed map (requested
+  // 2026-12-06), beside the shape they change; the row keeps what is about
+  // the pass itself.
   fields.append(passesField(file));
 
   const actions = document.createElement("div");
@@ -2449,21 +2379,6 @@ function pageRow(index, stacked) {
   repeat.title = "Add the same design immediately above this pass, with the same size and placement.";
   repeat.disabled = !canEdit || effectivePageCount() >= MAX_PASSES;
   repeat.addEventListener("click", () => repeatPass(index));
-  const recenter = document.createElement("button");
-  recenter.className = "page-edit-button page-recenter-button";
-  recenter.type = "button";
-  recenter.textContent = "Re-center";
-  recenter.title = "Clear the nudges and bring this pass back to the middle of the bed.";
-  const atCenter = !file.nudgeX && !file.nudgeY;
-  recenter.disabled = atCenter;
-  recenter.addEventListener("click", () => {
-    beginDrawGesture();
-    file.nudgeX = 0;
-    file.nudgeY = 0;
-    markDirty("Pass size or placement changed. Slice again before export.");
-    renderPages();
-    endDrawGesture();
-  });
   const edit = document.createElement("button");
   edit.className = "page-edit-button";
   edit.type = "button";
@@ -2481,7 +2396,7 @@ function pageRow(index, stacked) {
   save.disabled = !canEdit && file.makingLines?.phase !== "sorting";
   save.addEventListener("click", () => window.claylineDraw?.saveSVG(index));
   linesRowActions(file).forEach((button) => actions.append(button));
-  actions.append(repeat, recenter, edit, save);
+  actions.append(repeat, edit, save);
   fields.append(actions);
   const note = linesRowNote(file);
   if (note) fields.append(note);
@@ -2530,6 +2445,9 @@ function renderPages() {
   // A row field about to be rebuilt cannot be left holding the history gate:
   // WebKit may drop it without a blur, and nothing would be recorded again.
   if (list.contains(document.activeElement)) drawHistoryGestureActive = false;
+  // The shape box is not rebuilt under a focused field, but the gate is let go
+  // the same way, so the typed value is still recorded once, by its own change.
+  if ($("#shapeBox")?.contains(document.activeElement)) drawHistoryGestureActive = false;
   list.replaceChildren();
   updateDesignSizeHint();
   if (!state.files.length) {
@@ -2539,6 +2457,7 @@ function renderPages() {
     list.append(empty);
     $("#fileSummary").textContent = "No designs loaded";
     $("#stackCaption").hidden = true;
+    renderShapeBox();
     renderLayoutCheck();
     syncLinesPreview();
     window.claylineDraw?.noteFilesChanged();
@@ -2555,12 +2474,282 @@ function renderPages() {
   $("#fileSummary").textContent = `${pages} pass${pages === 1 ? "" : "es"} · one row prints once`;
   updatePageMeta();
   applySelectionClasses();
+  renderShapeBox();
   renderLayoutCheck();
   askAboutUnsortedPasses();
   syncLinesPreview();
   // Every path that adds, removes, reorders, undoes or re-nudges a page ends
   // here, so this is the one place the drawing surface has to re-read.
   window.claylineDraw?.noteFilesChanged();
+}
+
+// --- the selected shape's numbers (requested 2026-12-06) -------------------
+//
+// One box under the bed map holds the selected pass's Width and Height, where
+// it sits and how far it is turned. The map's handles write the same fields,
+// so dragging and typing never disagree. The box sits outside the map, so a
+// design too big for the bed (which hides the map) can still be made smaller.
+
+// The design's own width ("w") or height ("h") on the bed, before any turn.
+function shapeSideMm(file, axis) {
+  if (!passMeasurementReady(file)) return NaN;
+  const source = axis === "h" ? file.sourceHmm : file.sourceWmm;
+  if (!Number.isFinite(source) || source <= 0) return NaN;
+  return source * passScaleFactor(file);
+}
+
+// A typed Width or Height as the pass's one size, its longest side, at full
+// precision. Draw scales a design evenly, so the other side follows.
+function shapeSizeFromSide(file, axis, sideMm) {
+  const source = axis === "h" ? file.sourceHmm : file.sourceWmm;
+  const longest = file.sourceLongestMm;
+  if (!Number.isFinite(source) || source <= 0 || !Number.isFinite(longest) || longest <= 0) return NaN;
+  return (sideMm * longest) / source;
+}
+
+// One number box for a pass: the pass row's own field handler, lifted so the
+// shape box types into a pass exactly as the row did. Focus holds the undo
+// gate; the change writes the pass, marks it dirty, redraws and records one
+// step. `read` gives the value shown (mm), `write` turns a typed value (mm)
+// into what is stored under `key`.
+function passNumberField(file, key, labelText, {
+  mm = false,
+  positive = false,
+  step = "any",
+  read = () => file[key],
+  write = (value) => value,
+} = {}) {
+  const label = document.createElement("label");
+  label.className = "pass-field field";
+  const caption = document.createElement("span");
+  caption.textContent = labelText;
+  label.append(caption);
+  const control = document.createElement("input");
+  control.type = "number";
+  control.step = step;
+  if (positive) control.min = "0.001";
+  if (mm) control.dataset.unit = "mm";
+  const shown = () => (mm ? passInputValue(read()) : String(read() ?? 0));
+  control.value = shown();
+  control.addEventListener("focus", () => { drawHistoryGestureActive = true; });
+  control.addEventListener("input", (event) => {
+    if (event.isTrusted && document.activeElement === control) drawHistoryGestureActive = true;
+  });
+  control.addEventListener("change", () => {
+    let next = Number(control.value);
+    if (mm && Number.isFinite(next)) next = window.claylineUnits.toMm(next);
+    if (Number.isFinite(next)) next = write(next);
+    if (!Number.isFinite(next) || (positive && next <= 0)) {
+      control.setCustomValidity(positive ? "Enter a size greater than zero." : "Enter a number.");
+      control.reportValidity();
+      control.value = shown();
+      return;
+    }
+    if (key === "sizeMm") {
+      const refusal = linesSizeRefusal(file, next);
+      if (refusal) {
+        control.setCustomValidity(refusal);
+        control.reportValidity();
+        control.value = shown();
+        return;
+      }
+    }
+    control.setCustomValidity("");
+    file[key] = next;
+    if (key === "sizeMm") {
+      file.sizePinned = true;
+      // Before the dirty mark, so Slice is off from this moment on.
+      remakeLinesIfStale(file);
+    }
+    markDirty("Pass size or placement changed. Slice again before export.");
+    renderPages();
+    drawHistoryGestureActive = false;
+    drawStateWriter?.flush();
+  });
+  control.addEventListener("blur", () => {
+    if (!drawHistoryGestureActive) return;
+    drawHistoryGestureActive = false;
+    drawStateWriter?.flush();
+  });
+  label.append(control);
+  // Never writes over the box being typed in.
+  const sync = () => {
+    if (document.activeElement !== control) control.value = shown();
+  };
+  return { label, control, sync };
+}
+
+// What the size boxes show. Once the design is measured: its Width and Height.
+// While its lines wait on a typed size (the way to answer "a bigger size"),
+// there is nothing measured to keep the shape by, so one Size box takes the
+// longest side, as the row's Size box did.
+function shapeBoxSizeView(file) {
+  const sizeOpen = passSizeStaysOpen(file);
+  const view = {
+    layout: sizeOpen && file.measurementStatus !== "ready" ? "longest" : "sides",
+    disabled: file.measurementStatus !== "ready" && !sizeOpen,
+    placeholder: "",
+    longestMm: file.sizeMm,
+  };
+  if (file.makingLines?.phase === "making") {
+    // A typed size stays in sight while its lines are made.
+    view.longestMm = file.sizePinned ? file.sizeMm : NaN;
+    view.placeholder = "Making lines…";
+  } else if (view.layout === "longest") {
+    view.longestMm = file.sizeMm ?? linesProblemOf(file)?.target_mm;
+  } else if (passHeldByLines(file) && !file.makingLines) {
+    view.longestMm = NaN;
+  } else if (file.measurementStatus === "pending") {
+    view.longestMm = NaN;
+    view.placeholder = "Measuring design…";
+  } else if (file.measurementStatus === "error") {
+    view.longestMm = NaN;
+    view.placeholder = "Measurement failed";
+  }
+  // Width and Height are worked out from the measured design, so they wait for it.
+  if (view.layout === "sides" && !passMeasurementReady(file)) view.disabled = true;
+  return view;
+}
+
+function shapeSizeTip(file, axis) {
+  if (axis === null) return SIZE_TIP;
+  const source = axis === "h" ? file.sourceHmm : file.sourceWmm;
+  if (passMeasurementReady(file) && !(source > 0)) {
+    return `A straight line has no ${axis === "h" ? "height" : "width"} to set.`;
+  }
+  const tip = axis === "w"
+    ? "Side to side on the bed, before any turn. Height follows, so the design keeps its shape."
+    : "Front to back on the bed, before any turn (not how tall it prints). Width follows, so the design keeps its shape.";
+  return passScaledToFit(file) ? `${tip} Scaled to fit your bed.` : tip;
+}
+
+let shapeBoxView = { file: null, key: "", parts: [] };
+
+// Built again when the selected pass, its kind of size or the unit changes;
+// otherwise its numbers are brought up to date in place. Never rebuilt while
+// one of its boxes is being typed in: it catches up when focus moves on.
+function renderShapeBox() {
+  const box = $("#shapeBox");
+  if (!box) return;
+  if (!box.dataset.watching) {
+    box.dataset.watching = "1";
+    box.addEventListener("focusout", () => window.setTimeout(renderShapeBox, 0));
+  }
+  const index = state.selectedFile;
+  const file = index !== null && state.files[index] ? state.files[index] : null;
+  const key = !state.files.length
+    ? "none"
+    : !file
+      ? "empty"
+      : `${shapeBoxSizeView(file).layout}|${window.claylineUnits.label()}`;
+  const focused = document.activeElement;
+  const typing = box.contains(focused) && focused instanceof HTMLInputElement;
+  if (typing || (file === shapeBoxView.file && key === shapeBoxView.key)) {
+    shapeBoxView.parts.forEach((sync) => sync());
+    return;
+  }
+  shapeBoxView = { file, key, parts: [] };
+  box.replaceChildren();
+  box.hidden = key === "none";
+  if (!file) {
+    if (key === "empty") {
+      const empty = document.createElement("p");
+      empty.className = "muted-line shape-box-empty";
+      empty.textContent = "Click a shape or its row to size and place it.";
+      box.append(empty);
+    }
+    return;
+  }
+  const parts = shapeBoxView.parts;
+
+  const head = document.createElement("p");
+  head.className = "shape-box-head";
+  const swatch = document.createElement("span");
+  swatch.className = "shape-box-swatch";
+  swatch.setAttribute("aria-hidden", "true");
+  const name = document.createElement("span");
+  name.className = "shape-box-name";
+  head.append(swatch, name);
+  const syncHead = () => {
+    const at = state.files.indexOf(file);
+    swatch.style.background = pageColor(at < 0 ? 0 : at);
+    name.textContent = file.name.replace(/\.svg$/i, "");
+    name.title = file.name;
+  };
+  syncHead();
+  parts.push(syncHead);
+
+  const grid = document.createElement("div");
+  grid.className = "shape-box-fields";
+  const sizeFields = [];
+  if (shapeBoxSizeView(file).layout === "longest") {
+    const size = passNumberField(file, "sizeMm", `Size (${window.claylineUnits.label()})`, {
+      mm: true,
+      positive: true,
+      read: () => shapeBoxSizeView(file).longestMm,
+    });
+    size.label.classList.add("shape-box-wide");
+    sizeFields.push({ field: size, axis: null });
+  } else {
+    ["w", "h"].forEach((axis) => {
+      const word = axis === "w" ? "Width" : "Height";
+      const field = passNumberField(file, "sizeMm", `${word} (${window.claylineUnits.label()})`, {
+        mm: true,
+        positive: true,
+        read: () => shapeSideMm(file, axis),
+        write: (sideMm) => shapeSizeFromSide(file, axis, sideMm),
+      });
+      sizeFields.push({ field, axis });
+    });
+  }
+  sizeFields.forEach(({ field, axis }) => {
+    const syncSize = () => {
+      const view = shapeBoxSizeView(file);
+      field.sync();
+      field.control.placeholder = view.placeholder;
+      // A straight line has no second side to type.
+      field.control.disabled = view.disabled
+        || (axis !== null && !Number.isFinite(shapeSideMm(file, axis)));
+      field.label.title = shapeSizeTip(file, axis);
+    };
+    syncSize();
+    grid.append(field.label);
+    parts.push(syncSize);
+  });
+
+  [
+    ["nudgeX", "Left/right", "How far the design sits from the middle of the bed. Above 0 is to the right, below 0 to the left."],
+    ["nudgeY", "Front/back", "How far the design sits from the middle of the bed. Above 0 is toward the back (up on the map), below 0 toward the front."],
+  ].forEach(([key, word, tip]) => {
+    const field = passNumberField(file, key, `${word} (${window.claylineUnits.label()})`, { mm: true });
+    field.label.title = tip;
+    grid.append(field.label);
+    parts.push(field.sync);
+  });
+  const turn = passNumberField(file, "rotation", "Turn (°)", { step: "0.5" });
+  turn.label.title = "How far the design is turned on the bed, in degrees.";
+  grid.append(turn.label);
+  parts.push(turn.sync);
+
+  const recenter = document.createElement("button");
+  recenter.className = "page-edit-button page-recenter-button";
+  recenter.type = "button";
+  recenter.textContent = "Re-center";
+  recenter.title = "Bring this design back to the middle of the bed.";
+  const syncRecenter = () => { recenter.disabled = !file.nudgeX && !file.nudgeY; };
+  syncRecenter();
+  recenter.addEventListener("click", () => {
+    beginDrawGesture();
+    file.nudgeX = 0;
+    file.nudgeY = 0;
+    markDirty("Pass size or placement changed. Slice again before export.");
+    renderPages();
+    endDrawGesture();
+  });
+  grid.append(recenter);
+  parts.push(syncRecenter);
+
+  box.append(head, grid);
 }
 
 // --- live bed fit (F9.7) + bed map (F10.6) ---------------------------------
@@ -2656,11 +2845,11 @@ async function runLayoutCheck() {
       state.layout = null;
       measuring.filter((file) => file.measurementStatus === "pending").forEach((file) => {
         file.measurementStatus = "error";
-        file.measurementError = "This Clayline build cannot measure planned pass size.";
+        file.measurementError = "This version of Clayline can't measure the size of a pass.";
       });
     } else if (!response.ok) {
       state.layoutUnsupported = false;
-      const refusal = structuredErrorFrom(payload, response);
+      const refusal = structuredErrorFrom(payload, response, "Clayline couldn't measure the size of this pass.");
       const message = refusal.message;
       state.layout = { signature, error: message, code: refusal.code };
       measuring.filter((file) => file.measurementStatus === "pending").forEach((file) => {
@@ -2701,7 +2890,7 @@ async function runLayoutCheck() {
         }
       });
       if (measurementError) {
-        state.layout = { signature, error: "One or more passes could not be measured." };
+        state.layout = { signature, error: "Clayline couldn't measure the size of one of your passes." };
       } else if (needsRelayout) {
         // A pinned Size survived an SVG/planning edit. The first answer supplied
         // its new source length; re-check once with the newly derived factor.
@@ -2723,7 +2912,7 @@ async function runLayoutCheck() {
     state.layout = null;
     measuring.filter((file) => file.measurementStatus === "pending").forEach((file) => {
       file.measurementStatus = "error";
-      file.measurementError = "Clayline could not reach the planned-size check.";
+      file.measurementError = "Clayline couldn't measure the size of this pass.";
     });
   }
   renderPages();
@@ -2771,7 +2960,7 @@ function updateBedMapHighlight() {
 
 // Selection handles on the bed map: a rotate knob above the selected pass and
 // a Size grip on its corner. They write the same rotation/absolute-size fields
-// the row shows, so direct manipulation and the numbers never disagree.
+// the shape box shows, so direct manipulation and the numbers never disagree.
 function renderBedMapHandles() {
   const svg = $("#bedMapSvg");
   if (!svg) return;
@@ -2813,7 +3002,7 @@ function renderBedMapHandles() {
       handle.removeEventListener("pointermove", move);
       handle.removeEventListener("pointerup", up);
       handle.removeEventListener("pointercancel", up);
-      // A number still being typed in a row is its own step, before the drag.
+      // A number still being typed in a box is its own step, before the drag.
       commitFocusedField();
       onUp(e);
     };
@@ -2823,26 +3012,32 @@ function renderBedMapHandles() {
   };
   const commit = () => {
     pageRect.removeAttribute("transform");
-    markDirty("Page count or placement changed. Slice again before export.");
+    markDirty("Pass size or place changed. Slice again to see the result.");
     renderPages();
     // One drag, one step, recorded the moment it ends.
     endDrawGesture();
   };
 
-  const knobY = y - 5.5 * unit;
+  // Handles big enough to find and grab on any bed (requested 2026-12-06). A
+  // shape near the top of the map gets its circle underneath, never cut off.
+  const knobR = 3.6 * unit;
+  const reach = 8 * unit;
+  const mapBottom = viewBox[1] + viewBox[3];
+  let knobY = y - reach;
+  if (knobY - knobR < viewBox[1]) knobY = Math.min(y + h + reach, mapBottom - knobR);
   const stem = document.createElementNS(NS, "line");
   stem.setAttribute("x1", cx);
-  stem.setAttribute("y1", y);
+  stem.setAttribute("y1", knobY < y ? y : y + h);
   stem.setAttribute("x2", cx);
   stem.setAttribute("y2", knobY);
   stem.setAttribute("class", "map-handle-stem");
   const knob = document.createElementNS(NS, "circle");
   knob.setAttribute("cx", cx);
   knob.setAttribute("cy", knobY);
-  knob.setAttribute("r", 2.4 * unit);
+  knob.setAttribute("r", knobR);
   knob.setAttribute("class", "map-handle map-handle-rotate");
   const knobTitle = document.createElementNS(NS, "title");
-  knobTitle.textContent = "Drag to rotate this design on the bed";
+  knobTitle.textContent = "Turn this design. It settles on a 15° step when close to one.";
   knob.append(knobTitle);
   knob.addEventListener("pointerdown", (event) => {
     if (event.button !== 0) return;
@@ -2882,15 +3077,16 @@ function renderBedMapHandles() {
     return;
   }
 
-  const gripSize = 3.4 * unit;
+  const gripSize = 5 * unit;
   const grip = document.createElementNS(NS, "rect");
-  grip.setAttribute("x", x + w - gripSize / 2);
-  grip.setAttribute("y", y + h - gripSize / 2);
+  // On the shape's corner, kept inside the map so all of it can be grabbed.
+  grip.setAttribute("x", Math.min(x + w - gripSize / 2, viewBox[0] + viewBox[2] - gripSize));
+  grip.setAttribute("y", Math.min(y + h - gripSize / 2, mapBottom - gripSize));
   grip.setAttribute("width", gripSize);
   grip.setAttribute("height", gripSize);
   grip.setAttribute("class", "map-handle map-handle-scale");
   const gripTitle = document.createElementNS(NS, "title");
-  gripTitle.textContent = "Drag to resize this design";
+  gripTitle.textContent = "Make this design bigger or smaller. It keeps its shape.";
   grip.append(gripTitle);
   grip.addEventListener("pointerdown", (event) => {
     if (event.button !== 0) return;
@@ -2980,7 +3176,7 @@ function renderBedMap(data) {
       || x1 > frame.bedX + frame.bedW + 1e-6 || y1 > frame.bedY + frame.bedH + 1e-6;
     if (outside) rect.classList.add("is-outside");
     const title = document.createElementNS(NS, "title");
-    title.textContent = `${page.name || `page ${pageIndex + 1}`} · ${formatMm(x1 - x0)} × ${formatMm(y1 - y0)} mm${outside ? " · falls off the bed" : ""}`;
+    title.textContent = `${page.name || `pass ${pageIndex + 1}`} · ${formatMm(x1 - x0)} × ${formatMm(y1 - y0)} ${window.claylineUnits.label()}${outside ? " · falls off the bed" : ""} · drag to move it`;
     rect.append(title);
     rect.addEventListener("mouseenter", () => {
       state.hoverFile = fileIndex;
@@ -3000,7 +3196,7 @@ function renderBedMap(data) {
     });
     // Drag a tile on the bed map to reposition it (interface charter: direct
     // manipulation with the numbers kept in sync — the drag writes the same
-    // nudge fields the page row shows).
+    // nudge fields the shape box shows).
     rect.style.cursor = "grab";
     rect.addEventListener("pointerdown", (event) => {
       if (event.button !== 0) return;
@@ -3040,7 +3236,7 @@ function renderBedMap(data) {
         rect.style.cursor = "grab";
         rect.removeAttribute("transform");
         if (!moved) return;
-        // A number still being typed in a row is its own step, before the drag.
+        // A number still being typed in a box is its own step, before the drag.
         commitFocusedField();
         const current = toBedMm(upEvent.clientX, upEvent.clientY);
         const dx = current.x - start.x;
@@ -3048,7 +3244,7 @@ function renderBedMap(data) {
         file.nudgeX = Math.round((startNudgeX + dx) * 2) / 2;
         file.nudgeY = Math.round((startNudgeY + dy) * 2) / 2;
         rect.dataset.justDragged = "1";
-        markDirty("Page count or placement changed. Slice again before export.");
+        markDirty("Pass size or place changed. Slice again to see the result.");
         renderPages();
         // One drag, one step, recorded the moment it ends.
         endDrawGesture();
@@ -3158,7 +3354,7 @@ function renderLayoutCheck() {
     banner.hidden = true;
   } else {
     banner.hidden = false;
-    $("#fitBannerText").textContent = `${overflowSentence(data)} Sliced as-is, the path follows the bed edge where it runs over. Checked live — nothing sliced yet.`;
+    $("#fitBannerText").textContent = `${overflowSentence(data)} If you slice now, the path follows the edge of the bed where the design runs over.`;
     bedFitSuggestions().forEach((action) => actions.append(suggestionButton(action)));
   }
 }
@@ -3242,9 +3438,9 @@ function updateDependencies() {
   $("#standoff").disabled = !drape;
   $("#zStep").disabled = !drape;
   $("#modeNote").textContent = drape
-    ? "Nominal preview — physical bead placement depends on fall."
-    : "Nozzle Z follows calibrated layer height.";
-  $("#nominalChip").textContent = drape ? "Drape · nominal geometry" : "Calibrated Z geometry";
+    ? "The preview is approximate: where the coil lands depends on how it falls."
+    : "The nozzle rides at your layer height.";
+  $("#nominalChip").textContent = drape ? "Drape · approximate" : "Calibrated";
 
   const pages = effectivePageCount();
   const multiPageUnavailable = pages < 2;
@@ -3358,8 +3554,8 @@ function updateDependencies() {
       ? "On — it becomes active when you add a second pass."
       : "Off — it matters only with a second pass.")
     : helixActive
-      ? "Disabled while Seamless spiral keeps one traversal direction."
-      : "Every other visible pass runs backwards so flow bias does not build on one side.";
+      ? "Off while Seamless spiral is on: a spiral only goes one way."
+      : "Every other pass runs backwards so the clay doesn't pile up on one side.";
 
   // F5.10: only meaningful for calibrated stacked relief with a pass below
   // to settle onto — disabled (not hidden) everywhere else, with a hint
@@ -3371,17 +3567,17 @@ function updateDependencies() {
     ? "Needs Calibrated mode."
     : pages <= 1
       ? "Needs stacked passes — nothing is below it to settle into."
-      : "Where the design crosses open gaps in earlier passes, the nozzle sinks and lays clay on what is really there instead of bridging in air.";
+      : "The nozzle sinks into gaps in earlier passes instead of bridging them.";
 
   const kissKnownUnavailable = capabilitiesValid && !state.capabilities.kiss_eligible;
   $("#kiss").disabled = !state.files.length || kissKnownUnavailable;
   $("#kissHint").textContent = $("#kiss").disabled
     ? state.files.length
-      ? "This design has no two closed loops to merge."
-      : "Load SVG geometry to evaluate closed-loop eligibility."
+      ? "This design has no rings that touch."
+      : "Add a drawing with rings to use this."
     : capabilitiesValid
-      ? "Eligible: merge nearby closed loops with bounded fuse hops."
-      : "Provisional until Slice inspects the SVG; unsupported geometry remains unchanged.";
+      ? "Your touching rings print with no lifts between them."
+      : "Slice to find out whether any of your rings touch.";
 
   const modulationActive = numberValue("#flowModulation") > 0 || numberValue("#zModulation") > 0;
   $("#wavelength").disabled = !modulationActive;
@@ -3443,7 +3639,7 @@ function updateDependencies() {
   $("#sliceButton").disabled = !canSlice || state.isSlicing;
   syncLinesCaption();
   $("#sliceFootnote").textContent = state.isSlicing
-    ? "Building one immutable trace in a worker…"
+    ? "Slicing your design…"
     : !state.files.length
       ? "Add or draw a design to begin."
       : linesFootnote
@@ -3748,8 +3944,11 @@ function wallModeShowing() {
 
 function syncHistoryButtons() {
   if (wallModeShowing()) {
-    $("#undoButton").disabled = true;
-    $("#redoButton").disabled = true;
+    // Tessellations steps through its outline's changes while its Outline
+    // view shows (requested 2026-12-07), and has nothing to step otherwise.
+    const wallState = window.claylineTessellations?.historyState?.();
+    $("#undoButton").disabled = !wallState?.canUndo;
+    $("#redoButton").disabled = !wallState?.canRedo;
     return;
   }
   const weaveMode = document.body.dataset.claylineMode === "weave";
@@ -3824,7 +4023,7 @@ function amendDrawMeasurements() {
 }
 
 function activeHistoryAction(direction) {
-  if (wallModeShowing()) return false;
+  if (wallModeShowing()) return Boolean(window.claylineTessellations?.[direction]?.());
   if (document.body.dataset.claylineMode === "weave") {
     return window.claylineWeaveMode?.[direction]?.();
   }
@@ -3863,7 +4062,10 @@ function commitFieldBeforePress(event) {
 // One Undo or Redo, wherever it came from: the header buttons, the keys, or
 // the Mac app's Edit menu. "native" hands it back to the shell for free text.
 function historyCommand(direction) {
-  if (nativeEditingTarget(document.activeElement) || wallModeShowing()) return "native";
+  if (nativeEditingTarget(document.activeElement)) return "native";
+  // In Tessellations a step is the outline's; with none to take, a box
+  // being typed in keeps its own text undo, as it always has there.
+  if (wallModeShowing()) return activeHistoryAction(direction) ? "done" : "native";
   commitFocusedField();
   return activeHistoryAction(direction) ? "done" : "none";
 }
@@ -3877,7 +4079,7 @@ function historyButton(direction) {
 
 function handleHistoryKeydown(event) {
   if (!(event.metaKey || event.ctrlKey) || event.altKey || event.key.toLowerCase() !== "z") return;
-  if (nativeEditingTarget(event.target) || wallModeShowing()) return;
+  if (nativeEditingTarget(event.target)) return;
   // One Command-Z must never step twice. In the Mac app the Edit menu owns
   // Command-Z and Shift-Command-Z (the shell says so before the page loads,
   // in window.claylineNativeHistoryMenu), so the page stands aside here and
@@ -3886,6 +4088,11 @@ function handleHistoryKeydown(event) {
   // menu and the page answers the key itself. Either way exactly one of the
   // two runs, whichever order the shell offers the key in.
   if (window.claylineNativeHistoryMenu === true) return;
+  if (wallModeShowing()) {
+    // Tessellations' outline steps; a box being typed in keeps the key.
+    if (activeHistoryAction(event.shiftKey ? "redo" : "undo")) event.preventDefault();
+    return;
+  }
   const committed = commitFocusedField();
   const changed = activeHistoryAction(event.shiftKey ? "redo" : "undo");
   if (changed || committed) event.preventDefault();
@@ -3955,7 +4162,7 @@ async function slice() {
   const token = ++state.sliceToken;
   const capabilitySignature = plannerSignature();
   const payload = requestPayload();
-  invalidateResult("Building and auditing the updated trace…");
+  invalidateResult("Slicing…");
   beginLoading();
   try {
     const response = await fetch("/api/slice", {
@@ -3964,30 +4171,31 @@ async function slice() {
       body: JSON.stringify(payload),
     });
     const result = await response.json().catch(() => ({}));
-    if (!response.ok) {
-      // F9.7: the failed slice already invalidated the old preview above —
-      // the stale result never lingers as if it answered the new inputs.
-      if (token === state.sliceToken && startRevision === state.revision) {
-        showSliceError(structuredErrorFrom(result, response));
-      }
-      return;
-    }
-    if (result.capabilities && capabilitySignature === plannerSignature()) {
+    if (response.ok && result.capabilities && capabilitySignature === plannerSignature()) {
       state.capabilities = result.capabilities;
       state.capabilitySignature = capabilitySignature;
     }
     if (token !== state.sliceToken || startRevision !== state.revision) {
-      setEmptyCopy("Slice discarded safely", "Inputs changed while it was running. Slice again to export the current settings.");
-      showState("empty");
+      sliceAgainAfterChange(token);
+      return;
+    }
+    if (!response.ok) {
+      // F9.7: the failed slice already invalidated the old preview above —
+      // the stale result never lingers as if it answered the new inputs.
+      showSliceError(structuredErrorFrom(result, response));
       return;
     }
     state.result = result;
     renderResult(result);
     updateDependencies();
   } catch (error) {
-    if (token === state.sliceToken && startRevision === state.revision) {
+    if (token !== state.sliceToken || startRevision !== state.revision) {
+      sliceAgainAfterChange(token);
+    } else {
+      // The browser's own words ("Failed to fetch") go to the log only.
+      console.error("Slice failed:", error);
       showSliceError({
-        message: error instanceof Error ? error.message : String(error),
+        message: SLICE_FAILED_SENTENCE,
         code: "",
         data: {},
       });
@@ -3995,6 +4203,16 @@ async function slice() {
   } finally {
     if (token === state.sliceToken) endLoading();
   }
+}
+
+// A setting changed while a slice ran, so its result no longer matches what is
+// on screen. Rather than throw it away and make the potter press Slice again
+// (2026-12-06), slice once more with the settings as they are now, once every
+// pass is measured (sliceAgainWhenReady). If the change left nothing to slice,
+// the screen says why, as any other change does.
+function sliceAgainAfterChange(token) {
+  showState("empty");
+  if (token === state.sliceToken) state.resliceWanted = true;
 }
 
 function renderPlanView(planSvg) {
@@ -4236,9 +4454,9 @@ function showToolpathTooltip(event, info) {
   el.replaceChildren();
   [
     `Pass ${info.layer + 1}`,
-    info.stroke >= 0 ? `stroke ${info.stroke}` : "stroke —",
-    `flow ${info.flow.toFixed(3)}×`,
-    `bead ${bead.width.toFixed(3)} × ${bead.height.toFixed(3)} mm`,
+    ...(info.stroke >= 0 ? [`stroke ${info.stroke}`] : []),
+    `flow ${info.flow.toFixed(2)}×`,
+    `bead ${window.claylineUnits.fmtBare(bead.width, 1)} × ${window.claylineUnits.fmt(bead.height, 1)}`,
     ...(info.laidTwice ? [`Laid twice — ${laidTwiceWords(state.laidTwiceSpeed).clay} each time`] : []),
   ].forEach((line) => {
     const row = document.createElement("div");
@@ -4346,7 +4564,7 @@ function revealInspector() {
   state.inspectorRevealed = true;
   const quiet = $("#inspectorQuiet");
   if (quiet) quiet.hidden = true;
-  ["#safetyCallout", "#reportSummary", "#warningSection", "#exportActions"].forEach((selector) => {
+  ["#reportSummary", "#warningSection", "#exportActions"].forEach((selector) => {
     const el = $(selector);
     if (el) el.hidden = false;
   });
@@ -4375,7 +4593,7 @@ function renderResult(result) {
     else btn.append(` ${label} `);
   }
   $("#fitButton").hidden = state.activeView !== "toolpath";
-  $("#exportIdentity").textContent = `Lint PASS · ${result.gcode_sha256?.slice(0, 12) || "audited"} · ${result.gcode.length.toLocaleString()} bytes`;
+  $("#exportIdentity").textContent = "Your print file is ready to download.";
   showState("result");
   window.claylineScrubber?.attach(result, {
     surface: window.claylineViewport3d ? window.claylineViewport3d.getScrubSurface() : null,
@@ -4484,6 +4702,44 @@ function flattenParameters(value, prefix = "") {
   });
 }
 
+// The settings list under "Totals and settings" reads in words: the settings
+// the potter knows by a control's name carry that name, and every other one
+// reads as its own words with the unit shown on the value, not in the name.
+const SETTING_LABELS = {
+  bead_width_mm: "Coil width",
+  layer_height_mm: "Layer height",
+  flow_multiplier: "Clay flow",
+  first_layer_z_mm: "First layer height",
+  prime_mm: "Prime at each start",
+  end_early_mm: "Stop clay early at each end",
+  wet_density_g_cm3: "Wet clay density (g/cm³)",
+  reproducible: "Same file every time",
+};
+
+function settingLabel(key) {
+  const name = String(key).replace(/^user\./, "");
+  if (SETTING_LABELS[name]) return SETTING_LABELS[name];
+  const words = name
+    .replace(/_mm$/, "")
+    .split(/[._]+/)
+    .filter(Boolean)
+    .map((word) => (word === "z" ? "height" : word))
+    .join(" ");
+  return words ? words.charAt(0).toUpperCase() + words.slice(1) : "Setting";
+}
+
+function settingValue(key, value) {
+  if (value === null || value === undefined || value === "") return "–";
+  if (typeof value === "boolean" || value === "true" || value === "false") {
+    return value === true || value === "true" ? "on" : "off";
+  }
+  if (typeof value === "number" && Number.isFinite(value)) {
+    if (/_mm$/.test(String(key))) return window.claylineUnits.fmt(value, 2);
+    return String(Number(value.toFixed(2)));
+  }
+  return String(value);
+}
+
 // F9.4: plan-level and motion-level numbers are never conflated.  "Strokes"
 // is the plan stroke count; repeats over passes are shown as passes with
 // their physical height; stack height always shows a number (the drape
@@ -4517,26 +4773,35 @@ function renderReport(result) {
   $("#printPathMetric").textContent = compactDistance(totals.print_path_mm);
   $("#travelPathMetric").textContent = compactDistance(totals.travel_path_mm);
   const profile = report.profile || {};
-  $("#reportProfile").textContent = profile.name
-    ? `${profile.name} ${profile.version || ""} · ${profile.verified ? "verified" : "unverified"}`.trim()
+  // The printer by the name the picker gives it, never its file name.
+  const printerName = state.profiles.get(profile.name)?.label || profile.name;
+  $("#reportProfile").textContent = printerName
+    ? `${printerName}${profile.verified ? "" : " · not tested yet"}`
     : "—";
   const parameterDump = $("#parameterDump");
   parameterDump.replaceChildren();
   flattenParameters(report.parameters || {}).forEach(([key, value]) => {
     const row = document.createElement("div");
     const label = document.createElement("span");
-    label.textContent = key;
+    label.textContent = settingLabel(key);
     const output = document.createElement("code");
-    output.textContent = value === null ? "null" : String(value);
+    output.textContent = settingValue(key, value);
     row.append(label, output);
     parameterDump.append(row);
   });
-  const warningCounts = totals.warning_counts_by_code || {};
-  const warningSummary = Object.entries(warningCounts)
+  // The same plain titles the warning list below uses, with how many of each.
+  // Each notice is titled by its own severity, as the list titles it.
+  const warningCounts = new Map();
+  warnings.forEach((warning) => {
+    const title = warningCopyFor(warning).title;
+    warningCounts.set(title, (warningCounts.get(title) || 0) + 1);
+  });
+  const warningSummary = [...warningCounts]
     .sort(([left], [right]) => left.localeCompare(right))
-    .map(([code, count]) => `${code.replaceAll("_", " ")} ${count}`)
+    .map(([title, count]) => `${title}: ${count}`)
     .join(" · ");
-  $("#warningTypeSummary").textContent = warningSummary || "No geometry warning types in this slice.";
+  $("#warningTypeSummary").textContent = warningSummary || "No warnings for this slice.";
+  $("#warningTypeSummary").hidden = false;
 
   renderLaidTwice(result.laid_twice);
   renderWarnings(warnings);
@@ -4572,7 +4837,8 @@ const WARNINGS_SAID_IN_THE_HINT = new Set([
 
 function warningCopyFor(warning) {
   const entry = WARNING_COPY[warning.code];
-  if (!entry) return { title: String(warning.code || "note").replaceAll("_", " "), hint: "" };
+  // A notice with no plain words of its own never shows its code name.
+  if (!entry) return { title: "Something to check", hint: "Open it for details." };
   if (warning.code === "crossing" || warning.code === "lead_in_ring") {
     return entry[warning.severity === "info" ? "info" : "warning"];
   }
@@ -4815,7 +5081,7 @@ function designedCrossingGroup(crossings) {
   toggle.type = "button";
   toggle.className = "warning-row warning-group-toggle";
   toggle.setAttribute("aria-expanded", "false");
-  toggle.title = "Expected construction crossings — click to list each spot";
+  toggle.title = "Where lines cross — click to list each spot";
   const mark = document.createElement("span");
   mark.className = "warning-mark";
   const body = document.createElement("span");
@@ -4824,8 +5090,8 @@ function designedCrossingGroup(crossings) {
   heading.textContent = `${crossings.length} crossings where the coil drapes over`;
   const hintLine = document.createElement("p");
   hintLine.textContent = drape
-    ? "Expected for this tile · info in drape mode — lines stack as a raised weave."
-    : "Expected overlap crossings · informational.";
+    ? "Part of the design: the lines stack into a raised weave."
+    : "Part of the design. Nothing to change.";
   body.append(heading, hintLine);
   const chevron = document.createElement("span");
   chevron.className = "warning-chevron";
@@ -4896,7 +5162,7 @@ function renderPassSequence(result) {
   list.replaceChildren();
   const passCount = Math.max(0, Math.trunc(Number(result?.stats?.passes)) || 0);
   section.hidden = passCount < 2;
-  $("#pageSequenceMode").textContent = "global print order";
+  $("#pageSequenceMode").textContent = "first to last";
   const traceNames = Array.isArray(result?.trace?.meta?.page_names)
     ? result.trace.meta.page_names
     : [];
@@ -4923,16 +5189,17 @@ function clearReport() {
   $("#travelPathMetric").textContent = "—";
   $("#reportProfile").textContent = "—";
   $("#parameterDump").replaceChildren();
-  $("#warningTypeSummary").textContent = "Warning counts by type appear after Slice.";
+  $("#warningTypeSummary").textContent = "";
+  $("#warningTypeSummary").hidden = true;
   $("#warningBadge").textContent = "0";
   $("#warningBadge").title = "Things worth a look before printing";
   $("#warningScope").textContent = "grouped by cause";
-  $("#warningList").innerHTML = '<p class="quiet-empty">Anything worth a look before printing appears here, grouped by cause. Click a row to see the spot in the preview.</p>';
+  $("#warningList").innerHTML = '<p class="quiet-empty">Nothing to look at yet.</p>';
   $("#pageSequence").hidden = true;
   $("#pageSequenceList").replaceChildren();
   $("#splitDownloadList").replaceChildren();
   $("#downloadButton").disabled = true;
-  $("#exportIdentity").textContent = "Slice once to create an audited export.";
+  $("#exportIdentity").textContent = "Slice to make the print file.";
 }
 
 function setActiveView(view) {
@@ -4940,7 +5207,8 @@ function setActiveView(view) {
   // drawing surface — a tab that appeared to do nothing would be a dead control.
   window.claylineDraw?.close();
   state.activeView = view;
-  $$(".tab").forEach((tab) => {
+  // Draw's own two tabs: Tessellations has tabs of its own, Wall and 3D.
+  $$(".tab[data-view]").forEach((tab) => {
     const active = tab.dataset.view === view;
     tab.classList.toggle("is-active", active);
     tab.setAttribute("aria-selected", String(active));
@@ -4966,7 +5234,7 @@ function renderSplitDownloads(splits) {
     link.href = url;
     link.download = normalizedGcodeFilename(split.filename);
     link.textContent = `Download ${link.download}`;
-    link.title = "Standalone file for this tile alone — printable by itself with its own start and end blocks.";
+    link.title = "A print file for just this tile, with its own start and finish.";
     list.append(link);
   });
 }
@@ -5267,7 +5535,7 @@ async function openProjectFile(source, name) {
     if (project.mode === "weave") {
       const openWeave = window.claylineWeaveMode?.openProject;
       if (typeof openWeave !== "function") {
-        setProjectStatus("That project was saved in Weave, and this Clayline can't open it here.");
+        setProjectStatus("That project was saved in Mesh Mode, and this version of Clayline can't open it.");
       } else if (await openWeave(project, name)) {
         opened = true;
       } else {
@@ -5332,12 +5600,12 @@ async function applyDrawProject(project, name) {
   drawStateWriter?.flush();
   state.projectName = projectDisplayName(name) || null;
   const profile = $("#profile").value;
-  // The printer in use is named the way the picker names it; the one that is
-  // missing has only the name the project carries.
+  // The printer in use is named the way the picker names it. The one that is
+  // missing has only its file name in the project, so it goes unnamed.
   const inUse = state.profiles.get(profile)?.label || profile;
   setProjectStatus(
     wanted && profile !== wanted
-      ? `Printer profile "${wanted}" isn't installed here; using ${inUse}.`
+      ? `This project was made for a printer Clayline doesn't have, so it's using ${inUse}.`
       : `Project opened · ${name}`,
   );
   state.pendingProjectSlice = Boolean(project.state.sliced);
@@ -5349,6 +5617,7 @@ async function applyDrawProject(project, name) {
 // first — the same readiness the Slice button waits for — so this is called
 // again whenever a measurement lands.
 function sliceOpenedProjectWhenReady() {
+  sliceAgainWhenReady();
   if (!state.pendingProjectSlice || !allPassMeasurementsReady()) return;
   // A slice already running holds this gate shut. The flag stays up and
   // endLoading calls back the moment the gate opens, so the opened project's
@@ -5356,6 +5625,16 @@ function sliceOpenedProjectWhenReady() {
   if (state.isSlicing || $("#sliceButton").disabled) return;
   state.pendingProjectSlice = false;
   slice();
+}
+
+// The slice that ran while a setting changed asked for another. It waits only
+// for every pass to be measured. If the job then cannot slice (nothing left on
+// the bed, a box still empty), the wish is dropped: it never slices a later
+// job on its own.
+function sliceAgainWhenReady() {
+  if (!state.resliceWanted || state.isSlicing || !allPassMeasurementsReady()) return;
+  state.resliceWanted = false;
+  if (!$("#sliceButton").disabled) slice();
 }
 
 function projectBytesFromBase64(value) {
@@ -5405,19 +5684,19 @@ async function resetParameters() {
       applyDefaults(state.defaults);
       if (state.files.length) invalidateAllPassMeasurements();
       noteCoilOrJoinChanged({ settled: true });
-      markDirty("Parameters reset to the Draw factory defaults. Slice again before export.");
+      markDirty("Settings are back to their starting values. Slice again to see the result.");
     });
     drawStateWriter?.clear();
     drawHistoryGestureActive = false;
     drawStateWriter?.flush();
     syncHistoryButtons();
   } else {
-    markDirty("Defaults service unreachable — parameters unchanged.");
+    markDirty("Couldn't reset right now, so your settings are unchanged. Try again.");
   }
 }
 
 function handleTabKeydown(event) {
-  const tabs = $$(".tab");
+  const tabs = $$(".tab[data-view]");
   const current = tabs.indexOf(event.currentTarget);
   let target = null;
   if (event.key === "ArrowRight" || event.key === "ArrowDown") target = (current + 1) % tabs.length;
@@ -5472,7 +5751,7 @@ function bindEvents() {
   $("#redoButton").addEventListener("click", () => historyButton("redo"));
   window.addEventListener("keydown", handleHistoryKeydown);
   document.addEventListener("pointerdown", commitFieldBeforePress, true);
-  $$(".tab").forEach((tab) => {
+  $$(".tab[data-view]").forEach((tab) => {
     tab.addEventListener("click", () => setActiveView(tab.dataset.view));
     tab.addEventListener("keydown", handleTabKeydown);
   });
@@ -5615,8 +5894,9 @@ async function loadFixtureFromQuery() {
     state.result = result;
     renderResult(result);
   } catch (error) {
+    console.error("Demo slice failed:", error);
     showSliceError({
-      message: error instanceof Error ? error.message : String(error),
+      message: SLICE_FAILED_SENTENCE,
       code: "",
       data: {},
     });

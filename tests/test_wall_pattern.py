@@ -412,3 +412,338 @@ def test_a_tile_is_that_much_deeper_so_no_trough_reaches_its_back() -> None:
         "With these Weaves and Images a tile needs a depth of at least 14 mm.",
     )
     assert wall(design="flat", body_depth_mm=11.0).problems == ()
+
+
+# ------------------------------------------------------------- a turned weave
+#
+# Rotate (requested 2026-12-07) turns the whole weave on the wall's face about
+# the wall's middle; Twist slides each layer's wave along, which is different.
+
+
+def turned(pattern: Pattern, rotate_deg: float) -> Pattern:
+    return replace(pattern, settings=replace(pattern.settings, rotate_deg=rotate_deg))
+
+
+def layers_across(plan: relief_tiles.WallPlan, column: int, layer: int) -> float:
+    """A layer's place across the wall in layers, as a weave's Twist counts it."""
+
+    return plan.tile_left(column) / LAYER + layer
+
+
+def test_an_unturned_weave_is_read_exactly_as_before() -> None:
+    plan = wall(columns=2, rows=1)
+    pattern = weave(amplitude=2.0, wavelength=23.0, twist=0.13)
+    assert pattern.settings.rotate_deg == 0.0
+    sliced = sliced_tile(plan, 0, 1)
+    for layer in sliced.layers[::5]:
+        (ring,) = layer.rings
+        phase = modulate_ring(ring, pattern, layer_coordinate=float(layer.index)).wave_phase
+        # The arithmetic it always did, to the last bit.
+        offset = ring.wall.layer_offset
+        assert np.array_equal(phase, ring.wall.along_mm / 23.0 + (offset + layer.index) * 0.13)
+
+
+def test_a_quarter_turn_stands_the_crests_upright() -> None:
+    plan = wall(columns=2, rows=1)
+    # 15 mm waves are exactly ten 1.5 mm layers.
+    pattern = turned(weave(amplitude=2.0, wavelength=15.0), 90.0)
+    middle = plan.wall_w / 2.0
+    for column in range(2):
+        sliced = sliced_tile(plan, 0, column)
+        shifts = {}
+        for layer in sliced.layers:
+            (ring,) = layer.rings
+            face = ring.wall.weight == 1.0
+            got = moved(ring, pattern, layer_coordinate=float(layer.index))[:, 1][face]
+            # Turned a quarter, one layer runs along one crest or trough: the
+            # face moves the same all the way up it.
+            assert np.ptp(got) < 1e-9
+            # And the waves run across the wall instead, from its middle.
+            across = layers_across(plan, column, layer.index) * LAYER
+            phase = (plan.wall_h / 2.0 - (across - middle)) / 15.0
+            wanted = 2.0 * float(evaluate_curve(pattern.wave, phase))
+            assert got.mean() == pytest.approx(wanted, abs=1e-6)
+            shifts[layer.index] = float(got.mean())
+        # One wave across is ten layers.
+        for index in range(len(shifts) - 10):
+            assert shifts[index] == pytest.approx(shifts[index + 10], abs=1e-9)
+        assert max(shifts.values()) - min(shifts.values()) > 3.0
+    # Unturned, the same weave moves the face up and down each layer instead.
+    (ring,) = sliced_tile(plan, 0, 0).layers[4].rings
+    face = ring.wall.weight == 1.0
+    assert np.ptp(moved(ring, weave(amplitude=2.0, wavelength=15.0))[:, 1][face]) > 3.0
+
+
+@pytest.mark.parametrize("rotate_deg", [45.0, -30.0])
+def test_a_turned_weave_keeps_its_wavelength_across_the_crests(rotate_deg: float) -> None:
+    plan = wall(columns=2, rows=1)
+    pattern = turned(weave(amplitude=2.0, wavelength=20.0), rotate_deg)
+    sliced = sliced_tile(plan, 0, 0)
+    fits = []
+    for layer in sliced.layers[10:12]:
+        (ring,) = layer.rings
+        face = ring.wall.weight == 1.0
+        phase = modulate_ring(ring, pattern, layer_coordinate=float(layer.index)).wave_phase
+        fits.append(np.polyfit(ring.wall.along_mm[face], phase[face], 1))
+    (up_rate, start), (up_rate_next, start_next) = fits
+    across_rate = (start_next - start) / LAYER
+    assert up_rate == pytest.approx(up_rate_next, abs=1e-12)
+    # Square to the crests the waves are still 20 mm apart ...
+    assert 1.0 / np.hypot(up_rate, across_rate) == pytest.approx(20.0, abs=1e-6)
+    # ... and the crests lie at the turn, rising to the right for a positive one.
+    crest_slope = -across_rate / up_rate
+    assert np.degrees(np.arctan(crest_slope)) == pytest.approx(rotate_deg, abs=1e-6)
+
+
+def test_twist_is_not_a_turn() -> None:
+    """Twist leans the crests by sliding each layer along, and closes them up."""
+
+    plan = wall(columns=2, rows=1)
+    sliced = sliced_tile(plan, 0, 0)
+    # A twist that leans the crests as far as a 45 degree turn does.
+    twist = LAYER / 20.0
+    fits = []
+    for layer in sliced.layers[10:12]:
+        (ring,) = layer.rings
+        face = ring.wall.weight == 1.0
+        phase = modulate_ring(
+            ring, weave(wavelength=20.0, twist=twist), layer_coordinate=float(layer.index)
+        ).wave_phase
+        fits.append(np.polyfit(ring.wall.along_mm[face], phase[face], 1))
+    (up_rate, start), (_rate, start_next) = fits
+    across_rate = (start_next - start) / LAYER
+    assert np.degrees(np.arctan(-across_rate / up_rate)) == pytest.approx(-45.0, abs=1e-6)
+    # Up the wall the waves stay 20 mm apart, so square to the crests they close
+    # up to 20 x cos 45 = 14.1 mm, where a turn keeps them 20 mm apart.
+    assert 1.0 / np.hypot(up_rate, across_rate) == pytest.approx(20.0 / np.sqrt(2.0), abs=1e-6)
+
+
+def test_a_turned_weave_is_one_pattern_over_every_tile_of_the_wall() -> None:
+    plan = wall(columns=2, rows=2)
+    pattern = turned(weave(amplitude=2.0, wavelength=23.0, twist=0.13), 30.0)
+    turn = np.radians(30.0)
+    middle_x, middle_y = plan.wall_w / 2.0, plan.wall_h / 2.0
+    for row in range(2):
+        for column in range(2):
+            sliced = sliced_tile(plan, row, column)
+            for layer in sliced.layers[::9]:
+                (ring,) = layer.rings
+                face = ring.wall.weight == 1.0
+                # One turned wave over the whole wall, read at the wall's own
+                # places, whichever tile the sample is on: the tiles agree at
+                # every joint as an unturned weave's do.
+                across = layers_across(plan, column, layer.index)
+                up = (
+                    middle_y
+                    + (ring.wall.along_mm - middle_y) * np.cos(turn)
+                    - (across * LAYER - middle_x) * np.sin(turn)
+                )
+                phase = up / 23.0 + across * 0.13
+                wanted = 2.0 * np.asarray(evaluate_curve(pattern.wave, phase))
+                got = moved(ring, pattern, layer_coordinate=float(layer.index))[:, 1]
+                assert np.allclose(got[face], wanted[face], atol=1e-9)
+
+
+def test_neighbouring_tiles_meet_on_one_turned_wave() -> None:
+    plan = wall(columns=2, rows=2)
+    pattern = turned(weave(amplitude=2.0, wavelength=23.0), 60.0)
+
+    def phase_at(row: int, column: int, layer_index: int) -> tuple[np.ndarray, np.ndarray]:
+        sliced = sliced_tile(plan, row, column)
+        (ring,) = sliced.layers[layer_index].rings
+        face = ring.wall.weight == 1.0
+        phase = modulate_ring(ring, pattern, layer_coordinate=float(layer_index)).wave_phase
+        order = np.argsort(ring.wall.along_mm[face])
+        return ring.wall.along_mm[face][order], phase[face][order]
+
+    # Across a joint between columns, the right tile's first layer carries on
+    # from the left tile's last as far as the joint and one layer take it.
+    last = len(sliced_tile(plan, 0, 0).layers) - 1
+    along_a, left = phase_at(0, 0, last)
+    along_b, right = phase_at(0, 1, 0)
+    step = (plan.tile_left(1) / LAYER - (plan.tile_left(0) / LAYER + last)) * LAYER
+    expected = np.interp(along_b, along_a, left) - step * np.sin(np.radians(60.0)) / 23.0
+    inside = (along_b > along_a.min()) & (along_b < along_a.max())
+    assert np.allclose(right[inside], expected[inside], atol=1e-9)
+    # Across a joint between rows, a layer's wave runs straight on up the wall.
+    along_low, low = phase_at(0, 0, 7)
+    along_high, high = phase_at(1, 0, 7)
+    rate = np.cos(np.radians(60.0)) / 23.0
+    assert np.allclose(low - rate * along_low, low[0] - rate * along_low[0], atol=1e-9)
+    assert np.allclose(high - rate * along_high, low[0] - rate * along_low[0], atol=1e-9)
+
+
+def test_the_picture_of_a_turned_weave_is_the_print() -> None:
+    plan = wall(columns=2, rows=2)
+    pattern = turned(weave(amplitude=2.0, wavelength=31.0, twist=0.21), 35.0)
+    row, column = 1, 1
+    sliced = sliced_tile(plan, row, column)
+    layers = max(1, round(plan.tile_w / LAYER))
+    levels = (np.arange(layers) + 0.5) * LAYER
+    lefts = np.array([plan.tile_left(c) for c in range(2)])
+    up, _designed, eased = relief_tiles._band(plan, row, lefts, levels, 1.0)
+    field = wall_field(
+        pattern,
+        up=up,
+        surface=eased,
+        levels=levels,
+        lefts=lefts,
+        bottom=plan.tile_bottom(row),
+        layer_mm=LAYER,
+        wall_w=plan.wall_w,
+        wall_h=plan.wall_h,
+    )
+    unturned = wall_field(
+        turned(pattern, 0.0),
+        up=up,
+        surface=eased,
+        levels=levels,
+        lefts=lefts,
+        bottom=plan.tile_bottom(row),
+        layer_mm=LAYER,
+        wall_w=plan.wall_w,
+        wall_h=plan.wall_h,
+    )
+    assert np.abs(field - unturned).max() > 1.0
+    for layer in sliced.layers[2:-2:6]:
+        (ring,) = layer.rings
+        face = ring.wall.weight == 1.0
+        printed = moved(ring, pattern, layer_coordinate=float(layer.index))[:, 1][face]
+        drawn = np.interp(
+            ring.wall.along_mm[face], plan.tile_bottom(row) + up, field[layer.index, column]
+        )
+        assert np.allclose(printed, drawn, atol=0.05)
+
+
+def test_a_turn_changes_neither_the_room_a_weave_needs_nor_its_slider() -> None:
+    from clayline.wall_pattern import amplitude_most
+
+    plain = weave(amplitude=2.5)
+    for rotate_deg in (17.0, 90.0, -135.0):
+        assert pattern_swing(turned(plain, rotate_deg)) == pattern_swing(plain)
+        assert amplitude_most(turned(plain, rotate_deg), 4.0, 6.0, 9.0) == amplitude_most(
+            plain, 4.0, 6.0, 9.0
+        )
+
+
+def test_skip_layers_counts_each_tiles_own_layers_when_turned() -> None:
+    plan = wall(columns=2, rows=1)
+    base = turned(weave(), 40.0)
+    pattern = replace(
+        base,
+        settings=replace(
+            base.settings,
+            layer_skip_enabled=True,
+            layer_skip_start=2,
+            layer_skip_on=1,
+            layer_skip_off=1,
+            layer_skip_end=0,
+        ),
+    )
+    look = relief_tiles.wall_look(plan, pattern=pattern)
+    plain = relief_tiles.wall_look(plan)
+    cell = look["cell"]
+    changed = np.abs(look["surface"] - plain["surface"]).max(axis=0) > 1e-6
+    for column in range(2):
+        left = plan.tile_left(column)
+        first = changed[int((left + 0.2 * LAYER) / cell) : int((left + 1.4 * LAYER) / cell)]
+        assert not first.any()
+        assert changed[int((left + 2.5 * LAYER) / cell)]
+
+
+def test_a_turned_weave_on_tiles_standing_on_their_bottom_edge_is_the_same_wave() -> None:
+    plan = wall(columns=2, rows=2, stand_on="bottom")
+    pattern = turned(weave(amplitude=2.0, wavelength=23.0, twist=0.13), 30.0)
+    turn = np.radians(30.0)
+    middle_x, middle_y = plan.wall_w / 2.0, plan.wall_h / 2.0
+    shifts = set()
+    for row in range(2):
+        for column in range(2):
+            sliced = sliced_tile(plan, row, column)
+            for layer in sliced.layers[::9]:
+                (ring,) = layer.rings
+                face = ring.wall.weight == 1.0
+                # Each sample has its own place across the wall, counted in
+                # layers as Twist counts it: the wall's own place less one
+                # shift that is the same on every tile and layer.
+                across = ring.wall.layer_offset_each + layer.index
+                shifts.add(round(float(np.mean(ring.wall.across_each_mm - across * LAYER)), 6))
+                up = (
+                    middle_y
+                    + (ring.wall.along_mm - middle_y) * np.cos(turn)
+                    - (across * LAYER - middle_x) * np.sin(turn)
+                )
+                wanted = 2.0 * np.asarray(evaluate_curve(pattern.wave, up / 23.0 + across * 0.13))
+                got = moved(ring, pattern, layer_coordinate=float(layer.index))[:, 1]
+                assert np.allclose(got[face], wanted[face], atol=1e-9)
+    assert len(shifts) == 1
+
+
+def test_a_turned_weave_counts_the_waves_one_layer_of_a_tile_meets() -> None:
+    from clayline.wave import settings_wave_count
+
+    for stand_on in ("left", "bottom"):
+        plan = wall(columns=2, rows=1, stand_on=stand_on)
+        (ring,) = sliced_tile(plan, 0, 1).layers[6].rings
+        unturned = weave(wavelength=20.0)
+        if stand_on == "left":
+            # Unturned, the count it always was: how many fit up the tile.
+            assert settings_wave_count(ring, unturned.settings) == (
+                float(np.ptp(ring.wall.along_mm)) / 20.0
+            )
+        for rotate_deg in (30.0, 90.0, -135.0):
+            pattern = turned(unturned, rotate_deg)
+            count = settings_wave_count(ring, pattern.settings)
+            # As many waves as the layer's wave runs through, as it is laid.
+            phase = modulate_ring(ring, pattern, layer_coordinate=6.0).wave_phase
+            assert count == pytest.approx(float(np.ptp(phase)), abs=1e-9)
+        if stand_on == "left":
+            # A quarter turn lays one crest or trough all the way up a layer.
+            assert settings_wave_count(ring, turned(unturned, 90.0).settings) == pytest.approx(
+                0.0, abs=1e-9
+            )
+
+
+def test_the_pattern_preview_draws_a_turned_weave_on_a_tile_as_its_face_lays_it() -> None:
+    from clayline.webui.weave_payload import unrolled_pattern_payload
+
+    plan = wall(columns=2, rows=1)
+    sliced = sliced_tile(plan, 0, 1)
+    pattern = turned(weave(amplitude=2.0, wavelength=20.0, twist=0.05), 60.0)
+    rows = unrolled_pattern_payload(sliced, pattern, layer_count=12)["layers"]
+    assert len(rows) > 3
+    for row in rows:
+        (ring,) = sliced.layers[row["layer"] - 1].rings
+        laid = modulate_ring(ring, pattern, layer_coordinate=float(row["layer"] - 1))
+        x = np.asarray(row["x_mm"]) / ring.circumference
+        expected = 2.0 * np.interp(x, ring.u, laid.wave_values)
+        # Where the face lies, the row is the layer as it prints.
+        face = np.interp(x, ring.u, ring.wall.weight) == 1.0
+        assert face.sum() > 10
+        assert np.allclose(np.asarray(row["displacement_mm"])[face], expected[face], atol=0.05)
+
+
+def test_the_pattern_preview_draws_a_turned_second_weave_on_a_tile_as_its_face_lays_it() -> None:
+    from clayline.weave_models import ExtraWeave
+    from clayline.webui.weave_payload import unrolled_pattern_payload
+
+    plan = wall(columns=2, rows=1)
+    sliced = sliced_tile(plan, 0, 1)
+    second = ExtraWeave(
+        wave=preset_pattern("sine").wave, amplitude=0.8, wavelength=11.0, rotate_deg=-40.0
+    )
+    pattern = replace(turned(weave(amplitude=2.0, wavelength=20.0), 25.0), extra_weaves=(second,))
+    rows = unrolled_pattern_payload(sliced, pattern, layer_count=12)["layers"]
+    assert len(rows) > 3
+    for row in rows:
+        (ring,) = sliced.layers[row["layer"] - 1].rings
+        # Both weaves together, as the layer prints: how far the face moves out.
+        printed = moved(ring, pattern, layer_coordinate=float(row["layer"] - 1))[:, 1]
+        x = np.asarray(row["x_mm"]) / ring.circumference
+        face = np.interp(x, ring.u, ring.wall.weight) == 1.0
+        assert face.sum() > 10
+        expected = np.interp(x, ring.u, printed)
+        # The print's points lie a millimetre apart, so a short wave's crest
+        # sags a few hundredths between them; laid without its turn this second
+        # weave misses by more than its whole Amplitude.
+        assert np.allclose(np.asarray(row["displacement_mm"])[face], expected[face], atol=0.1)

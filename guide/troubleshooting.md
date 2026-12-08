@@ -12,10 +12,10 @@ The barrel wasn't under pressure when the first line started. Leave **Start char
 The barrel is still building pressure when the piece starts. Under Printer, set **Start** to **Lead-in ring**; a new job in Mesh Mode starts with it already. The printer lays a loop of clay around the piece first and runs straight into the piece once the clay is flowing. Add **Ring laps** if two aren't enough for your barrel. The ring is only laid where the piece starts on its outside edge and the ring fits on the bed. In Draw in Clay it also needs **Protect the thread** set to Off: with that on, every line has its own reinforced start and no ring is laid. Where the ring is left out the print starts from the pile, and Clayline says why. In Mesh Mode that is most often a piece that starts inside, as a floor that begins in its middle does, or a wall with a support base round it.
 
 **The blob at the start is huge, or it's in the way.**
-That's the start charge. Type a smaller number under Printer, the last section of the workflow, or 0 to skip it when the barrel is already primed from the last print. To move it out from under the piece instead, set **Start** to **Lead-in ring**; that works where the ring is laid, as described above.
+That's the start charge. Type a smaller number under Printer, the first section of the workflow, or 0 to skip it when the barrel is already primed from the last print. To move it out from under the piece instead, set **Start** to **Lead-in ring**; that works where the ring is laid, as described above.
 
 **The thread tears or breaks between strokes.**
-Every travel is a stop and restart. Fewer travels is the real fix: draw joins as real overlaps, keep gaps under about 0.8 mm, and turn on **Draw touching rings in one stroke**. **Protect the thread** under 04 Path adds clay where the thread starts, ends, and bridges. Check **Travels** in Before you print after each change.
+Every travel is a stop and restart. Fewer travels is the real fix: draw joins as real overlaps, keep gaps under about 0.8 mm, and turn on **Draw touching rings in one stroke**. **Protect the thread** under 05 Path adds clay where the thread starts, ends, and bridges. Check **Travels** in Before you print after each change.
 
 **The coil is thin and ragged, or fat and smeared.**
 Clay flow. See [Calibration](calibration.md).
@@ -23,13 +23,13 @@ Clay flow. See [Calibration](calibration.md).
 ## In Draw in Clay
 
 **I can't find the example drawings.**
-Press **Browse the gallery** under 01 Design, or choose **File → Open from Gallery…**. Once you've opened a drawing from a folder of your own, choosing files starts there instead, but those two always go to the gallery.
+Press **Browse the gallery** under 02 Design, or choose **File → Open from Gallery…**. Once you've opened a drawing from a folder of your own, choosing files starts there instead, but those two always go to the gallery.
 
 **My drawing loads but parts of it are missing.**
 Read the note under its pass. Specks smaller than your coil are left out, and so is a photo placed among your lines. If you pressed **Use original**, only the lines in your file print: press **Make lines again** to get the rest back.
 
 **The design is tiny or enormous on the bed.**
-The file wasn't saved at real size in millimetres. Set **Size** in its row under 02 Passes, or fix the drawing and load it again.
+The file wasn't saved at real size in millimetres. Set **Width** and **Height** in the shape box under 03 Passes, or fix the drawing and load it again.
 
 **Warnings says lines run too close together.**
 Two separate lines sit closer than the coil can keep apart, so they'll smear into one. Space them out, or let them touch fully so they fuse. **Show me** jumps to the spot.
@@ -48,10 +48,10 @@ The preview is showing **Sliced**, the checked path from the last slice. Slice a
 ## In Mesh Mode {#in-mesh-mode}
 
 **The sliced rings look like a tangled contour map instead of stacked walls.**
-The model's up axis is wrong. Change **Up axis** under **Advanced** in 01 Form. Rhino exports are usually Y up.
+The model's up axis is wrong. Change **Up axis** under **Advanced** in 02 Form. Rhino exports are usually Y up.
 
 **The model loads at the wrong size.**
-Clayline assumes one unit in the file is one millimetre. Type the real height on the size line under 01 Form and the whole form scales with it.
+Clayline assumes one unit in the file is one millimetre. Type the real height on the size line under 02 Form and the whole form scales with it.
 
 **Solid or Infill can't be chosen.**
 Vase mode is on. Turn it off under 03 Wall first.
@@ -60,10 +60,10 @@ Vase mode is on. Turn it off under 03 Wall first.
 It unlocks after the final path passes every check, and so does **File → Export G-code…**. Look at Warnings in Before you print for what's holding it.
 
 **I want the pattern off a print file I made last month.**
-Use **Restore pattern from G-code…** under 04 Weaves: only the pattern comes back, and the form on the table, its size, the layers and the range stay exactly as you have them. Drop the print file on the box under 01 Form instead and every setting of that job comes back, pattern and printer included; with no model loaded, the form is made from the print file's printed surface when Clayline can, and the button under the form's name swaps in the original model when you have it. A project you saved beside the print file still opens as one piece.
+Use **Restore pattern from G-code…** under 04 Pattern: only the pattern comes back, and the form on the table, its size, the layers and the range stay exactly as you have them. Drop the print file on the box under 02 Form instead and every setting of that job comes back, pattern and printer included; with no model loaded, the form is made from the print file's printed surface when Clayline can, and the button under the form's name swaps in the original model when you have it. A project you saved beside the print file still opens as one piece.
 
 **My weaves are off after I dropped a print file.**
-Clayline made the form from the print file's printed surface, so the pattern is already in it, and switched the weaves off so it isn't laid on twice. Choose the original model with the button under the form's name in 01 Form and they come back on. After a saved project is opened again the button is gone; drop the print file on the box under 01 Form once more and it comes back. Switching a weave on by hand lays it over the printed pattern.
+Clayline made the form from the print file's printed surface, so the pattern is already in it, and switched the weaves off so it isn't laid on twice. Choose the original model with the button under the form's name in 02 Form and they come back on. After a saved project is opened again the button is gone; drop the print file on the box under 02 Form once more and it comes back. Switching a weave on by hand lays it over the printed pattern.
 
 ## The app
 

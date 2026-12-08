@@ -1328,7 +1328,7 @@ PLAN_WORDS_IN_THE_PAGE = (
     "lines made from your drawing",
     "Put your file back exactly as you added it. The lines Clayline made are removed.",
     "The longest side of this pass. It follows the drawing until you type a size.",
-    "Scaled to fit your bed. Type a size to change it.",
+    "Scaled to fit your bed.",
     "Editing keeps your changes. Undo returns the lines Clayline made.",
     "Saves the lines Clayline made as a new file. Your original file is not changed.",
     "Press Slice when you're ready.",
@@ -1377,7 +1377,7 @@ def test_no_words_a_potter_reads_are_developers_words() -> None:
     assert "Ignored ${rejected.length}" not in APP
 
 
-def test_a_final_check_failure_reads_in_plain_words_with_its_detail_in_small_print(
+def test_a_final_check_failure_reads_in_plain_words_with_its_detail_kept_off_the_screen(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from clayline import workflow
@@ -1401,8 +1401,11 @@ def test_a_final_check_failure_reads_in_plain_words_with_its_detail_in_small_pri
     assert "line 88: a finding" in caught.value.detail["data"]["technical"]["message"]
     for word in ("lint", "g-code", "stroke", "engine"):
         assert word not in caught.value.detail["message"].lower()
+    # The check's own words go to the log; the screen shows the sentence only.
     show = _block(APP, "function showSliceError", "async function loadProfiles")
-    assert "technical.hidden = !detail;" in show
+    assert "technical.hidden = true;" in show
+    assert "console.error(" in show
+    assert "technical.textContent = small" not in show
     assert 'id="errorTechnical"' in HTML
 
 

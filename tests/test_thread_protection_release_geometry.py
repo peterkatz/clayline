@@ -160,7 +160,7 @@ def test_synthesized_release_endpoint_must_stay_inside_profile_work_bounds() -> 
 
     with pytest.raises(
         EmissionError,
-        match=r"body coordinate \(50\.0, 50\.0, 711\.0\) is outside profile work_bounds",
+        match=r"Part of the print reaches \d+(\.\d)? mm higher than this printer can go\.",
     ):
         _finish_corrected_thread_runs(
             [_attached_tail(EmissionPoint(50.0, 50.0, 709.0))],

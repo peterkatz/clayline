@@ -174,7 +174,8 @@ enum MoveToApplications {
         process.waitUntilExit()
         guard process.terminationStatus == 0 else {
             let detail = String(data: errors.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-            throw MoveError(errorDescription: "Copying failed. \(detail)".trimmingCharacters(in: .whitespacesAndNewlines))
+            NSLog("Clayline could not copy itself: %@", detail)
+            throw MoveError(errorDescription: "Clayline couldn't copy itself there.")
         }
     }
 

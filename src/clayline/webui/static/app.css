@@ -926,10 +926,6 @@ input[type="range"] {
   font-size: 9px;
 }
 
-.page-row-fields .page-size-field {
-  grid-column: 1 / -1;
-}
-
 .page-row-actions {
   grid-column: 1 / -1;
   display: grid;
@@ -2187,6 +2183,71 @@ input[type="range"] {
   fill-opacity: 0.22;
   stroke: var(--danger) !important;
   stroke-dasharray: 4 3;
+}
+
+/* The hint under the bed map, and the selected shape's numbers right below
+   it (requested 2026-12-06). The box stays when the map is hidden. */
+.bed-map-hint {
+  margin: 5px 0 0;
+}
+
+.shape-box {
+  margin-top: 8px;
+  padding: 9px;
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  background: rgb(255 255 255 / 35%);
+}
+
+.shape-box-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0 0 7px;
+  color: var(--ink);
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.shape-box-swatch {
+  width: 10px;
+  height: 10px;
+  flex: none;
+  border-radius: 50%;
+}
+
+.shape-box-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.shape-box-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.shape-box-fields label {
+  gap: 3px;
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.shape-box-fields input[type="number"] {
+  min-height: 28px;
+  padding: 4px 6px;
+  font-size: 11px;
+}
+
+.shape-box-fields .shape-box-wide {
+  grid-column: 1 / -1;
+}
+
+.shape-box .page-recenter-button {
+  align-self: end;
+  font-size: 10px;
 }
 
 /* --- live bed-fit banner + tappable ways out (F9.7) ----------------------- */
@@ -4075,6 +4136,13 @@ input[type="range"] {
 .images-panel .weave-use-row .switch-row { margin-top: 0; }
 #weaveImageFit { min-height: 2.5em; }
 #weaveImageSourceHint:empty { display: none; }
+/* Fit to wall is for a wall: it shows only while the Images sit on the
+   Tessellations rail (requested 2026-12-06). */
+.images-panel [data-wall-only] { display: none; }
+.tess-pattern-host .images-panel .image-fit-wall-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 2px 0 10px; }
+.image-fit-wall-row > button { flex: none; }
+.image-fit-wall-row .field-hint { margin: 0; }
+#weaveImageFitWallHint:empty { display: none; }
 
 
 /* The catalogue opens as a quiet contact sheet; the rail keeps one source. */
@@ -4180,7 +4248,9 @@ input[type="range"] {
   display: none;
 }
 
-/* Their numbers are Mesh Mode's own steps. On the wall they belong to step 05. */
+/* Their numbers are Mesh Mode's own steps. On the wall they belong to step 06.
+   Mesh Mode's Printer panel, lent to the top of the rail, keeps its 01: it is
+   the wall's first step too. */
 .tess-pattern-host .section-index {
   visibility: hidden;
 }
@@ -4200,8 +4270,153 @@ input[type="range"] {
 #tessWallReadout:empty,
 #tessGridReadout:empty,
 #tessTilePlace:empty,
+#tessTileEdge:empty,
 #tessTileStatus:empty {
   display: none;
+}
+
+/* Four tile designs sit two by two; the experimental one says so under its
+   name, and the one beside it is as tall. */
+.tess-design-control label {
+  display: flex;
+}
+
+.tess-design-control label > span {
+  flex: 1 1 auto;
+}
+
+.tess-design-control .tess-experimental {
+  display: block;
+  margin: 1px 0 0;
+  font-size: 8px;
+  font-weight: 560;
+}
+
+/* The rail seen from the side, beside its boxes (requested 2026-12-07). */
+.tess-rail-hint {
+  margin: 2px 0 4px;
+}
+
+.tess-rail-figure {
+  margin: 0 0 6px;
+}
+
+.tess-rail-figure svg {
+  display: block;
+  width: 100%;
+  max-width: 250px;
+  height: auto;
+}
+
+.tess-rail-wall {
+  fill: var(--paper-deep);
+  stroke: var(--line-strong);
+}
+
+.tess-rail-wood {
+  fill: #dcc497;
+  stroke: #8f7650;
+}
+
+.tess-rail-groove {
+  fill: var(--clay-soft);
+  stroke: var(--clay);
+  stroke-dasharray: 3 2;
+}
+
+.tess-rail-measure {
+  stroke: var(--ink);
+  stroke-width: 1.2;
+  marker-start: url(#tessRailArrow);
+  marker-end: url(#tessRailArrow);
+}
+
+#tessRailArrow path {
+  fill: var(--ink);
+}
+
+.tess-rail-word,
+.tess-rail-label {
+  font-size: 10px;
+  fill: var(--muted);
+}
+
+.tess-rail-label {
+  fill: var(--ink);
+}
+
+.tess-rail-room {
+  fill: var(--clay-dark);
+}
+
+#tessHangerSize:not([data-hanger="ledge"]) .tess-rail-ledge,
+#tessHangerSize[data-hanger="ledge"] .tess-rail-cleat {
+  display: none;
+}
+
+/* A one-line tile's brackets: the switch for them beside how long they are. */
+.tess-brackets {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: end;
+  gap: 7px;
+  margin-top: 10px;
+}
+
+.tess-bracket-check {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 34px;
+  color: #4d4f4b;
+  font-size: 11px;
+  font-weight: 620;
+}
+
+.tess-bracket-check input {
+  width: 13px;
+  height: 13px;
+  margin: 0;
+  accent-color: var(--clay);
+}
+
+/* The edge a tile prints standing on: four in a row, under their name. */
+.tess-edge-label {
+  margin: 14px 0 0;
+}
+
+.tess-edge-control {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin-top: 6px;
+}
+
+/* The wall's outline under Wall (requested 2026-12-07): four, two by two. */
+.tess-outline-label {
+  margin: 14px 0 0;
+}
+
+.tess-outline-control {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-top: 6px;
+}
+
+/* Tile sizes: all the same or in steps, two in a row under their name. */
+.tess-sizes-label {
+  margin: 14px 0 0;
+}
+
+.tess-sizes-control {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin-top: 6px;
+}
+
+/* About how much clay the wall takes and how long it prints, over Save into. */
+.slice-dock p.tess-clay-readout {
+  margin: 0 0 9px;
+  color: var(--ink);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  text-align: left;
 }
 
 /* Where the tiles go sits with the button that sends them there. */
@@ -4230,6 +4445,12 @@ input[type="range"] {
   min-height: 52px;
 }
 
+/* The toolbar is taller than Draw's, so its row is too: the stage below it
+   never covers the line under the chosen tab. */
+.tess-preview-shell {
+  grid-template-rows: 52px minmax(0, 1fr) auto auto;
+}
+
 .tess-preview-toolbar > div:first-child {
   min-width: 0;
 }
@@ -4246,6 +4467,14 @@ input[type="range"] {
 
 .tess-preview-toolbar .tess-status-chip {
   flex: none;
+}
+
+/* Wall and 3D sit beside the chip and run the toolbar's full height, so the
+   chosen one's line lies on the toolbar's bottom edge as Draw's do. */
+.tess-preview-toolbar .tess-view-tabs {
+  align-self: stretch;
+  height: auto;
+  margin-left: auto;
 }
 
 .tess-status-chip.is-transient,
@@ -4287,8 +4516,68 @@ input[type="range"] {
 
 .tess-loading-state[hidden],
 #tessErrorState[hidden],
-.tess-wall-state[hidden] {
+.tess-wall-state[hidden],
+.tess-3d-state[hidden],
+.tess-3d-view[hidden],
+.tess-3d-views[hidden],
+.tess-3d-note[hidden] {
   display: none;
+}
+
+/* Front, Side and Back, over the top right of the 3D view they turn: the top
+   left is the Working stamp's. */
+.tess-3d-views {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 1;
+  display: flex;
+  gap: 6px;
+}
+
+.tess-3d-views > .secondary-button {
+  width: auto;
+  min-height: 26px;
+  padding: 5px 10px;
+  background: rgb(251 250 246 / 92%);
+}
+
+/* The whole wall in the round fills the stage, on Mesh Mode's paper. */
+.tess-3d-state {
+  position: absolute;
+  inset: 0;
+  background: #fbfaf6;
+}
+
+.tess-3d-view {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+
+.tess-3d-view canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+  touch-action: none;
+}
+
+.tess-3d-view canvas.is-turning {
+  cursor: grabbing;
+}
+
+.tess-3d-note {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  padding: 40px;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+  text-align: center;
 }
 
 /* A long list of problems scrolls inside the stage and never runs off it. */
@@ -4393,6 +4682,181 @@ input[type="range"] {
   vector-effect: non-scaling-stroke;
 }
 
+/* A tile that may sag as it prints (requested 2026-12-07): a red hue over its
+   picture, clearly redder than the clay of a chosen tile, which keeps its
+   own outline on top. */
+.tess-tile-sag {
+  fill: #d8261c;
+  fill-opacity: 0.34;
+  stroke: #d8261c;
+  stroke-opacity: 0.8;
+  stroke-width: 1px;
+  vector-effect: non-scaling-stroke;
+}
+
+.tess-tile-sag-note {
+  color: var(--danger);
+}
+
+/* Tiles in steps or changing size smoothly: the point the biggest tiles
+   grow around, the ring where the smallest start (or where tiles are small
+   again), and in steps a dashed ring where each size gives way. */
+.tess-grow-dot {
+  fill: var(--clay);
+  stroke: var(--canvas);
+  stroke-width: 2px;
+  vector-effect: non-scaling-stroke;
+  cursor: move;
+}
+
+/* A chosen dot, which the arrow keys move. */
+.tess-grow-dot.is-chosen {
+  stroke: var(--ink);
+  stroke-width: 3px;
+}
+
+.tess-grow-ring,
+.tess-grow-step {
+  fill: none;
+  stroke: var(--clay);
+  stroke-width: 2px;
+  vector-effect: non-scaling-stroke;
+}
+
+.tess-grow-step {
+  stroke-width: 1px;
+  stroke-dasharray: 5 4;
+}
+
+/* While the point moves, the old tiles' names step back. */
+.tess-wall-grid.is-moving-point .tess-tile-name {
+  visibility: hidden;
+}
+
+.tess-wall-grid.is-moving-point .tess-gap-lines {
+  stroke-opacity: 0.35;
+}
+
+/* The outline a wall's tiles were cut by, and the wall outside it greyed,
+   on the Wall view and the Outline view alike (requested 2026-12-07). */
+.tess-outline-outside {
+  fill: var(--canvas);
+  fill-opacity: 0.72;
+}
+
+.tess-outline-line {
+  fill: none;
+  stroke: var(--clay);
+  stroke-width: 2px;
+  vector-effect: non-scaling-stroke;
+}
+
+/* The Outline view fills the stage: its tools along the top, the line that
+   says what to do under them, and the wall below at its own proportions. */
+.tess-outline-state[hidden] {
+  display: none;
+}
+
+.tess-outline-state {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr);
+  gap: 8px;
+  padding: 14px 18px 18px;
+}
+
+.tess-outline-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+}
+
+.tess-outline-tools > .secondary-button {
+  width: auto;
+}
+
+.tess-outline-smooth {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  color: #4d4f4b;
+  font-size: 11px;
+  font-weight: 620;
+}
+
+.tess-outline-smooth input {
+  width: 13px;
+  height: 13px;
+  margin: 0;
+  accent-color: var(--clay);
+}
+
+.tess-outline-hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.tess-outline-room {
+  display: grid;
+  place-items: center;
+  min-height: 0;
+  padding: 22px;
+  container-type: size;
+}
+
+.tess-outline-edit {
+  position: absolute;
+  inset: 0;
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.tess-outline-edit.is-moving-point {
+  cursor: grabbing;
+}
+
+.tess-outline-edit:focus-visible {
+  outline: 2px solid var(--clay);
+  outline-offset: 12px;
+}
+
+/* Presses go through the drawing to the box, which works out the point. */
+.tess-outline-edit svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.tess-outline-point {
+  fill: var(--canvas);
+  stroke: var(--clay);
+  stroke-width: 2px;
+  vector-effect: non-scaling-stroke;
+}
+
+.tess-outline-point.is-picked {
+  fill: var(--clay);
+}
+
+/* The tiles worked out on the page while the point or the ring moves. */
+.tess-grow-live {
+  fill: none;
+  stroke: var(--clay);
+  stroke-width: 1px;
+  vector-effect: non-scaling-stroke;
+}
+
+#tessGridReadout.is-over {
+  color: var(--danger);
+}
+
 .tess-tile-name {
   fill: var(--ink);
   stroke: var(--canvas);
@@ -4402,6 +4866,51 @@ input[type="range"] {
   font-weight: 650;
   text-anchor: middle;
   dominant-baseline: central;
+}
+
+/* Rotate (requested 2026-12-07): each turned weave's ridges as a dashed line
+   through the wall's middle, the point it turns about, under the tiles'
+   names; its words sit just above the wall's frame, where no name is. */
+.tess-turn {
+  pointer-events: none;
+}
+
+.tess-turn-line {
+  stroke: var(--clay);
+  stroke-width: 1.5px;
+  stroke-dasharray: 7 5;
+  vector-effect: non-scaling-stroke;
+}
+
+.tess-turn-dot {
+  fill: var(--clay);
+  stroke: var(--canvas);
+  stroke-width: 1.5px;
+  vector-effect: non-scaling-stroke;
+}
+
+.tess-turn-caption {
+  position: absolute;
+  bottom: calc(100% + 14px);
+  left: 50%;
+  margin: 0;
+  transform: translateX(-50%);
+  color: var(--clay);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  font-weight: 650;
+  line-height: 1.2;
+  text-align: center;
+  /* One line while the stage is wide enough, two at most on a narrow one:
+     the stage's own width, not the wall's, so a tall wall's words stay on
+     one line above it. */
+  width: max-content;
+  max-width: 100cqw;
+  pointer-events: none;
+}
+
+.tess-turn-caption[hidden] {
+  display: none;
 }
 
 /* Two sizes side by side are longer than the other modes' single numbers. */

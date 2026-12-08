@@ -1029,7 +1029,7 @@ _STOPPED = {
     "slice": False,
     "exact": False,
     "status": "Slice required",
-    "identity": "Slice settings changed — choose Slice form to rebuild the rings.",
+    "identity": "Slice settings changed — choose Slice form to slice again.",
     "downloadOff": True,
     "layers": "—",
 }
@@ -1166,7 +1166,7 @@ def test_a_layer_height_typed_while_the_final_path_answers_stops_it(path: str) -
         PATH=path,
     )
     assert out["heldCount"] == 1
-    phase = "Building path…" if path.endswith("modulate") else "Checking the print file…"
+    phase = "Building the print…" if path.endswith("modulate") else "Checking the print file…"
     assert out["during"] == [phase, True]
     assert out["stopped"] == _STOPPED
     assert out["afterTheOldAnswer"] == _STOPPED
@@ -1191,7 +1191,7 @@ def test_a_layer_height_typed_while_the_model_is_read_leaves_the_reading_alone()
         CYLINDER=CYLINDER,
     )
     assert out["heldCount"] == 1
-    assert out["during"] == [True, "Reading mesh triangles…", True]
+    assert out["during"] == [True, "Reading your model…", True]
     assert out["landed"]["active"] is True
     assert out["landed"]["busy"] is False
     assert out["landed"]["sliceFormLive"] is True

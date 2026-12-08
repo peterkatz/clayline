@@ -137,7 +137,7 @@ SWITCH_TOOLTIPS = {
         "Nothing plans while you draw."
     ),
     'data-draw-surface="sliced"': (
-        "The audited path from the last slice. Read-only — slice again after an edit."
+        "The path from your last slice. Slice again after you change something."
     ),
     'data-draw-tool="draw"': (
         "Tap to place points, drag on empty bed to draw freely, "
@@ -681,7 +681,7 @@ def test_opening_a_project_is_one_undo_step_and_routes_by_the_file_itself() -> N
     assert "sliceOpenedProjectWhenReady();" in APP[APP.index("function endLoading") : guard]
     # A printer this Clayline does not have is said out loud, not swallowed —
     # and the one in use is named the way the picker names it.
-    assert 'Printer profile "${wanted}" isn\'t installed here; using ${inUse}.' in APP
+    assert "This project was made for a printer Clayline doesn't have, so it's using ${inUse}." in APP
     assert "const inUse = state.profiles.get(profile)?.label || profile;" in APP
 
 

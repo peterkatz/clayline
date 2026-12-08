@@ -62,6 +62,11 @@ struct ClaylineOpenRequest: Equatable {
     /// same model would open in Mesh Mode as a form to print, which is not
     /// what was chosen here, so it is not listed and is not the last model.
     let isRelief: Bool
+    /// Tessellations' Outline view asked for an SVG shape to be the wall's
+    /// outline (requested 2026-12-07). Like a relief it is no document of
+    /// the shell's: not on File → Open Recent, and not the drawing picker,
+    /// whose remembered folder and gallery are Draw in Clay's.
+    let isOutline: Bool
 
     /// Whether what this panel opens goes on File → Open Recent as soon as it
     /// is chosen. A photo to trace over and a picture for an Image are not
@@ -71,6 +76,7 @@ struct ClaylineOpenRequest: Equatable {
     /// `WebActions.projectWasOpened(at:)`.
     var addsToOpenRecent: Bool {
         !isProject && !isReferencePhoto && !isPrintFile && !isPattern && !isImage && !isRelief
+            && !isOutline
     }
 
     /// A project chosen here waits for the page, whichever panel it was
@@ -98,12 +104,13 @@ struct ClaylineOpenRequest: Equatable {
     /// of its business.
     var isDrawingPicker: Bool {
         mode == .tiles && !isProject && !isReferencePhoto && !isPrintFile && !isPattern && !isImage
-            && !isRelief
+            && !isRelief && !isOutline
     }
 
     /// The name the page gives its third workspace. It is no document mode:
     /// the shell hands Tessellations no file of its own accord, and every
-    /// panel it opens there is for a relief.
+    /// panel it opens there is for a relief, or for the Outline view's SVG
+    /// shape when the page marks it so.
     static let tessellationsModeToken = "tessellations"
 
     init(raw: String?) {
@@ -119,6 +126,7 @@ struct ClaylineOpenRequest: Equatable {
         isPattern = requestToken == "pattern"
         isImage = requestToken == "image"
         isGallery = requestToken == "gallery"
+        isOutline = requestToken == "outline"
         // The marker says so, and so does a picker opened in Tessellations
         // with no marker at all: never the drawing picker there.
         isRelief = requestToken == "relief"
@@ -173,12 +181,17 @@ enum ClaylineFileTypes {
         return types
     }()
 
-    /// What Tessellations cuts a wall from: a model of a relief, or a picture
-    /// whose lightest parts stand highest. The same models Mesh Mode reads and
+    /// What Tessellations cuts a wall from: a model of a relief, or a picture,
+    /// which starts a blank wall with the picture laid on it as an Image
+    /// (requested 2026-12-06). The same models Mesh Mode reads and
     /// the pictures a relief is read from, matching the accept list on the
     /// page's `#tessFileInput`. A Photoshop file is an Image's alone: a
     /// relief is not read from one, so the panel does not offer it.
-    static let reliefPanelTitle = "Choose a Relief"
+    static let reliefPanelTitle = "Choose a Relief or a Picture"
+    /// What Tessellations' Outline view takes a wall's outline from: one SVG
+    /// drawing, whose largest closed shape the page reads (requested
+    /// 2026-12-07).
+    static let outlinePanelTitle = "Choose an SVG Shape for the Outline"
     static let reliefTypes: [UTType] = meshTypes + imageTypes.filter {
         $0.identifier != "com.adobe.photoshop-image"
     }

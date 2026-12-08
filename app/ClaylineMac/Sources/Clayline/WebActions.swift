@@ -114,7 +114,7 @@ final class WebActions: ObservableObject {
             }
             let choice = NSAlert()
             choice.messageText = "Export Mesh"
-            choice.informativeText = "Printed coils includes the printed layer lines from the finished slice. Designed surface keeps geometric Weaves and Images without layer lines, using the whole placed form."
+            choice.informativeText = "Printed coils saves the shape as it will print, with every layer line. Designed surface saves the smooth shape with your Weaves and Images on it, and no layer lines."
             choice.addButton(withTitle: "Printed coils…")
             choice.addButton(withTitle: "Designed surface…")
             choice.addButton(withTitle: "Cancel")
@@ -505,15 +505,16 @@ final class WebActions: ObservableObject {
         case .printFile: "Mesh Mode opens one print file at a time"
         case .svg: "Some files were not opened"
         }
+        let others = selection.ignoredCount == 1 ? "file" : "\(selection.ignoredCount) files"
         alert.informativeText = switch selection.kind {
         case .mesh:
-            "Clayline opened the first supported mesh and ignored \(selection.ignoredCount) other file(s)."
+            "Clayline opened the first model and left out the other \(others)."
         case .project:
-            "Clayline opened the first project and ignored \(selection.ignoredCount) other file(s)."
+            "Clayline opened the first project and left out the other \(others)."
         case .printFile:
-            "Clayline opened the first print file and ignored \(selection.ignoredCount) other file(s)."
+            "Clayline opened the first print file and left out the other \(others)."
         case .svg:
-            "Clayline opened the supported SVG batch and ignored \(selection.ignoredCount) other file(s)."
+            "Clayline opened the drawings it could read and left out the other \(others)."
         }
         alert.addButton(withTitle: "OK")
         if let window = webView?.window {
@@ -544,7 +545,7 @@ final class WebActions: ObservableObject {
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = "Drawing could not be opened"
-        alert.informativeText = "Choose readable SVG drawings no larger than 8 MiB each."
+        alert.informativeText = "Choose SVG drawings under 8 MB each."
         alert.addButton(withTitle: "OK")
         if let window = webView?.window {
             alert.beginSheetModal(for: window)
@@ -558,7 +559,7 @@ final class WebActions: ObservableObject {
         alert.alertStyle = .warning
         alert.messageText = "Project could not be opened"
         alert.informativeText =
-            "Choose one Clayline project file no larger than 96 MiB."
+            "Choose one Clayline project file under 96 MB."
         alert.addButton(withTitle: "OK")
         if let window = webView?.window {
             alert.beginSheetModal(for: window)
@@ -571,7 +572,7 @@ final class WebActions: ObservableObject {
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = "Print file could not be opened"
-        alert.informativeText = "Choose one readable G-code file no larger than 128 MiB."
+        alert.informativeText = "Choose one G-code file under 128 MB."
         alert.addButton(withTitle: "OK")
         if let window = webView?.window {
             alert.beginSheetModal(for: window)
@@ -601,7 +602,7 @@ final class WebActions: ObservableObject {
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = "Mesh could not be opened"
-        alert.informativeText = "Choose one readable OBJ, STL, 3MF, or PLY file no larger than 64 MiB."
+        alert.informativeText = "Choose one OBJ, STL, 3MF or PLY file under 64 MB."
         alert.addButton(withTitle: "OK")
         if let window = webView?.window {
             alert.beginSheetModal(for: window)

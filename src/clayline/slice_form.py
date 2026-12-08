@@ -7,7 +7,7 @@ import itertools
 import json
 import math
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 import shapely
@@ -306,7 +306,9 @@ def slice_mesh_form(
     )
 
     band_ranges = _order_corresponding_rings(raw_layers)
-    layers, bands = _resample_bands(raw_layers, band_ranges, resolved_spacing)
+    layers, bands = _resample_bands(
+        raw_layers, band_ranges, resolved_spacing, layer_mm=layer_height
+    )
 
     for raw_layer, layer in zip(raw_layers, layers, strict=True):
         if raw_layer.section_failed:
@@ -1451,7 +1453,11 @@ def _areas_overlap(first: BaseGeometry | None, second: BaseGeometry | None) -> b
 
 
 def _resample_bands(
-    raw_layers: list[_RawLayer], ranges: list[_BandRange], spacing: float
+    raw_layers: list[_RawLayer],
+    ranges: list[_BandRange],
+    spacing: float,
+    *,
+    layer_mm: float = 0.0,
 ) -> tuple[tuple[SliceLayer, ...], tuple[WallBand, ...]]:
     sampled_by_layer: list[list[Ring | None]] = [[None] * len(layer.rings) for layer in raw_layers]
     wall_bands: list[WallBand] = []
@@ -1544,8 +1550,14 @@ def _resample_bands(
                     hold_u_offset=band_offsets[track_index],
                     surface_height_mm=surface_height,
                     layer_count=len(raw_layers),
+                    # A turned Weave climbs round the pot by it (Rotate,
+                    # requested 2026-12-07).
+                    layer_mm=layer_mm,
                 )
                 previous_surface = sampled_by_layer[layer_index][track_index]
+            _record_rises(
+                sampled_by_layer, range(band_range.start, band_range.end + 1), track_index
+            )
             wall_tracks.append(
                 WallTrack(
                     id=f"band-{band_index:03d}-track-{track_index:03d}",
@@ -1575,6 +1587,36 @@ def _resample_bands(
             )
         )
     return tuple(layers), tuple(wall_bands)
+
+
+def _record_rises(
+    sampled_by_layer: list[list[Ring | None]], layers: range, track_index: int
+) -> None:
+    """Record on each ring of one track how far up the wall the ring above stands.
+
+    Measured on ``surface_height_mm``, round the ring; the track's top ring
+    takes the rise below it, and a track of one ring its layer height.  A
+    Weave turned by Rotate (requested 2026-12-07) climbs by it over a lap of
+    the spiral (:func:`clayline.wave.weave_climb`); nothing else reads it.
+    """
+
+    rings = [sampled_by_layer[index][track_index] for index in layers]
+    if any(ring is None for ring in rings):
+        raise AssertionError("every ring of a track must be resampled first")
+    heights = []
+    for ring in rings:
+        assert ring is not None and ring.surface_height_mm is not None
+        samples = ring.surface_height_mm[:-1] if ring.closed else ring.surface_height_mm
+        heights.append(float(np.mean(samples)))
+    rises = [above - below for below, above in itertools.pairwise(heights)]
+    if rises:
+        rises.append(rises[-1])
+    for index, ring, rise in zip(layers, rings, rises, strict=False):
+        sampled_by_layer[index][track_index] = replace(ring, rise_mm=rise)
+    if not rises:
+        only = rings[0]
+        assert only is not None
+        sampled_by_layer[layers[0]][track_index] = replace(only, rise_mm=only.layer_mm)
 
 
 def _resample_ring(raw: _RawRing, sample_count: int) -> tuple[np.ndarray, np.ndarray]:

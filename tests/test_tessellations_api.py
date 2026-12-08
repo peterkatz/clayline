@@ -8,6 +8,7 @@ tiles, so each test is over in a moment.
 from __future__ import annotations
 
 import base64
+import copy
 import dataclasses
 import io
 import json
@@ -32,6 +33,7 @@ from clayline.webui.app import SESSION_COOKIE, create_app
 
 RELIEF = "/api/tessellations/relief"
 PLAN = "/api/tessellations/plan"
+SURFACE = "/api/tessellations/surface"
 TILE = "/api/tessellations/tile"
 EXPORT = "/api/tessellations/export"
 RAW = {"Content-Type": "application/octet-stream"}
@@ -174,7 +176,9 @@ def test_the_page_starts_from_the_tile_makers_own_defaults(
     assert body["job"] == job
     assert list(body["job"]) == [f.name for f in fields]
 
-    assert body["designs"] == ["cleat", "flat"] == list(rt.DESIGNS)
+    assert body["designs"] == ["cleat", "ledge", "flat", "line"] == list(rt.DESIGNS)
+    # The edges a tile can stand on to print, the edge it stands on today first.
+    assert body["edges"] == ["left", "bottom", "right", "top"] == list(rt.EDGES)
     assert body["file_types"] == ["obj", "stl"] == list(rt.FILE_TYPES)
     # The printers Mesh Mode offers, under the same names.
     mesh_mode = client.get("/api/profiles").json()["profiles"]
@@ -187,8 +191,9 @@ def test_the_page_starts_from_the_tile_makers_own_defaults(
 def test_the_defaults_plan_a_wall_as_they_stand(client: TestClient) -> None:
     relief = loaded(client)
     plan = client.post(PLAN, json={"relief_id": relief["relief_id"]}).json()
-    assert plan["ok"] is True and plan["problems"] == []
+    assert plan["ok"] is True and plan["problems"] == [] and plan["warnings"] == []
     assert plan["facts"]["tiles"] == 18
+    assert plan["facts"]["design"] == plan["facts"]["design_asked"] == "cleat"
     assert [len(row) for row in plan["names"]] == [6, 6, 6]
     assert plan["folder_name"] == "bump-6x3-cleat"
 
@@ -315,7 +320,7 @@ def test_the_third_relief_pushes_the_first_out(client: TestClient) -> None:
         assert client.post(PLAN, json={"relief_id": kept, "job": JOB}).status_code == 200
 
 
-@pytest.mark.parametrize("route", [PLAN, TILE, EXPORT])
+@pytest.mark.parametrize("route", [PLAN, SURFACE, TILE, EXPORT])
 @pytest.mark.parametrize("relief_id", ["relief_never_read", None, 7])
 def test_a_forgotten_relief_is_a_404_with_its_code(
     client: TestClient, tmp_path: Path, route: str, relief_id: object
@@ -337,7 +342,7 @@ def test_a_plan_answers_the_walls_numbers_and_its_tiles_names(
     assert answer.status_code == 200
     plan = answer.json()
     assert plan["schema"] == "clayline.ui.tessellations-plan.v1"
-    assert plan["ok"] is True and plan["problems"] == []
+    assert plan["ok"] is True and plan["problems"] == [] and plan["warnings"] == []
 
     # The numbers are the tile maker's own for the same relief and job.
     (tmp_path / "bump.obj").write_bytes(bump_obj())
@@ -351,8 +356,10 @@ def test_a_plan_answers_the_walls_numbers_and_its_tiles_names(
     assert plan["names"][1][0] == made.tile_name(1, 0)
     assert plan["stem"] == "bump"
     assert plan["folder_name"] == "bump-2x2-flat"
-    # No picture was asked for.
-    assert plan["picture"] is None and plan["picture_size"] is None and plan["eased"] is None
+    # No picture was asked for, and the numbers that go beside it are worked
+    # out all the same (requested 2026-12-07).
+    assert plan["picture"] is None and plan["picture_size"] is None
+    assert set(plan["eased"]) == {"most_mm", "share"}
 
 
 def test_a_plan_draws_the_wall_with_its_top_row_first(client: TestClient) -> None:
@@ -420,11 +427,12 @@ def test_a_plan_draws_the_wall_with_its_top_row_first(client: TestClient) -> Non
             ["Most a layer may lean must be between 0.1 and 0.6 coil widths."],
             id="lean",
         ),
+        # Any rail more than nothing (requested 2026-12-07).
         pytest.param(
-            {"design": "cleat", "rail_thickness_mm": 4, "rail_height_mm": 151},
+            {"design": "cleat", "rail_thickness_mm": 0, "rail_height_mm": -1},
             [
-                "Rail thickness must be between 5 and 60 mm.",
-                "Rail height must be between 10 and 150 mm.",
+                "The rail, out from the wall must be more than 0 mm.",
+                "The rail, up the wall must be more than 0 mm.",
             ],
             id="rail",
         ),
@@ -451,6 +459,7 @@ def test_a_number_its_box_does_not_take_is_a_problem_not_a_refusal(
     assert plan["ok"] is False and plan["problems"] == problems
     # Nothing is worked out, or drawn, from numbers a box does not take.
     assert plan["facts"] is None and plan["names"] == [] and plan["folder_name"] is None
+    assert plan["warnings"] == []
     assert plan["picture"] is None and plan["eased"] is None
     assert plan["stem"] == "bump"
 
@@ -473,11 +482,39 @@ def test_what_the_tile_maker_finds_in_the_way_comes_back_as_problems_too(
     client: TestClient, tmp_path: Path
 ) -> None:
     relief = loaded(client)
-    # Rows 46.5 mm tall are too short for the rail a cleat tile hangs on.
+    # Five rows of tiles 16.8 mm tall, under the four coils a tile needs to print.
     answer = client.post(
         PLAN,
-        json={"relief_id": relief["relief_id"], "job": {**JOB, "design": "cleat"}, "picture": True},
+        json={"relief_id": relief["relief_id"], "job": {**JOB, "rows": 5}, "picture": True},
     )
+    assert answer.status_code == 200
+    plan = answer.json()
+
+    (tmp_path / "bump.obj").write_bytes(bump_obj())
+    made = rt.plan_wall(
+        rt.relief_from_mesh(tmp_path / "bump.obj"),
+        rt.TileJob(wall_width_mm=160.0, columns=2, rows=5, design="flat"),
+    )
+    assert made.problems
+    assert plan["ok"] is False and plan["problems"] == list(made.problems)
+    assert any("too small to print" in problem for problem in plan["problems"])
+    # The wall was worked out, so its numbers and names are there to show.
+    # A 160 by 96 mm wall of two across and five up with a 3 mm gap between
+    # tiles: the gaps come out of each direction, and the rest is clay.
+    assert plan["facts"]["tile_fired"] == pytest.approx([78.5, 16.8])
+    assert plan["names"][0] == ["r01c01", "r01c02"] and len(plan["names"]) == 5
+    assert plan["picture"] is None and plan["eased"] is None
+
+
+def test_a_cleat_too_short_for_its_rail_is_made_flat_with_a_warning(
+    client: TestClient, tmp_path: Path
+) -> None:
+    # Requested 2026-12-06: a wall whose tiles are too short for the cleat is
+    # made with flat tiles and a warning, never refused.
+    relief = loaded(client)
+    # Rows 46.5 mm tall are too short for the rail a cleat tile hangs on.
+    body = {"relief_id": relief["relief_id"], "job": {**JOB, "design": "cleat"}}
+    answer = client.post(PLAN, json={**body, "picture": True})
     assert answer.status_code == 200
     plan = answer.json()
 
@@ -486,14 +523,71 @@ def test_what_the_tile_maker_finds_in_the_way_comes_back_as_problems_too(
         rt.relief_from_mesh(tmp_path / "bump.obj"),
         rt.TileJob(wall_width_mm=160.0, columns=2, rows=2, design="cleat"),
     )
-    assert made.problems
-    assert plan["ok"] is False and plan["problems"] == list(made.problems)
-    # The wall was worked out, so its numbers and names are there to show.
-    # A 160 by 96 mm wall of two by two with a 3 mm gap between tiles: the
-    # one gap comes out of each direction, and the rest is clay.
-    assert plan["facts"]["tile_fired"] == pytest.approx([78.5, 46.5])
-    assert plan["names"] == [["r01c01", "r01c02"], ["r02c01", "r02c02"]]
-    assert plan["picture"] is None and plan["eased"] is None
+    assert made.ok and made.job.design == "flat" and len(made.warnings) == 1
+    assert plan["ok"] is True and plan["problems"] == []
+    assert plan["warnings"] == list(made.warnings)
+    assert plan["warnings"][0].startswith(
+        "A cleat on this rail needs tiles at least 61 mm tall, and these are 46.5 mm, "
+        "so they are flat for now."
+    )
+    assert plan["facts"] == json.loads(json.dumps(rt.wall_facts(made)))
+    assert plan["facts"]["design"] == "flat" and plan["facts"]["design_asked"] == "cleat"
+    assert plan["facts"]["warnings"] == plan["warnings"]
+    assert "rail" not in plan["facts"]
+    assert plan["folder_name"] == "bump-2x2-flat"
+    # A wall that is made is drawn.
+    assert plan["picture"].startswith("data:image/png;base64,")
+
+    # Its tiles download, and each is the flat tile, byte for byte.
+    tile = client.post(TILE, json={**body, "row": 0, "column": 0})
+    assert tile.status_code == 200, tile.text
+    flat = client.post(
+        TILE, json={"relief_id": relief["relief_id"], "job": JOB, "row": 0, "column": 0}
+    )
+    assert flat.status_code == 200, flat.text
+    assert tile.content == flat.content
+
+
+def test_a_ledge_tile_reads_the_rail_boxes_and_needs_less_height_than_a_cleat(
+    client: TestClient,
+) -> None:
+    # Requested 2026-12-06: more than one kind of hanger.  A wall 190 wide is
+    # 114 tall: two rows of 55.5 mm, tall enough for a ledge on the standard
+    # rail (50 mm) but not for a cleat (61 mm).
+    relief = loaded(client)
+    job = {**JOB, "wall_width_mm": 190, "design": "ledge"}
+
+    def plan(**changes: Any) -> dict[str, Any]:
+        sent = {"relief_id": relief["relief_id"], "job": {**job, **changes}}
+        answer = client.post(PLAN, json=sent)
+        assert answer.status_code == 200, answer.text
+        return answer.json()
+
+    ledge = plan()
+    assert ledge["ok"] is True and ledge["problems"] == [] and ledge["warnings"] == []
+    assert ledge["facts"]["design"] == ledge["facts"]["design_asked"] == "ledge"
+    assert ledge["facts"]["tile_fired"] == pytest.approx([93.5, 55.5])
+    assert ledge["folder_name"] == "bump-2x2-ledge"
+    rail = ledge["facts"]["rail"]
+    # One strip a row, one tile and a gap apart, and a ledge is not lowered onto it.
+    assert len(rail["top_edges_fired"]) == 2
+    assert rail["top_edges_fired"][1] - rail["top_edges_fired"][0] == pytest.approx(58.5)
+    assert rail["lift_fired"] == 0
+
+    cleat = plan(design="cleat")
+    assert cleat["ok"] is True and cleat["facts"]["design"] == "flat"
+    assert cleat["facts"]["design_asked"] == "cleat" and len(cleat["warnings"]) == 1
+
+    # The rail boxes are the ledge's own: read, and held to what they take.
+    taller = plan(rail_thickness_mm=25, rail_height_mm=30, rail_clearance_mm=1)
+    assert taller["ok"] is True and taller["facts"]["design"] == "ledge"
+    assert taller["facts"]["rail"]["thickness"] == 25
+    assert taller["facts"]["rail"]["height"] == 30
+    assert taller["facts"]["rail"]["clearance"] == 1
+    # A strip thinner than a coil keeps the ledge: its notch is cut a coil
+    # deep (requested 2026-12-07: no rail is too thin for a hanger).
+    thin = plan(rail_thickness_mm=4)
+    assert thin["ok"] is True and thin["facts"]["design"] == "ledge"
 
 
 def test_a_flat_tile_takes_no_notice_of_the_rail_boxes_the_page_puts_away(
@@ -519,6 +613,8 @@ def test_a_wall_too_large_to_draw_is_stopped_while_it_is_a_plan(client: TestClie
         "Make it narrower, or use more rows so each tile is shorter."
     ]
     assert plan["facts"]["tiles"] == 2000 and plan["picture"] is None
+    surface = client.post(SURFACE, json=body).json()
+    assert surface["ok"] is False and surface["problems"] == plan["problems"]
     blocked = client.post(TILE, json={**body, "row": 0, "column": 0})
     assert refusal(blocked, 400, "tessellations_wall_blocked") == plan["problems"][0]
 
@@ -535,6 +631,15 @@ def test_a_wall_too_large_to_draw_is_stopped_while_it_is_a_plan(client: TestClie
         (TILE, {"file_type": "3mf"}, "tessellations_file_type_unknown"),
         (EXPORT, {"file_type": "gcode"}, "tessellations_file_type_unknown"),
         (PLAN, {"job": [1, 2]}, "tessellations_job_unreadable"),
+        # A tile stands on one of its four edges, named.
+        (PLAN, {"job": {**JOB, "stand_on": "front"}}, "tessellations_edge_unknown"),
+        (EXPORT, {"job": {**JOB, "stand_on": 2}}, "tessellations_edge_unknown"),
+        # A one-line tile's brackets are on or off.
+        (
+            PLAN,
+            {"job": {**JOB, "design": "line", "brackets": "yes"}},
+            "tessellations_job_unreadable",
+        ),
     ],
 )
 def test_a_choice_clayline_does_not_have_is_refused(
@@ -552,19 +657,23 @@ def test_only_the_newest_plan_pays_for_a_picture(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     relief = loaded(client)
-    drawing, go, waiting = threading.Event(), threading.Event(), threading.Event()
+    drawing, go = threading.Event(), threading.Event()
     real_look, real_plan = rt.wall_look, rt.plan_wall
     drawn: list[float] = []
+    planned: dict[float, threading.Event] = {width: threading.Event() for width in (170, 200, 210)}
 
     def look(plan: rt.WallPlan, **options: Any) -> dict[str, Any]:
-        drawn.append(plan.job.wall_width_mm)
-        drawing.set()
-        assert go.wait(30.0)
+        # A plan without a picture still works out the numbers beside one, at
+        # their own small size; only the pictures are held and counted here.
+        if options.get("max_cells") != rt.NUMBERS_CELLS:
+            drawn.append(plan.job.wall_width_mm)
+            drawing.set()
+            assert go.wait(30.0)
         return real_look(plan, **options)
 
     def plan_wall(relief: rt.Relief, job: rt.TileJob) -> rt.WallPlan:
-        if job.wall_width_mm == 200:
-            waiting.set()
+        if job.wall_width_mm in planned:
+            planned[job.wall_width_mm].set()
         return real_plan(relief, job)
 
     monkeypatch.setattr(rt, "wall_look", look)
@@ -577,16 +686,20 @@ def test_only_the_newest_plan_pays_for_a_picture(
         assert answer.status_code == 200, answer.text
         return answer.json()
 
-    with ThreadPoolExecutor(2) as pool:
+    with ThreadPoolExecutor(3) as pool:
         # Overtaken while it draws: it answers its numbers, without the picture.
         first = pool.submit(ask, 160)
         assert drawing.wait(30.0)
-        assert ask(170, picture=False)["picture"] is None
+        newer = pool.submit(ask, 170, False)
+        assert planned[170].wait(30.0)
         go.set()
         overtaken = first.result(30.0)
         assert overtaken["ok"] is True and overtaken["facts"]["wall_fired"][0] == 160
         assert overtaken["picture"] is None and overtaken["eased"] is None
         assert overtaken["picture_size"] is None
+        # The newest, with no picture asked for, still has its numbers.
+        unpictured = newer.result(30.0)
+        assert unpictured["picture"] is None and set(unpictured["eased"]) == {"most_mm", "share"}
 
         # Overtaken while it waits its turn: it is never drawn at all.
         drawing.clear()
@@ -594,12 +707,14 @@ def test_only_the_newest_plan_pays_for_a_picture(
         ahead = pool.submit(ask, 190)
         assert drawing.wait(30.0)
         behind = pool.submit(ask, 200)
-        assert waiting.wait(30.0)
-        ask(210, picture=False)
+        assert planned[200].wait(30.0)
+        last = pool.submit(ask, 210, False)
+        assert planned[210].wait(30.0)
         unseen = behind.result(30.0)
         assert unseen["ok"] is True and unseen["picture"] is None and unseen["eased"] is None
         go.set()
         assert ahead.result(30.0)["picture"] is None
+        assert last.result(30.0)["picture"] is None
         assert drawn == [160, 190]
 
     # With nothing newer behind it, a plan is drawn.
@@ -607,6 +722,307 @@ def test_only_the_newest_plan_pays_for_a_picture(
     assert newest["picture"].startswith("data:image/png;base64,")
     assert set(newest["eased"]) == {"most_mm", "share"}
     assert drawn == [160, 190, 220]
+
+
+# ------------------------------------------------------------- the wall in 3D
+
+# One flat tile 80 mm wide and 60 mm tall on a new blank relief.
+ONE_BLANK_TILE = {
+    "blank": {"height_mm": 60},
+    "job": {"wall_width_mm": 80, "columns": 1, "rows": 1, "design": "flat"},
+}
+SURFACE_KEYS = (
+    "columns",
+    "rows",
+    "cell_mm",
+    "width_mm",
+    "height_mm",
+    "depth_mm",
+    "heights",
+    "joint",
+    "tiles",
+    # Added 2026-12-07, so the 3D view can draw each tile whole.
+    "design",
+    "coil_mm",
+    "back",
+    "back_line",
+    "rail",
+)
+
+
+def woven(amplitude: float = 2.0) -> dict[str, Any]:
+    """Mesh Mode's pattern as its page sends it, with one sine Weave switched on."""
+
+    pattern = copy.deepcopy(MESH_MODE_ASKS["path"]["pattern"])
+    pattern["name"] = "custom"
+    pattern["wave"] = [
+        {"u": 0, "value": 0},
+        {"u": 0.25, "value": 1},
+        {"u": 0.5, "value": 0},
+        {"u": 0.75, "value": -1},
+    ]
+    pattern["settings"].update({"amplitude": amplitude, "wavelength": 20, "wave_on": True})
+    return pattern
+
+
+def surface_of(client: TestClient, body: dict[str, Any]) -> dict[str, Any]:
+    answer = client.post(SURFACE, json=body)
+    assert answer.status_code == 200, answer.text
+    surface = answer.json()
+    assert surface["schema"] == "clayline.ui.tessellations-surface.v1"
+    return surface
+
+
+def grids(surface: dict[str, Any]) -> tuple[np.ndarray, np.ndarray]:
+    """A surface's heights and gap marks, row 0 at the bottom of the wall."""
+
+    shape = (surface["rows"], surface["columns"])
+    heights = np.frombuffer(base64.b64decode(surface["heights"]), dtype="<f4").reshape(shape)
+    joint = np.frombuffer(base64.b64decode(surface["joint"]), dtype=np.uint8).reshape(shape)
+    assert set(np.unique(joint).tolist()) <= {0, 1}
+    return heights.astype(np.float64), joint.astype(bool)
+
+
+def middles(surface: dict[str, Any]) -> tuple[np.ndarray, np.ndarray]:
+    """Where each sample sits on the wall, fired mm: across from the left, up from the bottom."""
+
+    across = (np.arange(surface["columns"]) + 0.5) * surface["width_mm"] / surface["columns"]
+    up = (np.arange(surface["rows"]) + 0.5) * surface["height_mm"] / surface["rows"]
+    return across, up
+
+
+def test_the_3d_view_is_the_whole_wall_at_its_fired_size(client: TestClient) -> None:
+    # Four tiles of a blank wall 160 by 96 mm fired, printed a tenth larger.
+    body = {"blank": {"height_mm": 96}, "job": {**JOB, "shrinkage_percent": 10}}
+    plan = client.post(PLAN, json=body).json()
+    assert plan["ok"] is True, plan
+    surface = surface_of(client, body)
+    assert surface["ok"] is True and surface["problems"] == [] and surface["overtaken"] is False
+
+    facts = plan["facts"]
+    assert facts["wall_fired"] == pytest.approx([160, 96])
+    assert [surface["width_mm"], surface["height_mm"]] == pytest.approx(facts["wall_fired"])
+    assert surface["depth_mm"] == pytest.approx(facts["tile_depth_fired"][0])
+    assert surface["cell_mm"] == pytest.approx(surface["width_mm"] / surface["columns"])
+    assert surface["rows"] * surface["columns"] <= 60_000
+
+    # A plain face stands the tile's whole depth off the wall, fired, and the
+    # gaps between tiles are down at the wall.
+    heights, joint = grids(surface)
+    assert heights[~joint] == pytest.approx(surface["depth_mm"], abs=1e-3)
+    assert not heights[joint].any()
+
+    # The gaps run where the tiles end: between the two columns and the two rows.
+    width, height = facts["tile_fired"]
+    gap = facts["joint_fired"]
+    assert [width, height, gap] == pytest.approx([78.5, 46.5, 3.0])
+    across, up = middles(surface)
+    in_gap_across = (across > width) & (across < width + gap)
+    in_gap_up = (up > height) & (up < height + gap)
+    assert in_gap_across.any() and in_gap_up.any()
+    assert joint[:, in_gap_across].all() and joint[in_gap_up, :].all()
+    on_clay_across = np.abs(across - (width + gap / 2.0)) > gap / 2.0 + 1.0
+    on_clay_up = np.abs(up - (height + gap / 2.0)) > gap / 2.0 + 1.0
+    assert not joint[np.ix_(on_clay_up, on_clay_across)].any()
+
+    # Each tile's place on the wall, fired, from the bottom left, the bottom
+    # row first and named as the plan names it.
+    tiles = surface["tiles"]
+    assert [tile["name"] for tile in tiles] == [name for row in plan["names"] for name in row]
+    assert [(tile["row"], tile["column"]) for tile in tiles] == [(0, 0), (0, 1), (1, 0), (1, 1)]
+    assert [tile["w_mm"] for tile in tiles] == pytest.approx([width] * 4)
+    assert [tile["h_mm"] for tile in tiles] == pytest.approx([height] * 4)
+    corners = [value for tile in tiles for value in (tile["x_mm"], tile["y_mm"])]
+    beyond_x, beyond_y = width + gap, height + gap
+    assert corners == pytest.approx([0, 0, beyond_x, 0, 0, beyond_y, beyond_x, beyond_y])
+    last = tiles[-1]
+    assert last["x_mm"] + last["w_mm"] == pytest.approx(surface["width_mm"])
+    assert last["y_mm"] + last["h_mm"] == pytest.approx(surface["height_mm"])
+
+
+def test_a_weave_stands_out_of_the_3d_view_and_makes_the_tile_deeper(client: TestClient) -> None:
+    plain = surface_of(client, ONE_BLANK_TILE)
+    weave = surface_of(client, {**ONE_BLANK_TILE, "pattern": woven(2.0)})
+    assert plain["ok"] is True and weave["ok"] is True, (plain, weave)
+    assert [weave["width_mm"], weave["height_mm"]] == pytest.approx([80, 60])
+    flat, flat_joint = grids(plain)
+    waves, waves_joint = grids(weave)
+    # One tile has no gaps.
+    assert not flat_joint.any() and not waves_joint.any()
+    # Two millimetres more behind the face, so no trough reaches the back.
+    assert weave["depth_mm"] == pytest.approx(plain["depth_mm"] + 2.0, abs=1e-3)
+    # A plain face stands level.  A woven one moves in and out, and its crests
+    # stand further off the wall than the plain face does.
+    assert np.ptp(flat) < 1e-3
+    assert np.ptp(waves) > 1.0
+    assert waves.max() > flat.max() + 2.0
+
+
+def test_the_3d_view_starts_from_the_bottom_of_the_wall(client: TestClient) -> None:
+    # Light is high, and the light half of this picture is its top half.
+    relief = loaded(client, "shade.png", light_over_dark_png())
+    surface = surface_of(client, {"relief_id": relief["relief_id"], "job": JOB})
+    assert surface["ok"] is True
+    heights, joint = grids(surface)
+    quarter = surface["rows"] // 4
+    bottom = heights[:quarter][~joint[:quarter]]
+    top = heights[-quarter:][~joint[-quarter:]]
+    assert top.mean() > bottom.mean() + 5.0
+
+
+@pytest.mark.parametrize(
+    ("blank", "job"),
+    [
+        # The wall asked for on 2026-12-05: 4 ft by 2 ft, ten tiles across and
+        # three up.  Its samples are further apart than its gaps are wide.
+        ({"height_mm": 2 * 304.8}, {"wall_width_mm": 4 * 304.8, "columns": 10, "rows": 3}),
+        # A long low strip, whose counts across and up round past the most.
+        ({"height_mm": 100}, {"wall_width_mm": 3000, "columns": 30, "rows": 1, "design": "flat"}),
+    ],
+    ids=["four-by-two-feet", "long-strip"],
+)
+def test_the_3d_view_of_a_large_wall_stays_light_and_shows_every_gap(
+    client: TestClient, blank: dict[str, Any], job: dict[str, Any]
+) -> None:
+    surface = surface_of(client, {"blank": blank, "job": job})
+    assert surface["ok"] is True, surface
+    columns, rows = surface["columns"], surface["rows"]
+    assert 50_000 < columns * rows <= 60_000
+    assert len(base64.b64decode(surface["heights"])) == 4 * columns * rows
+    assert len(base64.b64decode(surface["joint"])) == columns * rows
+    heights, joint = grids(surface)
+    assert not heights[joint].any()
+
+    # Every gap between tiles has at least one line of samples down at the
+    # wall: the one whose cell holds the middle of the 3 mm gap.
+    tiles = surface["tiles"]
+    assert len(tiles) == job["columns"] * job["rows"]
+    step_across = surface["width_mm"] / columns
+    step_up = surface["height_mm"] / rows
+    for tile in tiles:
+        if tile["column"] > 0:
+            assert joint[:, int((tile["x_mm"] - 1.5) // step_across)].all()
+        if tile["row"] > 0:
+            assert joint[int((tile["y_mm"] - 1.5) // step_up), :].all()
+    # And the middle of every tile is clay.
+    for tile in tiles:
+        middle_across = int((tile["x_mm"] + tile["w_mm"] / 2.0) // step_across)
+        middle_up = int((tile["y_mm"] + tile["h_mm"] / 2.0) // step_up)
+        assert not joint[middle_up, middle_across]
+        assert heights[middle_up, middle_across] > 0.0
+
+
+def test_the_3d_view_is_told_each_tiles_back_and_where_its_rail_sits(client: TestClient) -> None:
+    """Requested 2026-12-07: the 3D view shows each tile's back, hanger and all.
+
+    The answer keeps every key it had and adds what the page cannot work out
+    for itself: the design built, the coil, the back every tile shares as it
+    hangs, and each row's rail. All fired, the rail at the wood's own size.
+    """
+
+    body = {
+        "blank": {"height_mm": 200},
+        "job": {**JOB, "rows": 2, "design": "cleat", "shrinkage_percent": 10, "stand_on": "right"},
+    }
+    plan = client.post(PLAN, json=body).json()
+    assert plan["ok"] is True and plan["facts"]["design"] == "cleat", plan
+    surface = surface_of(client, body)
+    assert surface["ok"] is True
+    assert set(surface) == {"schema", "ok", "problems", "overtaken", *SURFACE_KEYS}
+
+    made = rt.plan_wall(rt.blank_relief(200 / 160), rt.TileJob(**body["job"]))
+    grow = made.grow
+    assert surface["design"] == "cleat"
+    assert surface["coil_mm"] == pytest.approx(5.0 / grow)
+    line = rt.hung_back(made)
+    assert np.array(surface["back_line"]) == pytest.approx(line / grow, abs=1e-9)
+    face = np.array(surface["back"])
+    assert face == pytest.approx(rt.back_face(line, 2.5, made.tile_h) / grow, abs=1e-9)
+    # Up every tile from its bottom edge to its top edge, the groove the
+    # rail and its room deep.
+    assert face[0, 0] == 0.0 and face[-1, 0] == pytest.approx(surface["tiles"][0]["h_mm"])
+    assert face[:, 1].min() == 0.0 and face[:, 1].max() == pytest.approx(19.0 + 2.0)
+    rail = surface["rail"]
+    assert rail["thickness_mm"] == 19.0 and rail["height_mm"] == 38.0
+    assert rail["section"] == rt.rail_section(made.job).tolist()
+    assert rail["tops_mm"] == pytest.approx(plan["facts"]["rail"]["top_edges_fired"])
+    assert len(rail["tops_mm"]) == 2
+
+    # A flat tile has its flat back and no rail; a one-line tile is one coil
+    # thick and has no back of its own.
+    flat = surface_of(client, {**body, "job": {**body["job"], "design": "flat"}})
+    assert flat["design"] == "flat" and flat["rail"] is None
+    assert np.array(flat["back"])[:, 1] == pytest.approx(0.0)
+    line_wall = surface_of(
+        client, {**body, "job": {**body["job"], "design": "line", "shrinkage_percent": 0}}
+    )
+    assert line_wall["ok"] is True, line_wall
+    assert line_wall["design"] == "line" and line_wall["coil_mm"] == pytest.approx(5.0)
+    assert line_wall["back"] is None and line_wall["back_line"] is None
+    assert line_wall["rail"] is None
+    # A hanger that does not fit is left off: the answer says flat, with no rail.
+    short = surface_of(client, {**body, "job": {**body["job"], "rows": 4}})
+    assert short["ok"] is True and short["design"] == "flat" and short["rail"] is None
+
+
+@pytest.mark.parametrize(
+    "job",
+    # Five rows on this wall are too short to print at all.
+    [{**JOB, "rows": 5}, {**JOB, "wall_width_mm": 5, "coil_mm": 99}],
+    ids=["found-by-the-tile-maker", "numbers-their-boxes-do-not-take"],
+)
+def test_a_wall_that_cannot_be_made_answers_its_problems_and_no_3d_view(
+    client: TestClient, job: dict[str, Any]
+) -> None:
+    relief = loaded(client)
+    body = {"relief_id": relief["relief_id"], "job": job}
+    problems = client.post(PLAN, json=body).json()["problems"]
+    assert problems
+    surface = surface_of(client, body)
+    assert surface["ok"] is False and surface["problems"] == problems
+    assert surface["overtaken"] is False
+    assert all(surface[key] is None for key in SURFACE_KEYS)
+
+
+def test_the_3d_view_and_the_wall_view_take_turns_and_never_overtake_each_other(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    relief = loaded(client)
+    body = {"relief_id": relief["relief_id"], "job": JOB}
+    kept = client.app.state.tessellations
+    drawing, go = threading.Event(), threading.Event()
+    real_look = rt.wall_look
+    drawn: list[int] = []
+
+    def look(plan: rt.WallPlan, **options: Any) -> dict[str, Any]:
+        drawn.append(options["max_cells"])
+        drawing.set()
+        assert go.wait(30.0)
+        return real_look(plan, **options)
+
+    monkeypatch.setattr(rt, "wall_look", look)
+    with ThreadPoolExecutor(3) as pool:
+        older = pool.submit(client.post, SURFACE, json=body)
+        assert drawing.wait(30.0)
+        # While it draws, the wall view is asked for, then a newer 3D view.
+        wall_view = pool.submit(client.post, PLAN, json={**body, "picture": True})
+        newer = pool.submit(client.post, SURFACE, json=body)
+        deadline = time.monotonic() + 30.0
+        while (kept._asked, kept._surface_asked) != (1, 2):
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
+        go.set()
+        overtaken = older.result(30.0).json()
+        newest = newer.result(30.0).json()
+        plan = wall_view.result(30.0).json()
+
+    # The newer 3D view overtook the older one, which answers with no grid.
+    assert overtaken["ok"] is True and overtaken["overtaken"] is True
+    assert all(overtaken[key] is None for key in SURFACE_KEYS)
+    assert newest["ok"] is True and newest["overtaken"] is False and newest["heights"]
+    # Neither 3D view overtook the wall view: it waited its turn and was drawn.
+    assert plan["picture"].startswith("data:image/png;base64,")
+    assert len(drawn) == 3 and drawn.count(600_000) == 1
 
 
 # ------------------------------------------------------------------ one tile
@@ -665,7 +1081,8 @@ def test_a_tile_that_is_not_on_the_wall_is_refused(
 
 @pytest.mark.parametrize(
     "job",
-    [{**JOB, "design": "cleat"}, {**JOB, "wall_width_mm": 5, "coil_mm": 99}],
+    # Five rows on this wall are too short to print at all.
+    [{**JOB, "rows": 5}, {**JOB, "wall_width_mm": 5, "coil_mm": 99}],
     ids=["found-by-the-tile-maker", "numbers-their-boxes-do-not-take"],
 )
 @pytest.mark.parametrize("route", [TILE, EXPORT])
@@ -1047,13 +1464,18 @@ MESH_MODE_ASKS: dict[str, Any] = {
 }
 
 
-# The cleat tile has to be tall enough for its rail, so its wall is the wider one.
-@pytest.mark.parametrize(("design", "width"), [("flat", 60.0), ("cleat", 135.0)])
+# The cleat and ledge tiles have to be tall enough for their rail, so their
+# walls are the wider ones: a ledge needs 62.5 mm, a cleat 73.5 mm.
+@pytest.mark.parametrize(("design", "width"), [("flat", 60.0), ("cleat", 135.0), ("ledge", 110.0)])
 def test_a_tiles_print_file_is_the_one_mesh_mode_gives_the_same_tile(
     client: TestClient, tmp_path: Path, design: str, width: float
 ) -> None:
     relief = loaded(client)
     job = {"wall_width_mm": width, "columns": 1, "rows": 1, "design": design}
+    # The tile is the design chosen, with nothing left off.
+    planned = client.post(PLAN, json={"relief_id": relief["relief_id"], "job": job}).json()
+    assert planned["ok"] is True and planned["warnings"] == []
+    assert planned["facts"]["design"] == design
     answer = client.post(
         EXPORT,
         json={
@@ -1432,6 +1854,102 @@ def test_a_stopped_save_says_how_many_print_files_it_made(
     assert len(list(Path(started["folder"]).glob("*.gcode"))) == status["done"]
 
 
+# Mesh Mode's own settings for the six the clay count takes (requested 2026-12-07).
+PRINT_DEFAULTS = {
+    "flow_multiplier": 1,
+    "lead_in": {"laps": 2, "clearance_mm": 15},
+    "interior": "hollow",
+    "bottom_layers": 0,
+    "overlap_fraction": 0.2,
+    "infill_spacing_beads": 3,
+}
+
+
+def test_the_plan_says_about_how_much_clay_the_wall_takes_and_how_long_it_prints(
+    client: TestClient,
+) -> None:
+    relief = loaded(client)
+    asked = {"relief_id": relief["relief_id"], "job": JOB}
+    plain = client.post(PLAN, json=asked).json()
+    clay = plain["clay"]
+    assert set(clay) == {
+        "tiles",
+        "volume_mm3",
+        "wet_weight_g",
+        "print_seconds",
+        "solid_inside",
+        "heaviest",
+        "per_tile",
+    }
+    assert clay["tiles"] == plain["facts"]["tiles"] == 4 and clay["solid_inside"] is False
+    assert [len(row) for row in clay["per_tile"]] == [len(row) for row in plain["names"]]
+    every = [tile for row in clay["per_tile"] for tile in row]
+    assert clay["volume_mm3"] == pytest.approx(sum(tile["volume_mm3"] for tile in every))
+    assert clay["print_seconds"] == pytest.approx(sum(tile["print_seconds"] for tile in every))
+    assert clay["wet_weight_g"] == pytest.approx(clay["volume_mm3"] / 1000 * 1.8)
+    heaviest = clay["heaviest"]
+    assert heaviest["name"] in [name for row in plain["names"] for name in row]
+    assert heaviest["wet_weight_g"] == max(tile["wet_weight_g"] for tile in every)
+    # Left out, the settings are Mesh Mode's own; a bad one falls back and is
+    # never a problem. Nothing else in the answer moves.
+    defaults = client.post(PLAN, json={**asked, "print": PRINT_DEFAULTS}).json()
+    assert defaults == plain
+    for bad in ("solid", 7, None, {"flow_multiplier": "lots", "interior": 3, "lead_in": [1]}):
+        answer = client.post(PLAN, json={**asked, "print": bad}).json()
+        assert answer == plain, bad
+    more = client.post(PLAN, json={**asked, "print": {"flow_multiplier": 1.5}}).json()
+    assert more["clay"]["volume_mm3"] == pytest.approx(clay["volume_mm3"] * 1.5)
+    assert {key: value for key, value in more.items() if key != "clay"} == {
+        key: value for key, value in plain.items() if key != "clay"
+    }
+    assert plain["facts"]["tiles"] == 4
+    # A tile is the same tile whatever the clay count was sent.
+    tile = {**asked, "row": 0, "column": 0, "file_type": "obj"}
+    with_print = client.post(TILE, json={**tile, "print": {"flow_multiplier": 1.5}})
+    assert with_print.status_code == 200
+    assert with_print.content == client.post(TILE, json=tile).content
+
+
+def test_a_save_adds_up_the_clay_and_printing_time_its_print_files_say(
+    client: TestClient, tmp_path: Path
+) -> None:
+    relief = loaded(client)
+    figures = {"r01c01": (100.0, 10.0), "r01c02": (300.0, 30.0), "r02c01": (300.0, 20.0)}
+
+    def print_file(content: bytes, name: str, **wall: Any) -> tuple[bytes, int]:
+        tile = name.rsplit("-", 1)[-1].split(".")[0]
+        if tile not in figures:
+            return b"; made\n", 0
+        volume, seconds = figures[tile]
+        return (
+            f"; CLAYLINE_HEADER_START\n; stats.estimated_print_time_seconds={seconds:g}\n"
+            f"; stats.body_volume_mm3={volume:g}\n; stats.wet_weight_g={volume * 0.0018:g}\n"
+            "G1 X0\n"
+        ).encode(), 0
+
+    client.app.state.tessellations._print_file = print_file
+    started = save(client, relief, tmp_path, print_files=MESH_MODE_ASKS).json()
+    status = follow(client, started["export_id"])
+    assert status["state"] == "finished"
+    clay = status["print_files"]["clay"]
+    assert clay == {
+        "tiles": 3,
+        "volume_mm3": 700.0,
+        "wet_weight_g": pytest.approx(1.26),
+        "print_seconds": 60.0,
+        # On a tie the tile saved first is the heaviest.
+        "heaviest": {
+            "name": "r01c02",
+            "volume_mm3": 300.0,
+            "wet_weight_g": 0.54,
+            "print_seconds": 30.0,
+        },
+    }
+    sheet = (Path(started["folder"]) / status["sheet"]).read_text(encoding="utf-8")
+    assert "<h2>Clay and printing time</h2>" in sheet
+    assert "Wet clay, the 3 tiles that have a print file" in sheet
+
+
 @pytest.mark.parametrize(
     "asked",
     [
@@ -1499,7 +2017,7 @@ def test_every_route_that_changes_anything_refuses_another_site(
     )
     assert upload.status_code == 403
     assert len(kept._reliefs) == 1
-    for route in (PLAN, TILE):
+    for route in (PLAN, SURFACE, TILE):
         assert client.post(route, json=body, headers=ELSEWHERE).status_code == 403
         assert client.post(route, content=json.dumps(body)).status_code == 415
 
@@ -1536,12 +2054,13 @@ def test_the_mac_app_holds_every_route_to_its_own_session_and_address(tmp_path: 
     assert answer.status_code == 200, answer.text
     body = {"relief_id": answer.json()["relief_id"], "job": JOB, "row": 0, "column": 0}
 
-    for route in (PLAN, TILE, EXPORT):
+    for route in (PLAN, SURFACE, TILE, EXPORT):
         for headers in ({}, ELSEWHERE, {"Origin": origin + "/"}):
             refused = client.post(route, json={**body, "folder": str(tmp_path)}, headers=headers)
             assert refused.status_code == 403
     assert list(tmp_path.iterdir()) == []
     assert client.post(PLAN, json=body, headers=own).status_code == 200
+    assert client.post(SURFACE, json=body, headers=own).status_code == 200
     assert client.post(TILE, json=body, headers=own).status_code == 200
 
     started = client.post(EXPORT, json={**body, "folder": str(tmp_path)}, headers=own)

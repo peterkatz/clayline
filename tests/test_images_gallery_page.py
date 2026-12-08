@@ -85,6 +85,8 @@ def test_gallery_selection_preserves_stamp_settings_and_undoes_as_one_edit() -> 
         follow_lobes: 1.4, flow_coves: 0.7, extrusion_phase_offset: 0.27,
         fade_in_layers: 3, fade_out_layers: 4, layer_skip_enabled: true,
       });
+      // Set apart from its picture's shape, its Width and Height stay as tuned.
+      delete page.S.images[0].keep_proportions;
       click('[data-image-tab="0"]');
       type('[data-image-key="amplitude"]', "2.3"); await settle(1000);
       const before = JSON.parse(JSON.stringify(page.patternObject().images[0]));
@@ -103,17 +105,52 @@ def test_gallery_selection_preserves_stamp_settings_and_undoes_as_one_edit() -> 
     """
     )
     before = result["before"]
+    # Choosing a picture puts its Image on (requested 2026-12-06); every
+    # other setting stays as it was tuned.
+    assert before["enabled"] is False
     expected = {
         **before,
         "source_id": "64-marigold-vine",
         "name": "64 Marigold Vine",
         "data_base64": None,
         "blend_edges": False,
+        "enabled": True,
     }
     assert result["after"] == expected
     assert result["undo"] == before and result["redo"] == expected
     assert result["historyDelta"] == 1 and result["closed"]
     assert result["label"] == "64 Marigold Vine"
+
+
+def test_a_picture_chosen_for_an_image_keeping_proportions_sets_its_height() -> None:
+    """Requested 2026-12-06: one Image placed once takes its picture's shape."""
+    result = run_page(
+        IMAGE_BROWSER
+        + r"""
+      click("#weaveAddImage"); await settle(1000);
+      Object.assign(page.S.images[0], {placement: "once", width_mm: 36, height_mm: 52});
+      click('[data-image-tab="0"]');
+      type('[data-image-key="amplitude"]', "2.3"); await settle(1000);
+      // The box is on: the Height shown is the square picture's, not the 52 saved.
+      out.box = $("#weaveImageAspectLock").checked;
+      out.shown = $('[data-image-key="height_mm"]').value;
+      out.disabled = $('[data-image-key="height_mm"]').disabled;
+      const history = weaveMode.historyState().length;
+      click("#weaveImageBrowse"); await settle(0);
+      click('[data-image-source-id="64-marigold-vine"]'); await settle(1000);
+      out.after = page.patternObject().images[0];
+      out.historyDelta = weaveMode.historyState().length - history;
+      weaveMode.undo(); await settle(1000);
+      out.undone = page.patternObject().images[0];
+    """
+    )
+    assert result["box"] is True and result["disabled"] is True
+    assert float(result["shown"]) == 36
+    after = result["after"]
+    assert after["source_id"] == "64-marigold-vine" and after["keep_proportions"] is True
+    assert after["width_mm"] == 36 and after["height_mm"] == 36
+    assert result["historyDelta"] == 1
+    assert result["undone"]["height_mm"] == 52
 
 
 def test_gallery_changes_only_the_selected_image() -> None:
@@ -245,3 +282,79 @@ def test_uploading_a_picture_keeps_repeat_or_place_once_as_set(placement: str) -
     assert result["control"] == placement
     assert result["image"]["offset_height_mm"] == 0
     assert result["image"]["repeats"] == 6
+
+
+def test_picking_the_same_picture_again_puts_an_image_that_is_off_back_on() -> None:
+    """Requested 2026-12-06: choosing a picture turns its Image on."""
+    result = run_page(
+        IMAGE_BROWSER
+        + r"""
+      click("#weaveAddImage"); await settle(1000);
+      toggle('[data-image-key="enabled"]', false); await settle(1000);
+      out.off = page.patternObject().images[0].enabled;
+      out.offTab = $('[data-image-tab="0"]').classList.contains("is-off");
+      const source = page.patternObject().images[0].source_id;
+      const history = weaveMode.historyState().length;
+      click("#weaveImageBrowse"); await settle(0);
+      click(`[data-image-source-id="${source}"]`); await settle(1000);
+      out.on = page.patternObject().images[0].enabled;
+      out.sameSource = page.patternObject().images[0].source_id === source;
+      out.switch = $('[data-image-key="enabled"]').checked;
+      out.onTab = $('[data-image-tab="0"]').classList.contains("is-off");
+      out.historyDelta = weaveMode.historyState().length - history;
+      out.closed = $("#weaveImageGalleryOverlay").hidden;
+      weaveMode.undo(); await settle(1000);
+      out.undone = page.patternObject().images[0].enabled;
+      // Picking it once more while it is on changes nothing and adds no step.
+      weaveMode.redo(); await settle(1000);
+      const again = weaveMode.historyState().length;
+      click("#weaveImageBrowse"); await settle(0);
+      click(`[data-image-source-id="${source}"]`); await settle(1000);
+      out.repickDelta = weaveMode.historyState().length - again;
+    """
+    )
+    assert result["off"] is False and result["offTab"] is True
+    assert result["on"] is True and result["sameSource"]
+    assert result["switch"] is True and result["onTab"] is False
+    assert result["historyDelta"] == 1 and result["closed"]
+    assert result["undone"] is False
+    assert result["repickDelta"] == 0
+
+
+def test_uploading_a_picture_puts_its_image_on() -> None:
+    """Requested 2026-12-06: choosing a picture turns its Image on."""
+    result = run_page(
+        IMAGE_BROWSER
+        + r"""
+      click("#weaveAddImage"); await settle(1000);
+      toggle('[data-image-key="enabled"]', false); await settle(1000);
+      out.off = page.patternObject().images[0].enabled;
+      const history = weaveMode.historyState().length;
+      const originalFetch = globalThis.fetch;
+      globalThis.FileReader = class {
+        readAsDataURL() {
+          this.result = "data:image/png;base64,bXktdGlsZQ==";
+          queueMicrotask(() => this.onload?.());
+        }
+      };
+      globalThis.fetch = (url, options) => {
+        if (String(url).includes("/api/images/upload")) {
+          return Promise.resolve(new Response(JSON.stringify({
+            image: {name: "my-tile.png", data_base64: "bXktdGlsZQ==", placement: "once"},
+          }), {headers: {"Content-Type": "application/json"}}));
+        }
+        return originalFetch(url, options);
+      };
+      const input = $("#weaveImageFile");
+      input.files = [{name: "my-tile.png", size: 10}];
+      input.dispatchEvent(new Event("change", {bubbles: true}));
+      await settle(1000);
+      out.image = page.patternObject().images[0];
+      out.switch = $('[data-image-key="enabled"]').checked;
+      out.historyDelta = weaveMode.historyState().length - history;
+    """
+    )
+    assert result["off"] is False
+    assert result["image"]["data_base64"] == "bXktdGlsZQ=="
+    assert result["image"]["enabled"] is True and result["switch"] is True
+    assert result["historyDelta"] == 1

@@ -757,20 +757,100 @@ class _PieceGeometry:
         else:
             laps = (0.0,)
             vertex_arcs, vertex_xy = self.cum[1:-1], self.xy[1:-1]
-        inside = sorted(
-            (float(arc + lap), index)
-            for lap in laps
-            for index, arc in enumerate(vertex_arcs)
-            if start + 1e-9 < arc + lap < end - 1e-9
-        )
-        points = [self.at(np.array([start]))[0]]
-        last = start
-        for arc, index in inside:
-            if arc - last > 1e-9:
-                points.append(vertex_xy[index])
-                last = arc
-        points.append(self.at(np.array([end]))[0])
-        return [Point(float(x), float(y)) for x, y in points]
+        # The vertices strictly inside the stretch, each lap of a loop in turn,
+        # picked out with whole arrays rather than one vertex at a time; the
+        # same sums and tests, and the same order (by arc, then by index).
+        found_arcs: list[np.ndarray] = []
+        found_indices: list[np.ndarray] = []
+        for lap in laps:
+            lapped = vertex_arcs + lap
+            within = np.flatnonzero((start + 1e-9 < lapped) & (lapped < end - 1e-9))
+            found_arcs.append(lapped[within])
+            found_indices.append(within)
+        all_arcs = np.concatenate(found_arcs)
+        all_indices = np.concatenate(found_indices)
+        order = np.lexsort((all_indices, all_arcs))
+        all_arcs, all_indices = all_arcs[order], all_indices[order]
+        first = self.at(np.array([start]))[0]
+        last_point = self.at(np.array([end]))[0]
+        if np.all(np.diff(np.concatenate([[start], all_arcs])) > 1e-9):
+            # No vertex sits on the one before it, so the walk below would keep
+            # every one of them.
+            kept = all_indices
+        else:
+            kept_list: list[int] = []
+            last = start
+            for arc, index in zip(all_arcs.tolist(), all_indices.tolist(), strict=True):
+                if arc - last > 1e-9:
+                    kept_list.append(index)
+                    last = arc
+            kept = np.array(kept_list, dtype=np.int64)
+        return [
+            Point(x, y)
+            for x, y in (
+                (float(first[0]), float(first[1])),
+                *vertex_xy[kept].tolist(),
+                (float(last_point[0]), float(last_point[1])),
+            )
+        ]
+
+
+@dataclass(slots=True)
+class _PieceMemo:
+    """What one merge has worked out for one piece so far."""
+
+    piece: _Piece
+    geometry: _PieceGeometry | None = None
+    line: shapely.Geometry | None = None
+    band: shapely.Geometry | None = None
+    band_area: float | None = None
+
+
+class _MergeMemo:
+    """What one merge of shared lines works out for each piece, kept per piece.
+
+    A piece no stretch touched is carried into the next pass as the very same
+    object, so its samples, its line, its band and how much of another piece
+    lies in its band are what they were, and are not worked out again
+    (requested 2026-12-06: the wheel took a minute).  Each entry keeps its
+    piece and is matched by identity, so a new piece never reads an old one's.
+    """
+
+    def __init__(self, near: float) -> None:
+        self.near = near
+        self._pieces: dict[int, _PieceMemo] = {}
+        self._overlaps: dict[tuple[int, int], tuple[_Piece, _Piece, float]] = {}
+
+    def keep_only(self, pieces: list[_Piece]) -> None:
+        """Forget every piece the merge no longer has."""
+
+        live = {id(piece) for piece in pieces}
+        self._pieces = {key: memo for key, memo in self._pieces.items() if key in live}
+        self._overlaps = {
+            key: value for key, value in self._overlaps.items() if key[0] in live and key[1] in live
+        }
+
+    def of(self, piece: _Piece) -> _PieceMemo:
+        memo = self._pieces.get(id(piece))
+        if memo is None or memo.piece is not piece:
+            memo = _PieceMemo(piece)
+            self._pieces[id(piece)] = memo
+        return memo
+
+    def geometry(self, piece: _Piece) -> _PieceGeometry:
+        memo = self.of(piece)
+        if memo.geometry is None:
+            memo.geometry = _PieceGeometry(piece)
+        return memo.geometry
+
+    def overlap(self, one: _Piece, other: _Piece) -> float | None:
+        found = self._overlaps.get((id(one), id(other)))
+        if found is None or found[0] is not one or found[1] is not other:
+            return None
+        return found[2]
+
+    def remember_overlap(self, one: _Piece, other: _Piece, length: float) -> None:
+        self._overlaps[(id(one), id(other))] = (one, other, length)
 
 
 def _merge_shared_lines(
@@ -802,11 +882,13 @@ def _merge_shared_lines(
         for index, line in enumerate(polylines)
     ]
     changed = False
+    memo = _MergeMemo(near)
     for _ in range(_SHARE_MAX_PASSES):
-        stretches = _find_shared_stretches(pieces, near, least)
+        memo.keep_only(pieces)
+        stretches = _find_shared_stretches(pieces, near, least, memo)
         if not stretches:
             break
-        pieces, applied = _apply_shared_stretches(pieces, stretches)
+        pieces, applied = _apply_shared_stretches(pieces, stretches, memo)
         if not applied:
             break
         changed = True
@@ -891,7 +973,7 @@ class _Stretch:
 
 
 def _possibly_shared(
-    pieces: list[_Piece], near: float, least: float
+    pieces: list[_Piece], near: float, least: float, memo: _MergeMemo | None = None
 ) -> tuple[list[int], list[int]]:
     """The pieces that could take part in a shared stretch, found cheaply.
 
@@ -905,10 +987,15 @@ def _possibly_shared(
 
     if not pieces:
         return [], []
+    if memo is None:
+        memo = _MergeMemo(near)
+    memos = [memo.of(piece) for piece in pieces]
     lines = np.empty(len(pieces), dtype=object)
-    for index, piece in enumerate(pieces):
-        ring = (*piece.points, piece.points[0]) if piece.closed else piece.points
-        lines[index] = shapely.linestrings([(p.x, p.y) for p in ring])
+    for index, (piece, piece_memo) in enumerate(zip(pieces, memos, strict=True)):
+        if piece_memo.line is None:
+            ring = (*piece.points, piece.points[0]) if piece.closed else piece.points
+            piece_memo.line = shapely.linestrings([(p.x, p.y) for p in ring])
+        lines[index] = piece_memo.line
     lengths = shapely.length(lines)
     # A line can only run alongside itself when it is long enough to fold back,
     # and then its own band overlaps itself: two runs of it within ``near`` of
@@ -921,7 +1008,8 @@ def _possibly_shared(
     chosen: set[int] = set()
     landing: set[int] = {int(i) for i in long_enough}
     if len(long_enough):
-        bands = shapely.area(shapely.buffer(lines[long_enough], near))
+        _remember_bands(memos, lines, long_enough, near)
+        bands = np.array([memos[i].band_area for i in long_enough], dtype=np.float64)
         caps = np.array([0.0 if pieces[i].closed else math.pi * near * near for i in long_enough])
         short_by = lengths[long_enough] * 2.0 * near + caps - bands
         chosen = {
@@ -937,9 +1025,7 @@ def _possibly_shared(
         apart = first != second
         first, second = first[apart], second[apart]
         if len(first):
-            overlap = shapely.length(
-                shapely.intersection(lines[first], shapely.buffer(lines[second], near))
-            )
+            overlap = _band_overlaps(pieces, memos, memo, lines, first, second, near)
             for one, other in zip(
                 first[overlap >= least - 1e-6], second[overlap >= least - 1e-6], strict=True
             ):
@@ -955,11 +1041,69 @@ def _possibly_shared(
     return sorted(chosen), sorted(landing)
 
 
-def _find_shared_stretches(pieces: list[_Piece], near: float, least: float) -> list[_Stretch]:
-    searched, active = _possibly_shared(pieces, near, least)
+def _remember_bands(
+    memos: list[_PieceMemo], lines: np.ndarray, which: np.ndarray, near: float
+) -> None:
+    """Give each piece in ``which`` its band, half a bead round it, and its area.
+
+    The ones not yet worked out are buffered together in one call; a buffer is
+    worked out line by line, so each comes out as it would alone.
+    """
+
+    missing = [int(i) for i in which if memos[int(i)].band is None]
+    if not missing:
+        return
+    bands = shapely.buffer(lines[missing], near)
+    areas = shapely.area(bands)
+    for index, band, area in zip(missing, bands, areas, strict=True):
+        memos[index].band = band
+        memos[index].band_area = float(area)
+
+
+def _band_overlaps(
+    pieces: list[_Piece],
+    memos: list[_PieceMemo],
+    memo: _MergeMemo,
+    lines: np.ndarray,
+    first: np.ndarray,
+    second: np.ndarray,
+    near: float,
+) -> np.ndarray:
+    """How long a stretch of each ``first`` piece lies in the ``second`` one's band."""
+
+    overlap = np.empty(len(first), dtype=np.float64)
+    missing: list[int] = []
+    for row, (one, other) in enumerate(zip(first.tolist(), second.tolist(), strict=True)):
+        known = memo.overlap(pieces[one], pieces[other])
+        if known is None:
+            missing.append(row)
+        else:
+            overlap[row] = known
+    if missing:
+        ones = first[missing]
+        others = second[missing]
+        _remember_bands(memos, lines, np.unique(others), near)
+        bands = np.empty(len(missing), dtype=object)
+        for row, other in enumerate(others.tolist()):
+            bands[row] = memos[other].band
+        lengths = shapely.length(shapely.intersection(lines[ones], bands))
+        for row, one, other, length in zip(
+            missing, ones.tolist(), others.tolist(), lengths.tolist(), strict=True
+        ):
+            overlap[row] = length
+            memo.remember_overlap(pieces[one], pieces[other], length)
+    return overlap
+
+
+def _find_shared_stretches(
+    pieces: list[_Piece], near: float, least: float, memo: _MergeMemo | None = None
+) -> list[_Stretch]:
+    if memo is None:
+        memo = _MergeMemo(near)
+    searched, active = _possibly_shared(pieces, near, least, memo)
     if not searched:
         return []
-    geoms = {index: _PieceGeometry(pieces[index]) for index in active}
+    geoms = {index: memo.geometry(pieces[index]) for index in active}
     seg_start: list[np.ndarray] = []
     seg_end: list[np.ndarray] = []
     seg_arc0: list[np.ndarray] = []
@@ -985,7 +1129,8 @@ def _find_shared_stretches(pieces: list[_Piece], near: float, least: float) -> l
     arc0 = np.concatenate(seg_arc0)
     arc1 = np.concatenate(seg_arc1)
     owner_of = np.concatenate(seg_piece)
-    tree = STRtree(shapely.linestrings(np.stack([p0, p1], axis=1)))
+    segments = shapely.linestrings(np.stack([p0, p1], axis=1))
+    tree = STRtree(segments)
 
     wanted = set(searched)
     sources = [i for i, g in geoms.items() if i in wanted and g.total >= least and len(g.s)]
@@ -1002,10 +1147,29 @@ def _find_shared_stretches(pieces: list[_Piece], near: float, least: float) -> l
         totals[index] = geom.total
         closed[index] = geom.closed
 
-    hits = tree.query(shapely.points(src_xy), predicate="dwithin", distance=near)
-    if hits.shape[1] == 0:
-        return []
+    # Every sample is paired with each segment within half a bead of it, in
+    # the order the tree's own dwithin query gives.  That query asks the tree
+    # for the segments whose boxes meet the sample's box grown by half a bead,
+    # in the tree's order, and keeps those within reach; asking for the same
+    # boxes here gives the same candidates in the same order, and the reach is
+    # then decided below.  This was the slowest step of joining a layer's walls
+    # (requested 2026-12-06: the wheel took a minute).
+    hits = tree.query(
+        shapely.box(
+            src_xy[:, 0] - near, src_xy[:, 1] - near, src_xy[:, 0] + near, src_xy[:, 1] + near
+        )
+    )
     si, gi = hits[0], hits[1]
+    # Most candidates are the sample's own neighbours along its line, which
+    # the test below always drops: a segment of the same piece whose two ends
+    # are both within ``least`` along the line of the sample is dropped
+    # wherever on it the match falls.  Those are left out first, on their arc
+    # positions alone, so the work below is done for the rest only.
+    arc_here = src_arc[si]
+    neighbour = (src_piece[si] == owner_of[gi]) & (
+        np.maximum(np.abs(arc_here - arc0[gi]), np.abs(arc_here - arc1[gi])) <= least
+    )
+    si, gi = si[~neighbour], gi[~neighbour]
     origin = p0[gi]
     delta = p1[gi] - origin
     length_sq = (delta * delta).sum(axis=1)
@@ -1015,16 +1179,36 @@ def _find_shared_stretches(pieces: list[_Piece], near: float, least: float) -> l
         0.0,
     )
     u = np.clip(u, 0.0, 1.0)
-    foot = origin + u[:, None] * delta
-    offset = foot - src_xy[si]
-    dist = np.hypot(offset[:, 0], offset[:, 1])
     match_arc = arc0[gi] + u * (arc1[gi] - arc0[gi])
     match_piece = owner_of[gi]
-    keep = dist <= near + 1e-9
     same = src_piece[si] == match_piece
     gap = np.abs(src_arc[si] - match_arc)
     gap = np.where(closed[match_piece], np.minimum(gap, totals[match_piece] - gap), gap)
-    keep &= ~(same & (gap <= least + 1e-9))
+    # A line's own samples close along it are never kept, so they are left out
+    # before anything else is worked out for them.  Each value is worked out
+    # pair by pair, so leaving pairs out changes none of the others.
+    apart = ~(same & (gap <= least + 1e-9))
+    si, gi, u, origin, delta, match_arc, match_piece = (
+        si[apart],
+        gi[apart],
+        u[apart],
+        origin[apart],
+        delta[apart],
+        match_arc[apart],
+        match_piece[apart],
+    )
+    foot = origin + u[:, None] * delta
+    offset = foot - src_xy[si]
+    dist = np.hypot(offset[:, 0], offset[:, 1])
+    # Within reach as the tree's query decides it.  The distance here and the
+    # one the query measures each differ from the true distance by far less
+    # than ``margin``, so they can only disagree on a pair within ``margin``
+    # of the reach itself; for those few the query's own test is asked.
+    margin = 1e-9 * (1.0 + near + float(np.abs(p0).max()))
+    keep = (dist <= near + margin) & (dist <= near + 1e-9)
+    close = np.flatnonzero(keep & (dist >= near - margin))
+    if len(close):
+        keep[close] = shapely.dwithin(shapely.points(src_xy[si[close]]), segments[gi[close]], near)
     si, gi, offset, dist, match_arc, match_piece, foot = (
         si[keep],
         gi[keep],
@@ -1206,9 +1390,11 @@ def _cut_piece(
 
 
 def _apply_shared_stretches(
-    pieces: list[_Piece], stretches: list[_Stretch]
+    pieces: list[_Piece], stretches: list[_Stretch], memo: _MergeMemo | None = None
 ) -> tuple[list[_Piece], int]:
     """Replace the stretches found in one pass by shared pieces; each line once."""
+
+    geometry = _PieceGeometry if memo is None else memo.geometry
 
     replacement: dict[int, list[_Piece]] = {}
     applied = 0
@@ -1232,11 +1418,11 @@ def _apply_shared_stretches(
         # that sit on a straight run so the shared piece is no denser than need be.
         trimmed = shapely.get_coordinates(LineString(mids).simplify(0.05, preserve_topology=False))
         shared_points = [Point(float(x), float(y)) for x, y in trimmed]
-        geom_a = _PieceGeometry(pieces[a])
+        geom_a = geometry(pieces[a])
         lower = min(a, b)
         if stretch.full_loop:
             other_piece = pieces[b]
-            geom_b = _PieceGeometry(other_piece)
+            geom_b = geometry(other_piece)
             if (
                 a == b
                 or not geom_b.closed
@@ -1257,7 +1443,7 @@ def _apply_shared_stretches(
             continue
         start_point, end_point = shared_points[0], shared_points[-1]
         interval_a = (stretch.start, stretch.start + stretch.length, start_point, end_point)
-        geom_b = geom_a if a == b else _PieceGeometry(pieces[b])
+        geom_b = geom_a if a == b else geometry(pieces[b])
         first, last = stretch.first_match, stretch.last_match
         if geom_b.closed:
             forward = stretch.match_travel >= 0
@@ -1421,50 +1607,57 @@ def _detect_kiss_edges(
     )
     best: dict[tuple[int, int], tuple[tuple[object, ...], _KissEdge]] = {}
     merged_pairs: set[_ProvenancePair] = set()
-    for first, second in _nearby_segment_pairs(closed_segments, kiss_tol + _EPSILON):
-        if first.stroke_index == second.stroke_index:
-            continue
-        if not (strokes[first.stroke_index].closed or strokes[second.stroke_index].closed):
-            continue
-        distance, on_first, on_second = _segment_distance(
-            first.start,
-            first.end,
-            second.start,
-            second.end,
-        )
-        if distance > kiss_tol + _EPSILON:
-            continue
-        if first.stroke_index < second.stroke_index:
-            left, right = first, second
-            on_left, on_right = on_first, on_second
-        else:
-            left, right = second, first
-            on_left, on_right = on_second, on_first
-        provenance_pair: _ProvenancePair = tuple(
-            sorted((_provenance_key(left.provenance), _provenance_key(right.provenance)))
-        )
-        merged_pairs.add(provenance_pair)
-        edge = _KissEdge(
-            left.stroke_index,
-            right.stroke_index,
-            distance,
-            _LoopLocation(left.segment_index, on_left),
-            _LoopLocation(right.segment_index, on_right),
-        )
-        candidate_key: tuple[object, ...] = (
-            distance,
-            left.segment_index,
-            right.segment_index,
-            on_left.x,
-            on_left.y,
-            on_right.x,
-            on_right.y,
-            _provenance_key(left.provenance),
-            _provenance_key(right.provenance),
-        )
-        pair = (left.stroke_index, right.stroke_index)
-        if pair not in best or candidate_key < best[pair][0]:
-            best[pair] = candidate_key, edge
+    stroke_of = np.array([segment.stroke_index for segment in closed_segments], dtype=np.int64)
+    for lefts, rights in _nearby_segment_index_pairs(closed_segments, kiss_tol + _EPSILON):
+        # Two segments of one stroke never kiss.  Most candidate pairs are
+        # such neighbours along a line, so they are passed over a block at a
+        # time; the pairs left keep their order.
+        other = stroke_of[lefts] != stroke_of[rights]
+        for left_index, right_index in zip(
+            lefts[other].tolist(), rights[other].tolist(), strict=True
+        ):
+            first, second = closed_segments[left_index], closed_segments[right_index]
+            if not (strokes[first.stroke_index].closed or strokes[second.stroke_index].closed):
+                continue
+            distance, on_first, on_second = _segment_distance(
+                first.start,
+                first.end,
+                second.start,
+                second.end,
+            )
+            if distance > kiss_tol + _EPSILON:
+                continue
+            if first.stroke_index < second.stroke_index:
+                left, right = first, second
+                on_left, on_right = on_first, on_second
+            else:
+                left, right = second, first
+                on_left, on_right = on_second, on_first
+            provenance_pair: _ProvenancePair = tuple(
+                sorted((_provenance_key(left.provenance), _provenance_key(right.provenance)))
+            )
+            merged_pairs.add(provenance_pair)
+            edge = _KissEdge(
+                left.stroke_index,
+                right.stroke_index,
+                distance,
+                _LoopLocation(left.segment_index, on_left),
+                _LoopLocation(right.segment_index, on_right),
+            )
+            candidate_key: tuple[object, ...] = (
+                distance,
+                left.segment_index,
+                right.segment_index,
+                on_left.x,
+                on_left.y,
+                on_right.x,
+                on_right.y,
+                _provenance_key(left.provenance),
+                _provenance_key(right.provenance),
+            )
+            pair = (left.stroke_index, right.stroke_index)
+            if pair not in best or candidate_key < best[pair][0]:
+                best[pair] = candidate_key, edge
     return tuple(value[1] for _, value in sorted(best.items())), frozenset(merged_pairs)
 
 
@@ -2836,27 +3029,55 @@ def _nearby_segment_pairs(
 ) -> Iterator[tuple[_Segment, _Segment]]:
     """Yield deterministic spatial-index candidates instead of every O(n^2) pair."""
 
+    for lefts, rights in _nearby_segment_index_pairs(segments, max_distance):
+        for left_index, right_index in zip(lefts.tolist(), rights.tolist(), strict=True):
+            yield segments[left_index], segments[right_index]
+
+
+# How many segments are looked up in the tree at once: enough that the lookup
+# is one call per block, few enough that a big drawing's pairs never all sit
+# in memory together.
+_NEARBY_BLOCK = 4096
+
+
+def _nearby_segment_index_pairs(
+    segments: tuple[_Segment, ...], max_distance: float = 0.0
+) -> Iterator[tuple[np.ndarray, np.ndarray]]:
+    """The candidate pairs of ``_nearby_segment_pairs`` as blocks of index arrays.
+
+    Each segment is paired with every later segment whose box meets its own
+    box, grown by ``max_distance``: by left index, then right index, the order
+    the pairs have always come in.  The tree is asked for a block of segments
+    in one call rather than one segment at a time (requested 2026-12-06: the
+    wheel took a minute); it finds the same boxes either way, and the pairs are
+    sorted after, so neither the pairs nor their order change.
+    """
+
     if len(segments) < 2:
         return
-    geometries = tuple(
-        LineString(((segment.start.x, segment.start.y), (segment.end.x, segment.end.y)))
-        for segment in segments
+    ends = np.array(
+        [((s.start.x, s.start.y), (s.end.x, s.end.y)) for s in segments], dtype=np.float64
     )
+    geometries = shapely.linestrings(ends)
     tree = STRtree(geometries)
-    for left_index, geometry in enumerate(geometries):
-        if max_distance > 0:
-            min_x, min_y, max_x, max_y = geometry.bounds
-            query_geometry = box(
-                min_x - max_distance,
-                min_y - max_distance,
-                max_x + max_distance,
-                max_y + max_distance,
-            )
-        else:
-            query_geometry = geometry
-        matches = tree.query(query_geometry)
-        for right_index in sorted(int(index) for index in matches if int(index) > left_index):
-            yield segments[left_index], segments[right_index]
+    if max_distance > 0:
+        bounds = shapely.bounds(geometries)
+        queries = box(
+            bounds[:, 0] - max_distance,
+            bounds[:, 1] - max_distance,
+            bounds[:, 2] + max_distance,
+            bounds[:, 3] + max_distance,
+        )
+    else:
+        queries = geometries
+    for first in range(0, len(segments), _NEARBY_BLOCK):
+        found = tree.query(queries[first : first + _NEARBY_BLOCK])
+        lefts = found[0] + first
+        rights = found[1]
+        later = rights > lefts
+        lefts, rights = lefts[later], rights[later]
+        order = np.lexsort((rights, lefts))
+        yield lefts[order], rights[order]
 
 
 def _proper_intersection(a: Point, b: Point, c: Point, d: Point) -> tuple[Point, float] | None:

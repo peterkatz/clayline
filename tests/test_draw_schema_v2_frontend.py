@@ -39,6 +39,12 @@ def _block(start: str, end: str) -> str:
     return APP.split(start, 1)[1].split(end, 1)[0]
 
 
+def _function(name: str) -> str:
+    """One top-level function of app.js, whole, as it ships."""
+    start = APP.index(f"function {name}(")
+    return APP[start : APP.index("\n}\n", start) + 3]
+
+
 def test_schema_v2_snapshot_uses_the_exact_prd_allowlists() -> None:
     assert 'const DRAW_SETTINGS_SCHEMA = "clayline.draw-settings.v2";' in APP
     assert _allowlist("DRAW_ROOT_KEYS") == ["schema", "passes", "job"]
@@ -188,11 +194,27 @@ def test_pass_rows_repeat_by_button_or_count_and_size_keeps_full_precision() -> 
     row = _block("function pageRow", "function renderPages")
     repeat = _block("function repeatPass", "function pageRow")
     resize = _block("function renderBedMapHandles", "function renderBedMap")
+    box = _block("function shapeBoxSizeView", "// --- live bed fit")
+    field = _function("passNumberField")
+    from_side = _function("shapeSizeFromSide")
     assert 'repeat.textContent = "Repeat pass"' in row
     assert "files.splice(index + 1, 0, repeated)" in repeat
     assert "thumbUrl" not in repeat
-    assert "`Size (${window.claylineUnits.label()})`" in row
-    assert 'sizeInput.placeholder = "Measuring design…"' in row
+    # Size lives in the shape box under the bed map (requested 2026-12-06):
+    # Width and Height once the design is measured, one Size box for the
+    # longest side while its lines wait on a size, and the row's old words
+    # while it is measured.
+    assert "`Size (${window.claylineUnits.label()})`" in box
+    assert '`${word} (${window.claylineUnits.label()})`' in box
+    assert 'view.placeholder = "Measuring design…"' in box
+    assert "field.control.placeholder = view.placeholder;" in box
+    # A typed Width or Height is stored as the longest side, unrounded and pinned.
+    assert "write: (sideMm) => shapeSizeFromSide(file, axis, sideMm)," in box
+    assert "return (sideMm * longest) / source;" in from_side
+    assert "Math.round" not in from_side
+    assert "file[key] = next;" in field
+    assert "Math.round" not in field
+    assert "file.sizePinned = true;" in field
     assert "file.sizeMm = startSize * factor" in resize
     assert "Math.round(startSize * factor" not in resize
     assert "file.sizePinned = true" in resize
@@ -202,6 +224,292 @@ def test_pass_rows_repeat_by_button_or_count_and_size_keeps_full_precision() -> 
     assert "fields.append(passesField(file))" in row
     assert "const MAX_PASSES = 100;" in APP
     assert "effectivePageCount() >= MAX_PASSES" in row
+
+
+def test_the_row_no_longer_carries_size_place_or_turn_and_the_box_sits_outside_the_map() -> None:
+    row = _block("function pageRow", "function renderPages")
+    for gone in (
+        "Size (",
+        "Nudge X",
+        "Nudge Y",
+        "Rotate °",
+        '"sizeMm"',
+        '"nudgeX"',
+        '"nudgeY"',
+        '"rotation"',
+        "Re-center",
+        "addField",
+        "passNumberField(",
+    ):
+        assert gone not in row, gone
+    box = _function("renderShapeBox")
+    for kept in (
+        '"Width"',
+        '"Height"',
+        '"Left/right"',
+        '"Front/back"',
+        '"Turn (°)"',
+        '"Re-center"',
+    ):
+        assert kept in box, kept
+    # A design too big for the bed hides the map and still needs a smaller
+    # Width, so the box is not inside the map; the hint about the handles is.
+    panel = HTML.index('id="bedMapPanel"')
+    figure_end = HTML.index("</figure>", panel)
+    assert panel < HTML.index('id="bedMapHint"') < figure_end
+    assert figure_end < HTML.index('id="shapeBox"') < HTML.index('id="fitBanner"')
+    # It follows every redraw (an emptied list included) and every new pick,
+    # and a number still being typed is committed before the pick moves.
+    assert _function("renderPages").count("renderShapeBox();") == 2
+    select = _function("selectFile")
+    assert (
+        select.index("commitFocusedField();")
+        < select.index("state.selectedFile =")
+        < select.index("renderShapeBox();")
+    )
+
+
+# A stand-in page for the shape box: just enough DOM, and the box's neighbours
+# stubbed. The box's own code is lifted from app.js as it ships.
+_SHAPE_BOX_RIG = """
+const assert = require("node:assert/strict");
+class FakeElement {
+  constructor(tag) {
+    this.tagName = tag.toUpperCase();
+    this.children = [];
+    this.parent = null;
+    this.dataset = {};
+    this.style = {};
+    this.attrs = {};
+    this.listeners = {};
+    this.hidden = false;
+    this.disabled = false;
+    this.value = "";
+    this.placeholder = "";
+    this.title = "";
+    this.textContent = "";
+    this.className = "";
+    const classes = new Set();
+    this.classList = { add: (name) => classes.add(name), contains: (name) => classes.has(name) };
+  }
+  append(...items) {
+    items.forEach((item) => {
+      item.parent = this;
+      this.children.push(item);
+    });
+  }
+  replaceChildren() {
+    this.children.forEach((child) => { child.parent = null; });
+    this.children = [];
+  }
+  setAttribute(name, value) { this.attrs[name] = String(value); }
+  addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); }
+  fire(type) { (this.listeners[type] || []).forEach((fn) => fn({ isTrusted: true, type })); }
+  contains(node) {
+    for (let at = node; at; at = at.parent) if (at === this) return true;
+    return false;
+  }
+  setCustomValidity(message) { this.validationMessage = message; }
+  reportValidity() { return !this.validationMessage; }
+}
+class FakeInput extends FakeElement {}
+globalThis.HTMLInputElement = FakeInput;
+globalThis.document = {
+  activeElement: null,
+  createElement: (tag) => (tag === "input" ? new FakeInput(tag) : new FakeElement(tag)),
+};
+globalThis.window = {
+  claylineUnits: { label: () => "mm", toMm: (value) => value, fromMm: (value) => value },
+  setTimeout: () => 0,
+};
+const box = new FakeElement("div");
+const $ = (selector) => (selector === "#shapeBox" ? box : null);
+const state = { files: [], selectedFile: null };
+let drawHistoryGestureActive = false;
+const counts = { render: 0, flush: 0, dirty: 0, remade: 0 };
+const drawStateWriter = { flush() { counts.flush += 1; } };
+const markDirty = () => { counts.dirty += 1; };
+const renderPages = () => { counts.render += 1; renderShapeBox(); };
+const remakeLinesIfStale = () => { counts.remade += 1; };
+const linesSizeRefusal = () => null;
+let askedFile = null;
+const passSizeStaysOpen = (file) => file === askedFile;
+const passHeldByLines = (file) => file === askedFile;
+const linesProblemOf = () => null;
+const passScaledToFit = () => false;
+const pageColor = () => "#a94f32";
+const beginDrawGesture = () => { drawHistoryGestureActive = true; };
+const endDrawGesture = () => { drawHistoryGestureActive = false; drawStateWriter.flush(); };
+const SIZE_TIP = "The longest side of this pass.";
+"""
+
+_SHAPE_BOX_STEPS = """
+const inputsIn = (node, found = []) => {
+  if (node instanceof FakeInput) found.push(node);
+  node.children.forEach((child) => inputsIn(child, found));
+  return found;
+};
+const buttonsIn = (node, found = []) => {
+  if (node.tagName === "BUTTON") found.push(node);
+  node.children.forEach((child) => buttonsIn(child, found));
+  return found;
+};
+const fields = () => Object.fromEntries(
+  inputsIn(box).map((input) => [input.parent.children[0].textContent, input]),
+);
+
+// Nothing loaded: no box.
+renderShapeBox();
+assert.equal(box.hidden, true);
+
+// Two passes and none picked: one line saying how to pick one.
+const leaf = {
+  name: "leaf.svg", measurementStatus: "ready", sourceWmm: 50, sourceHmm: 120,
+  sourceLongestMm: 120, sizeMm: 240, sizePinned: false, nudgeX: 0, nudgeY: 0, rotation: 0,
+};
+const fern = {
+  name: "fern.svg", measurementStatus: "pending", sourceWmm: null, sourceHmm: null,
+  sourceLongestMm: null, sizeMm: null, sizePinned: false, nudgeX: 0, nudgeY: 0, rotation: 0,
+};
+state.files = [leaf, fern];
+renderShapeBox();
+assert.equal(box.hidden, false);
+assert.equal(inputsIn(box).length, 0);
+assert.match(box.children[0].textContent, /Click a shape or its row/);
+
+// A picked pass: its name, the design's own Width and Height, where it sits
+// and its turn.
+state.selectedFile = 0;
+renderShapeBox();
+assert.equal(box.children[0].children[1].textContent, "leaf");
+let shown = fields();
+assert.deepEqual(Object.keys(shown), [
+  "Width (mm)", "Height (mm)", "Left/right (mm)", "Front/back (mm)", "Turn (°)",
+]);
+assert.equal(shown["Width (mm)"].value, "100");
+assert.equal(shown["Height (mm)"].value, "240");
+assert.equal(shown["Width (mm)"].disabled, false);
+
+// A typed width keeps the shape: the longest side follows, unrounded and
+// pinned, and the typed value is one step, recorded by its own change.
+const width = shown["Width (mm)"];
+const height = shown["Height (mm)"];
+document.activeElement = width;
+width.fire("focus");
+assert.equal(drawHistoryGestureActive, true);
+width.value = "33.3333";
+width.fire("input");
+width.fire("change");
+assert.equal(leaf.sizeMm, (33.3333 * 120) / 50);
+assert.equal(leaf.sizePinned, true);
+assert.equal(counts.remade, 1);
+assert.equal(counts.dirty, 1);
+assert.equal(counts.render, 1);
+assert.equal(counts.flush, 1);
+assert.equal(drawHistoryGestureActive, false);
+// Enter keeps focus: the box is not rebuilt under it, Height follows in
+// place, and the typed box keeps what was typed.
+assert.equal(fields()["Width (mm)"], width);
+assert.equal(width.value, "33.3333");
+assert.equal(height.value, "80");
+document.activeElement = null;
+width.fire("blur");
+assert.equal(counts.flush, 1);
+
+// A typed height is a step of its own, and Width follows.
+document.activeElement = height;
+height.fire("focus");
+height.value = "60";
+height.fire("input");
+height.fire("change");
+assert.equal(leaf.sizeMm, 60);
+assert.equal(counts.flush, 2);
+assert.equal(width.value, "25");
+document.activeElement = null;
+height.fire("blur");
+assert.equal(counts.flush, 2);
+
+// Where it sits, typed from the middle of the bed; Re-center brings it back.
+const across = shown["Left/right (mm)"];
+document.activeElement = across;
+across.fire("focus");
+across.value = "-12.5";
+across.fire("change");
+assert.equal(leaf.nudgeX, -12.5);
+assert.equal(counts.flush, 3);
+document.activeElement = null;
+across.fire("blur");
+assert.equal(counts.flush, 3);
+const recenter = buttonsIn(box).find((button) => button.textContent === "Re-center");
+assert.equal(recenter.disabled, false);
+recenter.fire("click");
+assert.equal(leaf.nudgeX, 0);
+assert.equal(recenter.disabled, true);
+assert.equal(across.value, "0");
+assert.equal(counts.flush, 4);
+
+// A pass still being measured waits, with the row's old words.
+state.selectedFile = 1;
+renderShapeBox();
+assert.equal(box.children[0].children[1].textContent, "fern");
+shown = fields();
+assert.equal(shown["Width (mm)"].disabled, true);
+assert.equal(shown["Width (mm)"].placeholder, "Measuring design…");
+assert.equal(shown["Width (mm)"].value, "");
+assert.equal(shown["Height (mm)"].disabled, true);
+assert.equal(shown["Turn (°)"].disabled, false);
+
+// Lines that wait on a typed size have nothing measured to keep a shape by:
+// one Size box takes the longest side, and it is open.
+askedFile = fern;
+fern.sizeMm = 30;
+fern.sizePinned = true;
+renderShapeBox();
+shown = fields();
+assert.deepEqual(Object.keys(shown), [
+  "Size (mm)", "Left/right (mm)", "Front/back (mm)", "Turn (°)",
+]);
+assert.equal(shown["Size (mm)"].disabled, false);
+assert.equal(shown["Size (mm)"].value, "30");
+
+// Never rebuilt under a box being typed in, even when the pick changes; it
+// catches up once focus has gone.
+const size = shown["Size (mm)"];
+document.activeElement = size;
+state.selectedFile = 0;
+renderShapeBox();
+assert.equal(fields()["Size (mm)"], size);
+document.activeElement = null;
+renderShapeBox();
+assert.equal(Object.keys(fields())[0], "Width (mm)");
+console.log("ok");
+"""
+
+
+def test_the_shape_box_types_size_place_and_turn_into_the_selected_pass() -> None:
+    start = APP.index("let shapeBoxView = ")
+    lifted = "\n".join(
+        [
+            _function("passMeasurementReady"),
+            _function("passScaleFactor"),
+            _function("passInputValue"),
+            _function("shapeSideMm"),
+            _function("shapeSizeFromSide"),
+            _function("passNumberField"),
+            _function("shapeBoxSizeView"),
+            _function("shapeSizeTip"),
+            APP[start : APP.index("\n", start) + 1],
+            _function("renderShapeBox"),
+        ]
+    )
+    completed = subprocess.run(
+        ["node", "-e", _SHAPE_BOX_RIG + lifted + _SHAPE_BOX_STEPS],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert completed.returncode == 0, completed.stderr
+    assert completed.stdout.strip() == "ok"
 
 
 def test_authoritative_measurement_blocks_slice_and_never_uses_xml_as_scale() -> None:
@@ -260,12 +568,12 @@ def test_rail_order_width_overlap_and_protection_copy_match_the_prd() -> None:
     positions = [
         HTML.index(f'data-section="{section}"')
         for section in (
+            "printer",
             "design",
             "passes",
             "layers",
             "path",
             "character",
-            "printer",
         )
     ]
     assert 'data-section="export"' not in HTML
@@ -336,7 +644,7 @@ def test_result_surfaces_use_one_global_pass_axis() -> None:
     assert "`Pass ${info.layer + 1}`" in tooltip
     assert "fileIndexForPage(info.layer)" in click
     assert "stats.passes ?? totals.pass_count ?? totals.page_count" in report
-    assert '"global print order"' in sequence
+    assert '"first to last"' in sequence
     assert "`Pass ${index + 1} · ${name}`" in sequence
     assert "layers" not in sequence
     assert "<h3>Pass sequence</h3>" in HTML

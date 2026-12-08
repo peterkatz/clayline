@@ -23,6 +23,8 @@ if TYPE_CHECKING:
     from clayline.weave_models import CurvePoint, WeaveSettings
 
 MAX_IMAGES = 3
+# The most an Image placed once may lean; the Skew slider stops here too.
+MAX_SKEW_DEG = 60
 # Three pictures this size are 68 MiB of base64, inside the 72 MiB limit on a
 # request (webui/app.py) and on a saved project's settings (project-file.js); 18 MiB
 # each would not be. It is not the memory limit, though. A file packed small can
@@ -71,7 +73,15 @@ class ImageEffect:
     repeat_reference_width_ratio: float | None = None
     width_mm: float = 40.0
     height_mm: float = 40.0
+    # An Image placed once is laid as tall as its picture's own shape gives at
+    # its width, and its Height is not used (requested 2026-12-06). False, the
+    # starting value, lays it at Width x Height, as every saved Image was.
+    keep_proportions: bool = False
     rotation_deg: float = 0.0
+    # Leans an Image placed once sideways, in degrees: a positive skew slides
+    # its top toward decreasing around (requested 2026-12-06). Repeat ignores
+    # it, since a sheared lattice would no longer close around the form.
+    skew_deg: float = 0.0
     offset_around_deg: float = 0.0
     offset_height_mm: float = 0.0
     flip_x: bool = False
@@ -107,7 +117,15 @@ class ImageEffect:
             raise ValueError("Choose an Image from the catalogue or upload its artwork")
         if self.data_base64:
             _source_data(self.source_id, self.data_base64)
-        for key in ("enabled", "flip_x", "flip_y", "invert", "blend_edges", "layer_skip_enabled"):
+        for key in (
+            "enabled",
+            "keep_proportions",
+            "flip_x",
+            "flip_y",
+            "invert",
+            "blend_edges",
+            "layer_skip_enabled",
+        ):
             if not isinstance(getattr(self, key), bool):
                 raise ValueError(f"Image {key} must be a boolean")
         if self.repeat_size_mode not in {"manual", "proportional"}:
@@ -136,6 +154,7 @@ class ImageEffect:
             "height_mm",
             "pattern_size_mm",
             "rotation_deg",
+            "skew_deg",
             "offset_around_deg",
             "offset_height_mm",
             "feather_mm",
@@ -153,6 +172,8 @@ class ImageEffect:
             if not np.isfinite(value):
                 raise ValueError(f"Image {key} must be a finite number")
             object.__setattr__(self, key, float(value))
+        if abs(self.skew_deg) > MAX_SKEW_DEG:
+            raise ValueError(f"Image skew must stay between -{MAX_SKEW_DEG}° and {MAX_SKEW_DEG}°")
         reference_width = self.repeat_reference_width_ratio
         if reference_width is not None:
             if (
@@ -251,6 +272,13 @@ def image_to_payload(effect: ImageEffect) -> dict[str, Any]:
         payload.pop("pattern_size_mm")
     if effect.repeat_reference_width_ratio is None:
         payload.pop("repeat_reference_width_ratio")
+    # The same for Skew, which came later still: an upright Image says nothing.
+    if effect.skew_deg == 0.0:
+        payload.pop("skew_deg")
+    # And for Keep proportions, later again: an Image that does not keep them
+    # is laid at its Width and Height, as every Image saved before it was.
+    if not effect.keep_proportions:
+        payload.pop("keep_proportions")
     payload["extrusion"] = [{"u": float(p.u), "value": float(p.value)} for p in effect.extrusion]
     return payload
 
@@ -602,6 +630,20 @@ def fit_repeat(effect: ImageEffect, reference_circumference_mm: float) -> Repeat
     )
 
 
+def single_image_height_mm(effect: ImageEffect) -> float:
+    """How tall an Image placed once is laid on the wall, in millimetres.
+
+    With Keep proportions on it is the Width times the picture's own rows over
+    its columns, from the same picture the wall samples, and the Image's Height
+    is not used (requested 2026-12-06). Otherwise it is the Height as set.
+    Repeat never asks: its height is the repeat's own.
+    """
+    if effect.keep_proportions:
+        rows, columns = _source_data(effect.source_id, effect.data_base64)[0].shape
+        return effect.width_mm * rows / columns
+    return effect.height_mm
+
+
 def evaluate_image(
     effect: ImageEffect,
     around: ArrayLike,
@@ -661,13 +703,21 @@ def evaluate_image(
         if not joins_round:
             s = around - offset - phase_offset * effect.width_mm / np.maximum(circumference, 1e-6)
         x = s * circumference
+        if effect.skew_deg:
+            # Lean the stamp in millimetres along the wall before it is turned
+            # and sized, so its box, its coverage and its feather lean with it:
+            # the picture's top slides toward decreasing around for a positive
+            # skew. An upright stamp skips this and stays exactly as it was.
+            x = x + np.tan(np.deg2rad(effect.skew_deg)) * vertical
+        # The height it is laid at, used for its box and its feather alike.
+        height_mm = single_image_height_mm(effect)
         c, sn = np.cos(np.deg2rad(effect.rotation_deg)), np.sin(np.deg2rad(effect.rotation_deg))
         u = (c * x + sn * vertical) / effect.width_mm + 0.5
-        v = (-sn * x + c * vertical) / effect.height_mm + 0.5
+        v = (-sn * x + c * vertical) / height_mm + 0.5
         coverage = ((u >= 0) & (u <= 1) & (v >= 0) & (v <= 1)).astype(float)
         if effect.feather_mm > 0:
             edge = np.minimum(
-                np.minimum(u, 1 - u) * effect.width_mm, np.minimum(v, 1 - v) * effect.height_mm
+                np.minimum(u, 1 - u) * effect.width_mm, np.minimum(v, 1 - v) * height_mm
             )
             t = np.clip(edge / effect.feather_mm, 0, 1)
             coverage *= t * t * (3 - 2 * t)

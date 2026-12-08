@@ -27,9 +27,12 @@ from clayline.wave import (
     profile_amplitude_scale,
     ring_amplitude_scale,
     ring_curvature_scales,
+    ring_phase,
     settings_wave_count,
     shapes_clay,
     spiral_stand_ins,
+    turned_phase,
+    weave_climb,
 )
 from clayline.weave_models import MeshForm, Pattern, SeamPolicy, SlicedForm, WeaveSettings
 
@@ -85,6 +88,8 @@ _SETTING_KEYS = (
     "wave_on",
     # Weave 1's Keep the same number of waves, likewise Weave 1's alone.
     "hold_wave_count",
+    # Weave 1's Rotate (requested 2026-12-07), likewise.
+    "rotate_deg",
 )
 # The unrolled Pattern preview draws 257 samples round the ring.  A fine extra
 # weave gets at least this many samples per wave, up to the cap, so its waves
@@ -273,6 +278,10 @@ def pattern_payload(
         # Weave 1's Keep the same number of waves, said only when on, so one
         # weave rounding its own counts answers in the bytes 0.8.3 sent.
         payload["settings"]["hold_wave_count"] = True
+    if pattern.settings.rotate_deg != 0.0:
+        # Weave 1's Rotate, said only when turned, so an unturned weave answers
+        # in the bytes it always has.
+        payload["settings"]["rotate_deg"] = pattern.settings.rotate_deg
     for key in ("fade_in_layers", "fade_out_layers"):
         if getattr(pattern.settings, key):
             payload["settings"][key] = getattr(pattern.settings, key)
@@ -421,6 +430,8 @@ def weaves_payload(
             # Said only when on, so a wall whose weaves all round their own
             # counts answers in the bytes it always has.
             entries[-1]["settings"]["hold_wave_count"] = True
+        if settings.rotate_deg != 0.0:
+            entries[-1]["settings"]["rotate_deg"] = settings.rotate_deg
         for key in ("fade_in_layers", "fade_out_layers"):
             if getattr(settings, key):
                 entries[-1]["settings"][key] = getattr(settings, key)
@@ -742,8 +753,9 @@ def wavelength_readout(sliced: SlicedForm, pattern: Pattern) -> dict[str, Any]:
         candidates = [ring for layer in sliced.layers for ring in layer.rings]
     foot = min(candidates, key=lambda ring: (ring.provenance.layer_index, -ring.circumference))
     widest = max(candidates, key=lambda ring: ring.circumference)
-    widest_count = settings_wave_count(widest, pattern.settings)
-    foot_count = settings_wave_count(foot, pattern.settings)
+    # How many waves: a turned weave's count can run the other way round.
+    widest_count = abs(settings_wave_count(widest, pattern.settings))
+    foot_count = abs(settings_wave_count(foot, pattern.settings))
     return {
         "wavelength_mm": pattern.settings.wavelength,
         "widest": {
@@ -756,12 +768,55 @@ def wavelength_readout(sliced: SlicedForm, pattern: Pattern) -> dict[str, Any]:
             "circumference_mm": _rounded(foot.circumference),
             "waves": foot_count,
         },
+        # An open ring can fit a fraction of a wave: one decimal place on
+        # screen, and a whole count stays whole.
         "label": (
-            f"{pattern.settings.wavelength:g} mm \N{ALMOST EQUAL TO} {widest_count:g} waves "
-            f"at the widest ring, {foot_count:g} at the foot"
+            _turned_readout_label(pattern.settings, widest_count, foot_count)
+            if pattern.settings.rotate_deg != 0.0 and widest.wall is None
+            else (
+                f"{pattern.settings.wavelength:g} mm \N{ALMOST EQUAL TO} "
+                f"{round(widest_count, 1):g} waves at the widest ring, "
+                f"{round(foot_count, 1):g} at the foot"
+            )
         ),
         "drift_is_by_design": True,
     }
+
+
+def _turned_wall_phase(
+    ring: Any, settings: WeaveSettings, u: np.ndarray, layer: int, spiral: bool
+) -> np.ndarray | None:
+    """A turned weave's phase along a wall tile's layer as its face lays it, or None.
+
+    Rotate (requested 2026-12-07) turns a weave on the wall's own face
+    (:func:`clayline.wave.ring_phase`), which a count of waves along the
+    layer cannot draw: each layer's ridges also stand further along the
+    wall.  None for an unturned weave and off a wall, drawn as before.
+    """
+
+    if ring.wall is None or settings.rotate_deg == 0.0:
+        return None
+    laid = ring_phase(ring, settings, layer_coordinate=float(layer), spiral=spiral)
+    return np.interp(u, ring.u, laid)
+
+
+def _turned_readout_label(
+    settings: WeaveSettings, widest_count: int | float, foot_count: int | float
+) -> str:
+    """The waves-fit line of a weave Rotate turns on a pot (requested 2026-12-07).
+
+    Its wavelength is measured across the ridges, so fewer waves go round a
+    ring than the wavelength alone would fit; at a quarter turn none do, and
+    the ridges lie level round the pot.
+    """
+
+    apart = f"{settings.wavelength:g} mm apart across the ridges"
+    if widest_count == 0 and foot_count == 0:
+        return f"{apart} \N{MIDDLE DOT} the ridges lie level round the pot"
+    return (
+        f"{apart} \N{ALMOST EQUAL TO} {round(widest_count, 1):g} waves round the "
+        f"widest ring, {round(foot_count, 1):g} at the foot"
+    )
 
 
 def _held_wavelength_readout(
@@ -799,8 +854,9 @@ def _held_wavelength_readout(
         printed = [index for index in printed if index < lapped_end]
     foot = min(walls, key=lambda ring: (ring.provenance.layer_index, -ring.circumference))
     widest = max(walls, key=lambda ring: ring.circumference)
-    widest_count = settings_wave_count(widest, settings)
-    foot_count = settings_wave_count(foot, settings)
+    # How many waves: a turned weave's count can run the other way round.
+    widest_count = abs(settings_wave_count(widest, settings))
+    foot_count = abs(settings_wave_count(foot, settings))
 
     by_part = _rings_by_part(walls)
     main = by_part[widest.hold_circumference]
@@ -832,7 +888,8 @@ def _held_wavelength_readout(
                 f"to {sliced.source_layer_start + last + 1}"
             )
         label = f"{widest_count:g} {noun} {span}"
-    if widest_count != 1:
+    # A turned weave can fit no whole wave round (crests run round the pot).
+    if widest_count > 1:
         at_widest = _apart_text(widest.circumference / widest_count)
         at_narrowest = _apart_text(narrowest.circumference / widest_count)
         spacing = (
@@ -841,6 +898,9 @@ def _held_wavelength_readout(
             else f"{at_widest} mm apart at the widest ring, {at_narrowest} mm at the narrowest"
         )
         label = f"{label} \N{MIDDLE DOT} {spacing}"
+    if settings.rotate_deg != 0.0 and widest_count == 0:
+        # Turned a quarter turn, no wave goes round (Rotate, requested 2026-12-07).
+        label = _turned_readout_label(settings, 0, 0)
     if starts:
         label = f"{label} \N{MIDDLE DOT} {_held_parts_text(starts, sliced.source_layer_start)}"
     return {
@@ -895,7 +955,7 @@ def _held_part_starts(
     for hold, rings in by_part.items():
         if not inside and hold == skip:
             continue
-        count = settings_wave_count(rings[0], settings)
+        count = abs(settings_wave_count(rings[0], settings))
         if count == widest_count:
             continue
         per_layer: dict[int, int] = {}
@@ -1014,7 +1074,8 @@ def unrolled_pattern_payload(
         # A fine extra weave is drawn, not aliased: the count rises only for it.
         finest = max(
             (
-                float(settings_wave_count(rings_by_layer[index], view.settings))
+                # A turned weave's count can run the other way round.
+                float(abs(settings_wave_count(rings_by_layer[index], view.settings)))
                 for index in selected
                 if index in rings_by_layer
                 for view in extras
@@ -1037,17 +1098,22 @@ def unrolled_pattern_payload(
         waves = settings_wave_count(ring, pattern.settings)
         source_layer_index = layer_index + sliced.source_layer_start
         if spiral:
-            phase = (
-                u * (float(waves) + pattern.settings.twist)
-                + source_layer_index * pattern.settings.twist
-            )
+            # Twist over the lap, and a turned weave's climb with it, as it prints.
+            climb = weave_climb(ring, pattern.settings)
+            phase = u * (float(waves) + climb) + source_layer_index * pattern.settings.twist
         else:
             phase = u * float(waves) + source_layer_index * pattern.settings.twist
+        if pattern.settings.rotate_deg != 0.0:
+            # A turned weave's waves stand where its height up the pot puts them.
+            phase = phase + turned_phase(ring, pattern.settings, source_layer_index)
         # A held weave counts its waves from where its part's seam was below
         # a band break, as it prints (clayline.wave.ring_phase).
         shift = held_phase_shift(ring, pattern.settings, waves)
         if shift:
             phase = phase - shift
+        laid = _turned_wall_phase(ring, pattern.settings, u, source_layer_index, spiral)
+        if laid is not None:
+            phase = laid
         wave = np.asarray(evaluate_curve(weave_one.wave, phase), dtype=np.float64)
         # Weave 1's Wave depth and Clay along the wall as it prints: its Clay
         # along the wall is silent while it is switched off.
@@ -1123,7 +1189,7 @@ def unrolled_pattern_payload(
                 "layer": source_layer_index + 1,
                 "z_mm": _rounded(sliced.layers[layer_index].z),
                 "circumference_mm": _rounded(ring.circumference),
-                "waves": waves,
+                "waves": abs(waves),
                 "x_mm": [_rounded(value * ring.circumference) for value in u],
                 "displacement_mm": [
                     _rounded(amplitude * value)
@@ -1171,7 +1237,7 @@ def unrolled_pattern_payload(
                     "layer": rim.source_layer_index,
                     "z_mm": _rounded(sliced.layers[rim.source_layer_index].z),
                     "circumference_mm": _rounded(top.circumference),
-                    "waves": rim.wave_count,
+                    "waves": abs(rim.wave_count),
                     "x_mm": [
                         _rounded(point.revolution_u * top.circumference) for point in rim_points
                     ],
@@ -1221,7 +1287,7 @@ def unrolled_pattern_payload(
                 "layer": revolution.source_layer_index + sliced.source_layer_start + 1,
                 "z_mm": [_rounded(point.z) for point in points],
                 "circumference_mm": _rounded(circumference),
-                "waves": revolution.wave_count,
+                "waves": abs(revolution.wave_count),
                 "x_mm": [_rounded(point.revolution_u * circumference) for point in points],
                 "displacement_mm": [
                     _rounded(pattern.settings.amplitude * point.amplitude_scale * point.wave_value)
@@ -1266,7 +1332,7 @@ def unrolled_pattern_payload(
                     "layer": revolution.source_layer_index + sliced.source_layer_start + 1,
                     "z_mm": [_rounded(point.z) for point in points],
                     "circumference_mm": _rounded(circumference),
-                    "waves": revolution.wave_count,
+                    "waves": abs(revolution.wave_count),
                     "x_mm": [_rounded(point.revolution_u * circumference) for point in points],
                     "displacement_mm": [
                         _rounded(
@@ -1402,12 +1468,18 @@ def _summed_unrolled_row(
         count = settings_wave_count(ring, settings)
         printed_counts.append(count)
         if spiral:
-            extra_phase = u * (float(count) + settings.twist) + source_layer_index * settings.twist
+            climb = weave_climb(ring, settings)
+            extra_phase = u * (float(count) + climb) + source_layer_index * settings.twist
         else:
             extra_phase = u * float(count) + source_layer_index * settings.twist
+        if settings.rotate_deg != 0.0:
+            extra_phase = extra_phase + turned_phase(ring, settings, source_layer_index)
         shift = held_phase_shift(ring, settings, count)
         if shift:
             extra_phase = extra_phase - shift
+        laid = _turned_wall_phase(ring, settings, u, source_layer_index, spiral)
+        if laid is not None:
+            extra_phase = laid
         values = np.asarray(evaluate_curve(view.wave, extra_phase), dtype=np.float64)
         depth_scales, flow_scales = ring_curvature_scales(ring, settings)
         depth = np.interp(u, ring.u, depth_scales)
@@ -1447,7 +1519,7 @@ def _summed_unrolled_row(
         "layer": source_layer_index + 1,
         "z_mm": _rounded(z_mm),
         "circumference_mm": _rounded(ring.circumference),
-        "waves": waves,
+        "waves": abs(waves),
     }
     if pattern.extra_weaves:
         row.update(_waves_by_weave(pattern, waves, printed_counts, ring))
@@ -1486,7 +1558,7 @@ def _summed_path_row(
         push, reach = _summed_point(pattern, amplitudes, point)
         displacement.append(_rounded(push))
         envelope.append(_rounded(reach))
-    row = {**head, "waves": revolution.wave_count}
+    row = {**head, "waves": abs(revolution.wave_count)}
     if pattern.extra_weaves:
         row.update(
             _waves_by_weave(pattern, revolution.wave_count, revolution.extra_wave_counts, ring)
@@ -1547,8 +1619,9 @@ def _waves_by_weave(
                 if ring is None
                 else settings_wave_count(ring, extra.on_wall(pattern.settings).settings)
             )
+    # A turned weave's count can run the other way round: the page says how many.
     shown = [
-        f"{count:g}"
+        f"{abs(count):g}"
         for count, on in zip(counts, _weaves_printing(pattern), strict=True)
         if on and count is not None
     ]

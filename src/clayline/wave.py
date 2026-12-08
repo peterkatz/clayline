@@ -29,6 +29,7 @@ from clayline.weave_models import (
     Pattern,
     Ring,
     SeamPolicy,
+    WallFace,
     WeaveSettings,
 )
 
@@ -96,6 +97,8 @@ _OPTIONAL_SETTINGS_KEYS = {
     "nozzle_clearance_mm",
     "wave_on",
     "hold_wave_count",
+    # Rotate (requested 2026-12-07): written only when the weave is turned.
+    "rotate_deg",
     # Written from 0.13.1 to 0.13.4, when how a bottom is laid was a switch.
     # It is how every bottom is laid now (Pete asked, 2026-11-11), so a file
     # that carries the key opens and the key is ignored; nothing writes it.
@@ -130,6 +133,7 @@ _OPTIONAL_EXTRA_WEAVE_SETTINGS_KEYS = _EXTRA_WEAVE_SKIP_KEYS | {
     "wavelength_follows_nozzle",
     "wave_on",
     "hold_wave_count",
+    "rotate_deg",
 }
 _CURVE_KEYS = {"u", "value"}
 # Clay held by the extra weaves (2026-10-18, multi-weave plan §2): their swell
@@ -434,6 +438,112 @@ def ring_wave_count(ring: Ring, wavelength: float) -> int | float:
     return cycles
 
 
+def turned_wave_count(length: float, settings: WeaveSettings, *, closed: bool) -> int | float:
+    """The waves a weave turned by Rotate puts round a pot's ring of ``length``.
+
+    Rotate (requested 2026-12-07) leans a weave's crests from upright by its
+    turn and keeps its wavelength measured across them, so going round a ring
+    meets ``length * cos(turn) / wavelength`` waves.  A closed ring takes the
+    whole count nearest that, its size rounded half up as an unturned count
+    is, so the seam closes; it may be 0 (crests run level round the pot at a
+    quarter turn) or below 0 (past a quarter turn the waves run the other way
+    round).  An open ring keeps its literal cycles.
+    """
+
+    wavelength = settings.wavelength
+    if not math.isfinite(wavelength) or wavelength <= 0.0:
+        raise ValueError("wavelength must be finite and positive")
+    cycles = length * math.cos(math.radians(settings.rotate_deg)) / wavelength
+    if not closed:
+        return cycles
+    whole = math.floor(abs(cycles) + 0.5)
+    return -whole if cycles < 0.0 else whole
+
+
+def unheld_wave_count(ring: Ring, settings: WeaveSettings) -> int | float:
+    """The count one weave puts round ``ring`` with Keep the same number of waves off.
+
+    Exactly ``ring_wave_count(ring, settings.wavelength)`` for an unturned
+    weave; a weave turned by Rotate counts by :func:`turned_wave_count`.
+    """
+
+    if settings.rotate_deg == 0.0:
+        return ring_wave_count(ring, settings.wavelength)
+    return turned_wave_count(ring.circumference, settings, closed=ring.closed)
+
+
+def _waves_up_the_pot(ring: Ring, settings: WeaveSettings) -> float | None:
+    """Waves a turned weave meets per millimetre up a pot, or None when unturned.
+
+    None as well on a wall tile's ring, whose turn is laid on the wall's own
+    face (:func:`ring_phase`, :func:`wall_turned_height`).
+    """
+
+    if settings.rotate_deg == 0.0 or ring.wall is not None:
+        return None
+    wavelength = settings.wavelength
+    if not math.isfinite(wavelength) or wavelength <= 0.0:
+        raise ValueError("wavelength must be finite and positive")
+    return math.sin(math.radians(settings.rotate_deg)) / wavelength
+
+
+def _height_up_the_surface(ring: Ring, layer: float) -> float:
+    """How far up the pot's surface ``ring`` sits, measured up the wall itself.
+
+    The slicer records it at every sample (``Ring.surface_height_mm``), which
+    a range print keeps where it was; this is its mean round the ring.  A
+    ring with none recorded counts its layers at the height it was sliced at,
+    and a ring made by hand knows neither and is refused a turn.
+    """
+
+    heights = ring.surface_height_mm
+    if heights is not None:
+        return float(np.mean(heights[:-1] if ring.closed else heights))
+    if ring.layer_mm <= 0.0:
+        raise ValueError("a turned weave needs the layer height its pot is sliced at")
+    return layer * ring.layer_mm
+
+
+def turned_phase(ring: Ring, settings: WeaveSettings, layer: float) -> float:
+    """Where a turned weave's waves stand on ``ring``, from how far up the pot it sits.
+
+    Rotate (requested 2026-12-07) leans a weave's crests from upright by its
+    turn and keeps its wavelength measured across them, so climbing the pot's
+    wall meets ``sin(turn) / wavelength`` waves to the millimetre, measured
+    up the wall itself, so a flared bowl leans its crests as far as an upright
+    tumbler; a positive turn leans their tops to the left as the pot is faced,
+    counter-clockwise.  0.0 for an unturned weave, and on a wall tile's ring.
+    """
+
+    slope = _waves_up_the_pot(ring, settings)
+    if slope is None:
+        return 0.0
+    return _height_up_the_surface(ring, layer) * slope
+
+
+def weave_climb(ring: Ring, settings: WeaveSettings) -> float:
+    """How many waves one weave gains over one lap of the spiral from ``ring`` up.
+
+    Twist alone on an unturned weave, the very number it always was.  A
+    turned weave also gains its turn's climb over the rise to the ring above
+    (``Ring.rise_mm``, measured up the wall; :func:`turned_phase`).  Twist is
+    something else: it slides each layer's waves round by its own amount
+    whatever the wavelength, which leans the crests and closes them up across
+    the lean; a turn keeps them a wavelength apart across it.
+    """
+
+    slope = _waves_up_the_pot(ring, settings)
+    if slope is None:
+        return settings.twist
+    if ring.surface_height_mm is not None:
+        rise = ring.rise_mm
+    elif ring.layer_mm > 0.0:
+        rise = ring.layer_mm
+    else:
+        raise ValueError("a turned weave needs the layer height its pot is sliced at")
+    return settings.twist + rise * slope
+
+
 def settings_wave_count(ring: Ring, settings: WeaveSettings) -> int | float:
     """The count one weave puts round ``ring``, held or the ring's own.
 
@@ -453,9 +563,17 @@ def settings_wave_count(ring: Ring, settings: WeaveSettings) -> int | float:
         wavelength = settings.wavelength
         if not math.isfinite(wavelength) or wavelength <= 0.0:
             raise ValueError("wavelength must be finite and positive")
-        return float(np.ptp(ring.wall.along_mm)) / wavelength
+        if settings.rotate_deg == 0.0:
+            return float(np.ptp(ring.wall.along_mm)) / wavelength
+        # Turned by Rotate (requested 2026-12-07), one layer meets as many
+        # waves as the turned weave's height changes along it, read where the
+        # face lays it (ring_phase); the layer's own count only shifts that
+        # height, so it is left out.
+        wall = ring.wall
+        across = wall.layer_offset if wall.layer_offset_each is None else wall.layer_offset_each
+        return float(np.ptp(wall_turned_height(wall, across, settings.rotate_deg))) / wavelength
     if not settings.hold_wave_count or not ring.closed:
-        return ring_wave_count(ring, settings.wavelength)
+        return unheld_wave_count(ring, settings)
     wavelength = settings.wavelength
     if not math.isfinite(wavelength) or wavelength <= 0.0:
         raise ValueError("wavelength must be finite and positive")
@@ -464,6 +582,9 @@ def settings_wave_count(ring: Ring, settings: WeaveSettings) -> int | float:
             "hold_wave_count needs a ring from a sliced form: this closed ring has no "
             "widest ring of its part recorded (hold_circumference is None)"
         )
+    if settings.rotate_deg != 0.0:
+        # A turned weave holds the count it fits at the widest ring, turned.
+        return turned_wave_count(ring.hold_circumference, settings, closed=True)
     return max(1, math.floor(ring.hold_circumference / wavelength + 0.5))
 
 
@@ -509,15 +630,30 @@ def ring_phase(
         wavelength = settings.wavelength
         if not math.isfinite(wavelength) or wavelength <= 0.0:
             raise ValueError("wavelength must be finite and positive")
-        phase = wall.along_mm / wavelength + (wall.layer_offset + layer) * settings.twist
+        # A tile standing on its bottom or top edge has each sample at a
+        # place across the wall of its own, and so its own layers across.
+        offset = wall.layer_offset if wall.layer_offset_each is None else wall.layer_offset_each
+        if settings.rotate_deg == 0.0:
+            phase = wall.along_mm / wavelength + (offset + layer) * settings.twist
+        else:
+            across = offset + layer + (ring.u if spiral else 0.0)
+            phase = (
+                wall_turned_height(wall, across, settings.rotate_deg) / wavelength
+                + (offset + layer) * settings.twist
+            )
         if spiral:
             phase = phase + ring.u * settings.twist
         return _readonly_vector(phase, label="wave_phase")
     wave_count = settings_wave_count(ring, settings)
     if spiral:
-        phase = ring.u * (float(wave_count) + settings.twist) + layer * settings.twist
+        # Twist over the lap, and a turned weave's climb with it (weave_climb).
+        climb = weave_climb(ring, settings)
+        phase = ring.u * (float(wave_count) + climb) + layer * settings.twist
     else:
         phase = ring.u * float(wave_count) + layer * settings.twist
+    if settings.rotate_deg != 0.0:
+        # A turned weave's waves stand where its height up the pot puts them.
+        phase = phase + turned_phase(ring, settings, layer)
     # A held weave counts its waves from where its part's seam was below a
     # band break; the twist still runs from this ring's own seam, as the
     # spiral climbs from it.
@@ -525,6 +661,37 @@ def ring_phase(
     if shift:
         phase = phase - shift
     return _readonly_vector(phase, label="wave_phase")
+
+
+def wall_turned_height(wall: WallFace, layers_across: Any, rotate_deg: float) -> FloatArray:
+    """How far up a weave turned by ``rotate_deg`` each sample of a wall face sits.
+
+    Rotate (requested 2026-12-07) turns the whole weave on the wall's face
+    about the wall's middle.  An unturned weave's waves run up the wall, its
+    crests level across it; turned, its crests lie at ``rotate_deg`` to level,
+    rising to the right as the wall hangs for a positive turn, and its waves
+    run square to them at the same wavelength.  This is the height a sample
+    would have on the wall turned back by that much, which the weave reads as
+    an unturned weave reads a sample's height.  Twist is something else: it
+    slides each layer's wave along the layer, which leans the crests but
+    closes them up.
+
+    ``layers_across`` is each sample's place across the wall counted in
+    layers from the wall's left edge, the very count a weave's Twist reads, so
+    a turned weave lines up from tile to tile just as its Twist does.
+    """
+
+    if wall.layer_mm <= 0.0:
+        raise ValueError("a turned weave needs the layer height its wall tile is laid at")
+    turn = math.radians(rotate_deg)
+    middle_across = 0.5 * wall.wall_w
+    middle_up = 0.5 * wall.wall_h
+    across = np.asarray(layers_across, dtype=np.float64) * wall.layer_mm
+    return (
+        middle_up
+        + (wall.along_mm - middle_up) * math.cos(turn)
+        - (across - middle_across) * math.sin(turn)
+    )
 
 
 def pattern_push(ring: Ring) -> FloatArray:
@@ -957,7 +1124,11 @@ def image_ring_fields(
         # A wall tile reads an Image as it hangs: across the wall is the
         # Image's way round, up the wall its way up, and 0 on both is the
         # middle of the wall.  The wall does not join up at its two ends.
-        around = np.full(len(ring.u), wall.across_mm / wall.wall_w - 0.5)
+        around = (
+            np.full(len(ring.u), wall.across_mm / wall.wall_w - 0.5)
+            if wall.across_each_mm is None
+            else wall.across_each_mm / wall.wall_w - 0.5
+        )
         surface_height_mm = wall.along_mm - 0.5 * wall.wall_h
         circumference_mm = reference_mm = wall.wall_w
     u = np.asarray(ring.u - ring.hold_u_offset if around is None else around, dtype=np.float64)
@@ -1463,6 +1634,10 @@ def pattern_to_json(pattern: Pattern) -> str:
     # nothing; only a weave that holds its count writes its switch.
     if pattern.settings.hold_wave_count:
         payload["settings"]["hold_wave_count"] = True
+    # Rotate: zero is the frozen default and writes nothing, so every pattern
+    # saved before it existed keeps its bytes; a turned weave writes its turn.
+    if pattern.settings.rotate_deg != 0.0:
+        payload["settings"]["rotate_deg"] = float(pattern.settings.rotate_deg)
     if pattern.wavelength_follows_nozzle is not None:
         payload["settings"]["wavelength_follows_nozzle"] = pattern.wavelength_follows_nozzle
     # One weave writes no key at all, so its file is the one 0.8.3 wrote.
@@ -1712,6 +1887,11 @@ def pattern_from_json(text: str) -> Pattern:
             if "hold_wave_count" not in settings_payload
             else _strict_bool(settings_payload["hold_wave_count"], "settings.hold_wave_count")
         ),
+        rotate_deg=(
+            0.0
+            if "rotate_deg" not in settings_payload
+            else _strict_number(settings_payload["rotate_deg"], "settings.rotate_deg")
+        ),
         fade_in_layers=_strict_int(settings_payload.get("fade_in_layers", 0), "fade_in_layers"),
         fade_out_layers=_strict_int(settings_payload.get("fade_out_layers", 0), "fade_out_layers"),
     )
@@ -1917,6 +2097,8 @@ def _extra_weave_payload(extra: ExtraWeave) -> dict[str, Any]:
         settings["wave_on"] = False
     if extra.hold_wave_count:
         settings["hold_wave_count"] = True
+    if extra.rotate_deg != 0.0:
+        settings["rotate_deg"] = float(extra.rotate_deg)
     for key in ("fade_in_layers", "fade_out_layers"):
         if getattr(extra, key):
             settings[key] = getattr(extra, key)
@@ -2018,6 +2200,7 @@ def _extra_weave_from_payload(value: Any, label: str) -> ExtraWeave:
             if "hold_wave_count" not in settings
             else _strict_bool(settings["hold_wave_count"], f"{settings_label}.hold_wave_count")
         ),
+        rotate_deg=0.0 if "rotate_deg" not in settings else number("rotate_deg"),
         name=name,
         seed=seed,
     )
@@ -2143,4 +2326,9 @@ __all__ = [
     "settings_wave_count",
     "shapes_clay",
     "spiral_stand_ins",
+    "turned_phase",
+    "turned_wave_count",
+    "unheld_wave_count",
+    "wall_turned_height",
+    "weave_climb",
 ]

@@ -60,5 +60,11 @@ def test_both_weave_payloads_read_the_start_charge_with_the_blank_safe_helper() 
 
 
 def test_the_field_still_promises_that_blank_keeps_the_profile_charge() -> None:
-    assert "Blank keeps the profile's own charge; 0 skips the charge entirely." in HTML
-    assert 'id="weaveStartCharge" type="number" min="0" step="100" placeholder="profile"' in HTML
+    assert (
+        "Leave it blank to use the printer's own amount, shown greyed in the box; 0 pushes none."
+        in HTML
+    )
+    assert (
+        'id="weaveStartCharge" type="number" min="0" step="100" placeholder="printer\'s amount"'
+        in HTML
+    )

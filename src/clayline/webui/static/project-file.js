@@ -420,8 +420,9 @@
 
   // The version a Weave job is written as: v2 exactly when its pattern carries
   // something Clayline 0.8.3 cannot read: extra weaves, Weave 1 switched off,
-  // or any weave keeping the same number of waves (with extra weaves it is v2
-  // already, so Weave 1's own switch is the one left to ask).
+  // any weave keeping the same number of waves, or Weave 1 turned by Rotate
+  // (with extra weaves it is v2 already, so Weave 1's own settings are the
+  // ones left to ask).
   function weaveSettingsSchemaFor(settings) {
     if (Object.hasOwn(settings, "support_settings")) {
       return "clayline.weave-settings.v3";
@@ -435,6 +436,7 @@
     const weaves = pattern?.extra_weaves;
     return (Array.isArray(weaves) && weaves.length) || pattern?.settings?.wave_on === false
       || pattern?.settings?.hold_wave_count === true
+      || (Number(pattern?.settings?.rotate_deg) || 0) !== 0
       ? "clayline.weave-settings.v2"
       : "clayline.weave-settings.v1";
   }

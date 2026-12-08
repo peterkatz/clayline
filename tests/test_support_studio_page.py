@@ -70,7 +70,7 @@ def test_support_threshold_rechecks_same_path_and_round_trips_project_and_histor
     assert out["warning"] == "Nothing leans out past your limit."
     assert out["finalStatus"] == "Ready to print · final path"
     assert not out["warningColor"]
-    assert "This is the exact file you'll download" in out["exportNote"]
+    assert "This is the file you'll download." in out["exportNote"]
     assert out["displayOnly"]
     assert out["undo"] == 40
     assert out["redo"] == 25
@@ -404,12 +404,12 @@ def test_support_result_distinguishes_reached_targets_remaining_spans_and_failed
         "checked": False,
         "pressed": "false",
         "available": True,
-        "label": "Span warnings off",
+        "label": "Overhang dots off",
     }
     assert out["warningPreferenceRestored"]
     assert out["warningsOn"] == {
         "pressed": "true",
-        "label": "Span warnings on",
+        "label": "Overhang dots on",
         "markerCounts": [0, 0, 2],
     }
     assert out["warningToggleDisplayOnly"]
@@ -443,7 +443,7 @@ def test_support_result_distinguishes_reached_targets_remaining_spans_and_failed
         True,
         "A curtain does not reach everything it was placed for.",
     ]
-    assert out["pendingWarning"] == "Final path checks are still running."
+    assert out["pendingWarning"] == "Still checking the print."
     assert out["referenceFocus"] == [1.5, 0, 8]
     assert out["referenceScrubberLocations"] == []
     assert out["referenceAttachmentAvailable"]

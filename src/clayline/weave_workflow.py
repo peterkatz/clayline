@@ -23,6 +23,7 @@ from clayline.models import (
     Move,
     MoveKind,
     MoveStream,
+    Point,
     Profile,
     Severity,
     Warning,
@@ -404,6 +405,9 @@ def prepare_weave_result(
         and bottoms >= 3
         and not (support_settings is not None and support_settings.enabled)
     )
+    # Supports hang off a piece laid one wall at a time, so walls that meet
+    # are laid as one line only without them.
+    join_meeting_walls = not (support_settings is not None and support_settings.enabled)
     selected = select_layer_range(sliced, layer_range)
     try:
         selected = trim_leading_empty_layers(selected)
@@ -460,6 +464,7 @@ def prepare_weave_result(
             zblend_path=path,
             flow_multiplier=flow_multiplier,
             rim_start=rim_start,
+            join_meeting_walls=join_meeting_walls,
         )
         if vase_wall is None:
             return path, _SupportSource(primary, None, None)
@@ -473,6 +478,7 @@ def prepare_weave_result(
             job_id=primary.job_id,
             flow_multiplier=flow_multiplier,
             rim_start=rim_start,
+            join_meeting_walls=join_meeting_walls,
         )
         return path, _SupportSource(layered, vase_wall, primary)
 
@@ -743,6 +749,9 @@ def prepare_weave_result(
         chunk_parameter_value(PATTERN_PARAMETER, pattern_header_projection(resolved_pattern))
     )
     parameters.update(chunk_parameter_value(RESTORE_CAPSULE_PARAMETER, restore_capsule))
+    # A wall tile Clayline stood on the bed itself is kept on it whole, its
+    # face's Weaves and Images included (requested 2026-12-07).
+    stream = _wall_tile_on_the_bed(stream, resolved_profile, selected)
     # Last of all, once every line of the piece and its supports is known: the
     # ring stands clear of all of them and is no part of the form.
     stream, ring = _with_lead_in(
@@ -887,6 +896,79 @@ def _route_support_candidate(
         return routed, None
     except SupportRoutingError as error:
         return source.stream, str(error)
+
+
+def _wall_tile_on_the_bed(stream: MoveStream, profile: Profile, sliced: SlicedForm) -> MoveStream:
+    """``stream`` with its clay centred on the bed.
+
+    Only for a wall tile Clayline stood on the bed itself, centred: its Weaves
+    and Images move its face out from the wall on one side only, so a deep
+    pattern on a deep tile ran off the bed's edge though the tile and its
+    pattern fit the bed, and a shallower one left the start ring no room on
+    that side (requested 2026-12-07).  The clay itself is centred, so it has
+    the same room front and back for the ring.  A tile the potter moved by
+    hand stays where they put it, and so does a tile whose clay stays within
+    the tile as it was stood; a tile wider than the bed stays put too, and the
+    bed check says by how much it is over.
+    """
+
+    from clayline.wall_pattern import on_a_wall
+
+    offset = sliced.placement_offset
+    if offset.x != 0.0 or offset.y != 0.0 or not on_a_wall(sliced):
+        return stream
+    placed = [
+        (move.x, move.y)
+        for move in stream.moves
+        if move.kind is not MoveKind.MARKER and move.x is not None and move.y is not None
+    ]
+    if not placed:
+        return stream
+    xs = [float(x) for x, _y in placed]
+    ys = [float(y) for _x, y in placed]
+    form = sliced.bounds
+    reach = sliced.bead_width
+    if (
+        min(xs) >= form.min_x - reach
+        and max(xs) <= form.max_x + reach
+        and min(ys) >= form.min_y - reach
+        and max(ys) <= form.max_y + reach
+    ):
+        # Its clay stays within the tile as it was stood on the bed: a plain
+        # tile, or a pattern that only presses the face in.  It stays put.
+        return stream
+    bounds = profile.work_bounds
+
+    def across(low: float, high: float, least: float, most: float) -> float:
+        if high - low > most - least:
+            return 0.0
+        return round((least + most) / 2.0 - (low + high) / 2.0, 6)
+
+    dx = across(min(xs), max(xs), bounds.min_x, bounds.max_x)
+    dy = across(min(ys), max(ys), bounds.min_y, bounds.max_y)
+    if dx == 0.0 and dy == 0.0:
+        return stream
+
+    def moved(point: Point | None) -> Point | None:
+        return None if point is None else Point(point.x + dx, point.y + dy)
+
+    return replace(
+        stream,
+        moves=tuple(
+            move
+            if move.x is None and move.y is None
+            else replace(
+                move,
+                x=None if move.x is None else move.x + dx,
+                y=None if move.y is None else move.y + dy,
+            )
+            for move in stream.moves
+        ),
+        warnings=tuple(replace(warning, point=moved(warning.point)) for warning in stream.warnings),
+        intersections=tuple(
+            replace(crossing, point=moved(crossing.point)) for crossing in stream.intersections
+        ),
+    )
 
 
 def _with_lead_in(

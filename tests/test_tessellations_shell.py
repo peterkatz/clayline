@@ -222,6 +222,70 @@ console.log(JSON.stringify(out));
     assert out["draw"] == {"buttons": [False, True], "menu": "done", "stepped": ["draw-redo"]}
 
 
+def test_undo_in_tessellations_steps_the_outline_while_its_view_has_a_step() -> None:
+    """Requested 2026-12-07: the wall's Outline view has Undo and Redo, by the
+    header buttons, the keys and the Mac app's Edit menu, as elsewhere."""
+
+    line = lambda name: APP[APP.index(name) : APP.index("\n", APP.index(name)) + 1]  # noqa: E731
+    code = "\n".join(
+        [
+            line("const COMMITTABLE_FIELD"),
+            line("const WALL_MODE"),
+            *[
+                _app_function(name)
+                for name in (
+                    "wallModeShowing",
+                    "syncHistoryButtons",
+                    "activeHistoryAction",
+                    "nativeEditingTarget",
+                    "commitFocusedField",
+                    "historyCommand",
+                    "handleHistoryKeydown",
+                )
+            ],
+        ]
+    )
+    script = (
+        code
+        + HISTORY_DOM
+        + """
+const out = {};
+let steps = 1;
+window.claylineTessellations = {
+  historyState: () => ({ canUndo: steps > 0, canRedo: false }),
+  undo() { if (!steps) return false; steps -= 1; stepped.push("outline-undo"); return true; },
+  redo() { return false; },
+};
+document.activeElement = document.body;
+syncHistoryButtons();
+out.ready = disabled();
+out.menu = historyCommand("undo");
+syncHistoryButtons();
+out.after = disabled();
+out.menuNothing = historyCommand("undo");
+steps = 1;
+out.keyPrevented = press(document.body);
+out.keyNothing = press(document.body);
+out.stepped = stepped.splice(0);
+console.log(JSON.stringify(out));
+"""
+    )
+    completed = subprocess.run(
+        ["node", "-e", script], cwd=ROOT, check=True, capture_output=True, text=True
+    )
+    out = json.loads(completed.stdout)
+    assert out == {
+        "ready": [False, True],
+        "menu": "done",
+        "after": [True, True],
+        # With no outline step to take, a box keeps its own text undo.
+        "menuNothing": "native",
+        "keyPrevented": True,
+        "keyNothing": False,
+        "stepped": ["outline-undo", "outline-undo"],
+    }
+
+
 def test_a_wall_tile_lands_in_mesh_mode_at_its_own_size_whole_and_plain() -> None:
     constants = {"MESH": _b64(CYLINDER.read_bytes()), "TILE": _b64(_bump_tile().encode("utf-8"))}
     head = "".join(f"const {name} = {json.dumps(value)};\n" for name, value in constants.items())

@@ -1000,6 +1000,19 @@ def create_app(
         except Exception as exc:
             raise HTTPException(status_code=422, detail=tessellations_work.FAILED) from exc
 
+    @app.post("/api/tessellations/surface", include_in_schema=False)
+    async def tessellations_surface(request: Request) -> Any:
+        """The whole wall's face as a light grid of heights, for its 3D view."""
+
+        try:
+            payload = await _read_json_request(request, required_origin=desktop_origin)
+            answer = await asyncio.to_thread(tessellations.surface, payload)
+            return _json_response(Response, answer)
+        except UiRequestError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+        except Exception as exc:
+            raise HTTPException(status_code=422, detail=tessellations_work.FAILED) from exc
+
     @app.post("/api/tessellations/tile", include_in_schema=False)
     async def tessellations_tile(request: Request) -> Any:
         try:
@@ -2047,10 +2060,6 @@ def _mesh_support_analysis_payload(sliced: Any, payload: dict[str, Any]) -> dict
 
 # Said when a wall tile from Tessellations carries a Weave or an Image and is
 # asked to print in a way that cannot lay them on its face alone.
-WALL_TILE_PATTERN_NO_VASE = (
-    "Vase mode can't lay a Weave or an Image on a wall tile's face. "
-    "Turn Vase mode off to print this tile with them."
-)
 WALL_TILE_PATTERN_NO_SUPPORTS = (
     "Supports can't be built for a wall tile that carries a Weave or an Image. "
     "Turn Supports off, or switch the tile's Weaves and Images off."
@@ -2100,10 +2109,11 @@ def _modulate_weave_payload(
         else None
     )
     supports_active = support_settings is not None and support_settings.enabled
-    # A Weave or an Image on a wall tile is laid on its face alone, layer by
-    # layer.  Supports are built round the plain tile and Vase mode winds one
-    # unbroken thread; neither knows the face from the back, so each is
-    # refused rather than laid round the tile as if it were a pot.
+    # A Weave or an Image on a wall tile is laid on its face alone, in layers
+    # or, with Vase mode on, on its one climbing thread (requested 2026-12-07).
+    # Supports are built round the plain tile and do not know the face from
+    # the back, so they are refused rather than laid round the tile as if it
+    # were a pot.
     patterned_wall_tile = on_a_wall(sliced) and lays_anything(pattern)
     if patterned_wall_tile and supports_active:
         raise UiRequestError(WALL_TILE_PATTERN_NO_SUPPORTS)
@@ -2195,8 +2205,6 @@ def _modulate_weave_payload(
     )
     wall = supported_vase_wall(selected) if supports_active else None
     hint = zblend_disabled_hint(selected if wall is None else wall.sliced, pattern.settings.seam)
-    if hint is None and patterned_wall_tile:
-        hint = WALL_TILE_PATTERN_NO_VASE
     if pattern.settings.z_blend and hint is not None:
         # F9.7 + Pete 2026-07-22 (restored-settings deadlock): a persisted
         # Vase mode toggle can refuse a freshly loaded, otherwise-fine form
@@ -2448,21 +2456,27 @@ def _safe_offer(
 
 # The settings a project file and an error report carry.  One weave printing
 # writes the first version, byte for byte; a pattern with extra weaves, with
-# Weave 1 switched off, or with a weave keeping the same number of waves,
-# writes the second, which Clayline from before them refuses as newer.
+# Weave 1 switched off, with a weave keeping the same number of waves, or
+# with Weave 1 turned by Rotate, writes the second, which Clayline from before
+# them refuses as newer.
 WEAVE_SETTINGS_SCHEMA_V1 = "clayline.weave-settings.v1"
 WEAVE_SETTINGS_SCHEMA_V2 = "clayline.weave-settings.v2"
 WEAVE_SETTINGS_SCHEMA_V3 = "clayline.weave-settings.v3"
 
 
 def weave_settings_schema(pattern: Any) -> str:
-    """v2 when the pattern carries extra weaves, Weave 1 is off or any weave holds its count.
+    """v2 when the pattern carries extra weaves, Weave 1 is off, holds its count or is turned.
 
     With extra weaves it is v2 already, so Weave 1's own Keep the same number
-    of waves is the one left to ask.
+    of waves and its Rotate are the ones left to ask.
     """
 
-    if pattern.extra_weaves or not pattern.settings.wave_on or pattern.settings.hold_wave_count:
+    if (
+        pattern.extra_weaves
+        or not pattern.settings.wave_on
+        or pattern.settings.hold_wave_count
+        or pattern.settings.rotate_deg != 0.0
+    ):
         return WEAVE_SETTINGS_SCHEMA_V2
     return WEAVE_SETTINGS_SCHEMA_V1
 

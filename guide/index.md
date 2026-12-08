@@ -11,7 +11,7 @@
 [Read the guide](install.md){ .cl-quiet }
 </div>
 
-<p class="cl-fineprint">Version 0.19.2. For Apple silicon Macs running macOS 14 or later. Free and open source.</p>
+<p class="cl-fineprint">Version 0.24.0. For Apple silicon Macs running macOS 14 or later. Free and open source.</p>
 
 </div>
 
@@ -58,7 +58,7 @@ Hold up the parts that lean out with a wider base, with thin curtains of clay ro
 
 ### Tessellations
 
-Give Clayline a relief sculpture, as a 3D model or a picture, and the size it should be on the wall. It cuts the relief into a grid of tiles, gives each one a back to hang by, and saves a file for every tile with its print file beside it. Print them one at a time and hang them side by side: the relief at any size, far larger than the printer. Or start from a blank relief and lay Mesh Mode's Weaves and Images across the whole wall.
+Give Clayline a relief sculpture as a 3D model, or a picture to lay across a blank wall, and the size it should be on the wall. It cuts the relief into a grid of tiles, gives each one a back to hang by, and saves a file for every tile with its print file beside it. Print them one at a time and hang them side by side: the relief at any size, far larger than the printer. Or start from a blank relief and lay Mesh Mode's Weaves and Images across the whole wall.
 
 New in 0.19.0. No wall has been printed and fired from it yet. [Explore Tessellations](tessellations.md).
 
@@ -75,13 +75,13 @@ Draw in Clay and Mesh Mode show the nozzle path in 2D and 3D, with a move-by-mov
 | You want to… | What Clayline gives you |
 |---|---|
 | Draw a tile, ornament or open lacework | A drawing surface with editable lines and curves, shapes, mirroring, repeats, photo references and 98 gallery drawings. [Draw in Clay](tiles.md) |
-| Build height from a drawing | Ordered, repeatable passes, filled areas, conventional layer heights or raised-nozzle drape settings. [Passes and layers](tiles.md#02-passes) |
+| Build height from a drawing | Ordered, repeatable passes, filled areas, conventional layer heights or raised-nozzle drape settings. [Passes and layers](tiles.md#03-passes) |
 | Shape the surface of a vessel | Three independent Weaves: editable waveforms, ribs, spirals, Noise and textures traced from real prints. [Pattern controls](weave.md#04-pattern) |
 | Put a motif or an all-over relief on a form | Three Images with 189 catalogue depth maps, including 20 paisleys, plus grayscale and color uploads. Repeat around the wall or place a single stamp, then move, resize, rotate, flip or invert it. [Images](weave.md#05-images) |
 | Control the wall and its interior | Depth and clay flow, skips and fades for each effect; spiral Vase mode; hollow walls, solid fill or sparse ribs, with floors and roof skins where needed. [Mesh Mode workflow](weave.md#the-workflow-top-to-bottom) |
 | Hold up a wall that leans out | A wider base, radial curtains, or one support where you click, each laid as part of the wall's own line and trimmed off afterwards. [Supports](weave.md#07-supports) |
-| Make a relief larger than the printer | A wall of tiles cut from a relief sculpture or a picture, each with a groove for a wooden rail or a flat back, saved one file to a tile with its print file beside it. [Tessellations](tessellations.md) |
-| Cover a wall with a pattern | A blank relief of any size, cut into any grid of tiles, with Weaves and Images running on from tile to tile. [Tessellations](tessellations.md#05-weaves-and-images) |
+| Make a relief larger than the printer | A wall of tiles cut from a relief sculpture, or a blank wall with a picture laid on it, each tile with a groove for a wooden rail, a notch for a strip, or a flat back, saved one file to a tile with its print file beside it. [Tessellations](tessellations.md) |
+| Cover a wall with a pattern | A blank relief of any size, cut into any grid of tiles, with Weaves and Images running on from tile to tile. [Tessellations](tessellations.md#06-weaves-and-images) |
 | Keep working on a design later | Portable projects include the drawings or model, settings and uploaded artwork. Save a surface pattern separately to use it on another form, or export G-code and the sliced coils as an OBJ. [Saving your work](weave.md#saving-your-project) |
 
 ## Out of the kiln

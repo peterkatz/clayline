@@ -314,8 +314,39 @@ final class FileTypeAndImportTests: XCTestCase {
         XCTAssertTrue(ClaylineOpenRequest(raw: "weave:").addsToOpenRecent)
     }
 
+    /// Tessellations' Outline view stamps its own marker on the picker that
+    /// takes an SVG shape for the wall's outline (requested 2026-12-07):
+    /// without it the panel there would be the relief's, with every SVG
+    /// greyed out.
+    func testOpenRequestParsesTheOutlineMarker() throws {
+        let request = ClaylineOpenRequest(raw: "tessellations:outline")
+        XCTAssertTrue(request.isOutline)
+        XCTAssertFalse(request.isRelief)
+        XCTAssertFalse(request.isImage)
+        XCTAssertFalse(request.isProject)
+        XCTAssertFalse(request.isGallery)
+        // Never the drawing picker, and nothing the shell keeps.
+        XCTAssertFalse(request.isDrawingPicker)
+        XCTAssertFalse(request.addsToOpenRecent)
+
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+        let shape = folder.appendingPathComponent("shape.svg")
+        XCTAssertTrue(FileManager.default.createFile(atPath: shape.path, contents: Data([0])))
+        XCTAssertFalse(request.awaitsThePage(shape))
+        XCTAssertFalse(request.notesOnPick(shape))
+
+        XCTAssertEqual(ClaylineFileTypes.outlinePanelTitle, "Choose an SVG Shape for the Outline")
+        for raw in ["tessellations:", "tessellations:relief", "tiles:", "weave:", "tiles:outlines"] {
+            XCTAssertFalse(ClaylineOpenRequest(raw: raw).isOutline, raw)
+        }
+        XCTAssertFalse(ClaylineOpenRequest(raw: nil).isOutline)
+    }
+
     func testTheReliefPanelOffersEveryModelAndPictureTheEngineReads() {
-        XCTAssertEqual(ClaylineFileTypes.reliefPanelTitle, "Choose a Relief")
+        XCTAssertEqual(ClaylineFileTypes.reliefPanelTitle, "Choose a Relief or a Picture")
         XCTAssertEqual(
             ClaylineFileTypes.reliefTypes,
             ClaylineFileTypes.meshTypes

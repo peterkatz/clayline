@@ -34,26 +34,53 @@ from clayline.thread_protection_audit import (
 from clayline.weave_stack import WIDE_PART_MARGIN_MM, tip_radius_mm
 from clayline.work_cancel import check_cancelled
 
+
+class _KeyedPattern:
+    """A comment pattern that is only looked for where its key is written.
+
+    Every match of the pattern contains ``key`` as written, so a line without
+    the key cannot match and the pattern is not run over it.  Most lines carry
+    none of the rarer keys, and a plain search for the key is far quicker than
+    running the pattern (requested 2026-12-06: the wheel took a minute).
+    """
+
+    __slots__ = ("_key", "_pattern")
+
+    def __init__(self, pattern: str, key: str) -> None:
+        self._pattern = re.compile(pattern)
+        self._key = key
+
+    def search(self, text: str) -> re.Match[str] | None:
+        return self._pattern.search(text) if self._key in text else None
+
+    def findall(self, text: str) -> list[Any]:
+        return self._pattern.findall(text) if self._key in text else []
+
+
 _COMMAND = re.compile(r"^\s*([GMT]\d+)\b", re.IGNORECASE)
 _WORD = re.compile(r"(?:^|\s)([XYZEF])(-?(?:\d+(?:\.\d*)?|\.\d+))(?=\s|$)")
 _SECONDS = re.compile(r"(?:^|\s)S(-?(?:\d+(?:\.\d*)?|\.\d+))(?=\s|$)", re.IGNORECASE)
 _PAGE = re.compile(r"\bpage=(\d+)\b")
 _LAYER = re.compile(r"\blayer=(\d+)\b")
-_SUPPORT_ROLE = re.compile(r"(?:^| )role=(support_foot|support_curtain|support_root)(?= |$)")
+_SUPPORT_ROLE = _KeyedPattern(
+    r"(?:^| )role=(support_foot|support_curtain|support_root)(?= |$)", "role=support_"
+)
 # A motion that belongs to a lead-in ring: the ring itself and its run-in.
-_LEAD_IN_ROLE = re.compile(r"(?:^| )role=lead_in(?= |$)")
-_SUPPORT_ID = re.compile(r"(?:^| )support_id=[A-Za-z0-9_-]{1,64}(?= |$)")
-_LOCAL_SUPPORT_TRAVEL = re.compile(r"(?:^| )support_local_travel=([^ ]+)(?= |$)")
+_LEAD_IN_ROLE = _KeyedPattern(r"(?:^| )role=lead_in(?= |$)", "role=lead_in")
+_SUPPORT_ID = _KeyedPattern(r"(?:^| )support_id=[A-Za-z0-9_-]{1,64}(?= |$)", "support_id=")
+_LOCAL_SUPPORT_TRAVEL = _KeyedPattern(
+    r"(?:^| )support_local_travel=([^ ]+)(?= |$)", "support_local_travel="
+)
 _PAGE_MARKER = re.compile(r"^; CLAYLINE_PAGE index=(\d+)$")
 _KIND = re.compile(r"\bkind=([a-z_]+)\b")
 _STROKE = re.compile(r"\bstroke=([^\s;]+)\b")
-_E_DEFERRED = re.compile(r"\be_deferred=([^\s;]+)\b")
-_ZBLEND_REVOLUTION = re.compile(r"\bzrev=(\d+)\b")
-_ZBLEND_SAMPLE = re.compile(r"\bzsample=(\d+)\b")
-_MATERIAL_Z0 = re.compile(r"\bmatz0=(-?(?:\d+(?:\.\d*)?|\.\d+))\b")
-_MATERIAL_Z1 = re.compile(r"\bmatz1=(-?(?:\d+(?:\.\d*)?|\.\d+))\b")
-_TERRAIN_KIND = re.compile(r"\bterrain=([a-z_]+)\b")
-_TIMES_LAID = re.compile(r"\btimes_laid=(\d+)\b")
+_E_DEFERRED = _KeyedPattern(r"\be_deferred=([^\s;]+)\b", "e_deferred=")
+_ZBLEND_REVOLUTION = _KeyedPattern(r"\bzrev=(\d+)\b", "zrev=")
+_ZBLEND_SAMPLE = _KeyedPattern(r"\bzsample=(\d+)\b", "zsample=")
+_MATERIAL_Z0 = _KeyedPattern(r"\bmatz0=(-?(?:\d+(?:\.\d*)?|\.\d+))\b", "matz0=")
+_MATERIAL_Z1 = _KeyedPattern(r"\bmatz1=(-?(?:\d+(?:\.\d*)?|\.\d+))\b", "matz1=")
+_TERRAIN_KIND = _KeyedPattern(r"\bterrain=([a-z_]+)\b", "terrain=")
+_TIMES_LAID = _KeyedPattern(r"\btimes_laid=(\d+)\b", "times_laid=")
 _THERMAL_OR_FAN = {"M104", "M105", "M106", "M107", "M109", "M140", "M190"}
 # The crossing motions a job with ``keep_clay_flowing=true`` turns into clay.
 _CROSSING_KINDS = frozenset({"travel_lift", "travel_xy", "travel_approach"})

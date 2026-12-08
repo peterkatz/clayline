@@ -147,10 +147,10 @@ def _assert_empty(view: dict[str, Any]) -> None:
     assert view["awaitingMesh"] is False and view["awaitingModel"] is None
     assert view["projectLine"] is None
     assert view["restoreLine"].startswith("A print file Clayline saved gives up its pattern here.")
-    assert view["facts"] == "Mesh units and watertightness appear once the mesh loads."
+    assert view["facts"] == "The model's size and any holes in it show once it loads."
     assert view["size"] is False
     assert view["title"] == "No mesh staged"
-    assert view["sliceFacts"] == "Layers —Rings —Samples —"
+    assert view["sliceFacts"] == "Layers —"
     assert view["layers"] == "—"
     assert view["physical"] == "Slice the form to see how many waves fit each ring."
     assert view["input"] == ""

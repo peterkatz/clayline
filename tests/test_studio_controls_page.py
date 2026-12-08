@@ -119,6 +119,13 @@ def test_units_and_selected_image_values_do_not_drift_or_leak_between_slots() ->
   click('[data-unit-choice="in"]');
   click('[data-unit-choice="mm"]');
   out.layer = read("#weaveLayerHeight");
+  // The closed Printer panel's line gives the layer height as a potter reads
+  // it, not to sixteen places (requested 2026-12-07).
+  type("#weaveLayerHeight", "1.5");
+  click('[data-unit-choice="in"]');
+  await settle(1000);
+  out.printer = $('[data-weave-section="printer"] .palette-summary').textContent;
+  click('[data-unit-choice="mm"]');
 """,
         studio_controls=True,
     )
@@ -127,6 +134,7 @@ def test_units_and_selected_image_values_do_not_drift_or_leak_between_slots() ->
     assert out["mm"] == 2.35
     assert out["images"] == [2.35, 0.725]
     assert out["layer"] == pytest.approx(1.23456789, abs=1e-14)
+    assert out["printer"].endswith(" mm nozzle · 0.059 in layers"), out["printer"]
 
 
 def test_palettes_are_independent_accessible_layout_preferences_and_reveal_fields() -> None:

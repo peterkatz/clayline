@@ -22,6 +22,8 @@ from shapely.geometry import LineString, Polygon
 from shapely.geometry import Point as ShapelyPoint
 from shapely.ops import substring
 
+from clayline.meeting_walls import JoinedLine, LayerJoin
+from clayline.meeting_walls import join_meeting_walls as join_meeting_walls_in_layer
 from clayline.models import (
     JobSettings,
     Move,
@@ -180,6 +182,10 @@ class _PathPoint:
     extra_extrusion_phases: tuple[float, ...] = ()
     extra_pattern_scales: tuple[float, ...] = ()
     image_flow_delta: float = 0.0
+    # How many times the line passes over the segment arriving here.  Only a
+    # line through walls that meet (``clayline.meeting_walls``) goes back over
+    # a stretch; every other path lays each segment once.
+    times_laid: int = 1
 
 
 @dataclass(frozen=True, slots=True)
@@ -244,6 +250,7 @@ def build_form_move_stream(
     flow_multiplier: float = 1.0,
     plan_threads: bool = True,
     rim_start: bool = False,
+    join_meeting_walls: bool = True,
 ) -> MoveStream:
     """Build the exact discrete-layer MoveStream consumed by emission.
 
@@ -263,6 +270,11 @@ def build_form_move_stream(
     wall (see ``add_fill_then_wall``).  A lead-in ring asks for it, since the
     ring can only run straight into a piece that starts on its outside edge;
     off (the default) lays every base exactly as before.
+
+    ``join_meeting_walls`` lays the walls of a layer that meet (run beside,
+    touch or cross each other) as one line, the way Draw lays a drawing (see
+    ``clayline.meeting_walls``).  Supports turn it off: they hang off a piece
+    laid one wall at a time.
     """
 
     _validate_inputs(sliced, pattern, profile)
@@ -399,8 +411,9 @@ def build_form_move_stream(
         ``carry_on`` lays them as more of the run before instead: no lift, no
         travel, the same stroke, the nozzle printing straight from where it
         stands to the first point given.  The caller has proved that step.
-        Only a returning bottom spiral asks for it; everywhere else a run is
-        its own stroke, reached by a paste-safe travel, exactly as it was.
+        Only a returning bottom spiral and the layers of a one-line wall tile
+        ask for it; everywhere else a run is its own stroke, reached by a
+        paste-safe travel, exactly as it was.
         """
 
         nonlocal current, run_number, highest_clay, open_run_id
@@ -460,6 +473,16 @@ def build_form_move_stream(
                             added
                             + 0.5 * (previous_path_end.image_flow_delta + point.image_flow_delta),
                         )
+                feed = profile.first_layer_speed() if point.layer == 0 else None
+                laid_again: tuple[tuple[str, object], ...] = ()
+                if point.times_laid > 1 and (point_index or previous_path_end is None):
+                    # Pete, 2026-12-03, for Draw and 2026-12-06 for Mesh Mode:
+                    # a stretch laid twice gets half the clay per mm at twice
+                    # the speed, so the ram never changes pace.
+                    passes = max(1.0, min(float(point.times_laid), profile.repeat_speed_factor))
+                    flow /= passes
+                    feed = (profile.speed_default if feed is None else feed) * passes
+                    laid_again = (("times_laid", point.times_laid),)
                 moves.append(
                     Move(
                         MoveKind.PRINT,
@@ -472,17 +495,107 @@ def build_form_move_stream(
                         flow_multiplier=(
                             flow * _FIRST_LAYER_FLOW_FACTOR if point.layer == 0 else flow
                         ),
-                        feed_mm_s=(profile.first_layer_speed() if point.layer == 0 else None),
+                        feed_mm_s=feed,
                         comment=point.comment,
                         metadata=(
                             *_metadata(run_id, sliced.source_path.stem),
                             *thread_facts,
                             *point.metadata,
+                            *laid_again,
                         ),
                     )
                 )
             previous_path_end = path.points[-1]
         current = resolved[-1].points[-1]
+
+    # Layers of an upright form are alike, so each set of walls is joined once.
+    joins_seen: dict[bytes, LayerJoin | None] = {}
+
+    def joined_layer(
+        layer_index: int,
+        layer: SliceLayer,
+        chain_end: _PathPoint | None,
+    ) -> tuple[tuple[_RingPath, ...], tuple[Ring, ...]] | None:
+        """The layer's meeting walls as closed lines, and the walls that meet nothing.
+
+        None when no two of its closed walls meet: the layer prints wall by
+        wall exactly as before.  Each line starts where the layer's first
+        wall would have started (its seam), moved to the nearest point the
+        line passes once; a chained seam starts it where the line below closed.
+        """
+
+        positions = [position for position, ring in enumerate(layer.rings) if ring.closed]
+        if len(positions) < 2:
+            return None
+        rings = [layer.rings[position] for position in positions]
+        modulated = [modulated_by_address[ring.provenance] for ring in rings]
+        # How the walls meet is read off the walls as sliced, before any weave
+        # or image moves them: that is the drawing, the same on every layer
+        # of an upright form, and a pattern that wiggles one wall across
+        # another does not turn one meeting into hundreds.
+        walls = [np.ascontiguousarray(ring.points[:-1, :2], dtype=np.float64) for ring in rings]
+        key = b"|".join(wall.tobytes() for wall in walls)
+        if key not in joins_seen:
+            joins_seen[key] = join_meeting_walls_in_layer(walls, sliced.bead_width)
+        join = joins_seen[key]
+        if join is None:
+            return None
+        chained = pattern.settings.seam is SeamPolicy.CHAINED
+        paths: list[_RingPath] = []
+        for line in join.lines:
+            anchor = min(line.walls, key=lambda wall: rings[wall].provenance.island_index)
+            if chained and chain_end is not None:
+                target = (chain_end.x, chain_end.y)
+            else:
+                seam = _seam_index(
+                    rings[anchor],
+                    modulated[anchor],
+                    pattern,
+                    None,
+                    source_layer_index=layer_index + sliced.source_layer_start,
+                )
+                target = (
+                    float(modulated[anchor].points[seam, 0]),
+                    float(modulated[anchor].points[seam, 1]),
+                )
+            path = _joined_path(
+                line,
+                {
+                    wall: wall_path(rings[wall], modulated[wall], 0, scale_layer=layer_index)
+                    for wall in line.walls
+                },
+                {wall: walls[wall] for wall in line.walls},
+                {wall: rings[wall].provenance.island_index for wall in line.walls},
+                anchor,
+                target,
+                sliced.bead_width,
+            )
+            if path is None:
+                return None
+            paths.append(path)
+        joined_positions = {positions[wall] for line in join.lines for wall in line.walls}
+        alone = tuple(
+            ring for position, ring in enumerate(layer.rings) if position not in joined_positions
+        )
+        return tuple(paths), alone
+
+    def lay_joined_lines(lines: Sequence[_RingPath], layer_index: int) -> None:
+        """Lay a layer's lines through meeting walls, each its own run, nearest first."""
+
+        waiting = list(lines)
+        while waiting:
+            here = None if current is None else (current.x, current.y)
+            line_path = min(
+                waiting,
+                key=lambda item: (
+                    0.0 if here is None else math.dist(here, (item.points[0].x, item.points[0].y))
+                ),
+            )
+            waiting.remove(line_path)
+            add_run(
+                (line_path,),
+                label=f"layer-{layer_index:05d}-joined-{len(lines) - len(waiting):03d}",
+            )
 
     bottom_layers = pattern.settings.bottom_layers
     # Validation makes the two fill sources mutually exclusive — a filled
@@ -1744,6 +1857,8 @@ def build_form_move_stream(
     # placed, more than one ring a layer — is silent by design; a stretch the
     # route TRIED and could not hold is not.
     thread_warnings: list[FormWarning] = []
+    # The layers a one-line wall tile's line could not carry on into.
+    line_breaks: list[int] = []
 
     def one_piece(band: WallBand) -> bool:
         """One closed ring on every layer of the band: one piece, all the way up it."""
@@ -2946,6 +3061,9 @@ def build_form_move_stream(
             # separate pieces prints a few layers of a piece at a time instead.
             intervals = stack_spans(band)
             for interval_position, interval in enumerate(intervals):
+                # Layers laid as one line each, waiting to be laid as one run:
+                # each climbs straight on from where the layer below closed.
+                chain: list[_RingPath] = []
                 if interval.plan is not None:
                     # What prints after the interval's last piece: the band's
                     # next interval, the group's next band, or the next group.
@@ -2961,9 +3079,38 @@ def build_form_move_stream(
                     if layer_index in processed_fill_layers:
                         continue
                     layer = sliced.layers[layer_index]
-                    pending = [
-                        (ring, modulated_by_address[ring.provenance]) for ring in layer.rings
-                    ]
+                    joined = (
+                        joined_layer(layer_index, layer, chain[-1].points[-1] if chain else None)
+                        if join_meeting_walls
+                        and layer_index >= fill_layers
+                        and not pattern.settings.profile_blend
+                        else None
+                    )
+                    if joined is not None and len(joined[0]) == 1 and not joined[1]:
+                        path = joined[0][0]
+                        if chain:
+                            end, start = chain[-1].points[-1], path.points[0]
+                            if math.dist((end.x, end.y), (start.x, start.y)) > sliced.bead_width:
+                                add_run(chain, label=_joined_label(chain))
+                                chain = []
+                        chain.append(path)
+                        continue
+                    if chain:
+                        add_run(chain, label=_joined_label(chain))
+                        chain = []
+                    rings_here = layer.rings
+                    late_lines: tuple[_RingPath, ...] = ()
+                    if joined is not None:
+                        lines, rings_here = joined
+                        if current is None and min(
+                            (ring.provenance.island_index for ring in rings_here), default=None
+                        ) == min(ring.provenance.island_index for ring in layer.rings):
+                            # The piece starts on its first wall, as it always
+                            # has, so a start ring still runs into it.
+                            late_lines = lines
+                        else:
+                            lay_joined_lines(lines, layer_index)
+                    pending = [(ring, modulated_by_address[ring.provenance]) for ring in rings_here]
                     ordered: list[_RingPath] = []
                     endpoint = None if current is None else (current.x, current.y)
                     while pending:
@@ -3045,12 +3192,39 @@ def build_form_move_stream(
                         processed_fill_layers.add(layer_index)
                     for path in ordered:
                         ring = path.ring
+                        start = path.points[0]
+                        # A one-line wall tile (requested 2026-12-06) is one
+                        # unbroken line: a layer that is only its open line,
+                        # starting where the layer below ended, is laid as
+                        # more of that run, with no lift, travel, end-early or
+                        # prime between them.  Every other layer is its own
+                        # run, exactly as before.
+                        line_tile = (
+                            len(ordered) == 1
+                            and not ring.closed
+                            and ring.wall is not None
+                            and ring.wall.one_line
+                            and current is not None
+                        )
+                        one_line = (
+                            line_tile
+                            and current is not None
+                            and math.dist((current.x, current.y), (start.x, start.y))
+                            <= sliced.bead_width
+                        )
+                        if line_tile and not one_line:
+                            # Counted, and said once below (requested 2026-12-07).
+                            line_breaks.append(layer_index)
                         add_run(
                             (path,),
                             label=(
                                 f"layer-{layer_index:05d}-island-{ring.provenance.island_index:03d}"
                             ),
+                            carry_on=one_line,
                         )
+                    lay_joined_lines(late_lines, layer_index)
+                if chain:
+                    add_run(chain, label=_joined_label(chain))
 
     # Asked LAST, and asked with the routes this sequencer actually took.  Two
     # of the interior's warning families are about the weld, and the weld is not
@@ -3073,6 +3247,7 @@ def build_form_move_stream(
             zblend_path=zblend_path,
             plan_threads=False,
             rim_start=rim_start,
+            join_meeting_walls=join_meeting_walls,
         )
         slice_warnings = _stacked_pieces_apart(
             sliced.warnings,
@@ -3098,6 +3273,7 @@ def build_form_move_stream(
                 *_sorted_bottom_warnings(bottom_warnings),
                 *interior_warnings,
                 *thread_warnings,
+                *_line_break_warnings(line_breaks),
             )
         ),
         nominal_label=f"Weave mesh — {sliced.source_path.name}",
@@ -3319,6 +3495,34 @@ def _thread_break_warnings(
             )
         )
     return tuple(warnings)
+
+
+def _line_break_warnings(layers: Sequence[int]) -> tuple[FormWarning, ...]:
+    """One warning for a one-line wall tile whose line breaks, or none.
+
+    Each layer of a one-line tile carries on from where the layer below ended.
+    Where the Weaves and Images move the line's end further than a coil from
+    one layer to the next, that layer starts a line of its own instead, and
+    the tile prints as separate lines there (requested 2026-12-07).  Said once,
+    with how many layers, over the layers it happens on.
+    """
+
+    if not layers:
+        return ()
+    count = len(layers)
+    return (
+        FormWarning(
+            code=FormWarningCode.INTERIOR_THREAD_BROKEN,
+            severity=Severity.WARNING,
+            message=(
+                f"On {count} {'layer' if count == 1 else 'layers'} the line's end moves too "
+                "far to carry on, so the tile prints as separate lines there. In "
+                "Tessellations, turn Brackets to wire off on, or choose a gentler Weave or "
+                "Image, to keep it one line."
+            ),
+            layer_span=LayerSpan(first_layer=min(layers), last_layer=max(layers)),
+        ),
+    )
 
 
 def _stack_break_warnings(
@@ -4846,6 +5050,15 @@ def _ring_path(
         flows[1:] = held_flow(
             weave_one_flows, image_extra_flow + 0.5 * (image_flows[:-1] + image_flows[1:])
         ).tolist()
+    if ring.wall is not None and ring.wall.one_line:
+        # A one-line wall tile (requested 2026-12-07) lays its pattern's clay on
+        # its face only, as its first point already is: each stretch's swell or
+        # thinning, from every weave and Image, is scaled by how much of the
+        # face its two ends are on, so a bracket leg prints plain.  A tile with
+        # a back is left exactly as it was.
+        weights = ring.wall.weight[list(indices)]
+        on_face = 0.5 * (weights[:-1] + weights[1:])
+        flows[1:] = (1.0 + on_face * (np.asarray(flows[1:], dtype=np.float64) - 1.0)).tolist()
     points = tuple(
         _PathPoint(
             x=float(modulated.points[index, 0]),
@@ -4871,6 +5084,140 @@ def _ring_path(
     if ring.closed and (points[0].x, points[0].y) != (points[-1].x, points[-1].y):
         raise FormStackError("a modulated closed ring lost exact seam closure")
     return _RingPath(ring=ring, points=points)
+
+
+def _joined_label(chain: Sequence[_RingPath]) -> str:
+    return f"layer-{chain[0].points[0].layer:05d}-joined"
+
+
+def _joined_path(
+    line: JoinedLine,
+    full: dict[int, _RingPath],
+    drawn: dict[int, np.ndarray],
+    islands: dict[int, int],
+    anchor: int,
+    target: tuple[float, float],
+    bead_width: float,
+) -> _RingPath | None:
+    """One closed line through meeting walls, as the path the print lays.
+
+    The line was routed on the walls as sliced (``drawn``).  Each of its
+    points stands for one sample of one wall: the wall it was cut from, or,
+    for a point the line made itself (halfway along a stretch two walls
+    share, or where it steps onto a touching wall), the nearest sample of the
+    first of the walls within half a coil.  The point is printed moved as
+    that sample is moved by the pattern, and carries that sample's clay,
+    weave phases and image from the wall's own path (``full``, from its
+    first sample round).  A point the line passes twice is printed in the
+    same place both times.
+
+    The line starts at a point it passes once, on its once-laid stretches of
+    ``anchor`` if it can, nearest ``target``, and ends there.  None when the
+    pattern would pull a step of the line more than a coil longer than it
+    is drawn: the layer then prints wall by wall.
+    """
+
+    points = line.points
+    count = len(points) - 1
+    times = line.times_laid
+    keys = [(float(x), float(y)) for x, y in points[:-1]]
+    exact: dict[tuple[float, float], tuple[int, int]] = {}
+    for wall in sorted(drawn, key=lambda item: (islands[item], item)):
+        for index, (x, y) in enumerate(drawn[wall]):
+            exact.setdefault((float(x), float(y)), (wall, index))
+    by_island = sorted(drawn, key=lambda item: (islands[item], item))
+
+    def sample_of(vertex: tuple[float, float]) -> tuple[int, int]:
+        found = exact.get(vertex)
+        if found is not None:
+            return found
+        best: tuple[float, int, int] | None = None
+        for wall in by_island:
+            cloud = drawn[wall]
+            squares = np.square(cloud[:, 0] - vertex[0]) + np.square(cloud[:, 1] - vertex[1])
+            index = int(np.argmin(squares))
+            distance = float(squares[index])
+            if distance <= (0.5 * bead_width) ** 2 + 1e-9:
+                return wall, index
+            if best is None or distance < best[0]:
+                best = (distance, wall, index)
+        assert best is not None
+        return best[1], best[2]
+
+    samples = [sample_of(vertex) for vertex in keys]
+    printed: list[tuple[float, float]] = []
+    for (x, y), (wall, index) in zip(keys, samples, strict=True):
+        moved = full[wall].points[index]
+        printed.append(
+            (
+                x + moved.x - float(drawn[wall][index, 0]),
+                y + moved.y - float(drawn[wall][index, 1]),
+            )
+        )
+    for segment in range(count):
+        following = (segment + 1) % count
+        step = math.dist(printed[segment], printed[following])
+        if step > math.dist(keys[segment], keys[following]) + bead_width:
+            return None
+    seen: dict[tuple[float, float], int] = {}
+    for vertex in keys:
+        seen[vertex] = seen.get(vertex, 0) + 1
+
+    def eligible(on_anchor: bool) -> list[int]:
+        return [
+            vertex
+            for vertex in range(count)
+            if seen[keys[vertex]] == 1
+            and times[vertex] == 1
+            and times[vertex - 1] == 1
+            and (not on_anchor or samples[vertex][0] == anchor)
+        ]
+
+    candidates = eligible(True) or eligible(False) or [0]
+    start = min(
+        candidates,
+        key=lambda vertex: (
+            (printed[vertex][0] - target[0]) ** 2 + (printed[vertex][1] - target[1]) ** 2,
+            vertex,
+        ),
+    )
+
+    def arriving_flow(wall: int, index: int) -> float:
+        path = full[wall]
+        return path.points[index if index else len(path.points) - 1].flow
+
+    def segment_flow(segment: int) -> float:
+        first_wall, first = samples[segment]
+        second_wall, second = samples[(segment + 1) % count]
+        if first_wall == second_wall:
+            unique = len(full[first_wall].points) - 1
+            if second == (first + 1) % unique:
+                return arriving_flow(second_wall, second)
+            if first == (second + 1) % unique:
+                return arriving_flow(first_wall, first)
+        return arriving_flow(second_wall, second)
+
+    order = [*range(start, count), *range(0, start + 1)]
+    laid: list[_PathPoint] = []
+    for position, vertex in enumerate(order):
+        here = vertex % count
+        wall, index = samples[here]
+        source = full[wall].points[index]
+        x, y = printed[here]
+        if position == 0:
+            laid.append(replace(source, x=x, y=y, times_laid=1))
+            continue
+        segment = order[position - 1]
+        laid.append(
+            replace(
+                source,
+                x=x,
+                y=y,
+                flow=segment_flow(segment),
+                times_laid=times[segment],
+            )
+        )
+    return _RingPath(ring=full[anchor].ring, points=tuple(laid))
 
 
 def _seam_index(

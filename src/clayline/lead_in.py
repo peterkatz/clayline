@@ -355,16 +355,34 @@ def _ordinary_line(moves: tuple[Move, ...], z0: float, layer_height: float) -> M
         any_role.append(entry)
         if move.role is None:
             own.append(entry)
-    stretches = sorted(own or any_role, key=lambda entry: entry[0])
+    stretches = own or any_role
     if not stretches:
         return None
-    half = sum(length for _, length, _ in stretches) / 2.0
+    middle = _middle_flow(stretches)
+    if _laid_again(middle):
+        # A stretch the line goes back over is laid at half clay and twice
+        # the speed: the ring copies a stretch laid once (Pete, 2026-12-06).
+        once = [entry for entry in stretches if not _laid_again(entry[2])]
+        if once:
+            return _middle_flow(once)
+    return middle
+
+
+def _middle_flow(stretches: list[tuple[float, float, Move]]) -> Move:
+    ordered = sorted(stretches, key=lambda entry: entry[0])
+    half = sum(length for _, length, _ in ordered) / 2.0
     walked = 0.0
-    for _, length, move in stretches:
+    for _, length, move in ordered:
         walked += length
         if walked >= half:
             return move
-    return stretches[-1][2]
+    return ordered[-1][2]
+
+
+def _laid_again(move: Move) -> bool:
+    return any(
+        key == "times_laid" and isinstance(value, int) and value > 1 for key, value in move.metadata
+    )
 
 
 def _exit_point(

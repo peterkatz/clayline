@@ -3,13 +3,23 @@ from __future__ import annotations
 import math
 from dataclasses import FrozenInstanceError, replace
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
 
 import clayline as cl
-from clayline.wave import average_curve, evaluate_curve, preset_pattern, ring_wave_count
+from clayline.wave import (
+    average_curve,
+    evaluate_curve,
+    preset_pattern,
+    ring_phase,
+    ring_wave_count,
+    settings_wave_count,
+    weave_climb,
+)
 from clayline.weave_models import (
+    ExtraWeave,
     LayerSpan,
     Pattern,
     SeamPolicy,
@@ -244,3 +254,106 @@ def test_non_chained_seam_hint_is_exact_and_actionable(seam: SeamPolicy) -> None
     with pytest.raises(ZBlendGeometryError) as captured:
         build_zblend_path(sliced, _pattern(seam=seam, level_rim=True))
     assert str(captured.value) == expected
+
+
+# --- Rotate in Vase mode (requested 2026-12-07) ---------------------------------
+#
+# A turned weave on the spiral fits the same whole count round each lap as
+# the layered print fits round that layer, and gains its climb over each lap:
+# Twist, plus sin(turn) / wavelength of a wave for every millimetre the lap
+# climbs up the wall itself.  So it starts every lap where the layered print
+# lays that layer, and the spiral closes on itself.
+
+
+def _turned_vase(rotate_deg: float, *, level_rim: bool = True) -> Pattern:
+    base = _pattern(level_rim=level_rim, wavelength=20.0, twist=0.07)
+    return replace(base, settings=replace(base.settings, rotate_deg=rotate_deg))
+
+
+def _up_the_wall(ring: Any) -> float:
+    return float(np.mean(ring.surface_height_mm[:-1]))
+
+
+def test_rotate_zero_winds_the_spiral_bit_for_bit_as_before() -> None:
+    sliced = _slice("cone.obj")
+    plain = _pattern(level_rim=True, wavelength=20.0, twist=0.07)
+    unturned = build_zblend_path(sliced, plain).points
+    zero = build_zblend_path(sliced, _turned_vase(0.0)).points
+    assert zero == unturned
+
+
+@pytest.mark.parametrize("turn", (0.0, 30.0, 60.0, 89.0, 90.0, 120.0, -45.0))
+def test_a_turned_weave_winds_a_closed_spiral_lap_by_lap(turn: float) -> None:
+    sliced = _slice("cone.obj")
+    pattern = _turned_vase(turn)
+    result = build_zblend_path(sliced, pattern)
+    rings = [layer.rings[0] for layer in sliced.layers]
+    slope = math.sin(math.radians(turn)) / 20.0
+    for left, right in zip(result.revolutions, result.revolutions[1:], strict=False):
+        # Every lap runs straight on into the next.
+        assert (left.points[-1].x, left.points[-1].y, left.points[-1].z) == (
+            right.points[0].x,
+            right.points[0].y,
+            right.points[0].z,
+        )
+        assert left.points[-1].wave_phase == right.points[0].wave_phase
+    for revolution in result.revolutions:
+        ring = rings[revolution.source_layer_index]
+        above = rings[revolution.target_layer_index]
+        count = settings_wave_count(ring, pattern.settings)
+        assert revolution.wave_count == count
+        gain = revolution.points[-1].wave_phase - revolution.points[0].wave_phase
+        climb = (_up_the_wall(above) - _up_the_wall(ring)) * slope
+        assert gain == pytest.approx(count + 0.07 + climb, abs=1e-9)
+        # A spiral lap read off its ring alone gains the same.
+        assert weave_climb(ring, pattern.settings) == pytest.approx(
+            0.07 + (climb if not revolution.is_level_rim else ring.rise_mm * slope), abs=1e-12
+        )
+        # Each lap starts where the layered print lays its layer.
+        layered = ring_phase(ring, pattern.settings)
+        start = revolution.points[0].wave_phase - layered[0]
+        assert start == pytest.approx(round(start), abs=1e-9)
+
+
+def test_a_quarter_turn_winds_level_ridges_up_the_spiral() -> None:
+    sliced = _slice("cone.obj")
+    result = build_zblend_path(sliced, _turned_vase(90.0, level_rim=False))
+    assert {revolution.wave_count for revolution in result.revolutions} == {0}
+    # No wave runs round: the wave rises steadily over each lap, one wave for
+    # every 20 mm the lap climbs up the cone's sloping wall.
+    rings = [layer.rings[0] for layer in sliced.layers]
+    for revolution in result.revolutions:
+        source = rings[revolution.source_layer_index]
+        target = rings[revolution.target_layer_index]
+        climb = 0.07 + (_up_the_wall(target) - _up_the_wall(source)) / 20.0
+        assert climb > 0.07 + 2.0 / 20.0
+        phases = [point.wave_phase for point in revolution.points]
+        us = [point.revolution_u for point in revolution.points]
+        assert np.allclose(np.diff(phases), climb * np.diff(us), atol=1e-12)
+
+
+def test_a_turned_second_weave_runs_on_from_lap_to_lap() -> None:
+    sliced = _slice("cone.obj")
+    extra = ExtraWeave(
+        wave=preset_pattern("triangle").wave, amplitude=0.6, wavelength=15.0, rotate_deg=-60.0
+    )
+    pattern = replace(_turned_vase(25.0), extra_weaves=(extra,))
+    result = build_zblend_path(sliced, pattern)
+    rings = [layer.rings[0] for layer in sliced.layers]
+    own = extra.on_wall(pattern.settings).settings
+    slope = math.sin(math.radians(-60.0)) / 15.0
+    for left, right in zip(result.revolutions, result.revolutions[1:], strict=False):
+        ends = left.points[-1].extra_weaves[0], right.points[0].extra_weaves[0]
+        assert ends[0].wave_phase == ends[1].wave_phase
+    for revolution in result.revolutions:
+        ring = rings[revolution.source_layer_index]
+        above = rings[revolution.target_layer_index]
+        count = settings_wave_count(ring, own)
+        assert revolution.extra_wave_counts == (count,)
+        first, last = revolution.points[0].extra_weaves[0], revolution.points[-1].extra_weaves[0]
+        rise = 0.0 if revolution.is_level_rim else _up_the_wall(above) - _up_the_wall(ring)
+        climb = rise * slope
+        assert last.wave_phase - first.wave_phase == pytest.approx(count + climb, abs=1e-9)
+        # Each lap starts where the layered print lays that weave on its layer.
+        start = first.wave_phase - ring_phase(ring, own)[0]
+        assert start == pytest.approx(round(start), abs=1e-9)

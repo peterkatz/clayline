@@ -586,6 +586,38 @@ def test_draw_bed_map_drags_commit_a_typed_field_first_then_record_one_step() ->
     )
 
 
+def test_a_number_typed_in_the_shape_box_is_one_step_and_a_new_pick_commits_it_first() -> None:
+    # Size, place and turn moved from the pass rows to the shape box under the
+    # bed map (requested 2026-12-06), on the rows' own field handler.
+    field = _app_function("passNumberField")
+    assert 'control.addEventListener("focus", () => { drawHistoryGestureActive = true; });' in field
+    assert (
+        "if (event.isTrusted && document.activeElement === control) "
+        "drawHistoryGestureActive = true;" in field
+    )
+    change = field[field.index('control.addEventListener("change"') :]
+    change = change[: change.index('control.addEventListener("blur"')]
+    assert change.index("markDirty(") < change.index("renderPages();")
+    assert change.index("renderPages();") < change.index("drawHistoryGestureActive = false;")
+    assert change.index("drawHistoryGestureActive = false;") < change.index(
+        "drawStateWriter?.flush();"
+    )
+    blur = field[field.index('control.addEventListener("blur"') :][:200]
+    assert "if (!drawHistoryGestureActive) return;" in blur
+    # Never rebuilt or written over while a box is typed in; every redraw lets
+    # the gate go all the same, so the typed value is recorded once.
+    assert "if (document.activeElement !== control) control.value = shown();" in field
+    box = _app_function("renderShapeBox")
+    assert "const typing = box.contains(focused) && focused instanceof HTMLInputElement;" in box
+    assert (
+        'if ($("#shapeBox")?.contains(document.activeElement)) drawHistoryGestureActive = false;'
+        in _app_function("renderPages")
+    )
+    # A click on another shape commits the typed number to the shape it was typed for.
+    select = _app_function("selectFile")
+    assert select.index("commitFocusedField();") < select.index("state.selectedFile =")
+
+
 def test_defect_2_reset_in_both_modes_is_one_undoable_step_with_no_dialog() -> None:
     weave_reset = WEAVE[WEAVE.index('$("#weaveResetButton").addEventListener') :]
     weave_reset = weave_reset[: weave_reset.index("    });\n  }\n")]

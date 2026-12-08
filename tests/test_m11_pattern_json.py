@@ -347,3 +347,90 @@ def test_noise_seed_contract_is_strict(seed) -> None:
 def test_non_noise_presets_reject_meaningless_seed() -> None:
     with pytest.raises(ValueError, match="only valid for the noise"):
         preset_pattern("sine", seed=3)
+
+
+# Rotate (requested 2026-12-07): each weave's own turn, kept in its file.
+
+
+def _turned_pattern(weave_one: float, weave_two: float) -> Pattern:
+    from clayline.weave_models import ExtraWeave
+
+    sine = preset_pattern("sine")
+    return replace(
+        sine,
+        settings=replace(sine.settings, amplitude=2.0, rotate_deg=weave_one),
+        extra_weaves=(
+            ExtraWeave(wave=sine.wave, amplitude=1.0, wavelength=7.0, rotate_deg=weave_two),
+        ),
+    )
+
+
+def test_an_unturned_weave_writes_no_turn_and_keeps_its_bytes() -> None:
+    for name in WAVE_PRESETS:
+        seed = 8675309 if name == "noise" else None
+        pattern = preset_pattern(name, seed=seed)
+        assert pattern.settings.rotate_deg == 0.0
+        text = pattern_to_json(pattern)
+        assert "rotate_deg" not in text
+        fixture = (FIXTURES / f"{name}.pattern.json").read_text(encoding="utf-8").strip()
+        assert text == fixture
+    unturned = _turned_pattern(0.0, 0.0)
+    assert "rotate_deg" not in pattern_to_json(unturned)
+
+
+def test_a_turned_weave_reopens_with_its_turn() -> None:
+    pattern = _turned_pattern(33.5, -12.0)
+    text = pattern_to_json(pattern)
+    payload = json.loads(text)
+    assert payload["settings"]["rotate_deg"] == 33.5
+    assert payload["extra_weaves"][0]["settings"]["rotate_deg"] == -12.0
+    reopened = pattern_from_json(text)
+    assert reopened == pattern
+    assert reopened.settings.rotate_deg == 33.5
+    assert reopened.extra_weaves[0].rotate_deg == -12.0
+    assert pattern_to_json(reopened) == text
+    # Each weave is laid at its own turn, never Weave 1's.
+    one, two = reopened.weave_views()
+    assert one.settings.rotate_deg == 33.5 and two.settings.rotate_deg == -12.0
+    # Only Weave 2 turned: Weave 1 still writes no turn of its own.
+    only_two = json.loads(pattern_to_json(_turned_pattern(0.0, 8.0)))
+    assert "rotate_deg" not in only_two["settings"]
+    assert only_two["extra_weaves"][0]["settings"]["rotate_deg"] == 8.0
+
+
+def test_a_file_from_before_rotate_reads_unturned() -> None:
+    for path in sorted(FIXTURES.glob("*.pattern.json")):
+        pattern = pattern_from_json(path.read_text(encoding="utf-8").strip())
+        assert pattern.settings.rotate_deg == 0.0
+        assert all(view.settings.rotate_deg == 0.0 for view in pattern.weave_views())
+
+
+@pytest.mark.parametrize("bad", ["30", True, None])
+def test_a_turn_must_be_a_number(bad: object) -> None:
+    payload = json.loads(pattern_to_json(_turned_pattern(10.0, 0.0)))
+    payload["settings"]["rotate_deg"] = bad
+    with pytest.raises(ValueError):
+        pattern_from_json(json.dumps(payload))
+
+
+def test_a_turned_weave_one_is_saved_as_the_second_settings_version() -> None:
+    from clayline.webui.app import (
+        WEAVE_SETTINGS_SCHEMA_V1,
+        WEAVE_SETTINGS_SCHEMA_V2,
+        weave_settings_schema,
+    )
+
+    sine = preset_pattern("sine")
+    assert weave_settings_schema(sine) == WEAVE_SETTINGS_SCHEMA_V1
+    turned = replace(sine, settings=replace(sine.settings, rotate_deg=15.0))
+    assert weave_settings_schema(turned) == WEAVE_SETTINGS_SCHEMA_V2
+
+
+def test_the_studio_sends_weave_ones_turn_as_a_control() -> None:
+    from clayline.webui.weave_payload import resolve_pattern
+
+    sine = json.loads(pattern_to_json(preset_pattern("sine")))
+    assert resolve_pattern({"pattern": sine}).settings.rotate_deg == 0.0
+    assert resolve_pattern({"pattern": sine, "rotate_deg": 22}).settings.rotate_deg == 22.0
+    with pytest.raises(ValueError):
+        resolve_pattern({"pattern": sine, "rotate_deg": "22"})

@@ -134,7 +134,7 @@ def test_web_shell_exposes_range_and_pattern_restore_without_touching_tiles() ->
     assert "one-based" in HTML
     assert "both ends included" in HTML
     assert 'scheduleModulation("settle")' in WEAVE
-    assert "restored snapshot" in WEAVE
+    assert "· from the print file" in WEAVE
 
 
 def test_the_web_restore_button_lives_with_the_pattern_and_brings_back_only_it() -> None:

@@ -477,8 +477,8 @@ def test_studio_names_distributed_top_follow_and_level_rim_off_truth() -> None:
     source = (static / "weave.js").read_text(encoding="utf-8")
     viewport = (static / "viewport3d.js").read_text(encoding="utf-8")
 
-    assert "Z relief grows through its rings to the split top." in source
-    assert "Off — the wall's Z contour follows the form's top" in source
+    assert "the coil rises and falls to follow the split top." in source
+    assert "Off — the wall follows the form's top." in source
     assert "trace?.ghost_top?.segments" in source
     assert "showSourceMeshGhost: ghostSegments.length > 0" in source
     assert "new THREE.LineSegments(ghostGeometry, ghostMaterial)" in viewport

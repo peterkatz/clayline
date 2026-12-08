@@ -6,11 +6,11 @@ Clayline's starting numbers are reasonable, not measured. Your clay, your pressu
 
 Print a single pass of a simple design, a straight line or a gallery tile at one pass, at your usual pressure and speed. Measure the laid coil with calipers in a few places.
 
-If it's wider or narrower than the nozzle opening, tell Clayline. In Draw in Clay, open **Advanced** under 03 Layers, choose **Measured**, and enter the width. In Mesh Mode, enter it as **Coil width** under Advanced in 02 Printer and coil. The side-by-side spacing, the join depth, and the clay estimate all follow from this number.
+If it's wider or narrower than the nozzle opening, tell Clayline. In Draw in Clay, open **Advanced** under 04 Layers, choose **Measured**, and enter the width. In Mesh Mode, enter it as **Coil width** under Advanced in 01 Printer. The side-by-side spacing, the join depth, and the clay estimate all follow from this number.
 
 ## 2. Clay flow
 
-If the coil looks starved (thin, broken, ragged edges) raise **Clay flow** under Printer, the last section of the workflow, above 1.00. If it piles up and smears, lower it. Change it a little at a time, 0.05 or 0.10, and reprint the same test.
+If the coil looks starved (thin, broken, ragged edges) raise **Clay flow** under Printer, the first section of the workflow, above 1.00. If it piles up and smears, lower it. Change it a little at a time, 0.05 or 0.10, and reprint the same test.
 
 Clay flow only changes how much clay is pushed per millimetre of line. It doesn't change the spacing of lines, so a design that was drawn for a 5 mm coil stays laid out for a 5 mm coil.
 

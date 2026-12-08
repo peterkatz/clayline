@@ -52,7 +52,18 @@ Twist is typed in cycles with degrees alongside.
 
 ## The workflow, top to bottom
 
-### 01 Form
+### 01 Printer
+
+**Printer**, **Clay flow** and **Start charge** work exactly as in Draw in Clay, and **Start** chooses between the pile and a lead-in ring; a new job starts with the ring. See [Printing](printing.md). **Keep clay flowing on crossings**, right under Start charge and on by default, keeps the printer pushing clay at the print rate while the nozzle lifts, crosses and comes back down, so the next line starts at full pressure instead of thin. It lays a little clay along each crossing; switch it off to stop the push on every crossing.
+
+| Setting | What it does |
+|---|---|
+| **Nozzle opening** | The nozzle you fitted. Coil width and layer height follow it until you type your own. |
+| **Layer height** | Starts at 30% of the nozzle. Type a value to take over; click **AUTO** to follow the nozzle again. |
+| **First layer height** | The nozzle height for the first layer, which sets how hard the first coil is pressed onto the bed. |
+| **Coil width** (Advanced) | Follows the nozzle. A sensible range is about 0.8 to 1.5 times the nozzle opening. Enter a measured width from a test line. |
+
+### 02 Form
 
 Drop a mesh file on the box: STL, OBJ, PLY, or 3MF, in millimetres. The same box also takes a saved project, a saved pattern, or a print file; what each brings back is below.
 
@@ -72,24 +83,13 @@ Click the form in the preview to move, turn or resize it: drag the form to slide
 
 The Form box also takes print files. One Clayline saved brings back every setting of that job, and with no model loaded, the form too: Clayline makes it from the print file's printed surface, pattern and all, at the size and angle it printed, so Scale reads 1 and nothing is turned, and switches every weave off so the pattern isn't laid on twice. That form holds only the layers that printed, so to change its size or layer height, work from the original model: the button under the form's name swaps it in, placed as it printed, with the weaves back on. A print made with Stack pieces, one whose form splits or joins up the way, and often one woven in vase mode give no form; for those, the middle of the window names the model the print file was sliced from, with a button to choose it. One from another slicer is read move by move: each layer's outer wall becomes a ring, the rings become a surface, and that surface loads like any model, at the file's own layer height and with the pattern set plain, because the file's texture is already in it. Fill lines, extra perimeters and a skirt are left out and counted, and the Form section says what was assumed.
 
-### 02 Printer and coil
-
-**Printer**, **Clay flow** and **Start charge** work exactly as in Draw in Clay, and **Start** chooses between the pile and a lead-in ring; a new job starts with the ring. See [Printing](printing.md). **Keep clay flowing on crossings**, right under Start charge and on by default, keeps the printer pushing clay at the print rate while the nozzle lifts, crosses and comes back down, so the next line starts at full pressure instead of thin. It lays a little clay along each crossing; switch it off to stop the push on every crossing.
-
-| Setting | What it does |
-|---|---|
-| **Nozzle opening** | The nozzle you fitted. Coil width and layer height follow it until you type your own. |
-| **Layer height** | Starts at 30% of the nozzle. Type a value to take over; click **AUTO** to follow the nozzle again. |
-| **First layer height** | The nozzle height for the first layer, which sets how hard the first coil is pressed onto the bed. |
-| **Coil width** (Advanced) | Follows the nozzle. A sensible range is about 0.8 to 1.5 times the nozzle opening. Enter a measured width from a test line. |
-
 ### 03 Wall
 
 **Vase mode · spiral rise** makes the wall climb in one continuous coil with no layer seams at all. With it on, two more choices appear. **Z-blend** lets the coil follow an uneven rim, climbing from flat lower rows to one continuous top path; any part of the rim the clay can't reach stays visible as a faded ghost and is never printed. **Finish with a level rim** ends the print on one flat revolution with the wave fading out, instead of following the top.
 
 **Layer seam** chooses where each layer starts. **Chained** follows the nearest seam from layer to layer; **Scatter** spreads the starts around the form; **Pinned** holds them at one angle you set.
 
-### 04 Weaves {#04-pattern}
+### 04 Pattern {#04-pattern}
 
 **Weave 1**, at the top of the section, is the pattern you shape below. **Add weave** lays another weave over it with its own shape, amplitude, wavelength, twist, extrusion track, wave depth, Clay along the wall, skip layers and fades, so a long slow wave can carry a fine one; a wall takes up to three. Click a weave's name and the controls below show that weave. **Use this weave** leaves a weave out of the print but keeps its settings, so you can compare the wall with it and without it. Weaves 2 and 3 have **Remove**; Weave 1 can only be switched off. The Pattern preview shows every weave together. Each ring holds a whole number of every weave's waves, so on a taper a long weave's count steps where the form narrows, and with more than one weave the line under Wavelength names those layers. Each weave has its own **Keep the same number of waves**, off until you switch it on: it stacks that weave's ridges up a taper instead of stepping, and its waves sit closer together where the form narrows.
 
@@ -107,6 +107,7 @@ The wave editor shows one wave, with a faded repeat either side so you can see h
 | **Wavelength** | Crest-to-crest spacing in millimetres. Auto makes it 3.5 coils. Each closed ring rounds to a whole number of waves so the seam closes; the line under it says how many fit the widest ring. **Keep the same number of waves**, just above that line, keeps that count all the way up each part of the form. |
 | **Twist** | How many wave cycles the pattern turns between one layer and the next. |
 | **Ribs · 0**, **Stagger · 0.5**, **Spiral · +0.1** | Three presets for Twist: crests stacked into ribs, staggered like bricks, or turned gradually into a rising spiral. |
+| **Rotate** | Turns the whole weave on the pot, in degrees: at 0 the ridges stand upright, at 90 they lie level round the pot, and a positive turn leans their tops to the left as you face the pot. The waves stay a wavelength apart across the ridges, so fewer fit round each layer, always a whole number so the seam closes. Twist leans the ridges too, but keeps the count round each layer and packs the ridges closer together. |
 
 <figure class="cl-photo cl-photo--tall" markdown>
 
@@ -123,7 +124,7 @@ The wave editor shows one wave, with a faded repeat either side so you can see h
 
 **Skip layers** leaves the weave you are on off some layers without restarting it, the other effects carrying on: a number of plain layers to start, then how many layers the pattern is on and off, then plain layers to end. **Fade in** and **Fade out**, just below those controls, soften the relief and clay changes at each active run's ends. With Skip layers off, they fade the start and end of the wall. Zero gives an immediate switch.
 
-Three buttons sit near the end of the section. **Save pattern** writes every Weave and Image to a file, including uploaded artwork, extrusion curves, skips and fades, along with this section's other settings except Pattern smoothness. **Load pattern** brings one back onto whatever form is on the table, replacing the Weaves and Images you had; Undo brings yours back. The form, its size and its settings stay as they are. **Restore pattern from G-code…** pulls the saved pattern out of a print file Clayline wrote: only the pattern comes across, not the model, the size, the layers, or the range. Dropping a print file Clayline saved on the box under 01 Form instead brings back every setting of that job, and with no model loaded, the form too when Clayline can make it.
+Three buttons sit near the end of the section. **Save pattern** writes every Weave and Image to a file, including uploaded artwork, extrusion curves, skips and fades, along with this section's other settings except Pattern smoothness. **Load pattern** brings one back onto whatever form is on the table, replacing the Weaves and Images you had; Undo brings yours back. The form, its size and its settings stay as they are. **Restore pattern from G-code…** pulls the saved pattern out of a print file Clayline wrote: only the pattern comes across, not the model, the size, the layers, or the range. Dropping a print file Clayline saved on the box under 02 Form instead brings back every setting of that job, and with no model loaded, the form too when Clayline can make it.
 
 **Pattern smoothness**, under **Advanced**, sets how finely the line follows the wave. Auto keeps it at half the coil width. Finer means smoother waves and heavier files. Changing it means slicing the form again.
 
@@ -145,8 +146,8 @@ relief uses the original 16-bit maps; the small previews are for browsing.
 Click **Add image** to create an Image, then choose **Browse images…** for the
 thumbnail gallery or **Upload image…** for your own artwork. The gallery shows
 each design's number and name; search either, or use **Paisleys** to see that
-set together. Choosing a design keeps the Image's placement, depth, clay flow,
-and other settings. Click an Image tab to edit it. **Use this Image** switches
+set together. Choosing a design, from the gallery or by upload, turns that Image on, and
+keeps its placement, depth, clay flow, and other settings. Click an Image tab to edit it. **Use this Image** switches
 its contribution off while keeping its settings; **Remove** takes it out, and
 Undo brings it back. Three Images can sit alongside the three Weaves.
 
@@ -178,8 +179,10 @@ to Scatter or Pinned. Before a form is measured, the requested size is kept and
 the fitted dimensions appear after slicing.
 
 **Place once** lays a single stencil against the wall. Width and height are in
-millimeters measured along the surface; the aspect lock keeps their proportions
-as you resize. Move its center around the piece or up the profile, including
+millimeters measured along the surface; **Keep image proportions when resizing**
+holds their proportions as you resize. **Scale (%)** grows or shrinks the stencil
+about its middle, **Rotate** turns it, and **Skew** leans it sideways, its top
+sliding one way and its bottom the other. Move its center around the piece or up the profile, including
 across the wrap. Flip either axis, invert the relief, or add an edge feather to
 bring a stamp gently back to the wall. Very wide stamps follow the nearest side
 of the wall, so inspect their footprint on narrow necks.
@@ -241,7 +244,7 @@ Cuts the model into rings. After that, the pattern controls play against the rea
 
 ### Saving your project
 
-**Save project…** under 01 Form, or **File → Save Project…** (Command-S), writes the whole job to one file: the model itself, every Weave and Image, original uploaded artwork and every setting, from the nozzle and layer height to each effect's depth, clay flow, skips and fades. **Open project…**, or **File → Open Project…** (Shift-Command-O), brings it all back as you left it, on this Mac or another. If the form was sliced when you saved it, Clayline slices it again, so the pattern is live in front of you straight away. **File → Open Recent** lists the last ten projects you opened or saved, and models, drawings and print files you opened, newest first; choose one to open it again. The box under 01 Form takes a saved project too. A project with more than one weave, with Weave 1 switched off, or with Keep the same number of waves on, needs Clayline 0.9.0 or later to open. Images and effect fades need Clayline 0.10.0 or later. Proportional Image sizing and its saved sizing intent need Clayline 0.11.0 or later.
+**Save project…** under 02 Form, or **File → Save Project…** (Command-S), writes the whole job to one file: the model itself, every Weave and Image, original uploaded artwork and every setting, from the nozzle and layer height to each effect's depth, clay flow, skips and fades. **Open project…**, or **File → Open Project…** (Shift-Command-O), brings it all back as you left it, on this Mac or another. If the form was sliced when you saved it, Clayline slices it again, so the pattern is live in front of you straight away. **File → Open Recent** lists the last ten projects you opened or saved, and models, drawings and print files you opened, newest first; choose one to open it again. The box under 02 Form takes a saved project too. A project with more than one weave, with Weave 1 switched off, or with Keep the same number of waves on, needs Clayline 0.9.0 or later to open. Images and effect fades need Clayline 0.10.0 or later. Proportional Image sizing and its saved sizing intent need Clayline 0.11.0 or later.
 
 A print file is not a project. It holds the finished path for the machine; Clayline can make a form from its printed surface, but that form is only what printed, pattern and all, so keep the project beside it to go on from the original model. **File → Export G-code…** (Shift-Command-E) is the one that writes a print file. **File → Export Mesh…**, or **Export mesh…** by the preview, offers two OBJ results. **Printed coils** saves the actual deposited paths with layer lines after slicing; the beads overlap and are not welded into one solid. **Designed surface** saves the whole placed form with geometric Weaves and Images, without bead lines, even before slicing. Flow-only changes affect Printed coils, not the surface. A selected print band never crops the designed form. Geometric surface export currently supports Layered walls with one star-shaped exterior and at most one hollow. It checks every sampled wall section within 0.15 mm. Vase mode/spiral rise, top-follow, split parts and unsupported or intersecting relief return a clear explanation; Printed coils remains available. With geometric effects off, it exports the original placed source triangles. OBJ dimensions are millimetres.
 

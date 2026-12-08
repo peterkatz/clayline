@@ -53,12 +53,13 @@
     amplitude: "Amplitude has no visible effect while the wave is flat.",
     wavelength: "Wavelength has no visible effect while the wave is flat.",
     twist: "Amplitude, Wavelength, Twist and Wave depth have no visible effect while the wave is flat.",
+    rotate: "Rotate has no visible effect while the wave is flat.",
     followForm: "Form following has no visible effect while the wave is flat.",
-    extrusionPhase: "Extrusion phase has no effect while the extrusion track is flat.",
-    // A shaped extrusion track still swells the clay at the weave's own count
+    extrusionPhase: "Phase has no effect while the clay track is flat.",
+    // A shaped clay track still swells the clay at the weave's own count
     // with a flat wave, so only both flat leave the switch nothing to do.
     holdWaveCount:
-      "Keep the same number of waves has no visible effect while the wave and its extrusion track are flat.",
+      "Keep the same number of waves has no visible effect while the wave and its clay track are flat.",
     // Overlap sets the spacing of DENSE fill only: the bottom, a solid
     // interior, and an infill's base and cap skins. A sparse infill rib is
     // spaced by infill_spacing_beads and never touches overlap_fraction —
@@ -89,7 +90,7 @@
     // strips it for the same reason it strips the bottom and vase mode, and
     // this is where the strip is said out loud.
     interiorProfileBlendCleared:
-      "This pattern was fitted with profile blend, which rides the wall up and down in Z while a filled interior lays its fill flat. Profile blend is off for this print; choose Hollow to have it back.",
+      "This texture raises and lowers the wall as it climbs, which a filled interior can't follow. That part is off for this print; choose Hollow to have it back.",
     vaseModeNeedsHollow:
       "Vase mode climbs in one unbroken coil, and a filled interior would break out of it "
       + "once every turn. Choose a hollow interior to climb in one coil again.",
@@ -101,8 +102,11 @@
     stackNeedsLayers:
       "Vase mode climbs in one unbroken coil, so there are no layers of one piece to print ahead. Turn Vase mode off to stack pieces.",
     stackProfileBlend:
-      "This pattern was fitted with profile blend, which rides the wall up and down, so a layer has no one height to clear the nozzle from. Choose another pattern to stack pieces.",
+      "This texture raises and lowers the wall as it climbs, so a layer has no one height for the nozzle to clear. Choose another pattern to stack pieces.",
   });
+  // Rotate's one line under its slider (requested 2026-12-07); its tooltip
+  // says how it differs from Twist.
+  const ROTATE_HINT = "Rotate turns the whole weave, keeping its waves the same size.";
 
   // How far the nozzle sticks out when the potter has not measured it, and
   // the range the engine accepts (weave_models.NOZZLE_CLEARANCE_*).
@@ -502,8 +506,8 @@
   }
 
   // Plain-language caption for the export line once the exact path has
-  // settled and passed its export checks. The short id lets an artist
-  // confirm the preview and the downloaded file are the same build.
+  // settled and passed its export checks. The file's hash stays off the
+  // screen: it means nothing to a potter.
   function supportReviewState(payload) {
     const analysis = payload?.support_analysis;
     if (analysis?.unresolved || analysis?.complete === false
@@ -513,11 +517,11 @@
     return "clear";
   }
 
-  function exportReadyText(hash, payload) {
+  function exportReadyText(_hash, payload) {
     const review = supportReviewState(payload);
     const note = review === "unresolved" ? "Supports could not be checked. "
       : review === "remaining" ? "Some places still lean out. " : "";
-    return `${note}This is the exact file you'll download · id ${(hash || "audited").slice(0, 12)}`;
+    return `${note}This is the file you'll download.`;
   }
 
   function setFinalPathStatus(payload) {
@@ -530,10 +534,35 @@
 
   function errorMessage(payload, response) {
     const detail = payload && payload.detail;
-    if (detail && typeof detail === "object") return detail.message || `Request failed (${response.status}).`;
+    if (detail && typeof detail === "object") return detail.message || "Something went wrong. Try again.";
     if (typeof detail === "string" && detail) return detail;
     if (payload && typeof payload.message === "string") return payload.message;
-    return `Request failed (${response.status}).`;
+    // The status code goes to the console, never the screen.
+    console.error(`Mesh Mode request failed (${response.status}).`);
+    return "Something went wrong. Try again.";
+  }
+
+  // A failure shows one plain sentence. A sentence written for the potter is
+  // shown as it is: one this page made with plainError, or a refusal the
+  // server sends as a structured detail with its own message (app.py words
+  // those for the artist). Anything else, a bare server reason or a script
+  // error, goes to the console only.
+  function plainError(message) {
+    const error = new Error(message);
+    error.plain = true;
+    return error;
+  }
+
+  function refusalIsWorded(payload) {
+    const detail = payload && payload.detail;
+    return Boolean(detail && typeof detail === "object"
+      && typeof detail.message === "string" && detail.message);
+  }
+
+  function failureText(sentence, error) {
+    if (error?.plain && error.message) return error.message;
+    if (error) console.error(error);
+    return sentence;
   }
 
   async function jsonResponse(response) {
@@ -545,6 +574,7 @@
     });
     if (!response.ok) {
       const error = new Error(errorMessage(payload, response));
+      error.plain = refusalIsWorded(payload);
       error.status = response.status;
       error.code = payload?.detail?.code || null;
       error.data = (payload?.detail && typeof payload.detail === "object" && payload.detail.data) || null;
@@ -627,6 +657,12 @@
       S.formImageFits = null;
       renderImageFit();
     }
+    if (mode === "weave" && S.printerChangedOnWall) {
+      // The printer was changed on a wall: the form here is placed for it
+      // now that it is seen again, as it would have been at the change.
+      S.printerChangedOnWall = false;
+      scheduleMesh();
+    }
     if (mode === "weave" && S.patternChangedOnWall) {
       // The Weaves and Images were changed on a wall: the form here is
       // checked against them now that it is seen again.
@@ -690,6 +726,7 @@
     setControlValue("#weaveFlowCoves", (root.flow_coves ?? 1) - 1);
     setControlValue("#weaveWavelength", root.wavelength);
     setControlValue("#weaveTwist", root.twist);
+    setControlValue("#weaveWaveRotate", root.rotate_deg ?? 0);
     setControlValue("#weaveExtrusionPhase", root.extrusion_phase_offset);
     setControlValue("#weaveBottomLayers", root.bottom_layers);
     $("#weaveBottomAlternate").checked = root.bottom_alternate === true;
@@ -733,7 +770,8 @@
       const payload = await jsonResponse(await fetch(API.defaults));
       applyWeaveDefaults(payload.defaults?.weave);
     } catch (error) {
-      $("#weaveSettleFootnote").textContent = `Defaults unavailable — using visible fallbacks. ${error.message}`;
+      console.error(error);
+      $("#weaveSettleFootnote").textContent = "Couldn't read the starting settings, so the ones shown are standard values. Close and reopen Clayline if something looks off.";
     }
   }
 
@@ -747,7 +785,7 @@
       (payload.profiles || []).forEach((profile) => {
         const option = document.createElement("option");
         option.value = profile.name;
-        option.textContent = `${profile.label} · ${profile.verified ? "verified" : "community specs"}`;
+        option.textContent = `${profile.label} · ${profile.verified ? "tested by Clayline" : "not tested yet"}`;
         select.append(option);
       });
       if ([...select.options].some((option) => option.value === selected)) select.value = selected;
@@ -947,6 +985,10 @@
       settings.flow_coves = flowCoves;
     }
     applyWeaveOneSwitch(settings);
+    // Rotate (requested 2026-12-07) is written only when Weave 1 is turned, so
+    // every unturned pattern sends the bytes it always did.
+    const rotate = weaveOneNumber("#weaveWaveRotate", 0);
+    if (rotate !== 0) settings.rotate_deg = rotate;
     return withExtraWeaves({
       schema: "clayline.weave-pattern",
       version,
@@ -1213,9 +1255,9 @@
   ]);
 
   // v2 exactly when the pattern carries something Clayline 0.8.3 cannot read:
-  // extra weaves, Weave 1's own switch turned off, or any weave keeping the
-  // same number of waves (with extra weaves it is v2 already, so Weave 1's
-  // own switch is the one left to ask).
+  // extra weaves, Weave 1's own switch turned off, any weave keeping the same
+  // number of waves, or Weave 1 turned by Rotate (with extra weaves it is v2
+  // already, so Weave 1's own settings are the ones left to ask).
   function weaveSettingsSchemaFor(patternJson, supports = null) {
     if (supports && typeof supports === "object") return WEAVE_SETTINGS_SCHEMA_V3;
     try {
@@ -1223,6 +1265,7 @@
       const weaves = pattern?.extra_weaves;
       return (Array.isArray(weaves) && weaves.length) || pattern?.settings?.wave_on === false
         || pattern?.settings?.hold_wave_count === true
+        || (Number(pattern?.settings?.rotate_deg) || 0) !== 0
         ? WEAVE_SETTINGS_SCHEMA_V2
         : WEAVE_SETTINGS_SCHEMA;
     } catch (_error) {
@@ -1626,7 +1669,7 @@
     window.claylineViewport3d?.setMesh?.([], []);
     window.claylineScrubber?.detach();
     $("#weaveFileSummary").textContent = "No model loaded";
-    $("#weaveModelFacts").textContent = "Mesh units and watertightness appear once the mesh loads.";
+    $("#weaveModelFacts").textContent = "The model's size and any holes in it show once it loads.";
     $("#weaveModelSize").hidden = true;
     forgetModelPanels();
     invalidateExact("Load a mesh to begin.");
@@ -1661,7 +1704,7 @@
     setControlValue("#weaveRangeTo", 1);
     $("#weaveFitButton").disabled = true;
     $("#weavePreviewTitle").textContent = "No mesh staged";
-    $("#weaveSliceFacts").replaceChildren(factSpan("Layers —"), factSpan("Rings —"), factSpan("Samples —"));
+    $("#weaveSliceFacts").replaceChildren(factSpan("Layers —"));
     $("#weavePhysicalReadout").textContent = "Slice the form to see how many waves fit each ring.";
     $("#weaveAmplitudeReadout").textContent = swingReadoutText(null);
     $("#weaveRestoreStatus").textContent = restoreStatusDefault;
@@ -1906,7 +1949,7 @@
       ? (waiting.sentence || (waiting.model
         ? `Every setting came back from ${waiting.file}. Load the model it was sliced from to go on with the job.`
         : `Every setting came back from ${waiting.file}. Open the project it was made in, or load a model, to go on with the job.`))
-      : "Clayline slices it into real rings before any pattern is applied.";
+      : "Clayline slices it into layers first, then the pattern goes on.";
     $("#weaveEmptyChooseModelButton").hidden = !waiting;
   }
 
@@ -2044,7 +2087,7 @@
     button.textContent = "Check again";
   }
 
-  function invalidateExact(message = "Inputs changed — rebuilding the final path.") {
+  function invalidateExact(message = "Something changed — updating the print.") {
     dropFinalPath();
     S.exactResult = null;
     clearSupportResult();
@@ -2095,7 +2138,7 @@
     S.sliceFromCache = false;
     forgetSliceReadouts();
     renderBaseLine();
-    busy("Reading mesh triangles…");
+    busy("Reading your model…");
     // The step this placement belongs to, read now: the model may be moved
     // again before the engine answers.
     const meshKey = meshKeyOf(weaveHistoryEntry());
@@ -2176,7 +2219,7 @@
     S.slice = null;
     S.sliceFromCache = false;
     forgetSliceReadouts();
-    busy("Slicing aligned wall rings…");
+    busy("Slicing the form into layers…");
     const sliceKey = sliceKeyOf(weaveHistoryEntry());
     try {
       const body = JSON.stringify(slicePayload());
@@ -2271,8 +2314,8 @@
     if (grid) {
       const term = document.createElement("span");
       const definition = document.createElement("strong");
-      term.textContent = "State";
-      definition.textContent = "No final path yet";
+      term.textContent = "Status";
+      definition.textContent = "Not sliced yet";
       grid.replaceChildren(term, definition);
     }
     $("#weaveParameterDump")?.replaceChildren();
@@ -2348,7 +2391,7 @@
       S.busy = true;
       setExactExportsEnabled(false);
       renderSupportResult(null);
-      startCheckProgress(sequence, S.supports.enabled ? "Building supports" : "Building path");
+      startCheckProgress(sequence, S.supports.enabled ? "Building supports" : "Building the print");
       syncSettleButton();
       // If a rough trace is still on screen, show that its exact replacement
       // is actively being calculated. No rough stamp means the toolbar's
@@ -2386,12 +2429,16 @@
         if (error.code === "weave_work_cancelled") { stopCheck(); return; }
         if (!(await recoverFromExpiredSession(error))) {
           recordInteriorRefusal(error);
+          // The engine's own finding is for the console only; the potter
+          // reads the one plain sentence above it.
+          const technical = error.data?.technical?.message || null;
+          if (technical) console.error(technical);
           showWeaveState(
             "error",
             error.message,
             error.status,
             error.data?.recovery_action || null,
-            error.data?.technical?.message || null,
+            null,
           );
         }
       }
@@ -2431,7 +2478,7 @@
   async function finalizeExact(preparedPayload, controller, sequence, workId) {
     if (controller.signal.aborted || sequence !== S.sequence.modulate) return;
     if (!preparedPayload?.prepared_id) {
-      throw new Error("The exact geometry response did not include its audit identity.");
+      throw new Error("The print file check didn't finish. Try again.");
     }
     startCheckProgress(sequence, "Checking the print file");
     $("#weaveExportIdentity").textContent = "Checking the print file. Download unlocks when it passes.";
@@ -2468,9 +2515,9 @@
       ? exportReadyText(finalized.gcode_sha256, finalized)
       : (finalized.support_error
         ? "Supports could not be built with these settings. Change one and they build again."
-        : "Artifact audit did not produce an exportable exact result.");
+        : "The print file didn't pass its check, so there is nothing to download yet. See the warnings below.");
     if (exportable) setFinalPathStatus(finalized);
-    else setStatus(finalized.support_error ? "Supports could not be built" : "Audit stopped", "error");
+    else setStatus(finalized.support_error ? "Supports could not be built" : "Check stopped", "error");
     syncGcodeButton();
     if ((GPANEL.open || GPANEL.reopen) && exportable && GPANEL.resultId !== finalized.result_id) {
       GPANEL.reopen = false;
@@ -2522,7 +2569,7 @@
     S.sliceDirty = Boolean(S.mesh);
     S.sliceFromCache = false;
     forgetSliceReadouts();
-    invalidateExact("Slice settings changed — choose Slice form to rebuild the rings.");
+    invalidateExact("Slice settings changed — choose Slice form to slice again.");
     if (S.mesh) {
       // What was just stopped no longer ends itself, so its view and its greyed
       // buttons end here. A model still being read has no S.mesh yet and keeps both.
@@ -2665,11 +2712,11 @@
       Number.isFinite(Number(rebuilt.bead_width_mm))
         ? `its flow suggests ${Number(rebuilt.bead_width_mm).toFixed(1)} mm coils`
         : null,
-      "pattern set plain",
+      "pattern off",
     ].filter(Boolean).join(" · ");
     const notes = Array.isArray(rebuilt.notes) ? rebuilt.notes.join(" ") : "";
     setWeaveProjectStatus(
-      `Rebuilt the form from ${rebuilt.source_name}: the wall at the coil centreline, ${rebuilt.layer_count} layers of ${layer.toFixed(2)} mm. The pattern starts plain because the file's own texture is in the surface. ${notes}`.trim(),
+      `Made a form from ${rebuilt.source_name}: ${rebuilt.layer_count} layers of ${layer.toFixed(2)} mm. The pattern is off because the print file already has its own texture. ${notes}`.trim(),
     );
     return facts;
   }
@@ -2686,10 +2733,9 @@
     $("#weaveModelFacts").textContent = [
       // A model coming back for an Undo or Redo keeps the step's own numbers.
       adopt ? applyRebuiltPrintFile(payload.rebuilt_from_print_file) : null,
-      `${Number(honesty.triangle_count || 0).toLocaleString()} triangles`,
-      honesty.watertight ? "watertight" : `${honesty.hole_count ?? "?"} mesh holes`,
-      honesty.assumed_units ? `assumed ${honesty.assumed_units}` : null,
       Number.isFinite(height) ? `${height.toFixed(1)} mm tall` : null,
+      honesty.watertight ? null : "has holes in the surface",
+      honesty.assumed_units ? `assumed ${honesty.assumed_units}` : null,
     ].filter(Boolean).join(" · ");
     renderWarnings(payload.warnings || [], false);
     renderMeshPreviewTitle();
@@ -2700,8 +2746,6 @@
     const facts = stats.slice || {};
     $("#weaveSliceFacts").replaceChildren(
       factSpan(`Layers ${facts.layer_count ?? "—"}`),
-      factSpan(`Rings ${facts.ring_count ?? "—"}`),
-      factSpan(`Samples ${facts.point_count ?? "—"}`),
     );
     $("#weaveStatLayers").textContent = String(facts.layer_count ?? "—");
     $("#weavePreviewTitle").textContent = `${S.file?.name || "Mesh"} · ${facts.layer_count ?? "—"} sliced layers`;
@@ -2832,10 +2876,14 @@
     const step = numberValue("#weaveLayerHeight", 1.5);
     const sourceFirstZ = firstZ + (selected[0] - 1) * step;
     const sourceLastZ = firstZ + (selected[1] - 1) * step;
-    let truth = serverRange?.truth && serverRange.from === selected[0]
-      && serverRange.to === selected[1]
-      ? serverRange.truth
-      : `printing layers ${selected[0]}–${selected[1]} of ${S.rangeTotal}, rebased to the bed`;
+    // The engine's own range sentence is written into the print file's
+    // header, so it keeps its words there; the screen says the same range
+    // in plain words, with the engine's layer count when its range matches.
+    const rangeTotal = serverRange?.truth && serverRange.from === selected[0]
+      && serverRange.to === selected[1] && Number.isInteger(serverRange.total)
+      ? serverRange.total
+      : S.rangeTotal;
+    let truth = `printing layers ${selected[0]}–${selected[1]} of ${rangeTotal}, starting on the bed`;
     const emergence = S.islandEmergence;
     const crownActive = Boolean(
       S.crownFinish?.applied
@@ -2943,7 +2991,7 @@
       button.disabled = true;
       button.classList.remove("is-active");
       button.setAttribute("aria-pressed", "false");
-      button.title = "This path has no local flow variation to color.";
+      button.title = "Every part of this path lays the same amount of clay, so there is nothing to color.";
       legend.hidden = true;
       return;
     }
@@ -2951,7 +2999,7 @@
     button.disabled = false;
     button.classList.toggle("is-active", active);
     button.setAttribute("aria-pressed", String(active));
-    button.title = "Color the clay line by flow \u2014 see where the extrusion track pushes more or less clay per millimetre.";
+    button.title = "Color the line by how much clay it lays, to see where more or less clay goes on the wall.";
     legend.textContent = `flow ${range.min.toFixed(2)}\u00d7\u2013${range.max.toFixed(2)}\u00d7`;
     legend.hidden = !active;
   }
@@ -3144,7 +3192,7 @@
       host.replaceChildren();
       const empty = document.createElement("p");
       empty.className = "quiet-empty";
-      empty.textContent = "The 3D viewport failed to load (three.js missing).";
+      empty.textContent = "The 3D view couldn't start. Close and reopen Clayline.";
       host.append(empty);
       return null;
     }
@@ -3159,7 +3207,7 @@
       window.claylineViewport3d.setMesh([], []);
       const empty = document.createElement("p");
       empty.className = "quiet-empty";
-      empty.textContent = "The backend returned no placed-mesh display copy.";
+      empty.textContent = "The form couldn't be drawn. Try loading it again.";
       host.append(empty);
       return null;
     }
@@ -3675,7 +3723,12 @@
     $("#weavePhysicalReadout").textContent = readout?.label
       || "Slice the form to see how many waves fit each ring.";
     $("#weaveAmplitudeReadout").textContent = swingReadoutText(view.amplitude_readout);
-    $("#weaveStatWaves").textContent = pattern.readout?.widest?.waves ?? "—";
+    // An open ring or a wall tile can fit a fraction of a wave: one decimal
+    // place on screen, and a whole count stays whole.
+    const widestWaves = Number(pattern.readout?.widest?.waves ?? NaN);
+    $("#weaveStatWaves").textContent = Number.isFinite(widestWaves)
+      ? String(Math.round(widestWaves * 10) / 10)
+      : "—";
     $("#weaveTwistOutput").textContent = `${Number(view.settings?.twist_cycles_per_layer ?? numberValue("#weaveTwist", 0)).toFixed(2)} cycles · ${Number(view.settings?.twist_degrees_per_layer ?? numberValue("#weaveTwist", 0) * 360).toFixed(0)}°`;
     renderCombinedSwing(pattern);
     S.unrolled = pattern.unrolled || null;
@@ -3716,12 +3769,12 @@
     const grid = $("#weaveAuditGrid");
     grid.replaceChildren();
     const facts = [
-      ["State", payload.finalizing === true
-        ? "Geometry exact · audit pending"
+      ["Status", payload.finalizing === true
+        ? "Checking the print file"
         : (payload.quality === "settle" ? "Final path" : "Rough preview")],
-      ["Print path", window.claylineUnits.fmt(Number(totals.print_path_mm), 1)],
+      ["Clay laid", window.claylineUnits.fmt(Number(totals.print_path_mm), 1)],
       ["Travel", window.claylineUnits.fmt(Number(totals.travel_path_mm), 1)],
-      ["Profile", S.mesh?.profile_name || $("#weaveProfile").value],
+      ["Printer", S.mesh?.profile_name || $("#weaveProfile").value],
     ];
     facts.forEach(([label, value]) => {
       const term = document.createElement("span");
@@ -3734,10 +3787,116 @@
     dump.replaceChildren();
     const pattern = patternObject();
     Object.entries(pattern.settings).forEach(([key, value]) => {
+      const text = settingRowText(key, value);
+      if (!text) return;
       const row = document.createElement("div");
-      row.textContent = `${key.replaceAll("_", " ")} · ${value}`;
+      row.textContent = text;
       dump.append(row);
     });
+  }
+
+  // The settings list under Job details names each setting the way its
+  // control is named on screen, with numbers rounded. A setting with no
+  // control of its own, or one that holds a list, is left out.
+  const SETTING_ROWS = Object.freeze({
+    amplitude: ["Amplitude", "length"],
+    wavelength: ["Wavelength", "length"],
+    twist: ["Twist", "number"],
+    rotate_deg: ["Rotate", "degrees"],
+    extrusion_phase_offset: ["Phase", "number"],
+    wave_on: ["Use this weave", "switch"],
+    hold_wave_count: ["Keep the same number of waves", "switch"],
+    follow_lobes: ["On the lobes", "number"],
+    follow_coves: ["In the coves", "number"],
+    flow_lobes: ["Flow on lobes", "number"],
+    flow_coves: ["Flow in coves", "number"],
+    fade_in_layers: ["Fade in", "number"],
+    fade_out_layers: ["Fade out", "number"],
+    layer_skip_enabled: ["Skip layers", "switch"],
+    layer_skip_start: ["Start plain", "number"],
+    layer_skip_on: ["Pattern on", "number"],
+    layer_skip_off: ["Pattern off", "number"],
+    layer_skip_end: ["End plain", "number"],
+    z_blend: ["Vase mode", "switch"],
+    follow_top_edge: ["Z-blend", "switch"],
+    top_follow_slope_multiplier: ["Z-blend reach", "times"],
+    level_rim: ["Finish with a level rim", "switch"],
+    seam: ["Layer seam", "word"],
+    pinned_seam_angle: ["Pinned angle", "degrees"],
+    interior: ["Inside", "word"],
+    solid_pattern: ["Solid pattern", "word"],
+    infill_pattern: ["Infill pattern", "word"],
+    infill_spacing_beads: ["Rib spacing", "number"],
+    infill_angle_deg: ["Rib angle", "degrees"],
+    infill_base_layers: ["Base layers", "number"],
+    infill_cap_layers: ["Roof layers", "number"],
+    infill_ramp_layers: ["Roof ramp layers", "number"],
+    bottom_layers: ["Bottom layers", "number"],
+    overlap_fraction: ["Fill overlap", "number"],
+    bottom_alternate: ["Alternate bottom direction", "switch"],
+    stack_pieces: ["Stack pieces", "switch"],
+    nozzle_clearance_mm: ["Nozzle sticks out", "length"],
+  });
+
+  function settingRowText(key, value) {
+    const row = SETTING_ROWS[key];
+    if (!row || value == null || typeof value === "object") return "";
+    const [name, kind] = row;
+    if (kind === "switch") return `${name} · ${value ? "On" : "Off"}`;
+    if (kind === "word") {
+      const word = String(value);
+      return word ? `${name} · ${word.charAt(0).toUpperCase()}${word.slice(1)}` : "";
+    }
+    const number = Number(value);
+    if (!Number.isFinite(number)) return "";
+    if (kind === "length") return `${name} · ${window.claylineUnits.fmt(number, 1)}`;
+    if (kind === "degrees") return `${name} · ${Number(number.toFixed(1))}°`;
+    if (kind === "times") return `${name} · ${number.toFixed(2)}×`;
+    return `${name} · ${Number(number.toFixed(2))}`;
+  }
+
+  // Each group of warnings is headed in plain words; the engine's code for
+  // it never reaches the screen. A code with no title here reads as a
+  // general heading, and each spot's own sentence still says what it is.
+  const WARNING_TITLES = Object.freeze({
+    open_ring: "Wall not closed",
+    thin_ring: "Ring too small to print",
+    out_of_bed: "Off the bed",
+    overhang: "Leans out too far",
+    pinch: "Wall pinches in",
+    island_change: "Form splits or joins",
+    pieces_apart: "Pieces apart",
+    lead_in_ring: "Lead-in ring changed",
+    wave_undersampled: "Wave finer than the path can draw",
+    wave_finer_than_bead: "Wave finer than the coil",
+    top_follow_limit: "Top edge too steep to follow",
+    top_follow_experimental: "Z-blend reach is experimental",
+    top_follow_eased: "Top edge eased",
+    curtain_stops_short: "A curtain stops short",
+    start_rebased: "Print starts higher up the form",
+    infill_drift: "Ribs shift from layer to layer",
+    infill_ramp_bridge: "Roof ramp crosses open air",
+    infill_unribbed_island: "Part with no ribs",
+    infill_no_ribs: "No ribs: every layer is a skin",
+    interior_unfilled_island: "Part printed as wall only",
+    interior_unwelded_seam: "Fill can't reach the seam",
+    bottom_unwelded_wall: "Bottom doesn't join its wall",
+    bottom_on_outline: "Bottom laid on its outline",
+    bottom_layer_by_layer: "Bottom laid one layer at a time",
+    interior_thread_broken: "The line breaks here",
+    wall_over_ribs: "Wall over open ribs",
+    extra_weave_clay_held: "Clay held back",
+    over_void: "Clay over empty air",
+    tight_radius: "Tight bend",
+    lap: "Line crosses itself",
+    under_spaced: "Lines too close together",
+    open_end: "Open end",
+    dropped_element: "Part left out",
+    assumed_units: "Units assumed",
+  });
+
+  function warningTitle(code) {
+    return WARNING_TITLES[code] || "Worth a look";
   }
 
   function renderWarnings(warnings, settled, supportAnalysis = null, supportError = "", pending = false) {
@@ -3748,15 +3907,15 @@
       || supportReviewState({ support_analysis: supportAnalysis }) === "unresolved"
       || supportAnalysis?.targets_met === false;
     $("#weaveWarningBadge").textContent = String(warnings.length + (supportCount || Number(supportUnresolved)));
-    $("#weaveWarningScope").textContent = settled ? "on the final path" : "source layers";
+    $("#weaveWarningScope").textContent = settled ? "in the print" : "on your form";
     if (!warnings.length) {
       const empty = document.createElement("p");
       empty.className = "quiet-empty";
-      empty.textContent = pending ? "Final path checks are still running."
+      empty.textContent = pending ? "Still checking the print."
         : supportCount
         ? `${supportCount} ${supportCount === 1 ? "place still leans" : "places still lean"} out. See Supports below.`
         : supportUnresolved ? "Supports need a look. See Supports below."
-        : settled ? "No warnings on the final path." : "No mesh or slice warnings.";
+        : settled ? "No warnings for this print." : "No mesh or slice warnings.";
       list.append(empty);
       return;
     }
@@ -3780,7 +3939,8 @@
       const body = document.createElement("div");
       body.className = "warning-row-body";
       const heading = document.createElement("strong");
-      heading.textContent = code.replaceAll("_", " ");
+      const title = warningTitle(code);
+      heading.textContent = title;
       const count = document.createElement("span");
       count.className = "warning-cause-count";
       count.textContent = `${spots.length} ${spots.length === 1 ? "spot" : "spots"}`;
@@ -3798,13 +3958,13 @@
       const previous = document.createElement("button");
       previous.type = "button";
       previous.textContent = "Previous";
-      previous.setAttribute("aria-label", `Previous ${code.replaceAll("_", " ")} spot`);
+      previous.setAttribute("aria-label", `Previous spot: ${title}`);
       const position = document.createElement("output");
       position.setAttribute("aria-live", "polite");
       const next = document.createElement("button");
       next.type = "button";
       next.textContent = "Next";
-      next.setAttribute("aria-label", `Next ${code.replaceAll("_", " ")} spot`);
+      next.setAttribute("aria-label", `Next spot: ${title}`);
       controls.append(previous, position, next);
       const action = spots.find((spot) => spot.action?.kind === "apply_safe_amplitude")?.action;
       const actionButton = document.createElement("button");
@@ -3817,7 +3977,7 @@
             applySafeSwing(action);
             beginMetric();
             syncControls();
-            invalidateExact("Safe swing applied — rebuilding the final path.");
+            invalidateExact("Safe swing applied — updating the print.");
             scheduleModulation("settle");
             return;
           }
@@ -3825,7 +3985,7 @@
           setControlValue("#weaveAmplitude", Number(action.amplitude_mm).toFixed(1));
           beginMetric();
           syncControls();
-          invalidateExact("Safe amplitude applied — rebuilding the final path.");
+          invalidateExact("Safe amplitude applied — updating the print.");
           scheduleModulation("settle");
         });
       }
@@ -3833,13 +3993,13 @@
       let index = 0;
       const showSpot = () => {
         const warning = spots[index];
-        message.textContent = warning.message || "Flagged on the final path";
+        message.textContent = warning.message || "Worth a look at this spot.";
         const point = warning.point;
-        const provenance = warning.provenance?.element_id;
         const layer = warning.source_layer ?? warning.layer;
+        // A warning's internal element id stays off the screen.
         location.textContent = point
           ? `X ${Number(point.x).toFixed(2)} · Y ${Number(point.y).toFixed(2)}`
-          : provenance || (layer == null ? "On the final path" : `Layer ${layer}`);
+          : (layer == null ? "On the printed path" : `Layer ${layer}`);
         position.textContent = `${index + 1} / ${spots.length}`;
         previous.disabled = index === 0;
         next.disabled = index === spots.length - 1;
@@ -3878,7 +4038,7 @@
   // is each weave's own since 2026-10-18, after Pete's question quoted in
   // docs/plan-multi-weave.md.
   const WEAVE_OWN_CONTROLS = Object.freeze([
-    "#weaveAmplitude", "#weaveWavelength", "#weaveTwist", "#weaveExtrusionPhase",
+    "#weaveAmplitude", "#weaveWavelength", "#weaveTwist", "#weaveWaveRotate", "#weaveExtrusionPhase",
     "#weaveFollowLobes", "#weaveFollowCoves", "#weaveFlowLobes", "#weaveFlowCoves",
     "#weaveLayerSkipStart", "#weaveLayerSkipOn", "#weaveLayerSkipOff", "#weaveLayerSkipEnd",
     "#weaveFadeIn", "#weaveFadeOut",
@@ -4034,7 +4194,7 @@
   const WEAVE_ENTRY_SETTINGS_ORDER = Object.freeze([
     "amplitude", "wavelength", "twist", "extrusion_phase_offset", "follow_lobes", "follow_coves",
     "flow_lobes", "flow_coves",
-    ...WEAVE_RHYTHM_KEYS, "wavelength_follows_nozzle", "wave_on", "hold_wave_count",
+    ...WEAVE_RHYTHM_KEYS, "wavelength_follows_nozzle", "wave_on", "hold_wave_count", "rotate_deg",
   ]);
 
   function inKeyOrder(value, order) {
@@ -4093,6 +4253,8 @@
     }
     if (!$("#weaveUseWeave").checked) settings.wave_on = false;
     if ($("#weaveHoldWaveCount").checked) settings.hold_wave_count = true;
+    const rotate = numberValue("#weaveWaveRotate", 0);
+    if (rotate !== 0) settings.rotate_deg = rotate;
     return {
       name: S.wavePreset === "custom" ? "custom" : S.wavePreset,
       seed: S.patternSeed,
@@ -4143,6 +4305,7 @@
     setControlValue("#weaveAmplitude", settings.amplitude);
     setControlValue("#weaveWavelength", settings.wavelength);
     setControlValue("#weaveTwist", settings.twist);
+    setControlValue("#weaveWaveRotate", settings.rotate_deg ?? 0);
     setControlValue("#weaveExtrusionPhase", settings.extrusion_phase_offset);
     setControlValue("#weaveFollowLobes", (settings.follow_lobes ?? 1) - 1);
     setControlValue("#weaveFollowCoves", (settings.follow_coves ?? 1) - 1);
@@ -4396,7 +4559,7 @@
     // Selected straight away, so the new weave is the one being shaped.
     selectWeave(S.extraWeaves.length);
     beginMetric();
-    invalidateExact("Weave added — rebuilding the final path.");
+    invalidateExact("Weave added — updating the print.");
     scheduleModulation("settle");
   }
 
@@ -4418,7 +4581,7 @@
     refreshChosenWeave();
     armFlowColorForCurrentPattern();
     beginMetric();
-    invalidateExact("Weave removed — rebuilding the final path.");
+    invalidateExact("Weave removed — updating the print.");
     scheduleModulation("settle");
   }
 
@@ -4533,7 +4696,7 @@
       [
         "amplitude", "wavelength", "twist", "extrusion_phase_offset", "follow_lobes",
         "follow_coves", "flow_lobes", "flow_coves", "wavelength_follows_nozzle", "wave_on",
-        "hold_wave_count", ...WEAVE_RHYTHM_KEYS,
+        "hold_wave_count", "rotate_deg", ...WEAVE_RHYTHM_KEYS,
       ].forEach((key) => { if (key in settings) kept[key] = settings[key]; });
       return JSON.stringify([pattern?.name, pattern?.seed, pattern?.wave, pattern?.extrusion, kept]);
     };
@@ -4674,6 +4837,8 @@
     // Keep the same number of waves describes the pot's taper, not the wave,
     // so the texture leaves it as the potter set it.
     if (kept.hold_wave_count === true) settings.hold_wave_count = true;
+    // Rotate lays the weave on the wall, so a texture leaves it as set too.
+    if (Number(kept.rotate_deg) || 0) settings.rotate_deg = Number(kept.rotate_deg);
     const next = extraWeaveRecord({
       name: source.name,
       seed: Number.isInteger(source.seed) ? source.seed : null,
@@ -4689,7 +4854,7 @@
     drawAllEditors();
     weaveStateWriter?.schedule();
     armFlowColorForCurrentPattern();
-    invalidateExact(`${row.label} pattern loaded — rebuilding the final path.`);
+    invalidateExact(`${row.label} pattern loaded — updating the print.`);
     if (S.slice) scheduleModulation("settle");
     else wallHasThePattern(true);
     setStatus(`${row.label} · Weave ${S.selectedWeave + 1} pattern loaded`);
@@ -4712,10 +4877,10 @@
     syncTextureChips();
     drawAllEditors();
     beginMetric();
-    invalidateExact(`New noise for Weave ${S.selectedWeave + 1} — rebuilding the final path.`);
+    invalidateExact(`New noise for Weave ${S.selectedWeave + 1} — updating the print.`);
     scheduleModulation("settle");
     commitPendingWeaveEdit();
-    setStatus(`Noise seed ${seed} · Weave ${S.selectedWeave + 1}`);
+    setStatus(`New noise for Weave ${S.selectedWeave + 1}`);
   }
 
   function bindWeaveStrip() {
@@ -4825,12 +4990,16 @@
       drawAllEditors();
       beginMetric();
       weaveStateWriter?.schedule();
-      invalidateExact(`${action === "invert" ? "Wave inverted" : "Wave reversed"} — rebuilding the final path.`);
+      invalidateExact(`${action === "invert" ? "Wave inverted" : "Wave reversed"} — updating the print.`);
       scheduleModulation("settle");
       commitPendingWeaveEdit();
       setStatus(`${action === "invert" ? "Inverted" : "Reversed"} Weave ${index + 1}`);
     } catch (error) {
-      showWeaveState("error", `Wave ${action} failed. ${error.message}`, error.status);
+      showWeaveState(
+        "error",
+        failureText(`That wave couldn't be ${action === "invert" ? "inverted" : "reversed"}.`, error),
+        error.status,
+      );
     } finally {
       waveTransformPending = false;
       $$("[data-wave-action]").forEach((button) => { button.disabled = false; });
@@ -4875,13 +5044,13 @@
       );
       const canonical = payload.pattern?.canonical_json;
       if (typeof canonical !== "string") {
-        throw new Error("The backend did not return the preset pattern.");
+        throw new Error("The engine sent no pattern back for the boost.");
       }
       const pattern = JSON.parse(canonical);
       // Another weave chosen while the engine answered: this answer was not for it.
       if (S.selectedWeave !== weave) return;
       const boosted = weave === 0 ? pattern : pattern.extra_weaves?.[weave - 1];
-      if (!boosted) throw new Error(`The boost did not come back for Weave ${weave + 1}.`);
+      if (!boosted) throw plainError(`${label} couldn't be made for Weave ${weave + 1}. Try again.`);
       S.extrusionPreset = name;
       touchWeave();
       S.extrusion = clonePoints(
@@ -4898,7 +5067,7 @@
         scheduleModulation("settle");
       }
     } catch (error) {
-      showWeaveState("error", `${label} failed. ${error.message}`, error.status);
+      showWeaveState("error", failureText(`${label} couldn't be made. Try again.`, error), error.status);
     }
   }
 
@@ -4972,7 +5141,7 @@
       syncControls();
       weaveStateWriter?.schedule();
       armFlowColorForCurrentPattern();
-      invalidateExact(`${row.label} pattern loaded — rebuilding the final path.`);
+      invalidateExact(`${row.label} pattern loaded — updating the print.`);
       if (S.slice) scheduleModulation("settle");
       else wallHasThePattern(true);
       setStatus(`${row.label} · pattern loaded`);
@@ -4980,7 +5149,7 @@
         ? `${row.label} was adapted: it is fitted with vase mode, which a ${keptInterior.interior} interior cannot climb, so the fitted preset is no longer active. Its wave is loaded, and it prints with layer seams. Your flow, speed, nozzle, and ${keptInterior.interior} interior are untouched.`
         : `${row.description} ${row.provenance} Your flow, speed, nozzle, and ${keptInterior.interior} interior are untouched.`;
     } catch (error) {
-      showWeaveState("error", `Texture preset failed. ${error.message}`, error.status);
+      showWeaveState("error", failureText("That texture couldn't be applied.", error), error.status);
     }
   }
 
@@ -4989,7 +5158,7 @@
     try {
       const payload = await jsonResponse(await fetch(API.textures));
       if (payload.schema !== "clayline.ui.weave-textures.v1" || !Array.isArray(payload.presets)) {
-        throw new Error("The backend returned an unsupported texture catalog.");
+        throw plainError("The textures couldn't be loaded.");
       }
       S.textures = new Map(payload.presets.map((row) => [row.slug, row]));
       container.replaceChildren();
@@ -5004,7 +5173,8 @@
       });
     } catch (error) {
       container.textContent = "Fitted textures unavailable";
-      $("#weaveTextureHint").textContent = `Texture catalog failed to load. ${error.message}`;
+      console.error(error);
+      $("#weaveTextureHint").textContent = "The textures couldn't be loaded. Close and reopen Clayline to try again.";
     }
   }
 
@@ -5080,14 +5250,14 @@
     setDependencyDisabled("#weaveTopFollowSlope", !enabled, disabledReason);
     $("#weaveTopFollowSlopeOutput").textContent = `${multiplier.toFixed(2)}×`;
     const angle = topFollowSlopeAngle(multiplier);
-    const angleText = angle === null
-      ? "the current layer-height ÷ coil-thickness limit"
-      : `a maximum ${angle.toFixed(1)}° path-climb angle`;
+    const angleText = angle === null ? null : `a climb of at most ${angle.toFixed(0)}°`;
     const hint = $("#weaveTopFollowSlopeHint");
     hint.classList.toggle("is-caution", multiplier > 1);
     hint.textContent = multiplier > 1
-      ? `${multiplier.toFixed(2)}× allows ${angleText}. Less clay support is experimental — test a short rim before a full print.`
-      : `1.00× keeps the coil to ${angleText}: the usual climb for this coil and layer height.`;
+      ? `${multiplier.toFixed(2)}× allows ${angleText || "a steeper climb than usual"}. Less clay holds it up, so test a short rim before a full print.`
+      : angleText
+        ? `1.00× keeps the coil to ${angleText}, the usual climb for this coil and layer height.`
+        : "1.00× is the usual climb for this coil and layer height.";
     control.setAttribute("aria-valuetext", `${multiplier.toFixed(2)} times reach`);
   }
 
@@ -5202,8 +5372,8 @@
     const showClay = supportColorsRequested() && hasSupportPath;
     $("#weaveSupportLegendNeeds").hidden = !hasNeeds;
     $("#weaveSupportWarningsToggle").setAttribute("aria-pressed", String(showNeeds));
-    $("#weaveSupportWarningsToggle").title = `${showNeeds ? "Hide" : "Show"} span warnings (red dots)`;
-    $("#weaveSupportWarningsLabel").textContent = `Span warnings ${showNeeds ? "on" : "off"}`;
+    $("#weaveSupportWarningsToggle").title = `${showNeeds ? "Hide" : "Show"} overhang warnings (red dots)`;
+    $("#weaveSupportWarningsLabel").textContent = `Overhang dots ${showNeeds ? "on" : "off"}`;
     $("#weaveSupportLegendClay").hidden = !showClay;
     $("#weaveSupportLegendClayLabel").textContent = S.supportError
       ? "Supports not built"
@@ -5213,7 +5383,7 @@
     $("#weavePreviewTruth").textContent = S.supportError
       ? "Supports could not be built. Nothing to download yet."
       : guides.length ? "Dashed lines show where curtains will go."
-      : "The preview is the exact path the export writes";
+      : "This is the path your printer will follow.";
   }
 
   function updateSupportMarkers() {
@@ -5969,6 +6139,7 @@
     $("#weaveFlowCovesOutput").textContent = curvatureOffsetLabel(flowCoves, "flow");
     $("#weaveFlowOutput").textContent = `${flow.toFixed(2)}×`;
     $("#weaveTwistOutput").textContent = `${twist.toFixed(2)} cycles · ${(twist * 360).toFixed(0)}°`;
+    $("#weaveWaveRotateOutput").textContent = `${Math.round(numberValue("#weaveWaveRotate", 0))}°`;
     syncTopFollowSlopeControl();
     const rhythm = layerRhythmValues();
     $("#weaveLayerRhythmBlock").classList.toggle("is-enabled", rhythm.enabled);
@@ -5992,6 +6163,10 @@
     setDependencyDisabled("#weaveAmplitude", flat, DISABLED_REASONS.amplitude, "#weaveAmplitudeHint");
     setDependencyDisabled("#weaveWavelength", flat, DISABLED_REASONS.wavelength, "#weaveWavelengthHint");
     setDependencyDisabled("#weaveTwist", flat, DISABLED_REASONS.twist, "#weaveTwistHint");
+    // Rotate keeps its one line: the plain hint, or why it does nothing yet.
+    setDependencyDisabled("#weaveWaveRotate", flat, DISABLED_REASONS.rotate, null);
+    $("#weaveWaveRotateHint").hidden = false;
+    $("#weaveWaveRotateHint").textContent = flat ? DISABLED_REASONS.rotate : ROTATE_HINT;
     setDependencyDisabled(
       "#weaveFollowLobes",
       flat,
@@ -6013,7 +6188,12 @@
       button.disabled = flat;
       button.title = flat ? DISABLED_REASONS.twist : button.dataset.enabledTitle;
     });
-    $("#weaveWaveState").textContent = flat ? "flat · no wave" : `${S.wavePreset} · one wave`;
+    // The closed Pattern panel names the wave the way its chip does.
+    const waveWord = String(S.wavePreset || "custom");
+    const waveChip = $$("[data-wave-preset]").find((button) => button.dataset.wavePreset === waveWord);
+    $("#weaveWaveState").textContent = flat
+      ? "Flat"
+      : (waveChip?.textContent.trim() || `${waveWord.charAt(0).toUpperCase()}${waveWord.slice(1)}`);
 
     const extrusionFlat = extrusionIsFlat();
     setDependencyDisabled(
@@ -6074,18 +6254,18 @@
     // a switch the artist could no longer reach.
     if (interiorFills && zBlend.checked) zBlend.checked = false;
     $("#weaveZBlendHint").textContent = S.zBlendUnavailable
-      ? (S.zBlendHint || "Vase mode is unavailable; the backend did not provide a layer-specific reason.")
+      ? (S.zBlendHint || "Vase mode isn't available for this form.")
       : interiorFills
         ? DISABLED_REASONS.vaseModeNeedsHollow
         : S.islandEmergence
-          ? "One continuous wall below; Z relief grows through its rings to the split top."
+          ? "One continuous wall below; the coil rises and falls to follow the split top."
           : "The wall climbs in one continuous coil — no layer seams.";
     const levelRimDisabled = zBlend.disabled || !zBlend.checked;
     $("#weaveLevelRimNest").hidden = !zBlend.checked;
     syncStackControls();
     const levelRimHint = !$("#weaveLevelRim").checked && S.islandEmergence
-        ? "Off — the wall's Z contour follows the form's top"
-        : "Taper wobble to zero across one final top-Z revolution.";
+        ? "Off — the wall follows the form's top."
+        : "The wave fades out over the last turn so the rim ends level.";
     setDependencyDisabled(
       "#weaveLevelRim",
       levelRimDisabled,
@@ -6124,13 +6304,13 @@
   function syncProfileFacts() {
     const profile = S.profiles.get($("#weaveProfile").value);
     if (!profile) {
-      $("#weaveProfileFact").textContent = "Profile truth supplies speeds, bounds, start/end blocks, and pressure travel.";
+      $("#weaveProfileFact").textContent = "The printer sets the speeds, the work area and the start and end of the print.";
       return;
     }
     const bounds = profile.work_bounds || {};
     const trust = profile.verified
-      ? "verified printer profile"
-      : "community specs · not yet verified on hardware — check travels and bounds before running";
+      ? "Tested by Clayline"
+      : "Not tested on this printer yet. Watch the first print closely.";
     const facts = profile.facts ? ` · ${profile.facts}` : "";
     $("#weaveProfileFact").textContent = `${profile.label || profile.name} · ${trust}${facts}`;
     const hasBounds = [bounds.min_x, bounds.max_x, bounds.min_y, bounds.max_y]
@@ -6251,8 +6431,8 @@
     const charge = $("#weaveStartCharge");
     if (charge) {
       charge.placeholder = Number.isFinite(profile.start_charge_e)
-        ? `${profile.start_charge_e} (profile)`
-        : "profile";
+        ? `${profile.start_charge_e} (printer's amount)`
+        : "printer's amount";
     }
     applyNozzleFollows();
   }
@@ -6271,7 +6451,7 @@
       button.disabled = S.busy;
       $("#weaveSettleFootnote").textContent = S.sliceDirty
         ? "Slice controls changed. The rings rebuild only when you choose Slice form."
-        : "Mesh is placed. Review its facts, then explicitly slice the form.";
+        : "The form is on the bed. Check its size, then choose Slice form.";
     } else {
       button.disabled = true;
       $("#weaveSettleFootnote").textContent = "Sliced \u2014 the final path rebuilds automatically as you edit the pattern.";
@@ -6617,7 +6797,7 @@
         touchWeave();
         S.scope = null;
         beginMetric();
-        invalidateExact("Curve point added — rebuilding the final path.");
+        invalidateExact("Curve point added — updating the print.");
         syncControls();
       }
       event.preventDefault();
@@ -6644,7 +6824,7 @@
       touchWeave();
       S.scope = null;
       beginMetric();
-      invalidateExact("Curve changed — rough preview until you release.");
+      invalidateExact("Curve changed — sketch only until you let go.");
       syncControls();
       drawAllEditors();
       scheduleModulation("drag");
@@ -6710,7 +6890,7 @@
       touchWeave();
       S.scope = null;
       beginMetric();
-      invalidateExact("Curve point deleted — rebuilding the final path.");
+      invalidateExact("Curve point deleted — updating the print.");
       syncControls();
       drawAllEditors();
       scheduleModulation("settle");
@@ -6721,7 +6901,7 @@
   function applyCanonicalPattern(canonical, payload = null) {
     const pattern = typeof canonical === "string" ? JSON.parse(canonical) : canonical;
     if (!pattern || pattern.schema !== "clayline.weave-pattern" || ![1, 2, 3, 4].includes(pattern.version)) {
-      throw new Error("The backend did not return a supported Clayline Weave pattern.");
+      throw plainError("That pattern couldn't be read.");
     }
     // The pattern's own values are Weave 1's, so they land in Weave 1's
     // controls whichever weave was on screen.
@@ -6746,6 +6926,7 @@
     setControlValue("#weaveFlowCoves", (settings.flow_coves ?? 1) - 1);
     setControlValue("#weaveWavelength", settings.wavelength);
     setControlValue("#weaveTwist", settings.twist);
+    setControlValue("#weaveWaveRotate", settings.rotate_deg ?? 0);
     setControlValue("#weaveExtrusionPhase", settings.extrusion_phase_offset);
     setControlValue("#weaveBottomLayers", settings.bottom_layers);
     $("#weaveBottomAlternate").checked = Boolean(settings.bottom_alternate);
@@ -6818,7 +6999,7 @@
     const seed = nextNoiseSeed();
     // The noise is for the weave on screen when it was asked for (Weave 1 is 0).
     const weave = S.selectedWeave;
-    setStatus("Building seeded noise · backend");
+    setStatus("Making new noise…");
     try {
       const seeded = await jsonResponse(await fetch(API.pattern, {
         method: "POST",
@@ -6842,12 +7023,12 @@
       commitPendingWeaveEdit();
       applyCanonicalPattern(payload.pattern.canonical_json, payload.pattern);
       beginMetric();
-      invalidateExact("Noise regenerated by the backend — rebuilding the final path.");
+      invalidateExact("New noise made — updating the print.");
       scheduleModulation("settle");
       commitPendingWeaveEdit();
-      setStatus(payload.sliceCleared ? "Slice required" : `Noise seed ${seed} · backend canonical`);
+      setStatus(payload.sliceCleared ? "Slice required" : "New noise for Weave 1");
     } catch (error) {
-      showWeaveState("error", `Noise preset failed. ${error.message}`, error.status);
+      showWeaveState("error", failureText("New noise couldn't be made.", error), error.status);
     }
   }
 
@@ -6855,7 +7036,7 @@
     try {
       const payload = await canonicalPatternRequest();
       const canonical = payload.pattern?.canonical_json;
-      if (typeof canonical !== "string") throw new Error("Canonical pattern JSON was missing.");
+      if (typeof canonical !== "string") throw plainError("The pattern couldn't be saved.");
       const blob = new Blob([`${canonical}\n`], { type: "application/json" });
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
@@ -6863,9 +7044,9 @@
       link.download = `${(patternObject().name || "weave-pattern").replace(/[^a-z0-9_-]+/gi, "-")}.clayline-weave.json`;
       link.click();
       window.setTimeout(() => URL.revokeObjectURL(url), 0);
-      setStatus(payload.sliceCleared ? "Slice required" : "Pattern saved · canonical JSON");
+      setStatus(payload.sliceCleared ? "Slice required" : "Pattern saved");
     } catch (error) {
-      showWeaveState("error", `Pattern save failed. ${error.message}`, error.status);
+      showWeaveState("error", failureText("The pattern couldn't be saved.", error), error.status);
     }
   }
 
@@ -6880,14 +7061,14 @@
       applyCanonicalPattern(payload.pattern.canonical_json, payload.pattern);
       armFlowColorForCurrentPattern();
       beginMetric();
-      invalidateExact("Pattern loaded — rebuilding the final path.");
+      invalidateExact("Pattern loaded — updating the print.");
       scheduleModulation("settle");
       commitPendingWeaveEdit();
-      setStatus(payload.sliceCleared ? "Slice required" : "Pattern loaded · backend validated");
+      setStatus(payload.sliceCleared ? "Slice required" : "Pattern loaded");
       const takenOff = weavesTakenOffSentence(file.name, weavesBefore);
       if (takenOff) $("#weaveRestoreStatus").textContent = takenOff;
     } catch (error) {
-      showWeaveState("error", `Pattern load failed. ${error.message}`, error.status);
+      showWeaveState("error", failureText("The pattern couldn't be loaded.", error), error.status);
     } finally {
       $("#weavePatternFile").value = "";
       // The drop zone/file browse (H: mesh · saved G-code · saved pattern)
@@ -7061,14 +7242,15 @@
       applyCanonicalPattern(payload.pattern?.canonical_json, payload.pattern);
       armFlowColorForCurrentPattern();
       beginMetric();
-      invalidateExact("Pattern restored — rebuilding the final path.");
+      invalidateExact("Pattern restored — updating the print.");
       scheduleModulation("settle");
       commitPendingWeaveEdit();
       $("#weaveRestoreStatus").textContent = weavesTakenOffSentence(file.name, weavesBefore)
         || `Pattern restored from ${file.name}`;
     } catch (error) {
-      $("#weaveRestoreStatus").textContent = `Restore stopped: ${error.message}`;
-      showWeaveState("error", `Restoring the pattern failed. ${error.message}`, error.status);
+      const said = failureText("The pattern couldn't be restored.", error);
+      $("#weaveRestoreStatus").textContent = said;
+      showWeaveState("error", said, error.status);
     } finally {
       $("#weaveRestoreFile").value = "";
       $("#weaveFileInput").value = "";
@@ -7082,7 +7264,7 @@
     if (![...select.options].some((option) => option.value === profileName)) {
       const option = document.createElement("option");
       option.value = profileName;
-      option.textContent = `${profileName} · restored snapshot`;
+      option.textContent = `${profileName} · from the print file`;
       option.dataset.restoreProfile = "true";
       select.append(option);
     }
@@ -7517,8 +7699,7 @@
     }
     GPANEL.open = true;
     $("#weaveGcodePanel").hidden = false;
-    $("#weaveGcodeMeta").textContent =
-      `${GPANEL.lines.length.toLocaleString()} lines \u00b7 ${(result.gcode_sha256 || "").slice(0, 12)}`;
+    $("#weaveGcodeMeta").textContent = `${GPANEL.lines.length.toLocaleString()} lines`;
     syncGcodeFoldButton();
     renderGcodeWindow();
     startGcodeSync();
@@ -7677,7 +7858,9 @@
       const response = await fetch(result.obj_url || API.obj(result.result_id));
       if (!response.ok) {
         const payload = await response.json().catch(() => ({}));
-        throw new Error(errorMessage(payload, response));
+        const refused = new Error(errorMessage(payload, response));
+        refused.plain = refusalIsWorded(payload);
+        throw refused;
       }
       const blob = await response.blob();
       const url = URL.createObjectURL(blob);
@@ -7689,7 +7872,7 @@
       meshExportStatus("Printed coils exported. Dimensions are in millimetres.");
       return true;
     } catch (error) {
-      meshExportStatus(`Coil export: ${error.message}`, true);
+      meshExportStatus(failureText("The printed coils couldn't be exported.", error), true);
       return false;
     }
   }
@@ -7728,7 +7911,7 @@
       // that placement instead of using the previous mesh's cached id.
       if (S.timers.mesh !== null) await uploadMesh();
       else if (meshUploadPromise) await meshUploadPromise;
-      if (!S.mesh) throw new Error("Load a mesh before exporting its designed surface.");
+      if (!S.mesh) throw plainError("Load a mesh before exporting its designed surface.");
       const payload = JSON.stringify(designedSurfacePayload());
       const filename = S.file?.name || "clayline-mesh";
       meshExportStatus("Building and checking the designed surface…");
@@ -7738,12 +7921,14 @@
         body: payload,
       });
       if (!response.ok) {
+        // The surface export's refusals are written for the potter, each with
+        // its way out (surface_export.py), so they are shown as sent.
         const payload = await response.json().catch(() => ({}));
-        throw new Error(errorMessage(payload, response));
+        throw plainError(`The designed surface couldn't be exported. ${errorMessage(payload, response)}`);
       }
       if (S.timers.mesh !== null || meshUploadPromise
         || payload !== JSON.stringify(designedSurfacePayload())) {
-        throw new Error("The design changed while exporting. Export again for the current design.");
+        throw plainError("The design changed while exporting. Export again for the current design.");
       }
       const url = URL.createObjectURL(await response.blob());
       const link = document.createElement("a");
@@ -7754,7 +7939,7 @@
       meshExportStatus("Designed surface exported. Dimensions are in millimetres.");
       return true;
     } catch (error) {
-      meshExportStatus(`Surface export: ${error.message}`, true);
+      meshExportStatus(failureText("The designed surface couldn't be exported.", error), true);
       // Keep the current preview and coil export available after a refusal.
       return false;
     } finally {
@@ -7785,7 +7970,7 @@
     const name = desktopMeshFilename(payload?.name);
     const byteCount = decodedBase64Size(payload?.base64);
     if (!name || byteCount === null || byteCount > DESKTOP_MAX_MESH_BYTES) {
-      showWeaveState("error", "The desktop handoff was not one supported mesh within 1 GiB.", 400);
+      showWeaveState("error", "That file couldn't be opened. Choose one STL, OBJ, PLY or 3MF model under 1 GB.", 400);
       return false;
     }
     try {
@@ -7797,7 +7982,7 @@
       setMeshFile(new File([bytes], name, { type: "application/octet-stream" }));
       return true;
     } catch (_error) {
-      showWeaveState("error", "The desktop mesh bytes could not be decoded safely.", 400);
+      showWeaveState("error", "That model couldn't be read. Try opening it again.", 400);
       return false;
     }
   }
@@ -7820,7 +8005,7 @@
     const name = desktopPrintFileName(payload?.name);
     const byteCount = decodedBase64Size(payload?.base64);
     if (!name || byteCount === null || byteCount > DESKTOP_MAX_PRINT_FILE_BYTES) {
-      showWeaveState("error", "That print file could not be opened. Choose one G-code file no larger than 128 MiB.", 400);
+      showWeaveState("error", "That print file couldn't be opened. Choose one G-code file under 128 MB.", 400);
       return false;
     }
     try {
@@ -7840,7 +8025,9 @@
   // `fromPrint` is a form made from a print file landing: its placement,
   // range and switched-off weaves are already written, and it is either
   // folded into the restore's own step or recorded as the next one.
-  function setMeshFile(file, { fromPrint = null, wallTile = false, patterned = false } = {}) {
+  function setMeshFile(file, {
+    fromPrint = null, wallTile = false, patterned = false, oneLine = false,
+  } = {}) {
     if (!file) return;
     if (!/\.(stl|obj|ply|3mf|gcode)$/i.test(file.name)) {
       showWeaveState("error", "Choose one STL, OBJ, PLY, or 3MF mesh, or a print file.", 400);
@@ -7863,7 +8050,7 @@
     const swapped = fromPrint || wallTile || /\.gcode$/i.test(file.name)
       ? null
       : swapFormFromPrint(file);
-    if (wallTile) standWallTile(patterned);
+    if (wallTile) standWallTile(patterned, oneLine);
     S.file = file;
     adoptWeaveModel(file);
     if (fromPrint) S.fromPrint.set(S.modelToken, fromPrint.record);
@@ -7919,29 +8106,65 @@
   // A tile of a wall that has Weaves and Images of its own keeps them: they
   // are the wall's, the tile is drawn deep enough for them, and its file says
   // where on the wall it sits, so they land on its face where the wall has them.
-  function standWallTile(patterned = false) {
+  //
+  // A one-line tile is one open line on every layer, and a bottom, an inside
+  // fill, supports and Vase mode each need a closed loop of clay. So Bottom
+  // layers goes to 0, Interior to Hollow, and Supports and Vase mode off, as
+  // they are for its print files (requested 2026-12-07). The same one Undo
+  // brings them back.
+  function standWallTile(patterned = false, oneLine = false) {
     S.supportedRestore = null;
     const weavesNow = patterned ? weaveSwitchesOf(patternObject()) : [];
-    weaveStateWriter?.suspend(() => writeFormSettings({
-      placement: {
-        up_axis: "z",
-        scale: 1,
-        fit_height: null,
-        scale_x: 1,
-        scale_y: 1,
-        scale_z: 1,
-        offset_x: 0,
-        offset_y: 0,
-        rotation_deg: 0,
-        rotation_x_deg: 0,
-        rotation_y_deg: 0,
-      },
-      range: { from: 1, to: 1, total: null, enabled: false },
-      topLayer: "nearest",
-      islandStopDeclined: false,
-      weaveOn: patterned ? (index) => weavesNow[index] !== false : () => false,
-      imageOn: patterned ? undefined : () => false,
-    }));
+    weaveStateWriter?.suspend(() => {
+      if (oneLine) {
+        setControlValue("#weaveBottomLayers", 0);
+        const hollow = $('input[name="weaveInterior"][value="hollow"]');
+        if (hollow) hollow.checked = true;
+        if ($("#weaveZBlend").checked) {
+          $("#weaveZBlend").checked = false;
+          // As switching it off by hand does: the seam it chained goes back,
+          // and a texture fitted with Vase mode is no longer the one built.
+          const previous = ["scatter", "pinned"].includes(S.previousSeam)
+            ? $(`input[name="weaveSeam"][value="${S.previousSeam}"]`)
+            : null;
+          if (previous) previous.checked = true;
+          if (S.texturePreset) setActiveTexture(null);
+        }
+        // A pattern held exactly as it was restored is read in place of the
+        // boxes, so it is given the same two settings.
+        if (S.exactPattern) {
+          S.exactPattern = {
+            ...S.exactPattern,
+            settings: { ...S.exactPattern.settings, bottom_layers: 0, z_blend: false },
+          };
+        }
+        if (S.supports.enabled) {
+          cancelSupportPick();
+          S.supports = { ...supportSettings(S.supports), enabled: false };
+          syncSupportSettings({ force: true });
+        }
+      }
+      writeFormSettings({
+        placement: {
+          up_axis: "z",
+          scale: 1,
+          fit_height: null,
+          scale_x: 1,
+          scale_y: 1,
+          scale_z: 1,
+          offset_x: 0,
+          offset_y: 0,
+          rotation_deg: 0,
+          rotation_x_deg: 0,
+          rotation_y_deg: 0,
+        },
+        range: { from: 1, to: 1, total: null, enabled: false },
+        topLayer: "nearest",
+        islandStopDeclined: false,
+        weaveOn: patterned ? (index) => weavesNow[index] !== false : () => false,
+        imageOn: patterned ? undefined : () => false,
+      });
+    });
   }
 
   // What Mesh Mode would ask the engine for a wall tile opened now and sliced
@@ -7992,16 +8215,58 @@
     return true;
   }
 
+  // While Tessellations is showing, the Printer panel sits on its rail too
+  // (requested 2026-12-06), and the wall is drawn for its coil. A new printer
+  // places the form on Mesh Mode's own table again, which waits until Mesh
+  // Mode is shown: nothing is sent for it in the background.
+  function wallHasThePrinter() {
+    if (S.activeMode !== "tessellations") return false;
+    S.printerChangedOnWall = true;
+    weaveStateWriter?.schedule();
+    window.claylineTessellations?.printerChanged?.();
+    return true;
+  }
+
+  // The printer, coil width and layer height a slice is asked for now, for a
+  // wall in Tessellations: the boxes as slicePayload sends them, and what the
+  // engine would take from the nozzle for a box left empty.
+  function printerSettings() {
+    const nozzle = selectedNozzle();
+    const coil = numberValue("#weaveBeadWidth");
+    const layer = numberValue("#weaveLayerHeight");
+    return {
+      profile: $("#weaveProfile").value,
+      coil_mm: coil > 0 ? coil : nozzle,
+      layer_mm: layer > 0 ? layer : derivedLayerHeight(nozzle),
+    };
+  }
+
+  // The six settings a Tessellations wall's clay and printing time are worked
+  // out from (requested 2026-12-07), read straight from their controls.
+  // patternObject() is not called: it copies every Image, and this is read on
+  // every change in the Printer panel.
+  function wallClaySettings() {
+    const inside = interiorValues();
+    return {
+      flow_multiplier: numberValue("#weaveFlow", 1),
+      lead_in: leadInValue(),
+      interior: inside.interior,
+      bottom_layers: Math.max(0, Math.trunc(numberValue("#weaveBottomLayers", 0))),
+      overlap_fraction: numberValue("#weaveBottomOverlap", 0.2),
+      infill_spacing_beads: inside.spacingBeads,
+    };
+  }
+
   // A tile is drawn for one coil width and layer height. When Mesh Mode is set
   // to others, the line under the model says so; the potter's printer settings
   // are never changed for them.
   function openWallTile(file, {
-    name = "", coilMm = null, layerMm = null, patterned = false,
+    name = "", coilMm = null, layerMm = null, patterned = false, oneLine = false,
   } = {}) {
     if (!file || !MESH_SUFFIXES.test(file.name || "")) return false;
     activateMode("weave");
     forgetWallTile();
-    setMeshFile(file, { wallTile: true, patterned });
+    setMeshFile(file, { wallTile: true, patterned, oneLine });
     // The line under the model is said once the tile has landed there.
     S.wallTile = {
       name: name || file.name.replace(MESH_SUFFIXES, ""), coilMm, layerMm, patterned, said: "",
@@ -8019,7 +8284,7 @@
     // Inches to four places: typed back into the box, they are the same coil.
     const length = (mm) => (window.claylineUnits?.current === "in"
       ? `${Number(window.claylineUnits.fromMm(mm).toFixed(4))} in`
-      : `${mm} mm`);
+      : `${Number(Number(mm).toFixed(2))} mm`);
     const arrived = patterned
       ? `Wall tile ${name} is here at the size it prints, with the wall's Weaves and Images on its face.`
       : `Wall tile ${name} is here at the size it prints, with Weaves and Images off.`;
@@ -8202,7 +8467,7 @@
       syncProfileFacts();
       rebuildNozzleOptions();
       beginMetric();
-      scheduleMesh();
+      if (!wallHasThePrinter()) scheduleMesh();
     });
   }
 
@@ -8327,7 +8592,7 @@
     [
       "#weaveAmplitude", "#weaveFollowLobes", "#weaveFollowCoves",
       "#weaveFlowLobes", "#weaveFlowCoves",
-      "#weaveTwist", "#weaveTopFollowSlope",
+      "#weaveWaveRotate", "#weaveTwist", "#weaveTopFollowSlope",
     ].forEach((selector) => {
       $(selector).addEventListener("pointerdown", () => { weaveHistoryGestureActive = true; });
       $(selector).addEventListener("pointerup", () => {
@@ -8837,9 +9102,187 @@
   let imagePreviewSequence = 0;
   let imagePreviewBitmap = null;
   let imageCurvePoint = null;
+  // Images stretched over a Tessellations wall by Fit to wall. They follow the
+  // wall when its size changes until the potter sizes, turns, leans or moves
+  // them by hand (requested 2026-12-06). Kept here, never on the Image itself:
+  // the engine turns away any setting it does not know.
+  const fittedImages = new WeakSet();
+  // Each uploaded picture's size in pixels, by a short name for its bytes
+  // (imagePictureKey), so it survives Undo, Redo and a project opened again
+  // without holding the picture itself; null where this page could not read
+  // it. A catalogue picture's size comes with the catalogue. Never put on the
+  // Image: the engine turns away any setting it does not know.
+  const imagePictureSizes = new Map();
+  const IMAGE_PICTURE_SIZES_KEPT = 24;
+  // Where a Scale drag started: the Image and its width and height then.
+  let imageScaleFrom = null;
+  // Keys that size, turn, lean or move an Image: editing one by hand ends Fit to wall.
+  const IMAGE_FIT_KEYS = new Set([
+    "width_mm", "height_mm", "keep_proportions", "placement", "rotation_deg", "skew_deg",
+    "offset_around_deg", "offset_height_mm",
+  ]);
+  // image_relief.py's MAX_SKEW_DEG.
+  const IMAGE_MAX_SKEW_DEG = 60;
 
   function chosenImage() {
     return S.images[S.selectedImage] || null;
+  }
+
+  // Keep image proportions is the Image's own keep_proportions, left out
+  // while off, as the engine writes it (requested 2026-12-06).
+  function imageKeepsProportions(image) {
+    return image?.keep_proportions === true;
+  }
+
+  // A short name for an uploaded picture's bytes: their length and a hash of
+  // the start, where a picture file says its size, and of characters spread
+  // through the rest. A few thousand steps, however big.
+  function imagePictureKey(data) {
+    const step = Math.max(1, Math.floor(data.length / 8192));
+    let hash = 2166136261;
+    const mix = (index) => { hash = Math.imul(hash ^ data.charCodeAt(index), 16777619); };
+    const head = Math.min(data.length, 512);
+    for (let index = 0; index < head; index += 1) mix(index);
+    for (let index = head; index < data.length; index += step) mix(index);
+    return `${data.length}:${hash >>> 0}`;
+  }
+
+  // The picture's size in pixels, {width, height}, or null while unknown. An
+  // uploaded picture not met yet is read here once, for its size only.
+  function imagePictureSize(image) {
+    if (!image) return null;
+    if (image.data_base64) {
+      const key = imagePictureKey(image.data_base64);
+      if (!imagePictureSizes.has(key)) probeImagePicture(image.data_base64, key);
+      return imagePictureSizes.get(key) || null;
+    }
+    const entry = S.imageCatalogue.find((item) => item.id === image.source_id);
+    const width = Number(entry?.width);
+    const height = Number(entry?.height);
+    return width > 0 && height > 0 ? { width, height } : null;
+  }
+
+  // Newest last; the oldest go once there are more than a few.
+  function keepImagePictureSize(key, size) {
+    imagePictureSizes.delete(key);
+    imagePictureSizes.set(key, size);
+    while (imagePictureSizes.size > IMAGE_PICTURE_SIZES_KEPT) {
+      imagePictureSizes.delete(imagePictureSizes.keys().next().value);
+    }
+  }
+
+  // An upload's answer says how many pixels its picture has.
+  function rememberImagePicture(data, info) {
+    const width = Number(info?.width);
+    const height = Number(info?.height);
+    if (data && width > 0 && height > 0) keepImagePictureSize(imagePictureKey(data), { width, height });
+  }
+
+  // Asks the browser for an uploaded picture's size. A picture it cannot
+  // show (a Photoshop file, say) stays unknown, and its Height box blank.
+  function probeImagePicture(data, key) {
+    keepImagePictureSize(key, null);
+    const done = (width, height) => {
+      if (width > 0 && height > 0 && imagePictureSizes.get(key) === null) {
+        keepImagePictureSize(key, { width, height });
+      }
+      const image = chosenImage();
+      if (image?.data_base64 && imagePictureKey(image.data_base64) === key) renderImageLabels();
+    };
+    try {
+      const picture = new Image();
+      picture.onload = () => done(Number(picture.naturalWidth), Number(picture.naturalHeight));
+      picture.onerror = () => done(0, 0);
+      picture.src = data.startsWith("data:") ? data : `data:image/png;base64,${data}`;
+    } catch (_error) {
+      // Unknown it stays.
+    }
+  }
+
+  // How tall a single Image keeping its picture's proportions is laid, in
+  // mm, as the engine lays it: its Width times the picture's height over its
+  // width. Null when it is not such an Image or the picture's size is unknown.
+  function imageLaidHeight(image) {
+    if (image?.placement !== "once" || !imageKeepsProportions(image)) return null;
+    const size = imagePictureSize(image);
+    const width = Number(image.width_mm);
+    return size && width > 0 ? width * size.height / size.width : null;
+  }
+
+  // Writes that height into the Image's Height, so the number saved is the
+  // one laid and unticking the box changes nothing on the pot. Only called
+  // where the potter changed something; false when there is nothing to write.
+  function followPictureHeight(image) {
+    const height = imageLaidHeight(image);
+    if (!height) return false;
+    image.height_mm = Math.max(0.1, height);
+    return true;
+  }
+
+  // On a wall, choosing a picture also puts the wall's Weaves and Images on
+  // (requested 2026-12-06). Called after the Image is changed and before
+  // imageChanged(), so the wall that hears of the change already has them on.
+  function tellWallImageChosen() {
+    if (S.activeMode === "tessellations") window.claylineTessellations?.imageChosen?.();
+  }
+
+  // Stretches an Image over a wall of this many printed millimetres, centred
+  // and upright. True when anything changed.
+  function applyWallFit(image, widthMm, heightMm) {
+    const wanted = {
+      placement: "once", width_mm: widthMm, height_mm: heightMm,
+      offset_around_deg: 0, offset_height_mm: 0, rotation_deg: 0,
+    };
+    // It is stretched on purpose, so it no longer keeps the picture's
+    // proportions: off is left out, as the engine writes it.
+    let changed = "skew_deg" in image || "keep_proportions" in image;
+    delete image.skew_deg;
+    delete image.keep_proportions;
+    Object.entries(wanted).forEach(([key, value]) => {
+      if (image[key] !== value) {
+        image[key] = value;
+        changed = true;
+      }
+    });
+    return changed;
+  }
+
+  // Fit to wall: one Image placed once over the whole wall, its proportions
+  // let go, one step to undo.
+  function fitImageToWall(index, widthMm, heightMm) {
+    const image = S.images[index];
+    const width = Number(widthMm);
+    const height = Number(heightMm);
+    if (!image || !(width > 0 && height > 0)) return false;
+    applyWallFit(image, width, height);
+    fittedImages.add(image);
+    syncImages();
+    imageChanged();
+    commitWeaveStep();
+    return true;
+  }
+
+  // The wall changed size: every Image still fitted to it is fitted again.
+  // This follows the wall's own change, so it is written into the step the
+  // potter is on and never makes one of its own.
+  function refitWallImages(widthMm, heightMm) {
+    const width = Number(widthMm);
+    const height = Number(heightMm);
+    if (!(width > 0 && height > 0)) return false;
+    const fitted = S.images.filter((image) => fittedImages.has(image));
+    if (!fitted.length) return false;
+    let changed = false;
+    amendStudioChange(() => {
+      fitted.forEach((image) => {
+        if (applyWallFit(image, width, height)) changed = true;
+      });
+      // Inside the amend, so whatever imageChanged() sets by itself goes
+      // into the same step and the writer it schedules finds nothing new.
+      if (!changed) return;
+      syncImages();
+      imageChanged();
+    });
+    return changed;
   }
 
   function newImage(source = S.imageCatalogue[0]) {
@@ -8854,6 +9297,9 @@
       repeats: 8,
       width_mm: 40,
       height_mm: 40,
+      // Placed once, a new Image keeps its picture's proportions
+      // (requested 2026-12-06).
+      keep_proportions: true,
       rotation_deg: 0,
       offset_around_deg: 0,
       offset_height_mm: 0,
@@ -8909,6 +9355,8 @@
         return false;
       } finally {
         syncImageSourceSummary();
+        // A catalogue picture's size arrives with it, for a Height that follows it.
+        renderImageLabels();
         renderImageGallery();
         imageCatalogueRequest = null;
       }
@@ -9128,17 +9576,27 @@
     const source = S.imageCatalogue.find((entry) => entry.id === sourceId);
     if (!image || !source) return;
     nextImageSourceVersion(image);
+    // Choosing a picture puts its Image on (requested 2026-12-06), so picking
+    // the same picture again on an Image that is off is still a change.
     const unchanged = image.source_id === source.id && !image.data_base64
-      && image.name === source.name && image.blend_edges === false;
+      && image.name === source.name && image.blend_edges === false
+      && image.enabled !== false;
     if (!unchanged) {
       image.source_id = source.id;
       image.data_base64 = null;
       image.name = source.name;
       image.blend_edges = false;
+      image.enabled = true;
+      // Placed once and keeping proportions, it takes the new picture's shape.
+      followPictureHeight(image);
+      tellWallImageChosen();
       syncImages();
       refreshImagePreview();
       imageChanged();
-    } else renderImageLabels();
+    } else {
+      tellWallImageChosen();
+      renderImageLabels();
+    }
     closeImageGallery();
     if (!unchanged) commitWeaveStep();
   }
@@ -9201,7 +9659,7 @@
   function imageChanged(quality = "settle") {
     S.imageFits = [];
     beginMetric();
-    invalidateExact("Image changed — rebuilding the final path.");
+    invalidateExact("Image changed — updating the print.");
     renderImageLabels();
     drawImageExtrusion();
     armFlowColorForCurrentPattern();
@@ -9237,17 +9695,37 @@
     $("#weaveImagesEmpty").hidden = Boolean(image);
     syncImageSourceSummary();
     if (!image) return;
+    // Keys an Image leaves out when they hold their starting value, as the
+    // engine writes them: older sizing reads as manual, no skew is upright,
+    // and an Image saved before Keep proportions keeps its Width and Height.
+    const absent = { repeat_size_mode: "manual", skew_deg: 0, keep_proportions: false };
     $$("[data-image-key]").forEach((control) => {
       const key = control.dataset.imageKey;
-      const value = image[key] ?? (key === "repeat_size_mode" ? "manual" : newImage()[key]);
+      const value = image[key] ?? (key in absent ? absent[key] : newImage()[key]);
       if (control.type === "checkbox") control.checked = Boolean(value);
       else if (control.dataset.unit === "mm") setControlValue(`[data-image-key="${key}"]`, value);
       else control.value = Number.isFinite(Number(value)) && control.type !== "select-one"
         ? Number(value) - Number(control.dataset.imageOffset || 0)
         : value;
     });
+    if (!imageScaleFrom) resetImageScale();
     renderImageLabels();
     drawImageExtrusion();
+  }
+
+  // Scale starts every drag at 100% and goes back there after it.
+  function resetImageScale() {
+    const scale = $("#weaveImageScale");
+    if (scale) scale.value = "100";
+    const output = $("#weaveImageScaleOutput");
+    if (output) output.textContent = "100%";
+  }
+
+  // How much bigger the Scale slider says, against the size the drag started
+  // from: its value is a percentage, 25% to 400%.
+  function imageScaleFactor() {
+    const value = Number($("#weaveImageScale")?.value);
+    return Number.isFinite(value) && value > 0 ? value / 100 : 1;
   }
 
   function renderImageLabels() {
@@ -9266,7 +9744,9 @@
     $("#weaveImageHeightField").hidden = repeat && proportional;
     $("#weaveImageHeightLabel").textContent = `${repeat ? "Repeat height along wall" : "Height"} (${window.claylineUnits.current})`;
     $("#weaveImageHeightHint").hidden = !repeat;
+    renderImageHeightFollowsPicture(image);
     $("#weaveImageRotationOutput").textContent = `${Number(image.rotation_deg || 0).toFixed(1)}°`;
+    $("#weaveImageSkewOutput").textContent = `${Number(image.skew_deg || 0).toFixed(1)}°`;
     $("#weaveImageAmplitudeOutput").textContent = window.claylineUnits.fmt(Number(image.amplitude || 0), 1);
     $$("[data-image-output]").forEach((output) => {
       const key = output.dataset.imageOutput;
@@ -9285,6 +9765,25 @@
       button.classList.toggle("is-active", button.dataset.imageExtrusion === "flat" && curveIsFlat(image.extrusion));
     });
     renderImageFit();
+  }
+
+  // While a single Image keeps its picture's proportions, its Height box shows
+  // the height the picture gives at its Width and cannot be typed in; blank
+  // while the picture's size is unknown. Shows only: nothing is written here.
+  function renderImageHeightFollowsPicture(image) {
+    const selector = '[data-image-key="height_mm"]';
+    const box = $(selector);
+    if (!box) return;
+    const follows = image.placement === "once" && imageKeepsProportions(image);
+    if (follows) {
+      setControlValue(selector, imageLaidHeight(image));
+      box.dataset.followsPicture = "";
+    } else if ("followsPicture" in box.dataset) {
+      // Back to the Image's own Height, for Repeat or once the box is unticked.
+      delete box.dataset.followsPicture;
+      setControlValue(selector, image.height_mm);
+    }
+    setDependencyDisabled(selector, follows, "Follows the picture's shape. Untick Keep image proportions to set it yourself.");
   }
 
   function renderImageFit() {
@@ -9405,13 +9904,98 @@
   // image_relief.py's MAX_SOURCE_BYTES and its words for it.
   const IMAGE_UPLOAD_MAX_BYTES = 17 * 1024 * 1024;
   const IMAGE_TOO_LARGE = "Image artwork must be no larger than 17 MB";
+  const IMAGE_LIMIT_REACHED = "Three Images is the most. Remove one to add another.";
+
+  // Sends a picked file to be read as Image artwork, with the limits and the
+  // sentences of Upload image…. `stillWanted` is asked once the file is read:
+  // when it says no, nothing is sent and the answer is null. A refusal throws
+  // an Error whose message a potter can act on.
+  async function uploadImagePicture(file, { stillWanted = () => true } = {}) {
+    // Said before the file is read into memory: a model-sized file picked
+    // by mistake must not cost the laptop its memory to be turned down.
+    if (Number(file?.size) > IMAGE_UPLOAD_MAX_BYTES) throw new Error(IMAGE_TOO_LARGE);
+    try {
+      const dataUrl = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = () => reject(new Error("The file could not be read."));
+        reader.readAsDataURL(file);
+      });
+      if (!stillWanted()) return null;
+      return await jsonResponse(await fetch(API.imageUpload, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: file.name, data_base64: String(dataUrl).split(",")[1] }),
+      }));
+    } catch (error) {
+      // The engine's refusals are sentences a potter can act on already.
+      const sentence = error.status === 413 ? IMAGE_TOO_LARGE
+        : error.status === 422 ? error.message
+        : `This image could not be opened. ${error.message}`;
+      throw Object.assign(new Error(sentence), { status: error.status });
+    }
+  }
+
+  // A new Image from a picture file, placed once and switched on, for a
+  // picture brought to a Tessellations wall (requested 2026-12-06). One step
+  // to undo. Answers with where it went and the picture's size in pixels.
+  async function addPictureImage(file) {
+    if (S.images.length >= 3) throw new Error(IMAGE_LIMIT_REACHED);
+    if (!file) throw new Error("Choose a picture to add.");
+    const result = await uploadImagePicture(file);
+    if (S.images.length >= 3) throw new Error(IMAGE_LIMIT_REACHED);
+    const uploaded = result?.image || {};
+    const image = Object.assign(newImage(null), {
+      source_id: uploaded.source_id || null,
+      data_base64: uploaded.data_base64 || null,
+      name: uploaded.name || file.name || "Image",
+      enabled: true,
+      placement: "once",
+      blend_edges: false,
+      offset_around_deg: 0,
+      offset_height_mm: 0,
+      rotation_deg: 0,
+    });
+    const width = Number(result?.info?.width);
+    const height = Number(result?.info?.height);
+    // It keeps the picture's proportions, as every new Image does.
+    rememberImagePicture(image.data_base64, result?.info);
+    followPictureHeight(image);
+    S.images.push(image);
+    const index = S.images.length - 1;
+    S.selectedImage = index;
+    tellWallImageChosen();
+    syncImages(); refreshImagePreview(); imageChanged();
+    commitWeaveStep();
+    return { index, width: width > 0 ? width : null, height: height > 0 ? height : null };
+  }
 
   function bindImageControls() {
-    $("#weaveAddImage").addEventListener("click", () => {
-      if (S.images.length >= 3) return;
+    let addingImage = false;
+    const imagesEmptyWords = $("#weaveImagesEmpty").textContent;
+    $("#weaveAddImage").addEventListener("click", async () => {
+      if (S.images.length >= 3 || addingImage) return;
+      // A new Image always comes with a picture (requested 2026-12-06): the
+      // catalogue is waited for when it has not arrived yet.
+      if (!S.imageCatalogue.length) {
+        addingImage = true;
+        try {
+          await loadImageCatalogue({ retry: true });
+        } finally {
+          addingImage = false;
+        }
+        if (!S.imageCatalogue.length) {
+          const where = chosenImage() ? $("#weaveImageSourceHint") : $("#weaveImagesEmpty");
+          where.textContent = "The pictures could not be loaded. Click Add image to try again.";
+          return;
+        }
+        if (S.images.length >= 3) return;
+      }
+      $("#weaveImagesEmpty").textContent = imagesEmptyWords;
       S.images.push(newImage());
       S.selectedImage = S.images.length - 1;
+      tellWallImageChosen();
       syncImages(); refreshImagePreview(); imageChanged();
+      commitWeaveStep();
     });
     $("#weaveRemoveImage").addEventListener("click", () => {
       S.images.splice(S.selectedImage, 1);
@@ -9442,38 +10026,85 @@
       }
       hint.textContent = "Opening image…";
       try {
-        const dataUrl = await new Promise((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onload = () => resolve(reader.result);
-          reader.onerror = () => reject(new Error("The file could not be read."));
-          reader.readAsDataURL(file);
-        });
-        if (!sourceIsCurrent()) return;
-        const result = await jsonResponse(await fetch(API.imageUpload, {
-          method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ name: file.name, data_base64: String(dataUrl).split(",")[1] }),
-        }));
-        if (!sourceIsCurrent()) return;
+        const result = await uploadImagePicture(file, { stillWanted: sourceIsCurrent });
+        if (!result || !sourceIsCurrent()) return;
         const uploaded = result.image;
         // The picture changes; Repeat or Place once stays as the potter set it
         // (Pete, 2026-12-03: his own edited tiles kept dropping out of Repeat).
+        // Choosing a picture puts its Image on (requested 2026-12-06).
         Object.assign(target, {
           source_id: uploaded.source_id || null, data_base64: uploaded.data_base64,
-          name: uploaded.name || file.name, blend_edges: false,
+          name: uploaded.name || file.name, blend_edges: false, enabled: true,
         });
-        if (result.info?.width > 0 && result.info?.height > 0 && $("#weaveImageAspectLock").checked) {
-          target.height_mm = target.width_mm * result.info.height / result.info.width;
-        }
+        // Placed once and keeping proportions, it takes the new picture's shape.
+        rememberImagePicture(uploaded.data_base64, result.info);
+        followPictureHeight(target);
+        tellWallImageChosen();
         syncImages(); refreshImagePreview(); imageChanged();
         commitWeaveStep();
       } catch (error) {
-        if (sourceIsCurrent() && chosenImage() === target) {
-          // The engine's refusals are sentences a potter can act on already.
-          if (error.status === 413) hint.textContent = IMAGE_TOO_LARGE;
-          else if (error.status === 422) hint.textContent = error.message;
-          else hint.textContent = `This image could not be opened. ${error.message}`;
-        }
+        if (sourceIsCurrent() && chosenImage() === target) hint.textContent = error.message;
       }
+    });
+    $("#weaveImageFitWall").addEventListener("click", () => {
+      const hint = $("#weaveImageFitWallHint");
+      if (S.activeMode !== "tessellations" || !chosenImage()) return;
+      const size = window.claylineTessellations?.wallPrintedSize?.();
+      if (!size || !fitImageToWall(S.selectedImage, size.width_mm, size.height_mm)) {
+        hint.textContent = "The wall has no size yet.";
+        return;
+      }
+      hint.textContent = "";
+    });
+    // Scale grows or shrinks the Image about its middle, keeping its
+    // proportions (requested 2026-12-06). Each drag starts from the size the
+    // Image has when it begins, and is one step to undo.
+    const scale = $("#weaveImageScale");
+    const finishScale = () => {
+      const moved = Boolean(imageScaleFrom);
+      imageScaleFrom = null;
+      resetImageScale();
+      return moved;
+    };
+    scale.addEventListener("pointerdown", () => { weaveHistoryGestureActive = true; });
+    scale.addEventListener("input", () => {
+      const image = chosenImage();
+      if (!image) return;
+      let from = imageScaleFrom;
+      // A drag starts here, on its first move: from the Image's size now, or
+      // afresh when the Image was changed some other way since.
+      if (!from || from.image !== image || image.width_mm !== from.wroteWidth || image.height_mm !== from.wroteHeight) {
+        from = imageScaleFrom = {
+          image,
+          width: Number(image.width_mm) || 40,
+          height: Number(image.height_mm) || 40,
+          wroteWidth: image.width_mm,
+          wroteHeight: image.height_mm,
+        };
+      }
+      const factor = imageScaleFactor();
+      image.width_mm = Math.max(0.1, from.width * factor);
+      image.height_mm = Math.max(0.1, from.height * factor);
+      // Keeping proportions, the Height is the picture's at the new Width.
+      followPictureHeight(image);
+      from.wroteWidth = image.width_mm;
+      from.wroteHeight = image.height_mm;
+      fittedImages.delete(image);
+      setControlValue('[data-image-key="width_mm"]', image.width_mm);
+      setControlValue('[data-image-key="height_mm"]', image.height_mm);
+      $("#weaveImageScaleOutput").textContent = `${Math.round(factor * 100)}%`;
+      imageChanged("drag");
+    });
+    scale.addEventListener("change", () => {
+      weaveHistoryGestureActive = false;
+      if (!finishScale()) return;
+      imageChanged("settle");
+      commitWeaveStep();
+    });
+    scale.addEventListener("pointercancel", () => {
+      weaveHistoryGestureActive = false;
+      finishScale();
+      scheduleReleaseSettle();
     });
     $("#weaveImageShowJoin").addEventListener("change", drawImagePreview);
     $$("[data-image-key]").forEach((control) => {
@@ -9490,6 +10121,11 @@
         else if (key.startsWith("layer_skip_") || key.endsWith("_layers")) value = Math.max(0, Math.trunc(value));
         else if (["height_mm", "width_mm", "pattern_size_mm"].includes(key)) value = Math.max(0.1, value);
         else if (key === "feather_mm") value = Math.max(0, value);
+        else if (key === "skew_deg") {
+          value = Number.isFinite(value)
+            ? Math.min(IMAGE_MAX_SKEW_DEG, Math.max(-IMAGE_MAX_SKEW_DEG, value))
+            : 0;
+        }
         return value;
       };
       const update = (quality) => {
@@ -9498,7 +10134,30 @@
         const key = control.dataset.imageKey;
         const before = Number(image[key]);
         const value = read();
-        if (key === "placement" && value === "once" && image.placement !== "once" && Number(image.offset_height_mm) === 0) {
+        if (key === "keep_proportions") {
+          // Ticked, the Height becomes the picture's at this Width. Unticked,
+          // the Height it was laid at stays its own, so the pot does not
+          // change until Width or Height is set; off is left out, as the
+          // engine writes it.
+          if (value) image.keep_proportions = true;
+          followPictureHeight(image);
+          if (!value) delete image.keep_proportions;
+          fittedImages.delete(image);
+          imageChanged(quality);
+          // One step, on a wall too, where the panel sits outside this workspace.
+          commitWeaveStep();
+          return;
+        }
+        // Placed once, an Image keeps its picture's proportions until the box
+        // is unticked (requested 2026-12-06).
+        if (key === "placement" && value === "once" && image.placement !== "once") {
+          image.keep_proportions = true;
+          $("#weaveImageAspectLock").checked = true;
+        }
+        // On a pot a stamp placed once starts halfway up the form. On a wall
+        // 0 is already the middle of its height, so it stays there.
+        if (key === "placement" && value === "once" && image.placement !== "once" && Number(image.offset_height_mm) === 0
+          && S.activeMode !== "tessellations") {
           image.offset_height_mm = Number(S.lastDims?.height) / 2 || image.height_mm / 2;
           setControlValue('[data-image-key="offset_height_mm"]', image.offset_height_mm);
         }
@@ -9507,10 +10166,14 @@
         }
         image[key] = value;
         if (key === "repeats") delete image.repeat_reference_width_ratio;
-        if (["width_mm", "height_mm"].includes(key) && image.placement === "once" && $("#weaveImageAspectLock").checked && before > 0) {
-          const other = key === "width_mm" ? "height_mm" : "width_mm";
-          image[other] = Math.max(0.1, Number(image[other]) * value / before);
-          setControlValue(`[data-image-key="${other}"]`, image[other]);
+        // An upright Image leaves Skew out, as the engine writes it.
+        if (key === "skew_deg" && !value) delete image.skew_deg;
+        if (IMAGE_FIT_KEYS.has(key)) fittedImages.delete(image);
+        // Keeping proportions, the Height follows the Width: the picture's at
+        // this Width, or in step with it while the picture's size is unknown.
+        if (key === "width_mm" && image.placement === "once" && imageKeepsProportions(image)
+          && !followPictureHeight(image) && before > 0) {
+          image.height_mm = Math.max(0.1, Number(image.height_mm) * value / before);
         }
         if (["flip_x", "flip_y", "invert", "blend_edges"].includes(key)) refreshImagePreview();
         imageChanged(quality);
@@ -9535,7 +10198,7 @@
         imageChanged();
         commitWeaveStep();
       } catch (_error) {
-        $("#weaveImageSourceHint").textContent = "The extrusion preset could not be loaded. Your current curve is kept.";
+        $("#weaveImageSourceHint").textContent = "That clay boost couldn't be loaded. Your current curve is kept.";
       }
     }));
     const canvas = $("#weaveImageExtrusion");
@@ -9677,6 +10340,13 @@
     openWallTile,
     wallTileRequests,
     wallPattern,
+    // Which Weave and which Image their panels show now, for the wall's
+    // Amplitude sliders (requested 2026-12-07).
+    wallSelection: () => ({ weaves: S.selectedWeave, images: S.selectedImage }),
+    // The printer a Tessellations wall is drawn for (requested 2026-12-06).
+    printerSettings,
+    // What its clay and printing time are worked out from (requested 2026-12-07).
+    wallClaySettings,
     importPrintFile: desktopImportPrintFile,
     saveProject: saveWeaveProject,
     openProject: openWeaveProject,
@@ -9687,6 +10357,10 @@
     undo: undoWeaveSettings,
     redo: redoWeaveSettings,
     commitPending: commitPendingWeaveEdit,
+    // Images for a Tessellations wall (requested 2026-12-06).
+    addPictureImage,
+    fitImageToWall,
+    refitWallImages,
   });
 
   window.addEventListener("beforeunload", () => {

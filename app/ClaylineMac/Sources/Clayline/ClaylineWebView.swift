@@ -486,6 +486,10 @@ struct ClaylineWebView: NSViewRepresentable {
                 panel.title = ClaylineFileTypes.reliefPanelTitle
                 panel.allowedContentTypes = ClaylineFileTypes.reliefTypes
                 panel.allowsMultipleSelection = false
+            } else if request.isOutline {
+                panel.title = ClaylineFileTypes.outlinePanelTitle
+                panel.allowedContentTypes = [ClaylineFileTypes.svg]
+                panel.allowsMultipleSelection = false
             } else {
                 panel.title = mode == .weave
                     ? "Open One Mesh, Project, or Print File"
@@ -678,7 +682,7 @@ struct ClaylineWebView: NSViewRepresentable {
             }
             let landed = StagedDownload.commit(staging: staged.staging, destination: staged.destination)
             guard staged.isProject else {
-                if !landed { presentSaveFailure("The file was not written.") }
+                if !landed { presentSaveFailure("Clayline couldn't save the file there. Try another folder.") }
                 return
             }
             if landed {
@@ -688,7 +692,7 @@ struct ClaylineWebView: NSViewRepresentable {
                 actions.noteRecentFile(staged.destination)
                 actions.reportProjectSaveResult(ok: true, name: staged.destination.lastPathComponent)
             } else {
-                presentSaveFailure("Clayline kept the project that was already there.")
+                presentSaveFailure("Clayline couldn't save the project, so the one already in that folder is unchanged.")
                 actions.reportProjectSaveResult(ok: false, name: nil)
             }
         }
@@ -701,7 +705,8 @@ struct ClaylineWebView: NSViewRepresentable {
                     actions.reportProjectSaveResult(ok: false, name: nil)
                 }
             }
-            presentSaveFailure(error.localizedDescription)
+            NSLog("Clayline could not save a file: %@", error.localizedDescription)
+            presentSaveFailure("Clayline couldn't finish saving the file. Try again, or choose another folder.")
         }
 
         private func presentSaveFailure(_ detail: String) {

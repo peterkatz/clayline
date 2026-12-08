@@ -317,6 +317,20 @@ class WallFace:
     back.  ``weight`` is that share alone, for the clay.  ``room_mm`` is how
     far this ring's face can move in towards the wall before its coil meets
     the coil of the tile's own back.
+
+    A tile can stand on another edge (requested 2026-12-07).  Standing on its
+    bottom or top edge its layers run across the wall, so each sample has a
+    place across the wall of its own: ``across_each_mm``, and
+    ``layer_offset_each``, the layers between the wall's left edge and that
+    place.  None on a tile whose layers each sit at one place across.
+    ``one_line`` marks the ring of a one-line tile: a single open line with no
+    back behind it, so nothing limits how far its face may move in.
+
+    ``layer_mm`` is the layer height the tile is laid at.  A Weave turned by
+    Rotate (requested 2026-12-07) reads each layer's place across the wall
+    as its layers across times this, the very count its Twist reads, so the
+    turn lines up from tile to tile as the Twist does.  0.0 on a face made
+    without it, which no turned Weave can be laid on.
     """
 
     along_mm: FloatArray = field(repr=False, compare=False)
@@ -327,6 +341,10 @@ class WallFace:
     wall_w: float
     wall_h: float
     room_mm: float = 0.0
+    across_each_mm: FloatArray | None = field(default=None, repr=False, compare=False)
+    layer_offset_each: FloatArray | None = field(default=None, repr=False, compare=False)
+    one_line: bool = False
+    layer_mm: float = 0.0
 
     def __post_init__(self) -> None:
         along = _readonly_float_vector(self.along_mm, label="wall-face height")
@@ -338,9 +356,30 @@ class WallFace:
             raise ValueError("a wall face must be finite")
         if len(weight) and (float(weight.min()) < 0.0 or float(weight.max()) > 1.0):
             raise ValueError("wall-face weights must be in [0, 1]")
-        numbers = (self.across_mm, self.layer_offset, self.wall_w, self.wall_h, self.room_mm)
+        numbers = (
+            self.across_mm,
+            self.layer_offset,
+            self.wall_w,
+            self.wall_h,
+            self.room_mm,
+            self.layer_mm,
+        )
         if not np.isfinite(numbers).all() or self.wall_w <= 0 or self.wall_h <= 0:
             raise ValueError("a wall face needs a finite place on a wall of positive size")
+        if self.layer_mm < 0.0:
+            raise ValueError("a wall face's layer height cannot be negative")
+        for name in ("across_each_mm", "layer_offset_each"):
+            each = getattr(self, name)
+            if each is None:
+                continue
+            each = _readonly_float_vector(each, label="wall-face place across")
+            if len(each) != len(along) or not np.isfinite(each).all():
+                raise ValueError("a wall face needs one finite place across per ring sample")
+            object.__setattr__(self, name, each)
+        if (self.across_each_mm is None) != (self.layer_offset_each is None):
+            raise ValueError("a wall face's places across come with their layer offsets")
+        if not isinstance(self.one_line, bool):
+            raise ValueError("a wall face's one_line must be true or false")
         object.__setattr__(self, "along_mm", along)
         object.__setattr__(self, "push", push)
         object.__setattr__(self, "weight", weight)
@@ -373,6 +412,16 @@ class Ring:
     the ring sits on its wall, so the pattern is laid on the tile's face and
     lines up with its neighbours (:class:`WallFace`).  None on every other
     ring, which is then read exactly as before.
+
+    ``layer_mm`` is the layer height the form was sliced at, and ``rise_mm``
+    how far up the wall itself (``surface_height_mm``, round the ring) the
+    ring above stands, the top ring of a part taking the rise below it; both
+    are set on every ring a sliced form makes.  A Weave turned by Rotate
+    (requested 2026-12-07) climbs round a pot by how far up its wall a ring
+    sits (:func:`clayline.wave.turned_phase`), and over each lap of the
+    spiral by the rise (:func:`clayline.wave.weave_climb`); a ring with no
+    surface heights counts layers of ``layer_mm`` instead.  0.0 on a ring
+    made by hand, which no turned Weave can be laid on.
     """
 
     provenance: RingProvenance
@@ -392,6 +441,8 @@ class Ring:
     surface_height_mm: FloatArray | None = field(default=None, repr=False, compare=False)
     layer_count: int = 0
     wall: WallFace | None = field(default=None, repr=False, compare=False)
+    layer_mm: float = field(default=0.0, compare=False)
+    rise_mm: float = field(default=0.0, compare=False)
 
     def __post_init__(self) -> None:
         points = _readonly_float_array(self.points, columns=2, label="ring points")
@@ -449,6 +500,20 @@ class Ring:
             raise ValueError("ring layer_count must be an integer")
         if self.layer_count < 0:
             raise ValueError("ring layer_count cannot be negative")
+        if isinstance(self.layer_mm, (bool, np.bool_)) or not isinstance(
+            self.layer_mm, (int, float, np.integer, np.floating)
+        ):
+            raise ValueError("ring layer_mm must be a number")
+        if not np.isfinite(self.layer_mm) or self.layer_mm < 0.0:
+            raise ValueError("ring layer_mm must be finite and not negative")
+        object.__setattr__(self, "layer_mm", float(self.layer_mm))
+        if isinstance(self.rise_mm, (bool, np.bool_)) or not isinstance(
+            self.rise_mm, (int, float, np.integer, np.floating)
+        ):
+            raise ValueError("ring rise_mm must be a number")
+        if not np.isfinite(self.rise_mm):
+            raise ValueError("ring rise_mm must be finite")
+        object.__setattr__(self, "rise_mm", float(self.rise_mm))
 
     @property
     def sample_count(self) -> int:
@@ -725,12 +790,21 @@ class WeaveSettings:
     # Off is the frozen default and writes nothing: each ring rounds its own
     # count, the look Pete chose on 2026-07-17.
     hold_wave_count: bool = False
+    # Rotate (requested 2026-12-07): turns the whole weave on a wall's face or
+    # a pot's wall by this many degrees, counter-clockwise as it is faced, its
+    # wavelength still measured across the crests (clayline.wave.ring_phase,
+    # turned_wave_count, turned_phase).  Twist is different: it slides each
+    # layer's wave along, which leans the crests and closes them up.  Zero is
+    # the frozen default and writes nothing, so every pattern saved before
+    # keeps its bytes.
+    rotate_deg: float = 0.0
 
     def __post_init__(self) -> None:
         numeric = {
             "amplitude": self.amplitude,
             "wavelength": self.wavelength,
             "twist": self.twist,
+            "rotate_deg": self.rotate_deg,
             "extrusion_phase_offset": self.extrusion_phase_offset,
             "pinned_seam_angle": self.pinned_seam_angle,
             "overlap_fraction": self.overlap_fraction,
@@ -855,6 +929,9 @@ class WeaveSettings:
         object.__setattr__(self, "amplitude", float(self.amplitude))
         object.__setattr__(self, "wavelength", float(self.wavelength))
         object.__setattr__(self, "twist", float(self.twist))
+        # Any finite turn is kept as typed: 270 and -90 lay the same crests,
+        # and wrapping it would rewrite what the potter set.
+        object.__setattr__(self, "rotate_deg", float(self.rotate_deg))
         object.__setattr__(self, "extrusion_phase_offset", float(self.extrusion_phase_offset) % 1.0)
         object.__setattr__(self, "pinned_seam_angle", float(self.pinned_seam_angle) % 360.0)
         object.__setattr__(self, "overlap_fraction", float(self.overlap_fraction))
@@ -1054,7 +1131,7 @@ class ExtraWeave:
     """Weave 2 or 3: a wave of its own, summed onto the same wall.
 
     It holds only what a weave owns: its wave and clay track, amplitude,
-    wavelength and its Auto switch, twist, the clay track's phase, Wave depth
+    wavelength and its Auto switch, twist, rotate, the clay track's phase, Wave depth
     on lobes and coves, Clay along the wall (its flow on lobes and in coves),
     the Skip layers rhythm, Use this weave, and Keep the same number of
     waves.  The rest is the whole wall's and stays on the pattern's own
@@ -1087,6 +1164,8 @@ class ExtraWeave:
     # Keep the same number of waves, this weave's own: Weave 1's switch never
     # holds this weave's count, nor this one Weave 1's.
     hold_wave_count: bool = False
+    # Rotate, this weave's own (requested 2026-12-07); zero writes nothing.
+    rotate_deg: float = 0.0
     name: str | None = None
     seed: int | None = None
 
@@ -1105,6 +1184,7 @@ class ExtraWeave:
             "amplitude",
             "wavelength",
             "twist",
+            "rotate_deg",
             "extrusion_phase_offset",
             "follow_lobes",
             "follow_coves",
@@ -1124,6 +1204,7 @@ class ExtraWeave:
                 amplitude=self.amplitude,
                 wavelength=self.wavelength,
                 twist=self.twist,
+                rotate_deg=self.rotate_deg,
                 extrusion_phase_offset=self.extrusion_phase_offset,
                 follow_lobes=self.follow_lobes,
                 follow_coves=self.follow_coves,

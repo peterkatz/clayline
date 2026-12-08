@@ -269,8 +269,9 @@ def test_a_pattern_file_saved_with_the_switch_opens_like_one_without_it() -> Non
     # A key that is neither true nor false is a damaged file, refused, and the
     # job on the page stays as it was.
     assert out["damaged"]["errorShown"] is True
-    assert out["damaged"]["error"].startswith("Pattern load failed.")
-    assert "bottom_outward" in out["damaged"]["error"]
+    # One plain sentence on screen; the engine's own reason goes to the console.
+    assert out["damaged"]["error"] == "The pattern couldn't be loaded."
+    assert "bottom_outward" not in out["damaged"]["error"]
     assert out["damaged"]["unchanged"] is True
     assert out["damaged"]["layers"] == "3"
 

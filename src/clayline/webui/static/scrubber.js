@@ -42,7 +42,7 @@
   const HIGHLIGHT_UNDER = "rgba(255, 255, 255, 0.85)";
   const FUSE_COLOR = "#3F7F74";
   const LAP_COLOR = "#C05D7C";
-  const KIND_LABELS = ["travel", "extruding", "non-deposit tail"];
+  const KIND_LABELS = ["travel", "laying clay", "clay stopped"];
   const SPEEDS = [1, 4, 16];
   const BASE_MM_PER_SECOND = 40;  // 1x playback ~= real deposit speed; pacing is
   // distance-true so a 120 mm straight takes 3 s and a tight arc crawls, exactly
@@ -1216,7 +1216,8 @@
       const threshold = Math.max(0.25 * S.layerHeight, 0.05);
       sharedZ = Number.isFinite(zMax - zMin) && zMax - zMin < threshold;
     }
-    dom.passHint.textContent = `All ${S.stepNoun.toLowerCase()}s share one nominal Z here — isolating one is the only way to see print order.`;
+    const noun = S.stepNoun.toLowerCase();
+    dom.passHint.textContent = `Every ${noun} is drawn at the same height here. Show one ${noun} at a time to see the print order.`;
     dom.passHint.hidden = !sharedZ;
   }
 
@@ -1227,19 +1228,16 @@
       dom.readout.textContent = `No moves in the selected ${S.stepNoun.toLowerCase()}s and range.`;
       return;
     }
-    const move = S.moves[cursor];
-    // A line Clayline made has an id only for the warnings to go by.
-    const element = typeof move[7] === "string" && move[7] && !move[7].startsWith("from-shape-")
-      ? move[7]
-      : "—";
+    // A line's element id is only for the warnings to go by, so it stays off
+    // the screen.
     const at = cursor === S.hi ? hiEndpoint3() : [S.X[cursor], S.Y[cursor], S.Z[cursor]];
     dom.readout.textContent = [
       `Move ${(cursor + 1).toLocaleString()} / ${S.n.toLocaleString()}`,
-      `X ${at[0].toFixed(1)} Y ${at[1].toFixed(1)} Z ${at[2].toFixed(2)}`,
+      `X ${at[0].toFixed(1)} Y ${at[1].toFixed(1)}`,
+      `Height ${at[2].toFixed(2)} mm`,
       KIND_LABELS[S.KIND[cursor]] || "move",
       passLabel(S.PASS[cursor]),
       pageName(S.PAGE[cursor]),
-      element,
     ].join(" · ");
     dom.readout.title = dom.readout.textContent;
   }

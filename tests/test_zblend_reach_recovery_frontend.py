@@ -98,4 +98,6 @@ def test_finalize_refusal_reaches_show_weave_state_with_recovery_and_technical()
     ]
     catch_block = run_modulation[run_modulation.rindex("catch (error)") :]
     assert "error.data?.recovery_action" in catch_block
+    # The engine's own finding goes to the console, never onto the screen.
     assert "error.data?.technical?.message" in catch_block
+    assert "console.error(technical)" in catch_block

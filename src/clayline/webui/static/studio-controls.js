@@ -7,6 +7,12 @@
   const dimensionIds = new Set(["flattenTol", "drawSmooth", "weaveAmplitude"]);
   const precise = (value) => String(Number(Number(value).toPrecision(12)));
   const units = () => window.claylineUnits;
+  // A slider's limit as a potter reads it: a size to the tenth of a
+  // millimetre or the hundredth of an inch, never twelve digits.
+  const limit = (range, value) => {
+    const shown = displayed(range, value);
+    return dimension(range) ? String(Number(shown.toFixed(units().label() === "in" ? 2 : 1))) : precise(shown);
+  };
 
   function dimension(range) {
     return range.dataset.unit === "mm" || dimensionIds.has(range.id)
@@ -24,7 +30,7 @@
   function suffix(range) {
     if (dimension(range)) return units().label();
     if (range.id === "weaveTwist") return `cycles · ${precise(Number(range.value) * 360)}°`;
-    if (range.dataset.imageKey === "rotation_deg") return "°";
+    if (range.dataset.imageKey === "rotation_deg" || range.id === "weaveWaveRotate") return "°";
     if (range.id === "drawArrangeFade") return "%";
     if (/follow|coves|lobes/i.test(range.id + (range.dataset.imageKey || ""))) return "(0 = unchanged)";
     return "×";
@@ -38,9 +44,7 @@
     if (document.activeElement !== entry.input || !entry.editing) {
       entry.input.value = precise(displayed(range, Number(range.value)));
     }
-    const min = displayed(range, Number(range.min || 0));
-    const max = displayed(range, Number(range.max || 100));
-    entry.input.title = `Type a value from ${precise(min)} to ${precise(max)} ${suffix(range)}`;
+    entry.input.title = `Type a value from ${limit(range, Number(range.min || 0))} to ${limit(range, Number(range.max || 100))} ${suffix(range)}`;
   }
 
   function attachEditor(range) {
@@ -90,11 +94,16 @@
       const validNumber = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(raw);
       const value = stored(range, Number(raw));
       const min = Number(range.min || 0);
+      // A slider whose far end is only a guide takes a number past it, and
+      // grows to it (a wall's Amplitude, requested 2026-12-07).
+      if (validNumber && range.dataset.typeBeyond && Number.isFinite(value) && value > Number(range.max || 100)) {
+        range.max = String(value);
+      }
       const max = Number(range.max || 100);
       if (!validNumber || !Number.isFinite(value) || value < min || value > max
           || (integer && !Number.isInteger(value))) {
         input.setAttribute("aria-invalid", "true");
-        error.textContent = `Use ${integer ? "a whole number" : "a number"} from ${precise(displayed(range, min))} to ${precise(displayed(range, max))} ${suffix(range)}.`;
+        error.textContent = `Use ${integer ? "a whole number" : "a number"} from ${limit(range, min)} to ${limit(range, max)} ${suffix(range)}.`;
         error.hidden = false;
         return;
       }
@@ -149,27 +158,35 @@
   const panels = [];
   const text = (selector) => document.querySelector(selector)?.textContent.trim() || "";
   const value = (selector) => document.querySelector(selector)?.value || "";
+  // A size in a closed panel's line as a potter reads it: a layer height
+  // converted to inches was shown to sixteen places (requested 2026-12-07).
+  const size = (selector) => {
+    const raw = value(selector);
+    const number = Number(raw);
+    if (raw === "" || !Number.isFinite(number)) return raw;
+    return number.toLocaleString("en-US", { maximumFractionDigits: units().label() === "in" ? 3 : 2 });
+  };
   function summary(key, mode) {
     if (mode === "tiles") {
       return ({ design: text("#fileSummary"), passes: text("#stackCaption"),
-        layers: `${value("#layerHeight")} ${units().label()} layers`, path: "Curves and joins",
+        layers: `${size("#layerHeight")} ${units().label()} layers`, path: "Curves and joins",
         character: "Coil shaping", printer: value("#profile") })[key] || "";
     }
     if (mode === "tessellations") {
       // Each closed panel repeats the line tessellations.js keeps under it.
-      const design = document.querySelector('input[name="tessDesign"]:checked')
-        ?.closest("label")?.textContent.trim() || "";
+      // Tile design names the design and what sizes it, such as the rail a
+      // hanger hangs on (requested 2026-12-06) or a one-line tile's brackets
+      // (requested 2026-12-07), from a line tessellations.js keeps hidden.
       const fileType = (document.querySelector('input[name="tessFileType"]:checked')?.value || "")
         .toUpperCase();
       return ({ relief: text("#tessFileSummary"), size: text("#tessWallReadout"),
-        grid: text("#tessGridReadout"), hanging: design,
+        grid: text("#tessGridReadout"), hanging: text("#tessDesignSummary"),
         weaves: document.querySelector("#tessPattern")?.checked ? "On" : "Off",
-        coil: `${value("#tessCoil")} mm coil · ${value("#tessLayer")} mm layers`,
         files: fileType ? `${fileType} files${document.querySelector("#tessPrintFiles")?.checked
           ? " · print files" : ""}` : "" })[key] || "";
     }
     if (key === "form") return text("#weaveModelName") || text("#weavePreviewTitle");
-    if (key === "printer") return `${value("#weaveNozzle")} mm nozzle · ${value("#weaveLayerHeight")} ${units().label()} layers`;
+    if (key === "printer") return `${size("#weaveNozzle")} mm nozzle · ${size("#weaveLayerHeight")} ${units().label()} layers`;
     if (key === "wall") return document.querySelector("#weaveZBlend")?.checked ? "Vase mode" : "Layer by layer";
     if (key === "pattern") {
       const active = [...document.querySelectorAll("[data-weave-tab]")].filter((tab) => !tab.classList.contains("is-off")).length;

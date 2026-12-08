@@ -11,8 +11,10 @@ Every relief is small and made here.
 from __future__ import annotations
 
 import io
+import itertools
 import re
 import struct
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -377,18 +379,36 @@ def test_a_wanted_tile_size_gives_the_nearest_whole_grid() -> None:
         rt.grid_for_tile_size(400.0, 200.0, 97.0, 97.0, -1.0)
 
 
-def test_cleat_rows_too_short_for_the_rail_name_the_height_needed() -> None:
+def test_cleat_rows_too_short_for_the_rail_are_made_flat_and_say_the_height_needed() -> None:
+    # Requested 2026-12-06: a cleat that does not fit is left off and the
+    # tiles are made flat, with a warning, where the wall used to be refused.
     relief = _relief(np.zeros((20, 20)))
     plan = rt.plan_wall(relief, _job(design="cleat", rows=4, shrinkage_percent=20.0))
 
-    # Rail 38 + clearance 2 + groove (19 + 2), and two and a half coils above,
-    # grown by 1.25 then given back fired: 71 mm.  These rows are
-    # (200 + 3) / 4 - 3 = 47.75 mm, told rounded down so it never reads as enough.
-    assert not plan.ok
-    assert any(
-        "at least 71 mm tall" in problem and "these are 47.5 mm" in problem
-        for problem in plan.problems
+    # A coil below, rail 38 + clearance 2, the hook above the groove (19 + 2
+    # less its 10 mm tip) and a coil above, grown by 1.25 then given back
+    # fired: 61 mm.  These rows are (200 + 3) / 4 - 3 = 47.75 mm, told rounded
+    # down so it never reads as enough.
+    assert plan.ok, plan.problems
+    assert plan.job.design == "flat" and plan.design_asked == "cleat"
+    assert len(plan.warnings) == 1
+    warning = plan.warnings[0]
+    assert warning == (
+        "A cleat on this rail needs tiles at least 61 mm tall, and these are 47.5 mm, so "
+        "they are flat for now. Fewer rows or a shorter rail brings the cleat back."
     )
+    # Built flat: a straight back and no rail to place.
+    assert len(plan.back) == 2 and plan.rail_seat is None
+    facts = rt.wall_facts(plan)
+    assert facts["design"] == "flat" and facts["design_asked"] == "cleat"
+    assert facts["warnings"] == [warning] and facts["problems"] == []
+    assert "rail" not in facts
+    # Its tiles are the flat tile's, point for point.
+    flat = rt.plan_wall(relief, _job(design="flat", rows=4, shrinkage_percent=20.0))
+    assert flat.warnings == () and flat.design_asked == "flat"
+    assert plan.body == pytest.approx(flat.body) and plan.floor == pytest.approx(flat.floor)
+    assert np.allclose(plan.back, flat.back)
+    assert np.allclose(rt.build_tile(plan, 0, 0).vertices, rt.build_tile(flat, 0, 0).vertices)
 
     # The height the sentence names is one that is taken (review 2026-12-06).
     exact = rt.plan_wall(
@@ -396,27 +416,99 @@ def test_cleat_rows_too_short_for_the_rail_name_the_height_needed() -> None:
         _job(design="cleat", rows=1, shrinkage_percent=20.0),
     )
     assert exact.ok, exact.problems
+    assert exact.job.design == "cleat" and exact.warnings == ()
+    assert exact.rail_seat is not None
 
 
-def test_a_rail_must_be_thicker_than_the_hook_it_carries() -> None:
+def test_a_cleat_on_a_rail_too_thin_for_its_sloped_hook_keeps_a_square_one() -> None:
     # Review 2026-12-06: the room left around the rail was counted as rail, so
     # a rail no thicker than the hook's tip passed and the tile hung on nothing.
+    # Since 2026-12-07 such a cleat is never made flat: its hook's top is
+    # square and rests on the rail's top edge, the back a ledge has.
     relief = _relief(np.zeros((20, 20)))
 
-    def problems(**changes) -> tuple[str, ...]:
-        return rt.plan_wall(relief, _job(design="cleat", rows=1, **changes)).problems
+    def built(design: str = "cleat", **changes) -> rt.WallPlan:
+        plan = rt.plan_wall(relief, _job(design=design, rows=1, **changes))
+        assert plan.ok, plan.problems
+        assert plan.job.design == design and plan.warnings == (), plan.warnings
+        return plan
 
-    thin = problems(coil_mm=4.0, rail_thickness_mm=8.0)
-    assert any("a rail at least 10 mm thick" in problem for problem in thin), thin
-    assert not problems(coil_mm=4.0, rail_thickness_mm=10.0)
+    def square(**changes) -> bool:
+        cleat, ledge = built(**changes), built("ledge", **changes)
+        a, b = rt.hung_back(cleat), rt.hung_back(ledge)
+        same = a.shape == b.shape and bool(np.allclose(a, b))
+        assert not same or cleat.rail_seat == pytest.approx(ledge.rail_seat)
+        return same
+
+    assert square(coil_mm=4.0, rail_thickness_mm=8.0)
+    assert not square(coil_mm=4.0, rail_thickness_mm=10.0)
     # More room around the rail does not make up for a thin one.
-    roomy = problems(rail_thickness_mm=9.5, rail_clearance_mm=3.0)
-    assert any("a rail at least 12.5 mm thick" in problem for problem in roomy), roomy
-    # The thickness named is one that is taken, shrinkage and all.
-    assert not problems(rail_thickness_mm=12.5)
-    shrunk = problems(rail_thickness_mm=10.0, shrinkage_percent=12.0)
-    assert any("a rail at least 11 mm thick" in problem for problem in shrunk), shrunk
-    assert not problems(rail_thickness_mm=11.0, shrinkage_percent=12.0)
+    assert square(rail_thickness_mm=9.5, rail_clearance_mm=3.0)
+    # The thickness the sloped hook takes is one that is taken, shrinkage and all.
+    assert not square(rail_thickness_mm=12.5)
+    assert square(rail_thickness_mm=10.0, shrinkage_percent=12.0)
+    assert not square(rail_thickness_mm=11.0, shrinkage_percent=12.0)
+    # However small the rail, the notch is cut a coil deep and a coil tall, so
+    # the coil turns into it and out again.
+    tiny = built(rail_thickness_mm=1.0, rail_height_mm=1.0, rail_clearance_mm=0.0)
+    line = rt.hung_back(tiny)
+    face = rt.back_face(line, HALF, tiny.tile_h)
+    assert face[:, 1].max() == pytest.approx(2.0 * HALF)
+    assert shapely.LineString(face).is_simple
+
+    # Its rail is drawn square, and the sheet says to fix it square-edged, not
+    # cut at 45 degrees.
+    thin = built(coil_mm=4.0, rail_thickness_mm=8.0)
+    assert rt.rail_section(thin.job).tolist() == [[0, 0], [38, 0], [38, 8], [0, 8]]
+    look = rt.wall_look(thin)
+    picture = rt.png_bytes(rt.shaded(look["surface"], look["cell"], look["lines"]))
+    sheet = rt.tile_sheet_html(thin, look, picture)
+    assert "square notch along its back that sits on a plain rail of wood 8 mm thick" in sheet
+    assert "45 degrees" not in sheet
+    sloped = built(coil_mm=4.0, rail_thickness_mm=10.0)
+    assert len(rt.rail_section(sloped.job)) == 4
+    assert rt.rail_section(sloped.job).tolist() != [[0, 0], [38, 0], [38, 10], [0, 10]]
+
+
+def test_a_ledge_needs_less_height_than_a_cleat_on_the_same_rail() -> None:
+    # Requested 2026-12-06: more than one kind of hanger.  A ledge's square
+    # notch has no sloped face to climb, so it needs a coil below, the rail
+    # and its clearance, and a coil above: 50 mm on the standard rail, where a
+    # cleat needs 61 mm.
+    def plan(design: str, tall: float) -> rt.WallPlan:
+        made = rt.plan_wall(
+            _relief(np.zeros((20, 20)), aspect=tall / 200.0),
+            _job(design=design, columns=2, rows=1),
+        )
+        assert made.ok, made.problems
+        assert made.design_asked == design
+        return made
+
+    between = plan("ledge", 68.0)
+    assert between.job.design == "ledge" and between.warnings == ()
+    assert between.rail_seat is not None
+    # A tile short of the full bands of clay keeps its cleat, with thinner
+    # bands above and below the groove (requested 2026-12-07).
+    cleat = plan("cleat", 68.0)
+    assert cleat.job.design == "cleat" and cleat.warnings == ()
+    assert plan("cleat", 61.0).job.design == "cleat"
+    assert plan("cleat", 60.0).job.design == "flat"
+
+    # The ledge's own least height is named, and it is one that is taken.
+    short = plan("ledge", 49.0)
+    assert short.job.design == "flat" and short.rail_seat is None
+    assert short.warnings == (
+        "A ledge on this rail needs tiles at least 50 mm tall, and these are 49 mm, so they "
+        "are flat for now. Fewer rows or a shorter rail brings the ledge back.",
+    )
+    assert plan("ledge", 50.0).job.design == "ledge"
+
+    # A ledge's notch is cut at least a coil deep, so any strip will do
+    # (requested 2026-12-07: no rail is too thin for a hanger).
+    thin = rt.plan_wall(
+        _relief(np.zeros((20, 20))), _job(design="ledge", rows=1, rail_thickness_mm=2.0)
+    )
+    assert thin.ok and thin.job.design == "ledge" and thin.warnings == ()
 
 
 def test_a_tile_bigger_than_the_printer_is_a_problem() -> None:
@@ -486,9 +578,10 @@ def test_names_carry_as_many_digits_as_the_larger_count_needs() -> None:
 
 def test_a_tile_is_one_closed_shape_half_a_coil_inside_its_clay() -> None:
     heights = np.add.outer(np.linspace(0, 1, 20) ** 2, np.linspace(0, 1, 20)) / 2.0
-    for design in ("flat", "cleat"):
+    for design in ("flat", "cleat", "ledge"):
         plan = rt.plan_wall(_relief(heights), _job(design=design, shrinkage_percent=20.0))
         assert plan.ok, plan.problems
+        assert plan.job.design == design and plan.warnings == ()
         tile = rt.build_tile(plan, 1, 0)
         v, f = tile.vertices, tile.faces
 
@@ -626,11 +719,77 @@ def test_the_flat_tile_has_one_straight_back() -> None:
     assert np.allclose(plan.back[:, 0], [HALF, plan.tile_h - HALF])
 
 
-def test_a_typed_tile_depth_shallower_than_the_design_needs_is_a_problem() -> None:
+def test_the_ledge_notch_is_square_and_each_layer_one_closed_outline() -> None:
+    # Requested 2026-12-06: a ledge tile sits on a plain strip with square
+    # edges, so the top of its notch is square to the wall, not sloped.
+    plan = rt.plan_wall(_relief(np.eye(20)), _job(design="ledge", shrinkage_percent=20.0))
+    assert plan.ok, plan.problems
+    assert plan.job.design == "ledge" and plan.warnings == ()
+    tile = rt.build_tile(plan, 0, 0)
+    count = len(np.unique(tile.vertices[:, 2]))
+    rings = tile.vertices.reshape(count, -1, 3)
+    for ring in rings:
+        outline = shapely.Polygon(ring[:, :2])
+        assert outline.is_valid and outline.exterior.is_ccw
+        assert np.allclose(ring[: len(plan.back), :2], plan.back)
+
+    back = plan.back
+    groove = (19.0 + 2.0) / (1.0 - 0.20)
+    assert back[:, 1].min() == pytest.approx(HALF)
+    assert back[:, 1].max() - HALF == pytest.approx(groove)
+    # The notch's top: from the notch's depth the coil drops straight to the
+    # wall plane, then runs up the wall to the tile's top edge.
+    assert back[-3, 0] == pytest.approx(back[-2, 0])
+    assert back[-3, 1] == pytest.approx(groove) and back[-2, 1] == pytest.approx(HALF)
+    assert back[-1, 0] == pytest.approx(plan.tile_h - HALF) and back[-1, 1] == pytest.approx(HALF)
+    # The notch's floor is flat, the groove deep, between its two round corners.
+    deep = back[np.isclose(back[:, 1], HALF + groove)]
+    assert len(deep) == 2
+    # Its mouth, from the top of the lip to the top of the notch, is the strip
+    # and its clearance tall, and two and a half coils of clay stand above it.
+    lip_top = back[1, 0] + HALF
+    notch_top = back[-2, 0] - HALF
+    assert back[1, 1] == pytest.approx(HALF)
+    assert notch_top - lip_top == pytest.approx((38.0 + 2.0) / (1.0 - 0.20))
+    assert plan.tile_h - notch_top == pytest.approx(2.5 * COIL)
+    # The strip's top edge is the notch's top, and the tile is not lowered past it.
+    assert plan.rail_seat == pytest.approx(notch_top)
+    rail = rt.wall_facts(plan)["rail"]
+    assert rail["top_edges_fired"][0] == pytest.approx(plan.fired(notch_top))
+    assert rail["lift_fired"] == 0.0
+    # The same depth of tile as the cleat's: the groove and three coils.
+    cleat = rt.plan_wall(_relief(np.eye(20)), _job(design="cleat", shrinkage_percent=20.0))
+    assert plan.body == pytest.approx(groove + 3.0 * COIL)
+    assert cleat.body == pytest.approx(plan.body)
+
+
+def test_a_typed_tile_depth_shallower_than_the_design_needs() -> None:
     relief = _relief(np.zeros((20, 20)))
-    # Cleat: the groove (21 mm grown) and two coils, given back fired: 29 mm.
-    cleat = rt.plan_wall(relief, _job(design="cleat", shrinkage_percent=20.0, body_depth_mm=20.0))
-    assert any("depth of at least 29 mm" in problem for problem in cleat.problems), cleat.problems
+    for design in ("cleat", "ledge"):
+        # The groove (21 mm grown) and two coils, given back fired: 29 mm.  A
+        # flat tile is fine at 20 mm, so the hanger is left off with a warning
+        # (requested 2026-12-06).
+        shallow = rt.plan_wall(
+            relief, _job(design=design, shrinkage_percent=20.0, body_depth_mm=20.0)
+        )
+        assert shallow.ok, shallow.problems
+        assert shallow.job.design == "flat" and shallow.design_asked == design
+        assert shallow.warnings == (
+            f"A {design} needs a tile depth of at least 29 mm, so these tiles are flat for "
+            f"now. Deeper tiles bring the {design} back.",
+        )
+        assert shallow.body == pytest.approx(20.0 / 0.8) and shallow.rail_seat is None
+        # Too shallow for a flat tile as well: still a problem, naming the
+        # depth that keeps the hanger.
+        stopped = rt.plan_wall(
+            relief, _job(design=design, shrinkage_percent=20.0, body_depth_mm=5.0)
+        )
+        assert stopped.job.design == design and stopped.warnings == ()
+        assert any("depth of at least 29 mm" in problem for problem in stopped.problems), (
+            stopped.problems
+        )
+        deep = rt.plan_wall(relief, _job(design=design, shrinkage_percent=20.0, body_depth_mm=29.0))
+        assert deep.ok and deep.job.design == design and deep.warnings == ()
     # Flat: two coils, given back fired: 8 mm.
     flat = rt.plan_wall(relief, _job(design="flat", shrinkage_percent=20.0, body_depth_mm=5.0))
     assert any("depth of at least 8 mm" in problem for problem in flat.problems), flat.problems
@@ -678,13 +837,14 @@ def test_neighbouring_tiles_meet_at_the_same_depth_across_the_gap() -> None:
 
 def test_mesh_mode_slices_a_tile_into_one_closed_ring_on_every_layer(tmp_path) -> None:
     bump = np.outer(np.hanning(24), np.hanning(24))
-    # The cleat tile needs a wall a little wider to fit the rail in one row.
-    for design, width in (("flat", 60.0), ("cleat", 80.0)):
+    # The cleat and ledge tiles need a wall a little wider to fit the rail in one row.
+    for design, width in (("flat", 60.0), ("cleat", 80.0), ("ledge", 80.0)):
         plan = rt.plan_wall(
             _relief(bump, depth_per_width=0.1),
             _job(design=design, wall_width_mm=width, columns=1, rows=1),
         )
         assert plan.ok, plan.problems
+        assert plan.job.design == design, plan.warnings
         tile = rt.build_tile(plan, 0, 0)
         path = tmp_path / f"tile-{design}.obj"
         path.write_text(rt.obj_text(tile, title="bump"), encoding="utf-8")
@@ -782,6 +942,40 @@ def test_the_sheet_says_how_a_cleat_tile_goes_on_and_in_what_order(tmp_path) -> 
         encoding="utf-8"
     )
     assert "flat backs" in plain and "rail" not in plain.lower()
+
+    # A cleat chosen for rows too short for it is made flat, and its sheet is
+    # the flat tile's (requested 2026-12-06).
+    left_off = rt.plan_wall(relief, _job(design="cleat", rows=4))
+    assert left_off.ok and left_off.job.design == "flat"
+    folder = tmp_path / "left-off"
+    instead = (folder / rt.export_tiles(left_off, folder)["sheet"]).read_text(encoding="utf-8")
+    assert "flat backs" in instead and "rail" not in instead.lower()
+
+
+def test_the_sheet_says_how_a_ledge_tile_goes_on_its_strip(tmp_path) -> None:
+    # Requested 2026-12-06.
+    relief = _relief(np.zeros((20, 20)), name="rows")
+    plan = rt.plan_wall(relief, _job(design="ledge"))
+    assert plan.ok and plan.job.design == "ledge", (plan.problems, plan.warnings)
+    sheet = (tmp_path / rt.export_tiles(plan, tmp_path)["sheet"]).read_text(encoding="utf-8")
+
+    assert "square notch along its back" in sheet
+    assert "plain strip of wood 19 mm thick and 38 mm tall, with square edges" in sheet
+    assert "Fix each strip level. One strip carries a whole row." in sheet
+    assert "Hang the bottom row first and work up." in sheet
+    assert "then let it down onto the strip." in sheet
+    assert "The notch is only 2 mm taller than the strip" in sheet
+    assert "Where the top edge of each strip goes" in sheet
+    # One line a row, as the page's list has them.
+    for row, edge in enumerate(rt.wall_facts(plan)["rail"]["top_edges_fired"]):
+        assert f"<tr><th>Row {row + 1}</th><td>{rt._length(edge)}</td></tr>" in sheet
+    # Nothing of the cleat's cut or of lowering the tile onto it.
+    assert "45 degrees" not in sheet and "lower it" not in sheet
+    assert "cannot go on under a row" not in sheet and "flat backs" not in sheet
+    words = re.sub(r"<style>.*?</style>", " ", sheet, flags=re.S)
+    words = re.sub(r"<[^>]*>", " ", words).lower()
+    for word in _DEVELOPER_WORDS:
+        assert not re.search(rf"\b{word}\b", words), word
 
 
 def test_a_wall_can_be_written_as_stl(tmp_path) -> None:
@@ -885,6 +1079,111 @@ def test_the_sheet_names_a_print_file_that_is_there_and_what_a_hand_loaded_tile_
         assert "Keep Layer height at 1.5 mm too: the steep edges were eased for it." in text
 
 
+def _header(volume: float, seconds: float) -> bytes:
+    """A print file's header as emit.py writes its three figures."""
+
+    return (
+        "; CLAYLINE_HEADER_START\n; parameter.profile=potterbot-xl\n"
+        f"; stats.estimated_print_time_seconds={seconds:g}\n"
+        f"; stats.body_volume_mm3={volume:g}\n; stats.wet_weight_g={volume * 0.0018:g}\n"
+        "; CLAYLINE_HEADER_END\nG1 X0 Y0\n"
+    ).encode()
+
+
+def test_a_print_files_clay_and_time_are_read_from_its_header_and_added_up() -> None:
+    # Requested 2026-12-07.
+    assert rt.print_stats(_header(1000.0, 90.0)) == {
+        "volume_mm3": 1000.0,
+        "wet_weight_g": 1.8,
+        "print_seconds": 90.0,
+    }
+    for odd in (b"; made\n", b"", "not bytes", None, _header(1000.0, 90.0).replace(b"wet", b"dry")):
+        assert rt.print_stats(odd) is None
+    assert rt.clay_totals({}) is None
+    totals = rt.clay_totals(
+        {
+            "r01c01": rt.print_stats(_header(1000.0, 90.0)),
+            "r01c02": rt.print_stats(_header(3000.0, 60.0)),
+            "r02c01": rt.print_stats(_header(3000.0, 80.0)),
+        }
+    )
+    assert totals == {
+        "tiles": 3,
+        "volume_mm3": 7000.0,
+        "wet_weight_g": pytest.approx(12.6),
+        "print_seconds": 230.0,
+        "heaviest": {
+            "name": "r01c02",
+            "volume_mm3": 3000.0,
+            "wet_weight_g": 5.4,
+            "print_seconds": 60.0,
+        },
+    }
+
+
+def _sheet_words(sheet: str) -> str:
+    words = re.sub(r"<style>.*?</style>", " ", sheet, flags=re.S)
+    return re.sub(r"<[^>]*>", " ", words)
+
+
+@pytest.mark.parametrize("design", ["flat", "cleat", "line"])
+def test_the_sheet_lists_the_clay_and_printing_time_its_print_files_say(tmp_path, design) -> None:
+    # Requested 2026-12-07.
+    width = {"flat": 120.0, "cleat": 270.0, "line": 120.0}[design]
+    plan = rt.plan_wall(
+        _relief(np.zeros((20, 20)), name="flat"),
+        _job(design=design, columns=2, rows=1, wall_width_mm=width),
+    )
+    big = {"r01c01": _header(1_200_000.0, 3 * 3600 + 20 * 60), "r01c02": _header(1_300_000.0, 3600)}
+    every = rt.export_tiles(
+        plan, tmp_path / "every", print_file=lambda tile, *_: (big[tile.name], 0)
+    )
+    sheet = (tmp_path / "every" / every["sheet"]).read_text(encoding="utf-8")
+    assert every["clay"]["tiles"] == 2
+    assert "<h2>Clay and printing time</h2>" in sheet
+    # Both units, always; hours and minutes, singular where one.
+    assert "<th>Wet clay, every tile</th><td>4.5 kg (9.9 lb), 2.5 litres (2.6 quarts)</td>" in sheet
+    assert "<td>4 hours 20 minutes</td>" in sheet
+    assert "<th>The heaviest tile</th><td>r01c02: 2.3 kg (5.2 lb), 1 hour</td>" in sheet
+    words = _sheet_words(sheet)
+    for word in _DEVELOPER_WORDS:
+        assert not re.search(rf"\b{word}\b", words.lower()), word
+    clay_part = words[words.index("Clay and printing time") : words.index("Printing a tile")]
+    for word in ("rail", "warning", ".gcode", "no print file", "lower it", "flat backs"):
+        assert word not in clay_part.lower(), word
+    brackets = "The brackets count: they are printed, then wired off."
+    assert (brackets in sheet) == (design == "line")
+    assert ("bracket" in clay_part.lower()) == (design == "line")
+
+    # One tile left without a print file: the label says which tiles count.
+    some = rt.export_tiles(
+        plan,
+        tmp_path / "some",
+        print_file=lambda tile, *_: (
+            None if tile.name == "r01c01" else (_header(300_000.0, 45.0), 0)
+        ),
+    )
+    sheet = (tmp_path / "some" / some["sheet"]).read_text(encoding="utf-8")
+    assert (
+        "<th>Wet clay, the 1 tile that has a print file</th>"
+        "<td>540 g (19.0 oz), 300 ml (10.1 fl oz)</td>" in sheet
+    )
+    assert "<td>1 minute</td>" in sheet
+
+    # Print files that give no figures, or none asked for: no section, and the
+    # sheet is the plain one byte for byte.
+    none = rt.export_tiles(plan, tmp_path / "none", print_file=lambda tile, *_: None)
+    plain = rt.export_tiles(plan, tmp_path / "plain", print_file=lambda tile, *_: (b"; made\n", 0))
+    assert none["clay"] is None and plain["clay"] is None
+    look = rt.wall_look(plan)
+    picture = rt.png_bytes(rt.shaded(look["surface"], look["cell"], look["lines"]))
+    for kept in (None, ["r01c01"]):
+        plain_sheet = rt.tile_sheet_html(plan, look, picture, unprinted=kept)
+        assert rt.tile_sheet_html(plan, look, picture, unprinted=kept, clay=None) == plain_sheet
+    written = (tmp_path / "plain" / plain["sheet"]).read_text(encoding="utf-8")
+    assert "Clay and printing time" not in written
+
+
 def test_the_sheet_tells_the_easing_as_the_page_does() -> None:
     # Review 2026-12-06: the sheet said "0% of the surface", and gave printed
     # millimetres where the page gives fired ones.
@@ -911,7 +1210,9 @@ def test_an_unknown_file_type_or_a_wall_with_problems_is_refused(tmp_path) -> No
     with pytest.raises(ValueError):
         rt.export_tiles(good, tmp_path / "a", file_type="3mf")
 
-    stopped = rt.plan_wall(_relief(np.zeros((20, 20))), _job(design="cleat", rows=4))
+    # Ten rows of (200 + 3) / 10 - 3 = 17.3 mm: under the four coils a tile
+    # needs to print at all.
+    stopped = rt.plan_wall(_relief(np.zeros((20, 20))), _job(rows=10))
     assert stopped.problems
     with pytest.raises(ValueError, match=re.escape(stopped.problems[0])):
         rt.export_tiles(stopped, tmp_path / "b")
@@ -951,6 +1252,9 @@ def test_wall_facts_give_the_sizes_and_where_each_rail_goes() -> None:
     assert facts["tiles"] == 6
     assert facts["columns"] == 2
     assert facts["rows"] == 3
+    # The design built is the one chosen, and nothing was changed to make it.
+    assert facts["design"] == facts["design_asked"] == "cleat"
+    assert facts["warnings"] == [] and facts["problems"] == []
     assert facts["wall_fired"] == pytest.approx([200.0, 300.0])
     assert facts["wall_printed"] == pytest.approx([250.0, 375.0])
     # Two tiles and a gap across, three tiles and two gaps up.
@@ -970,3 +1274,255 @@ def test_wall_facts_give_the_sizes_and_where_each_rail_goes() -> None:
 
     flat = rt.wall_facts(rt.plan_wall(_relief(np.zeros((30, 20))), _job(rows=3)))
     assert "rail" not in flat
+
+
+def test_wall_facts_say_what_the_hanger_needs_from_the_tiles() -> None:
+    """Requested 2026-12-06: the cleat's size where a potter can find it.
+
+    The page says under the rail's boxes how tall and how deep the tiles must
+    be for the hanger chosen. The numbers are the tile maker's own, the same
+    ones its warnings name when the hanger is left off.
+    """
+
+    def facts(**changes) -> dict:
+        plan = rt.plan_wall(_relief(np.zeros((20, 20))), _job(**changes))
+        assert plan.ok, plan.problems
+        return rt.wall_facts(plan)
+
+    # A cleat on the standard 19 by 38 rail with 2 mm round it: a coil below,
+    # the rail and its room, the groove less the hook's tip, and a coil above:
+    # 5 + 38 + 2 + 11 + 5 = 61 mm tall at the least (requested 2026-12-07; a
+    # taller tile gets fuller bands).  The groove (21) and two coils make it
+    # 31 mm deep.
+    cleat = facts(design="cleat", rows=1)
+    assert cleat["design"] == "cleat"
+    assert cleat["hanger_needs"] == {
+        "tile_height_fired": pytest.approx(61.0),
+        "tile_depth_fired": pytest.approx(31.0),
+        # The hook's blunt tip of two coils and half a coil more for the rail
+        # to bear on (requested 2026-12-07).
+        "rail_thickness": pytest.approx(12.5),
+    }
+    # A ledge has no sloped face to climb: 50 mm tall, and as deep as a cleat.
+    ledge = facts(design="ledge", rows=1)
+    assert ledge["design"] == "ledge"
+    assert ledge["hanger_needs"] == {
+        "tile_height_fired": pytest.approx(50.0),
+        "tile_depth_fired": pytest.approx(31.0),
+        # A square notch takes any strip.
+        "rail_thickness": 0.0,
+    }
+    # A flat tile hangs on nothing.
+    assert facts(design="flat", rows=1)["hanger_needs"] is None
+
+    # Shrinkage grows the rail's sizes and not the coil's: still 61 mm tall
+    # fired (the coil below and above less the hook's two-coil tip cancel), 29
+    # mm deep at 20%, and the hook, two and a half coils as printed, shrinks to
+    # bear on a rail 10 mm thick.
+    shrunk = facts(design="cleat", rows=1, shrinkage_percent=20.0)
+    assert shrunk["hanger_needs"] == {
+        "tile_height_fired": pytest.approx(61.0),
+        "tile_depth_fired": pytest.approx(29.0),
+        "rail_thickness": pytest.approx(10.0),
+    }
+
+    # Rows too short for the cleat are made flat, and still say what the cleat
+    # would take: the height its warning names.
+    short = facts(design="cleat", rows=4, shrinkage_percent=20.0)
+    assert short["design"] == "flat" and short["design_asked"] == "cleat"
+    assert short["hanger_needs"] == shrunk["hanger_needs"]
+    assert "A cleat on this rail needs tiles at least 61 mm tall" in short["warnings"][0]
+    assert short["tile_fired"][1] < short["hanger_needs"]["tile_height_fired"]
+    # A typed depth too shallow for it says the depth its warning names.
+    shallow = facts(design="ledge", shrinkage_percent=20.0, body_depth_mm=20.0)
+    assert shallow["design"] == "flat" and shallow["design_asked"] == "ledge"
+    assert shallow["hanger_needs"]["tile_depth_fired"] == pytest.approx(29.0)
+    assert "needs a tile depth of at least 29 mm" in shallow["warnings"][0]
+    # A rail too thin for the sloped hook keeps the cleat, its hook square, and
+    # names the rail the sloped hook takes: 10 mm at a 4 mm coil.
+    thin = facts(design="cleat", rows=1, coil_mm=4.0, rail_thickness_mm=8.0)
+    assert thin["design"] == "cleat" and thin["warnings"] == []
+    assert thin["hanger_needs"]["rail_thickness"] == pytest.approx(10.0)
+
+    # A bigger rail asks for more: 2 mm more room round it adds 2 mm to the
+    # groove and 4 mm to the height (once beside the rail, once in the groove).
+    roomy = facts(design="cleat", rows=1, rail_clearance_mm=4.0)
+    assert roomy["hanger_needs"] == {
+        "tile_height_fired": pytest.approx(65.0),
+        "tile_depth_fired": pytest.approx(33.0),
+        "rail_thickness": pytest.approx(12.5),
+    }
+
+    # Weaves and Images that press the face in make every tile that much deeper.
+    swung = facts(design="cleat", rows=1, swing_in_mm=3.0)
+    assert swung["hanger_needs"]["tile_depth_fired"] == pytest.approx(34.0)
+    assert swung["hanger_needs"]["tile_height_fired"] == pytest.approx(61.0)
+
+
+# ------------------------------------------------------- the backs in 3D
+
+
+def _hung_ring(plan: rt.WallPlan, tile: rt.TileMesh) -> np.ndarray:
+    """The back ring of a built tile, read the way the tile hangs.
+
+    Every level of the tile has the same back.  On its left edge the tile's X
+    runs up it from its bottom edge; on its right edge from its top edge
+    down.  Standing on its bottom or top edge the back runs across the tile,
+    flat, so up the tile it is that one depth from bottom edge to top edge.
+    """
+
+    count = len(np.unique(tile.vertices[:, 2]))
+    rings = tile.vertices.reshape(count, -1, 3)[:, : len(plan.back), :2]
+    assert np.allclose(rings, rings[0])
+    ring = rings[0]
+    edge = plan.job.stand_on
+    if edge == "left":
+        return ring.copy()
+    if edge == "right":
+        hung = ring[::-1].copy()
+        hung[:, 0] = plan.tile_h - hung[:, 0]
+        return hung
+    assert np.allclose(ring[:, 1], ring[0, 1])
+    return np.array([(HALF, ring[0, 1]), (plan.tile_h - HALF, ring[0, 1])])
+
+
+@pytest.mark.parametrize(
+    ("design", "edge", "shrinkage"),
+    [
+        ("cleat", "left", 0.0),
+        ("cleat", "right", 12.5),
+        ("ledge", "left", 12.5),
+        ("ledge", "right", 0.0),
+        ("flat", "left", 12.5),
+        ("flat", "right", 0.0),
+        ("flat", "bottom", 12.5),
+        ("flat", "top", 0.0),
+    ],
+)
+def test_the_3d_back_is_the_back_each_tile_is_built_with(design, edge, shrinkage) -> None:
+    """Requested 2026-12-07: the 3D view shows each tile's back, hanger and all.
+
+    The back the 3D view draws is read from the tile maker's own back, turned
+    back from the edge the tile stands on, so the two can never disagree; and
+    the clay's own back is that line moved half a coil toward the wall.
+    """
+
+    heights = np.add.outer(np.linspace(0.0, 1.0, 24), np.linspace(0.0, 0.5, 20))
+    plan = rt.plan_wall(
+        _relief(heights), _job(design=design, stand_on=edge, shrinkage_percent=shrinkage)
+    )
+    assert plan.ok, plan.problems
+    assert plan.job.design == design and plan.warnings == ()
+    surface = rt.wall_surface(plan, max_cells=4000)
+
+    for row, column in ((0, 0), (1, 1)):
+        hung = _hung_ring(plan, rt.build_tile(plan, row, column))
+        assert surface["back_line"] == pytest.approx(hung, abs=1e-6)
+    assert np.array_equal(rt.hung_back(plan), surface["back_line"])
+
+    face = surface["back"]
+    line = surface["back_line"]
+    # The clay's back runs from the tile's bottom edge to its top edge.
+    assert face[0] == pytest.approx([0.0, line[0, 1] - HALF], abs=1e-9)
+    assert face[-1] == pytest.approx([plan.tile_h, line[-1, 1] - HALF], abs=1e-9)
+    # Between them every point is half a coil from the coil's middle, never
+    # behind the wall, and the back never crosses itself.
+    middle = shapely.LineString(line)
+    gaps = [middle.distance(shapely.Point(point)) for point in face[1:-1]]
+    assert gaps == pytest.approx([HALF] * len(gaps), abs=1e-6)
+    assert face[:, 1].min() == 0.0
+    assert shapely.LineString(face).is_simple
+    if design == "flat":
+        assert np.all(face[:, 1] == 0.0)
+    else:
+        # The groove is the rail and its room round it, grown for shrinkage.
+        grow = 1.0 / (1.0 - shrinkage / 100.0)
+        assert face[:, 1].max() == pytest.approx((19.0 + 2.0) * grow, abs=1e-6)
+
+
+def test_the_3d_back_holds_its_shape_for_every_rail_and_coil() -> None:
+    """The clay's back is worked out from the coil's middle, not drawn by hand,
+    so it is checked over coils, rails thinner than a coil, as thin as the
+    sloped hook allows and thicker, no room and plenty of room round the rail,
+    and both edges a hanger stands on."""
+
+    checked = 0
+    for design, edge, coil, rail, room in itertools.product(
+        ("cleat", "ledge"),
+        ("left", "right"),
+        (3.0, 5.0, 8.0),
+        ("thin", None, 25.0, 40.0),
+        (0.0, 5.0),
+    ):
+        job = _job(design=design, stand_on=edge, coil_mm=coil, rows=1, rail_clearance_mm=room)
+        if rail == "thin":
+            rail = 0.4 * coil
+        elif rail is None:
+            # The thinnest rail the sloped hook bears on, as the wood is cut.
+            rail = rt._hook(job, 1.0).thinnest or coil
+        plan = rt.plan_wall(_relief(np.zeros((20, 20))), replace(job, rail_thickness_mm=rail))
+        assert plan.ok and plan.job.design == design, (plan.problems, plan.warnings)
+        line = rt.hung_back(plan)
+        face = rt.back_face(line, coil / 2.0, plan.tile_h)
+        middle = shapely.LineString(line)
+        gaps = [middle.distance(shapely.Point(point)) for point in face[1:-1]]
+        assert gaps == pytest.approx([coil / 2.0] * len(gaps), abs=1e-6), (design, edge, coil, rail)
+        assert shapely.LineString(face).is_simple
+        assert face[0, 0] == 0.0 and face[-1, 0] == pytest.approx(plan.tile_h)
+        assert face[:, 1].min() == 0.0
+        # The notch is cut at least a coil deep however thin the rail.
+        assert face[:, 1].max() == pytest.approx(max(rail + room, coil), abs=1e-6)
+        checked += 1
+    assert checked == 96
+
+
+@pytest.mark.parametrize(
+    ("design", "edge"),
+    [("cleat", "left"), ("cleat", "right"), ("ledge", "left"), ("ledge", "right")],
+)
+def test_each_rail_sits_in_its_tiles_groove(design, edge) -> None:
+    """The rail drawn in 3D is the wood at its own size, its top edge where the
+    wall's numbers put it, seated in every row's groove: touching the clay
+    where the tile bears on it and never inside it."""
+
+    plan = rt.plan_wall(
+        _relief(np.zeros((30, 20))),
+        _job(design=design, stand_on=edge, rows=3, shrinkage_percent=20.0),
+    )
+    assert plan.ok and plan.job.design == design
+    facts = rt.wall_facts(plan)
+    section = rt.rail_section(plan.job)
+    tall = section[:, 0].max()
+    # The wood is never fired: 19 thick and 38 tall as typed, its end drawn
+    # counter-clockwise; a cleat's top cut at 45 degrees, a ledge's square.
+    assert section[:, 1].max() == pytest.approx(19.0) and tall == pytest.approx(38.0)
+    assert shapely.Polygon(section).area > 0.0 and shapely.Polygon(section).exterior.is_ccw
+    if design == "cleat":
+        assert shapely.Polygon(section).area == pytest.approx(38.0 * 19.0 - 19.0 * 19.0 / 2.0)
+    else:
+        assert shapely.Polygon(section).area == pytest.approx(38.0 * 19.0)
+
+    face = rt.back_face(rt.hung_back(plan), HALF, plan.tile_h) / plan.grow
+    tops = facts["rail"]["top_edges_fired"]
+    for row, top in enumerate(tops):
+        assert top == pytest.approx(plan.fired(plan.tile_bottom(row) + plan.rail_seat))
+        bottom = plan.fired(plan.tile_bottom(row))
+        clay = shapely.Polygon(
+            [(bottom + up, out) for up, out in face]
+            + [(bottom + plan.fired(plan.tile_h), 500.0), (bottom, 500.0)]
+        )
+        assert clay.is_valid
+        rail = shapely.Polygon([(top - tall + up, out) for up, out in section])
+        # Within its own row of tiles, never inside the clay, and seated: the
+        # hook or the notch rests on it.
+        assert bottom < rail.bounds[0] and rail.bounds[2] < bottom + plan.fired(plan.tile_h)
+        assert rail.intersection(clay).area == pytest.approx(0.0, abs=1e-6)
+        assert rail.distance(clay) == pytest.approx(0.0, abs=1e-6)
+        # And it fills the groove's depth less the room left round it.
+        assert face[:, 1].max() - rail.bounds[3] == pytest.approx(2.0)
+
+    flat = rt.plan_wall(_relief(np.zeros((30, 20))), _job(rows=3))
+    assert rt.rail_section(flat.job) is None
+    line = rt.plan_wall(_relief(np.zeros((30, 20))), _job(design="line", rows=3))
+    assert rt.rail_section(line.job) is None and rt.hung_back(line) is None
+    assert rt.wall_surface(line, max_cells=1000)["back"] is None

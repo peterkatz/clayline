@@ -21,7 +21,7 @@ The blob and the lifted finish are part of every file. Plan a spot for the blob,
 
 ## The four first-layer settings
 
-All four live in the workflow. In Draw in Clay they're under 03 Layers and 06 Printer; in Mesh Mode under 02 Printer and coil.
+All four live in the workflow. In Draw in Clay they're under 04 Layers and 01 Printer; in Mesh Mode under 01 Printer.
 
 **Work surface above Z zero.** If you print on a board, a canvas, or a slab rather than the bare bed, tell Clayline how high that surface sits above the printer's zero. Every height in the file is raised by this amount. Leave it at 0 for the bare bed. If your first layer scrapes or ploughs into the surface no matter what else you change, this is usually the setting that was missing.
 
@@ -37,11 +37,11 @@ In Draw in Clay, height comes from repeating passes. Each pass prints once and r
 
 ## Printing part of a pot
 
-In Mesh Mode, **Print selected layers** under 07 Print prints a band of the wall on its own, moved down to sit on the bed. Use it to test a pattern with a few layers before committing to the whole form, or to reprint a section.
+In Mesh Mode, **Print selected layers** under 08 Print prints a band of the wall on its own, moved down to sit on the bed. Use it to test a pattern with a few layers before committing to the whole form, or to reprint a section.
 
 ## Pausing between passes
 
-In Draw in Clay, **Pause between passes** under 02 Passes holds the printer for that many seconds after every pass except the last. Give yourself enough time for whatever you do between passes, and check the pause in the preview readout.
+In Draw in Clay, **Pause between passes** under 03 Passes holds the printer for that many seconds after every pass except the last. Give yourself enough time for whatever you do between passes, and check the pause in the preview readout.
 
 ## While it prints
 

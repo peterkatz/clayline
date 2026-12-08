@@ -2041,14 +2041,36 @@ def _resolve_point(move: Move, current: EmissionPoint | None) -> EmissionPoint:
 
 def _validate_body_point(point: EmissionPoint, profile: Profile) -> None:
     bounds = profile.work_bounds
-    if not (
+    if (
         bounds.min_x <= point.x <= bounds.max_x
         and bounds.min_y <= point.y <= bounds.max_y
         and bounds.min_z <= point.z <= bounds.max_z
     ):
-        raise EmissionError(
-            f"body coordinate ({point.x}, {point.y}, {point.z}) is outside profile work_bounds"
-        )
+        return
+    # Said as a potter reads it: which edge of the bed, how far past it, and
+    # what brings the print back on (requested 2026-12-07: a tile refused with
+    # its coordinates and the profile's own words).
+    past = [
+        (
+            point.z - bounds.max_z,
+            "reaches {d} mm higher than this printer can go. Make the form shorter.",
+        ),
+        (bounds.min_z - point.z, "goes {d} mm below the bed. Raise the form onto the bed."),
+        (point.y - bounds.max_y, _off_the_edge("back", "toward the front")),
+        (bounds.min_y - point.y, _off_the_edge("front", "toward the back")),
+        (point.x - bounds.max_x, _off_the_edge("right", "to the left")),
+        (bounds.min_x - point.x, _off_the_edge("left", "to the right")),
+    ]
+    over, words = max(past, key=lambda item: item[0])
+    shown = max(math.ceil(over * 10.0 - 1e-9) / 10.0, 0.1)
+    raise EmissionError(f"Part of the print {words.format(d=f'{shown:g}')}")
+
+
+def _off_the_edge(edge: str, toward: str) -> str:
+    return (
+        f"runs {{d}} mm past the {edge} edge of the printer's bed. Move the form {toward}, "
+        "or make it smaller."
+    )
 
 
 def _ramp_average(start: float, end: float, prime_mm: float) -> float:

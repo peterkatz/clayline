@@ -454,7 +454,7 @@ def test_a_ramp_or_tail_with_flowing_is_refused() -> None:
 def test_the_switch_sits_beside_start_charge_on_by_default() -> None:
     printer = HTML[HTML.index('data-weave-section="printer"') :]
     printer = printer[: printer.index("</section>")]
-    assert "<h2>Printer and coil</h2>" in printer
+    assert "<h2>Printer</h2>" in printer
     flow = printer.index('id="weaveFlow"')
     charge = printer.index('id="weaveStartCharge"')
     switch = printer.index('id="weaveKeepFlowing"')

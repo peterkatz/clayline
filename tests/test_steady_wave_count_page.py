@@ -34,7 +34,7 @@ TOOLTIP = (
     "the count there; the spacing narrows where the form narrows."
 )
 GREYED = (
-    "Keep the same number of waves has no visible effect while the wave and its extrusion "
+    "Keep the same number of waves has no visible effect while the wave and its clay "
     "track are flat."
 )
 
@@ -708,7 +708,7 @@ def test_on_a_sliced_taper_the_line_under_the_switch_says_the_count_it_keeps() -
     assert unheld["max_unsupported_fraction"] == held["max_unsupported_fraction"]
     assert unheld["max_unsupported_fraction"] <= unheld["threshold_fraction"]
     assert out["unheldWarningCount"] == 0
-    assert out["warnedUnheld"] == out["warnedHeld"] == "No warnings on the final path."
+    assert out["warnedUnheld"] == out["warnedHeld"] == "No warnings for this print."
     assert "on every layer" not in out["twoUnheld"]["line"]
     assert out["twoUnheld"]["shown"] is False
     assert "waves on every layer" in out["twoHeld"]

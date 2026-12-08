@@ -486,7 +486,7 @@ def test_draw_calibration_defaults_use_schema_specific_auto_width() -> None:
     assert 'name="beadWidthMode" value="measured"' in html
     assert 'id="beadWidthFollowChip"' not in html
     assert 'id="layerHeightFollowChip" aria-pressed="true"' in html
-    assert "Starting heuristic: 30% of the nozzle (5 mm → 1.5 mm)." in html
+    assert "Starts at 30% of the nozzle (5 mm → 1.5 mm)" in html
 
     assert "const DRAW_LAYER_HEIGHT_RATIO = 0.30;" in app
     assert "Math.round(nozzle * DRAW_LAYER_HEIGHT_RATIO * 100) / 100" in app

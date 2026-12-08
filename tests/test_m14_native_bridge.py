@@ -447,7 +447,7 @@ def test_a_print_file_reaches_weave_as_bounded_bytes() -> None:
         "                importPrintFile(url)"
     ) in actions
     assert 'messageText = "Print file could not be opened"' in actions
-    assert '"Choose one readable G-code file no larger than 128 MiB."' in actions
+    assert '"Choose one G-code file under 128 MB."' in actions
 
 
 def test_the_page_takes_a_print_file_the_way_the_model_box_does() -> None:
