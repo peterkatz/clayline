@@ -6,6 +6,24 @@
     <description>New versions of Clayline.</description>
     <language>en</language>
     <item>
+      <title>Clayline 0.25.3</title>
+      <link>https://github.com/peterkatz/clayline/releases/tag/v0.25.3</link>
+      <sparkle:version>86</sparkle:version>
+      <sparkle:shortVersionString>0.25.3</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0.0</sparkle:minimumSystemVersion>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+      <sparkle:fullReleaseNotesLink>https://peterkatz.github.io/clayline/whats-new/</sparkle:fullReleaseNotesLink>
+      <pubDate>Thu, 10 Dec 2026 12:00:00 +0000</pubDate>
+      <description sparkle:format="markdown">## 0.25.3
+
+### Tessellations
+- The wall in 3D shows each piece as its own shape where the wall's outline
+  joins two tiles into one, such as two hexagons' tops where an oval cuts
+  across them. These pieces showed as flat slabs reaching past the outline,
+  with stepped edges. Your tiles and their print files were always right.</description>
+      <enclosure url="https://github.com/peterkatz/clayline/releases/download/v0.25.3/Clayline-0.25.3.zip" length="215325968" type="application/octet-stream" sparkle:edSignature="wXqv0UMRwJ/K6aHPS13mV6RAVr+4dtfK46et9mHB/QpovBzcrOpR4H1Q7SsYWOLf0QzeiV3F0ED1o7SuEdzVBg==" />
+    </item>
+    <item>
       <title>Clayline 0.25.2</title>
       <link>https://github.com/peterkatz/clayline/releases/tag/v0.25.2</link>
       <sparkle:version>85</sparkle:version>
