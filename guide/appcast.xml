@@ -6,6 +6,63 @@
     <description>New versions of Clayline.</description>
     <language>en</language>
     <item>
+      <title>Clayline 0.25.2</title>
+      <link>https://github.com/peterkatz/clayline/releases/tag/v0.25.2</link>
+      <sparkle:version>85</sparkle:version>
+      <sparkle:shortVersionString>0.25.2</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0.0</sparkle:minimumSystemVersion>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+      <sparkle:fullReleaseNotesLink>https://peterkatz.github.io/clayline/whats-new/</sparkle:fullReleaseNotesLink>
+      <pubDate>Thu, 10 Dec 2026 12:00:00 +0000</pubDate>
+      <description sparkle:format="markdown">## 0.25.2
+
+### Tessellations
+- Save project… keeps a whole wall in one file: the relief, the wall and its
+  tiles, its openings and the tiles left out, its Weaves and Images, what is
+  inside each tile and the test bar's figures. ⌘S saves it too, and Open
+  project… opens it as you left it. The folder of tiles gets a copy, so the
+  folder alone is enough to make a cracked tile again.
+- Openings go right through the wall, for a switch, a socket, a mirror or a
+  window, or many of them for a screen. Make them in the Outline view on any
+  outline. Each keeps its place after firing, measured from the wall's bottom
+  left, so it stays over the socket when you change the wall's size.
+- Leave this tile out, on a tile's card, or Delete, leaves a gap where the
+  tile is, for a screen or a tile you will make by hand. It gets no file and
+  no clay, and no other tile is renumbered.
+- Each Weave and each Image is laid Across the wall, or The same on every
+  tile: nudged a little so whole tiles of one size come out alike and share
+  one print file, still meeting at the joints. One wall can mix the two.
+- A tile opened in Mesh Mode keeps changes made to its Weaves and Images
+  there for that tile alone. The rest of the wall stays as it was.
+- In steps and Smoothly work inside an outline and round openings, and
+  Smoothly works on every shape. Dot, Ring, Box and Polygon above the wall
+  make more places for the biggest tiles.
+- Clay shrinkage: every tile prints that much larger, so the fired wall comes
+  out at the size you typed. Save test bar… saves a bar to print and fire
+  with your clay; type its sizes off the printer and after its last firing,
+  and Clayline sets the shrinkage from them.
+- Alternate the edge it stands on: every other tile, or every other row,
+  stands a quarter turn round, so its coil lines run the other way. It works
+  on rectangles and level bricks with a flat or one-line tile.
+- Stands out at most presses the wall's Weaves and Images in so no tile's
+  face stands further out than the number you type.
+- Each tile's card says about how much wet clay it takes and how long it
+  prints, and the sheet saved with the tiles lists them, with a box to tick
+  for each tile printed.
+- Zoom in on the Wall view and it shows every layer as it prints, so you can
+  see which layers Skip layers or a fade leaves plain.
+- Undo and Redo step back through everything you change on the wall. The
+  round arrow, Reset, puts the wall and its Weaves and Images back to where
+  they start, and Undo brings them back.
+
+### Everywhere
+- File → Open Recent remembers every file you open or save, with no limit.
+  The menu shows the newest ten, and Show All Recent Files… opens a window
+  with all of them, newest first, and a search by name or folder. Clear Menu
+  asks first when it would forget more than ten.</description>
+      <enclosure url="https://github.com/peterkatz/clayline/releases/download/v0.25.2/Clayline-0.25.2.zip" length="215321841" type="application/octet-stream" sparkle:edSignature="ouLDLn+oFWW+3Psk3ULEGvS2SuKrLXu4uMvk+74y86ZR1kze/eiXZfs2eUy+YShCfOq0yzksHuAbfpKSb9OUAA==" />
+    </item>
+    <item>
       <title>Clayline 0.24.0</title>
       <link>https://github.com/peterkatz/clayline/releases/tag/v0.24.0</link>
       <sparkle:version>82</sparkle:version>
