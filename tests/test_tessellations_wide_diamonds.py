@@ -27,7 +27,7 @@ from test_tessellations_api import PLAN, SURFACE, loaded, woven
 from test_tessellations_page import _run
 from test_tessellations_patterns import weave
 from test_wall_clay import asked_with, print_of, saved, wall_payload
-from test_wall_pattern import sliced_tile
+from test_wall_pattern import at_the_cut, sliced_tile
 from weave_page_rig import STATIC
 
 from clayline import relief_tiles as rt
@@ -263,12 +263,12 @@ def test_ends_land_on_the_outline_when_sliced() -> None:
         checked = 0
         for face in _faces(plan, row, column):
             upright = face.across_each_mm is not None
+            across = face.across_each_mm if upright else np.full_like(face.along_mm, face.across_mm)
+            us, vs = at_the_cut(tile, plan.job.layer_mm, across, face.along_mm)
             if upright:
-                inside = bottom <= float(face.along_mm.mean()) <= bottom + height
-                us, vs = face.across_each_mm, face.along_mm
+                inside = bottom <= float(vs.mean()) <= bottom + height
             else:
-                inside = left <= face.across_mm <= left + width
-                us, vs = np.full_like(face.along_mm, face.across_mm), face.along_mm
+                inside = left <= float(us[0]) <= left + width
             if not inside:
                 # The slicer lays the last layer up to one layer past the top.
                 continue

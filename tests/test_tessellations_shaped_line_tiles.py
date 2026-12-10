@@ -257,6 +257,12 @@ def test_mesh_mode_slices_a_whole_and_a_part_piece_into_one_line_a_layer(
                 else np.asarray(face.across_each_mm)
             )
             up = np.asarray(face.along_mm)
+            # The face is read at the coil's middle (found 2026-12-10); the
+            # slicer cuts the layer half a layer further up the print.
+            climb = {"left": (1, 0), "right": (-1, 0), "bottom": (0, 1), "top": (0, -1)}
+            step_u, step_v = climb[tile.edge]
+            across = across + step_u * plan.job.layer_mm / 2.0
+            up = up + step_v * plan.job.layer_mm / 2.0
             height = _rise_place(tile, across, up)
             if height.min() < -1e-6 or height.max() > rise + 1e-6:
                 # The slicer lays the last layer up to one layer past the top.

@@ -748,12 +748,9 @@ def modulate_ring(
     if not pattern.settings.z_blend and (
         pattern.settings.fade_in_layers or pattern.settings.fade_out_layers
     ):
-        pattern_scale *= effect_fade_scale(
-            pattern.settings, ring.provenance.layer_index + 0.5, ring.layer_count
-        )
+        pattern_scale *= _ring_fade(ring, pattern.settings)
     extra_scales = tuple(
-        scale
-        * effect_fade_scale(view.settings, ring.provenance.layer_index + 0.5, ring.layer_count)
+        scale * _ring_fade(ring, view.settings)
         if not pattern.settings.z_blend
         and (view.settings.fade_in_layers or view.settings.fade_out_layers)
         else scale
@@ -1052,6 +1049,40 @@ def _extra_scales(
     return scales
 
 
+def counted_layer(
+    ring: Ring, settings: WeaveSettings, layer_index: int, layer_count: int
+) -> tuple[int, int]:
+    """The layer and the count a Weave's or an Image's Skip layers and fades
+    read on ``ring``: ``layer_index`` of ``layer_count``, the tile's own, or,
+    for one whose Skip layers and fades run along a Tessellations wall
+    (``wall_rhythm``, requested 2026-12-10), the wall's own layer and count
+    (:meth:`WallFace.wall_layer`).  Always the face at its place on the wall,
+    never its pattern cell.  Vase mode climbs with no layers to count from
+    the wall, and a tile at its own angle keeps its own count."""
+
+    if not settings.wall_rhythm or settings.z_blend or ring.wall is None:
+        return layer_index, layer_count
+    counted = ring.wall.wall_layer()
+    return (layer_index, layer_count) if counted is None else counted
+
+
+def layer_skip_scale(
+    ring: Ring, settings: WeaveSettings, layer_index: int, layer_count: int
+) -> float:
+    """1.0 where a weave's Skip layers lay it on ``ring``, 0.0 where they
+    leave it plain, counted as :func:`counted_layer` counts."""
+
+    if not settings.layer_skip_enabled:
+        return 1.0
+    index, count = counted_layer(ring, settings, layer_index, layer_count)
+    return 1.0 if pattern_layer_is_active(settings, index, count) else 0.0
+
+
+def _ring_fade(ring: Ring, settings: WeaveSettings) -> float:
+    index, count = counted_layer(ring, settings, ring.provenance.layer_index, ring.layer_count)
+    return effect_fade_scale(settings, index + 0.5, count)
+
+
 def pattern_layer_is_active(
     settings: WeaveSettings,
     layer_index: int,
@@ -1173,6 +1204,17 @@ def image_ring_fields(
         settings = image.settings
         count = max(layer_count or ring.layer_count, ring.provenance.layer_index + 1)
         active = np.asarray(position, dtype=np.float64)
+        if (
+            settings.wall_rhythm
+            and wall is not None
+            and own_samples
+            and layer_position is None
+            and not continuous
+        ):
+            # Its Skip layers and fades run along the wall (requested
+            # 2026-12-10): this layer counted from the wall's edge.
+            index, count = counted_layer(ring, settings, ring.provenance.layer_index, count)
+            active = np.asarray(index + 0.5, dtype=np.float64)
         if settings.layer_skip_enabled:
             if continuous:
                 index = min(ring.provenance.layer_index, count - 1)

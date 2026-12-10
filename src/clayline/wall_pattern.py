@@ -28,6 +28,7 @@ from clayline.wave import (
     evaluate_curve,
     has_clay_track,
     has_wall_clay,
+    layer_skip_scale,
     modulate_ring,
     pattern_layer_is_active,
     printed_weaves,
@@ -266,9 +267,7 @@ def seat_on_wall(sliced: SlicedForm, frame: WallTileFrame, bounds: Bounds) -> Sl
             if frame.one_line and not ring.closed:
                 ring = _running_back(ring)
                 lines.add(ring.provenance)
-            wall = _placed_face(
-                ring, frame, edge_x, wall_y, bounds.min_z, sliced.layer_height, tile_w, tile_h
-            )
+            wall = _placed_face(ring, frame, edge_x, wall_y, sliced.layer_height, tile_w, tile_h)
             rings.append(replace(ring, wall=wall))
         seated.append(replace(layer, rings=tuple(rings)))
     # Every layer of a one-line tile is open by design: it is not worth a
@@ -360,12 +359,19 @@ def _running_back(ring: Ring) -> Ring:
     )
 
 
+def coil_middle(index: int, layer_height: float) -> float:
+    """How far up the print the middle of layer ``index``'s coil is, from the
+    edge the tile stands on: where the picture of the wall reads each layer,
+    and so where its print file reads its Weaves and Images too."""
+
+    return (float(index) + 0.5) * layer_height
+
+
 def _placed_face(
     ring: Ring,
     frame: WallTileFrame,
     edge_x: float,
     wall_y: float,
-    low_z: float,
     layer_height: float,
     tile_w: float,
     tile_h: float,
@@ -410,7 +416,12 @@ def _placed_face(
         on_face = (weight >= 1.0) & ~turning
         room = float(out[on_face].min()) - frame.floor if on_face.any() else 0.0
         push = weight[:, np.newaxis] * np.array((0.0, 1.0))
-    rise = float(ring.z) - low_z
+    # Every layer is read at its coil's middle, as the picture of the wall
+    # reads it, never at the plane it is sliced at, which is the layer's top:
+    # read there, a tile standing on its right edge counted its Twist and
+    # Rotate one layer off the tiles beside it, and every tile laid its Images
+    # half a layer off the picture (found 2026-12-10).
+    rise = coil_middle(ring.provenance.layer_index, layer_height)
     if frame.angle is not None:
         across, up_wall = turned_places(
             frame.angle, frame.left, frame.bottom, along, np.full(len(along), rise)
@@ -477,7 +488,8 @@ def _face(
         along_mm=frame.bottom + up,
         push=weight[:, np.newaxis] * np.array((0.0, 1.0)),
         weight=weight,
-        across_mm=frame.left + float(ring.z),
+        # Read at the coil's middle, as _placed_face reads it.
+        across_mm=frame.left + coil_middle(ring.provenance.layer_index, layer_height),
         layer_offset=frame.left / layer_height,
         wall_w=frame.wall_w,
         wall_h=frame.wall_h,
@@ -917,9 +929,9 @@ def _swing_region(
         return whole
     # A tile's own samples: up the wall each is read where it is, and across
     # as far past them as the wall itself is read.  Never further than the
-    # wall is read: a tile standing on its right edge counts a layer past the
-    # wall's left edge, and its own margin would read past the wall's, where
-    # no tile lays anything, and find a depth the wall was never planned for.
+    # wall is read: a tile at the wall's edge would read its own margin past
+    # the wall's, where no tile lays anything, and find a depth the wall was
+    # never planned for.
     a0, a1, u0, u1 = region
     if reach:
         # Tiles read in a frame smaller than themselves, one cell of a wall
@@ -1253,10 +1265,11 @@ def wall_field(
                 profile_amplitude_scale(
                     float(levels[layer]), float(levels[0]), float(levels[-1]), kind.settings
                 ),
+                kind_extras,
             )
         for tile in range(count_tiles):
             laid = pattern if own is None else own[tile]
-            scale, extra_scales, profile = each_kind[id(laid)]
+            scale, extra_scales, profile, laid_extras = each_kind[id(laid)]
             before = surface[here, tile]
             cell = None
             if cell_size is not None and cell_places is None:
@@ -1328,6 +1341,18 @@ def wall_field(
                 layer_count=count_layers,
                 wall=face,
             )
+            # A weave whose Skip layers run along the wall counts this layer
+            # from the wall's edge, as its print file does (requested
+            # 2026-12-10).
+            if laid.settings.wall_rhythm:
+                scale = layer_skip_scale(ring, laid.settings, layer, count_layers)
+            if any(extra.settings.wall_rhythm for extra in laid_extras):
+                extra_scales = tuple(
+                    layer_skip_scale(ring, extra.settings, layer, count_layers)
+                    if extra.settings.wall_rhythm
+                    else extra_scale
+                    for extra, extra_scale in zip(laid_extras, extra_scales, strict=True)
+                )
             after = modulate_ring(
                 ring,
                 laid,

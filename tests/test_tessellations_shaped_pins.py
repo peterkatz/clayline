@@ -171,6 +171,12 @@ def wall_digests(name: str) -> dict[str, str]:
 # re-taken the same day: each tile's figures are kept by its name, not in
 # rows; the figures themselves are as pinned before.  Re-taken once more
 # where Depth and the tile table met (claude/tess-merge, 2026-12-09).
+# The three woven pictures re-taken 2026-12-10: a picture cell wider than
+# half a layer now shows the face averaged over the layers it covers, so a
+# Twist near the layer spacing is no longer drawn as false ridges.  Their
+# cells are 0.95 to 1.90 mm with 1.5 mm layers, and each picture's surface
+# moved by 0.14 mm at most against a pattern about 4 mm deep; the same walls
+# without a pattern draw exactly as before.
 PINS: dict[str, dict[str, str]] = {
     "brick-left-flat": {
         "facts": "892ec7879050c7d02beb",
@@ -182,7 +188,7 @@ PINS: dict[str, dict[str, str]] = {
         "sheet": "d833f2456040fa9dd2c6",
         "surface": "0086f79d8dcf70b947de",
         "woven-clay": "f3e3cde0cc756c21de90",
-        "woven-picture": "58f2b4ae75ed92077629",
+        "woven-picture": "8f7d538bab137bd0f61c",
     },
     "brick-right-cleat": {
         "facts": "f136e7fe281823a9cf5d",
@@ -234,7 +240,7 @@ PINS: dict[str, dict[str, str]] = {
         "sheet": "0ad39f37ad92f1a0af0e",
         "surface": "3bff47533b30120769ba",
         "woven-clay": "52ed4deb3f6a1fe072ff",
-        "woven-picture": "ba11acca49e3eda0f965",
+        "woven-picture": "640db779aa455907249d",
     },
     "steps-bottom-flat": {
         "facts": "25b6aa7dd1cfe96f8b2c",
@@ -256,7 +262,7 @@ PINS: dict[str, dict[str, str]] = {
         "sheet": "050e3b83b238d5746587",
         "surface": "2f7db133b73d060e4baf",
         "woven-clay": "338c0a35fb5a08577f22",
-        "woven-picture": "19a1b0de6f72da817882",
+        "woven-picture": "ea02db000c46bb752fd3",
     },
     "steps-right-line": {
         "facts": "c7c4d5ac6a49040d7544",
@@ -301,8 +307,12 @@ PRINTED = {
 # they keep the bytes they had before 0c65b12 moved every wall tile on the bed.
 # Re-taken 2026-12-08: the tiles are as deep as the least that prints, so
 # their print files are too.
+# The brick on its bottom edge re-taken 2026-12-10: each of its layers now
+# reads the Weave at its coil's middle, as the picture of the wall does, not
+# at the layer's top half a layer higher.  The tile on its left edge keeps
+# its bytes.
 PRINT_PINS: dict[str, str] = {
-    "leaning-bottom-flat": "553c83dc1f0dbef9f1e8",
+    "leaning-bottom-flat": "4027299b656e3e282838",
     "steps-left-cleat": "4f81d0d6a60d6068e8f3",
 }
 

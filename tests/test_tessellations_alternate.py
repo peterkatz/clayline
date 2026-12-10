@@ -419,6 +419,19 @@ def test_skip_layers_on_makes_a_basket_weave_and_says_so() -> None:
         assert tw._SKIP_LAYERS_MIXED not in answer["warnings"]
         assert tw._SKIP_BASKET in answer["alternate"]["lines"]
         assert tw._FADES_TURN in answer["alternate"]["lines"]
+        assert tw._FADES_ALONG_TURN not in answer["alternate"]["lines"]
+    # Counted along the wall (requested 2026-12-10), the fades start from the
+    # wall's edge, so the line says that instead.
+    along = {**sent, "alternate": "rows", "weave_skips": ["wall"]}
+    answer = studio.plan(
+        {
+            **wall_payload(along, pattern, height=100.0),
+            "print": print_of(asked_with(pattern)),
+        }
+    )
+    assert answer["ok"], answer["problems"]
+    assert tw._FADES_ALONG_TURN in answer["alternate"]["lines"]
+    assert tw._FADES_TURN not in answer["alternate"]["lines"]
 
 
 @pytest.mark.parametrize(
@@ -454,6 +467,43 @@ def test_skip_layers_still_warns_where_tiles_on_one_edge_print_to_different_heig
         assert tw._SKIP_LAYERS_MIXED in answer["warnings"], alternate
         if alternate != "off":
             assert tw._SKIP_BASKET in answer["alternate"]["lines"]
+
+
+def test_skip_layers_counted_along_the_wall_line_up_on_each_edge_of_a_basket_weave() -> None:
+    """Counted along the wall (requested 2026-12-10), the tiles on each edge
+    count from the wall's own edge the way their layers stack: upright bands
+    on the tiles on their left edge, level bands on the turned ones, each
+    running on from tile to tile, smaller tiles in steps too, so nothing is
+    said of bands that don't line up and the basket weave is still said."""
+
+    from test_tessellations_patterns import weave
+    from test_tessellations_skip_layers import _bands, wall_count_disagrees
+    from test_wall_clay import asked_with, print_of, wall_payload
+
+    from clayline.weave_models import WeaveSettings
+    from clayline.webui import tessellations_work as tw
+
+    skipping = {"layer_skip_enabled": True, "layer_skip_start": 4, "layer_skip_on": 3}
+    pattern = weave(1.0, wavelength=60, **skipping)
+    sent = {
+        "wall_width_mm": 600,
+        "columns": 3,
+        "rows": 3,
+        "design": "flat",
+        "tile_sizes": "steps",
+        "grow_point": [0.3, 0.4, 0.35],
+        "alternate": "tiles",
+        "weave_skips": ["wall"],
+    }
+    body = wall_payload(sent, pattern, height=200.0)
+    answer = tw.Tessellations().plan({**body, "print": print_of(asked_with(pattern))})
+    assert answer["ok"], answer["problems"]
+    assert tw._SKIP_LAYERS_MIXED not in answer["warnings"]
+    assert tw._SKIP_BASKET in answer["alternate"]["lines"]
+    plan, found = _bands(body)
+    assert {upright for _angled, upright, _place, _on in found} == {True, False}
+    wrong, split, layers = wall_count_disagrees(plan, found, WeaveSettings(**skipping))
+    assert wrong == 0 and split == 0 and layers > 20
 
 
 # ------------------------------------------------------------ where it's offered
@@ -802,7 +852,7 @@ def test_the_page_offers_alternate_beside_the_edge_and_shows_the_coil_lines() ->
     # says; no part tiles on a grid of rectangles, so no hint.
     from clayline.webui import tessellations_work as tw
 
-    known = (tw._EASED_EACH_EDGE, tw._SKIP_BASKET, tw._FADES_TURN)
+    known = (tw._EASED_EACH_EDGE, tw._SKIP_BASKET, tw._FADES_TURN, tw._FADES_ALONG_TURN)
     assert tiles["lines"] and not tiles["hint"]
     for line in tiles["lines"]:
         assert line in known or line.startswith(("The turned tiles come out ", "Only tiles on ")), (

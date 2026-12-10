@@ -4481,6 +4481,15 @@ input[type="range"] {
   margin: 4px 0 0;
 }
 
+/* How its Skip layers and fades count (requested 2026-12-10), under it. */
+.tess-skip {
+  margin-top: 8px;
+}
+
+.tess-skip .control-label {
+  margin: 0 0 4px;
+}
+
 /* The picked tile's Weaves and Images, each on or off for it alone. */
 .tess-tile-terms {
   margin-top: 8px;

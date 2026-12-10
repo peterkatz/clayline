@@ -22,7 +22,7 @@ from test_tessellations_page import _run
 from test_tessellations_patterns import weave
 from test_tessellations_pins import leaning_relief
 from test_wall_clay import asked_with, print_of, saved, wall_payload
-from test_wall_pattern import sliced_tile
+from test_wall_pattern import at_the_cut, sliced_tile
 
 from clayline import fish_scales as fs
 from clayline import relief_tiles as rt
@@ -150,17 +150,12 @@ def test_each_piece_is_its_box_and_its_ring_ends_land_on_its_outline() -> None:
             for ring in layer.rings:
                 face = ring.wall
                 assert face is not None
-                if not left <= face.across_mm <= left + width:
+                across, ups = at_the_cut(tile, plan.job.layer_mm, face.across_mm, face.along_mm)
+                if not left <= across <= left + width:
                     # The slicer lays the last layer up to one layer past the top.
                     continue
-                for end, inward in (
-                    (int(np.argmin(face.along_mm)), -half),
-                    (
-                        int(np.argmax(face.along_mm)),
-                        half,
-                    ),
-                ):
-                    point = shapely.Point(face.across_mm, face.along_mm[end] + inward)
+                for end, inward in ((int(np.argmin(ups)), -half), (int(np.argmax(ups)), half)):
+                    point = shapely.Point(across, ups[end] + inward)
                     assert outline.distance(point) < 0.05, (tile.name, end)
                     checked += 1
         assert checked > 20

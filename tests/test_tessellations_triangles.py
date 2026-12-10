@@ -23,7 +23,7 @@ from test_tessellations_page import _run
 from test_tessellations_patterns import weave
 from test_tessellations_pins import leaning_relief
 from test_wall_clay import asked_with, print_of, saved, wall_payload
-from test_wall_pattern import sliced_tile
+from test_wall_pattern import at_the_cut, sliced_tile
 
 from clayline import relief_tiles as rt
 from clayline import shaped_tiles as st
@@ -232,14 +232,12 @@ def test_triangle_ends_land_on_their_outline_and_a_weave_runs_on_across_joints()
                 seen.extend(
                     face.across_each_mm / plan.job.layer_mm - face.layer_offset_each - index
                 )
-                if not bottom <= float(face.along_mm.mean()) <= bottom + height:
+                us, vs = at_the_cut(tile, plan.job.layer_mm, face.across_each_mm, face.along_mm)
+                if not bottom <= float(vs.mean()) <= bottom + height:
                     # The slicer lays the last layer up to one layer past the top.
                     continue
-                for end in (
-                    int(np.argmin(face.across_each_mm)),
-                    int(np.argmax(face.across_each_mm)),
-                ):
-                    u, v = face.across_each_mm[end], face.along_mm[end]
+                for end in (int(np.argmin(us)), int(np.argmax(us))):
+                    u, v = us[end], vs[end]
                     near = min(
                         outline.distance(shapely.Point(u - half, v)),
                         outline.distance(shapely.Point(u + half, v)),

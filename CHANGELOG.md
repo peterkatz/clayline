@@ -2,6 +2,25 @@
 
 What changed in each release of Clayline, newest first. Dates are release dates.
 
+## 0.25.4 — 2026-12-10
+
+### Tessellations
+- Skip layers and fades can run along the whole wall. Each Weave and Image
+  with Skip layers or a fade on now asks how to count them. On each tile
+  starts the bands again on every tile, as before. Along the wall runs them
+  on from tile to tile: upright stripes on tiles that print standing on a
+  side, such as hexagons, and level bands on tiles standing on their bottom.
+- Patterns meet where tiles meet. Tiles standing on their right edge laid
+  Twist one layer off in their print files, so the pattern could shift a
+  few millimetres where they met the tiles beside them. Every tile's print
+  file now matches the wall you see.
+- Twist and Wavelength say what they do on a wall. On a wall, Twist sets
+  how far apart the ridges lie: the layer height divided by Twist.
+  Wavelength then tilts them.
+- The wall in 3D shows a steep Twist smoothly on a big wall, instead of as
+  a false slant.
+- A 3D mouse moves the wall's 3D view, as it does in Mesh Mode.
+
 ## 0.25.3 — 2026-12-10
 
 ### Tessellations

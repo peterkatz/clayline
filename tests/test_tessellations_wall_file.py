@@ -341,6 +341,8 @@ _JOB_VALUES: dict[str, Any] = {
     "stand_out_mm": 12.5,
     "weave_lays": ["across", "same"],
     "image_lays": ["same"],
+    "weave_skips": ["tile", "wall"],
+    "image_skips": ["wall"],
     "tile_settings": {
         "r01c02": {"weaves": [None, {"wave_on": False}], "images": [{"lay": "across"}]},
         "r02c01": {"weaves": [{"amplitude": 3.5, "lay": "same"}]},
@@ -374,6 +376,11 @@ def test_every_job_key_is_written_and_read_back_by_the_file_reader() -> None:
   out.later = wall.jobFromFile({ ...keys.start, a_later_key: 1 });
   out.unread = wall.jobFromFile({ ...keys.start, columns: "seven" });
   out.unreadLays = wall.jobFromFile({ ...keys.start, weave_lays: ["sideways"] });
+  out.unreadSkips = wall.jobFromFile({ ...keys.start, image_skips: ["sideways"] });
+  // A wall kept before Skip layers and fades could run along the wall
+  // (requested 2026-12-10) has no choice for them: each counts on each tile.
+  const { weave_skips: _weaves, image_skips: _images, ...beforeSkips } = keys.start;
+  out.beforeSkips = wall.jobFromFile({ ...beforeSkips, weave_lays: ["same"] });
   out.unreadOwn = wall.jobFromFile({ ...keys.start, tile_settings: { r01c01: { weaves: 3 } } });
   out.never = wall.jobFromFile({ ...keys.start, coil_mm: 5 });
   const { columns: _left, ...without } = keys.start;
@@ -392,6 +399,11 @@ def test_every_job_key_is_written_and_read_back_by_the_file_reader() -> None:
     assert out["later"] == {"refused": "newer-version"}
     assert out["unread"] == {"refused": "not-a-project"}
     assert out["unreadLays"] == {"refused": "not-a-project"}
+    assert out["unreadSkips"] == {"refused": "not-a-project"}
+    assert start["weave_skips"] == [] and start["image_skips"] == []
+    assert out["beforeSkips"]["job"]["weave_skips"] == []
+    assert out["beforeSkips"]["job"]["image_skips"] == []
+    assert out["beforeSkips"]["job"]["weave_lays"] == ["same"]
     assert out["unreadOwn"] == {"refused": "not-a-project"}
     assert out["never"] == {"refused": "not-a-project"}
     assert out["leftOut"]["job"]["columns"] == start["columns"]

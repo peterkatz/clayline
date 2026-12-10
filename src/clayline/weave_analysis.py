@@ -866,6 +866,8 @@ def _vase_rhythm(
 def _layered_rhythm(sliced: SlicedForm, weave: Pattern) -> dict[int, float] | None:
     if not weave.settings.layer_skip_enabled:
         return None
+    if weave.settings.wall_rhythm:
+        return _wall_rhythm(sliced, weave)
     return {
         layer.index: (
             1.0
@@ -878,6 +880,26 @@ def _layered_rhythm(sliced: SlicedForm, weave: Pattern) -> dict[int, float] | No
         )
         for layer in sliced.layers
     }
+
+
+def _wall_rhythm(sliced: SlicedForm, weave: Pattern) -> dict[int, float]:
+    """A wall tile's weave whose Skip layers run along its wall (requested
+    2026-12-10): each layer counted from the wall's edge, read off the
+    layer's first ring on the wall, as the picture of the wall counts it."""
+
+    from clayline.wave import layer_skip_scale
+
+    count = len(sliced.layers)
+    found: dict[int, float] = {}
+    for layer in sliced.layers:
+        ring = next((ring for ring in layer.rings if ring.wall is not None), None)
+        if ring is None:
+            found[layer.index] = (
+                1.0 if pattern_layer_is_active(weave.settings, layer.index, count) else 0.0
+            )
+        else:
+            found[layer.index] = layer_skip_scale(ring, weave.settings, layer.index, count)
+    return found
 
 
 def _layer_pattern_scales(
@@ -896,6 +918,8 @@ def _layer_pattern_scales(
         from clayline.weave_zblend import zblend_pattern_scales_by_source_layer
 
         return zblend_pattern_scales_by_source_layer(zblend_path)
+    if pattern.settings.wall_rhythm:
+        return _wall_rhythm(sliced, pattern)
     return {
         layer.index: (
             1.0

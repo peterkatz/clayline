@@ -8,6 +8,7 @@ keep the public values immutable in normal use.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from pathlib import Path
@@ -390,6 +391,44 @@ class WallFace:
         object.__setattr__(self, "along_mm", along)
         object.__setattr__(self, "push", push)
         object.__setattr__(self, "weight", weight)
+
+    def wall_layer(self) -> tuple[int, int] | None:
+        """This layer counted along the wall, the way the layers stack, for a
+        Weave or Image whose Skip layers and fades run along the whole wall
+        (requested 2026-12-10): which layer of the wall it is, from the wall's
+        left edge where its layers step across the wall or from its bottom
+        where they step up it, and how many layers the wall holds that way.
+
+        Read from the place of the layer's coil middle, which the print and
+        the picture of the wall share, so both count every layer alike.  A
+        layer exactly on a whole layer's line counts as the layer above it,
+        whatever the last digits say.  None on a tile standing at its own
+        angle, whose layers cross the wall's: it keeps its own count.
+        """
+
+        layer = self.layer_mm
+        if not layer > 0.0:
+            return None
+        flat = _WALL_LAYER_SAME_MM
+        each = self.across_each_mm
+        if each is None or (len(each) and float(np.ptp(each)) <= flat):
+            place = self.across_mm if each is None or not len(each) else float(each.mean())
+            size = self.wall_w
+        elif len(self.along_mm) and float(np.ptp(self.along_mm)) <= flat:
+            place = float(self.along_mm.mean())
+            size = self.wall_h
+        else:
+            return None
+        count = max(1, round(size / layer))
+        number = math.floor(place / layer + _WALL_LAYER_TIE)
+        return min(max(number, 0), count - 1), count
+
+
+# A wall layer's place is one place when its samples lie this close, in
+# millimetres; and a place within this share of a layer below a whole
+# layer's line counts as the layer above it (WallFace.wall_layer).
+_WALL_LAYER_SAME_MM = 1e-6
+_WALL_LAYER_TIE = 0.01
 
 
 @dataclass(frozen=True, slots=True)
@@ -810,6 +849,10 @@ class WeaveSettings:
     # (WallFace.cell), not at its place on the wall.  Never written to a
     # pattern's JSON: the wall marks it on the server, weave by weave.
     wall_cell: bool = False
+    # Skip layers and the fades counted along the whole wall of a
+    # Tessellations wall, never tile by tile (requested 2026-12-10;
+    # WallFace.wall_layer).  Never written to a pattern's JSON either.
+    wall_rhythm: bool = False
 
     def __post_init__(self) -> None:
         numeric = {
@@ -1180,6 +1223,8 @@ class ExtraWeave:
     rotate_deg: float = 0.0
     # Laid the same on every tile of a wall (WeaveSettings.wall_cell).
     wall_cell: bool = False
+    # Its Skip layers and fades counted along the wall (WeaveSettings.wall_rhythm).
+    wall_rhythm: bool = False
     name: str | None = None
     seed: int | None = None
 
@@ -1234,6 +1279,7 @@ class ExtraWeave:
                 wave_on=self.wave_on,
                 hold_wave_count=self.hold_wave_count,
                 wall_cell=self.wall_cell,
+                wall_rhythm=self.wall_rhythm,
             ),
             version=4,
             name=self.name,

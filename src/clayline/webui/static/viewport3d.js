@@ -2352,8 +2352,12 @@
   window.claylineViewport3d = api;
   // The Mac shell's 3D-mouse entry point (SpaceMouseBridge.swift). `deltas`
   // and `tuning` are read-only views of Refab's table and numbers.
+  // When this view is not showing, the Tessellations wall's 3D view takes
+  // the motion if it is (requested 2026-12-10).
   window.claylineSpaceMouse = Object.freeze({
-    motion: spaceMouseMotion,
+    motion: (...report) => spaceMouseMotion(...report)
+      || Boolean(window.claylineTessView3d && typeof window.claylineTessView3d.spaceMouseMotion === "function"
+        && window.claylineTessView3d.spaceMouseMotion(...report)),
     deltas: (tx, ty, tz, rx, ry, rz) => spaceMouseDeltas([tx, ty, tz, rx, ry, rz].map(Number)),
     tuning: SPACE_MOUSE,
   });

@@ -823,7 +823,10 @@ def test_no_count_of_waves_is_read_for_a_wall_tiles_face_in_vase_mode(
             hold_wave_count=True,
         ),
         extra_weaves=(extra,),
-        images=placed_once(plan).images,
+        # The Image 1.2 mm proud: its edge, over the two weaves, stays within
+        # half a coil of the lap below wherever it falls on the laps (each
+        # lap is read at its coil middle since 2026-12-10).
+        images=placed_once(plan, amplitude=1.2).images,
         version=2,
     )
     assert lays_anything(pattern)
@@ -951,3 +954,50 @@ def test_a_vase_form_that_is_not_a_wall_tile_prints_to_the_byte_as_before() -> N
             f"; clayline_version={cl.__version__}\n", "; clayline_version=pinned\n", 1
         )
         assert hashlib.sha256(text.encode("utf-8")).hexdigest() == VASE_FORM_SHA256[label], label
+
+
+def test_vase_mode_counts_skip_layers_and_fades_on_each_tile_as_it_climbs() -> None:
+    """Vase mode climbs in one line with no layers to number from the wall,
+    so Skip layers and fades counted along the wall (requested 2026-12-10)
+    count on each tile there: the wall lays nothing tile by tile for them,
+    and a tile handed them prints to the byte as one handed none."""
+
+    skipping = copy.deepcopy(WOVEN)
+    skipping["settings"].update(layer_skip_enabled=True, layer_skip_on=3, layer_skip_off=2)
+    plan = roomy_tile(skipping)
+    asked = with_pattern(vase(), skipping)
+    along = copy.deepcopy(asked)
+    along["path"]["wall_lay"] = {
+        "weaves": ["across"],
+        "images": [],
+        "wall": [plan.wall_w, plan.wall_h],
+        "note": "wall",
+        "skips": {"weaves": ["wall"], "images": []},
+    }
+    assert printed(plan, along, plain=False) == printed(plan, asked, plain=False)
+
+    # The wall's plan drops the choice in Vase mode, so nothing is laid tile
+    # by tile and nothing more is said under the choice.
+    from test_tessellations_patterns import weave as page_weave
+
+    client = TestClient(create_app())
+    body = {
+        "blank": {"height_mm": 80.0},
+        "job": {
+            "wall_width_mm": 160,
+            "columns": 2,
+            "rows": 1,
+            "design": "flat",
+            "vase": True,
+            "weave_skips": ["wall"],
+        },
+        "pattern": page_weave(layer_skip_enabled=True),
+    }
+    answer = client.post("/api/tessellations/plan", json=body).json()
+    assert answer["ok"] is True, answer["problems"]
+    assert "lay" not in answer
+    # In layers the same wall counts them along the wall, tile by tile.
+    body["job"]["vase"] = False
+    answer = client.post("/api/tessellations/plan", json=body).json()
+    assert answer["ok"] is True, answer["problems"]
+    assert answer["lay"]["weaves"][0]["along"] is True

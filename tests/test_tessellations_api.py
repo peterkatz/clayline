@@ -879,6 +879,61 @@ def test_a_weave_stands_out_of_the_3d_view_and_makes_the_tile_deeper(client: Tes
     assert waves.max() > flat.max() + 2.0
 
 
+def test_the_3d_view_of_a_big_wall_draws_a_stagger_smoothed_not_leaning(
+    client: TestClient,
+) -> None:
+    """Found 2026-12-10: on a wall 600 x 300 mm the 3D view's samples are
+    1.7 mm apart, wider than a 1.5 mm layer, and a Twist of 0.5, which lays
+    each layer's crests over the valleys of the one before, was drawn as
+    ridges 4.1 mm apart leaning the wrong way. Each sample now shows the
+    layers about it averaged, so the stagger is drawn smoothed, and a gentle
+    Twist is drawn as before."""
+
+    job = {
+        "wall_width_mm": 600,
+        "columns": 6,
+        "rows": 3,
+        "design": "flat",
+        "layer_mm": 1.5,
+        "shrinkage_percent": 0,
+    }
+    blank = {"height_mm": 300}
+    plain, _joint = grids(surface_of(client, {"blank": blank, "job": job}))
+
+    def face(twist: float) -> tuple[np.ndarray, dict[str, Any]]:
+        pattern = woven(3.0)
+        pattern["settings"].update({"wavelength": 40, "twist": twist})
+        surface = surface_of(client, {"blank": blank, "job": job, "pattern": pattern})
+        heights, joint = grids(surface)
+        # How far the Weave moves the face from where it stands on average:
+        # the tile is made deeper for it, and the gaps hold nothing.
+        moved = heights - plain
+        moved = np.where(joint, 0.0, moved - moved[~joint].mean())
+        return moved, surface
+
+    gentle, _ = face(0.1)
+    stagger, surface = face(0.5)
+    assert surface["cell_mm"] > 1.5
+    # A gentle Twist keeps nearly all of its depth; the stagger, which no
+    # sample this coarse can show, is drawn nearly flat.
+    assert gentle.std() > 1.5
+    assert stagger.std() < 0.2 * gentle.std()
+
+    # And nothing is left of the false ridges: a stagger stepping half a wave
+    # each layer reads, at one sample every cell, as a wave 1 - 0.5 x cell /
+    # layer cycles a sample across.
+    def strength(moved: np.ndarray, across: float) -> float:
+        spectrum = np.abs(np.fft.rfft(moved - moved.mean(axis=1, keepdims=True), axis=1))
+        frequencies = np.fft.rfftfreq(moved.shape[1])
+        return float(spectrum[:, np.abs(frequencies - across) < 0.01].max())
+
+    false_ridges = 1.0 - 0.5 * surface["cell_mm"] / 1.5
+    real_ridges = 0.1 * surface["cell_mm"] / 1.5
+    # Drawn read between two layers alone, they came to 86% of the real
+    # ridges' strength.
+    assert strength(stagger, false_ridges) < 0.12 * strength(gentle, real_ridges)
+
+
 def test_the_3d_view_starts_from_the_bottom_of_the_wall(client: TestClient) -> None:
     # Light is high, and the light half of this picture is its top half.
     relief = loaded(client, "shade.png", light_over_dark_png())

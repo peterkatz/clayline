@@ -525,6 +525,70 @@ def test_a_wall_undo_keeps_the_choices_and_tiles_own_mesh_mode_changed_while_it_
     assert two["redone"] == [[done, 0], {first[0]: first[1], **other}]
 
 
+def test_how_each_weave_counts_its_skip_layers_stays_with_it_through_taking_off_and_undo() -> None:
+    """Skip layers and fades, Along the wall or On each tile (requested
+    2026-12-10), stay with their own Weave: a Weave taken off on the wall
+    takes its choice with it, Undo brings both back, and a Weave taken off
+    in Mesh Mode while the wall is away does the same."""
+
+    out = _blank_wall_page(
+        r"""
+  await weave(2);
+  toggle("#weaveLayerSkipEnabled", true);
+  await settle(1000);
+  click('input[name="tessWeaveSkip"][value="wall"]');
+  await settle(1000);
+  for (const amplitude of [1.2, 0.8]) {
+    click("#weaveAddWeave");
+    await settle(300);
+    type("#weaveAmplitude", amplitude);
+    toggle("#weaveLayerSkipEnabled", true);
+    await settle(1000);
+  }
+  // Weaves 1 and 3 counted along the wall; Weave 2 on each tile.
+  click('input[name="tessWeaveSkip"][value="wall"]');
+  await settle(1000);
+  const seen = () => [steps(), wall.state().job.weave_skips ?? null,
+    (JSON.parse(weaveMode.wallWeaves()).extra_weaves || []).map((one) => one.settings.amplitude)];
+  out.three = seen();
+  click('[data-weave-tab="1"]');
+  await settle(300);
+  out.secondShown = checked("tessWeaveSkip");
+  click("#weaveRemoveWeave");
+  await settle(1500);
+  out.removed = seen();
+  click('[data-weave-tab="1"]');
+  await settle(300);
+  out.thirdShown = checked("tessWeaveSkip");
+  await undo();
+  out.undone = seen();
+  await redo();
+  out.redone = seen();
+  await undo();
+  // Weave 2 taken off in Mesh Mode while the wall is away.
+  click("#weaveModeButton");
+  await settle(1000);
+  click('[data-weave-tab="1"]');
+  await settle(300);
+  click("#weaveRemoveWeave");
+  await settle(1500);
+  weaveMode.commitPending();
+  await settle(500);
+  click("#tessellationsModeButton");
+  await settle(2000);
+  out.away = seen();
+"""
+    )
+    done = out["three"][0][0]
+    assert out["three"] == [[done, 0], ["wall", "tile", "wall"], [1.2, 0.8]]
+    assert out["secondShown"] == "tile"
+    assert out["removed"] == [[done + 1, 0], ["wall", "wall"], [0.8]]
+    assert out["thirdShown"] == "wall"
+    assert out["undone"] == [[done, 1], ["wall", "tile", "wall"], [1.2, 0.8]]
+    assert out["redone"] == out["removed"]
+    assert out["away"][1:] == [["wall", "wall"], [0.8]]
+
+
 def test_a_wall_undo_on_one_weave_or_image_keeps_another_mesh_mode_changed_meanwhile() -> None:
     """Three Weaves: the second changed on the wall, the third in Mesh Mode
     while the wall was away. Undo and Redo on the wall step the second only:

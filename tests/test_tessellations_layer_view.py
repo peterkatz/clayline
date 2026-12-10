@@ -324,6 +324,74 @@ def test_a_part_shows_skip_layers_on_the_layers_each_print_file_skips(
         assert abs(across - layer / 2) < 1e-6
 
 
+@pytest.mark.parametrize(
+    "wall",
+    [
+        "rectangles on their right edge, a Weave",
+        "rectangles on their bottom edge, a Weave",
+        "hexagons, a Weave",
+        "hexagons, an Image",
+    ],
+)
+def test_a_part_shows_skip_layers_counted_along_the_wall_where_each_print_file_lays_them(
+    wall: str, tmp_path: Path
+) -> None:
+    """Skip layers counted along the wall (requested 2026-12-10): each tile's
+    print file skips the wall's layers it crosses, not its own, and the
+    zoomed view shows every layer of every tile as its print file lays it."""
+
+    blank, job, laid_with = WALLS[wall]
+    if "bottom edge" in wall:
+        # Two rows, so the top row stands above the wall's bottom and counts
+        # on from the row below it.
+        blank, job = {"height_mm": 120.0}, {**job, "rows": 2}
+    key = "image_skips" if wall.endswith("an Image") else "weave_skips"
+    bodies = {
+        name: {"blank": blank, "job": {**job, **skips}, "pattern": laid_with(**more)}
+        for name, more, skips in (
+            ("plain", {}, {}),
+            ("own", SKIP, {}),
+            ("skipped", SKIP, {key: ["wall"]}),
+        )
+    }
+    studio = tw.Tessellations(print_file=wall_tile_print_file)
+    files: dict[str, dict[str, bytes]] = {}
+    for name, body in bodies.items():
+        asked = copy.deepcopy(MESH_MODE_ASKS)
+        asked["path"]["pattern"] = copy.deepcopy(body["pattern"])
+        folder = tmp_path / name
+        status = saved(studio, body, asked, folder)
+        assert status["state"] == "finished", status
+        files[name] = {
+            TILE_NAME.search(path.stem).group(0): path.read_bytes()
+            for path in folder.rglob("*.gcode")
+        }
+    _relief, plan, problems, _pattern = studio._planned(bodies["plain"])
+    assert not problems
+    whole = {
+        "x_mm": 0.0,
+        "y_mm": 0.0,
+        "w_mm": plan.fired(plan.wall_w),
+        "h_mm": plan.fired(plan.wall_h),
+    }
+    parts = {
+        name: _part_of(studio.surface({**body, "picture": True, "part": whole}))
+        for name, body in bodies.items()
+        if name != "own"
+    }
+    printed = {
+        name: _files_moved(files["plain"][name], files["skipped"][name]) for name in files["plain"]
+    }
+    own = {name: _files_moved(files["plain"][name], files["own"][name]) for name in files["plain"]}
+    counts = {name: len(moves) for name, moves in printed.items()}
+    shown = _parts_moved(plan, parts["plain"], parts["skipped"], counts)
+    assert sorted(shown) == sorted(printed)
+    for name, moves in printed.items():
+        assert _read(shown[name]) == _read(moves), name
+    # Counted along the wall, some tile skips other layers than its own count.
+    assert any(_read(printed[name]) != _read(own[name]) for name in printed)
+
+
 # Tiles in steps of size standing on their top edge, and a few of them in
 # view: the part grows to hold the tiles the view touches whole, and so holds
 # smaller tiles the view never touched, whose layers start elsewhere. Each
@@ -872,13 +940,16 @@ def _skipped_weave(amplitude: float) -> dict[str, Any]:
 
 
 # Each wall's 3D answer and flat picture, taken from the code before parts
-# were added (71cc8c2): a wall's own answers never change.
+# were added (71cc8c2): a wall's own answers never change.  The four-foot
+# wall's two were taken again on 2026-12-10, when a picture coarser than half
+# a layer began to show each sample's layers averaged; read between two
+# layers alone, as before, it gives the old two exactly.
 PINNED = {
     "four-foot weave": (
         {"height_mm": 406.4},
         {"wall_width_mm": 1219.2, "columns": 14, "rows": 5, "design": "flat"},
         lambda: _skipped_weave(4.0),
-        ("bcf94465b93e41957d0b", "d91543a7675019f06a0c"),
+        ("b0a8008ab8b6bbf45bb6", "55a035496cad16a4c68b"),
     ),
     "hexagon weave": (
         {"height_mm": 120.0},

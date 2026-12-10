@@ -9145,7 +9145,14 @@
       held.wall = JSON.stringify(wall);
       let lay = null;
       if (held.lays && Array.isArray(held.lays[kind])) lay = held.lays[kind].splice(index, 1)[0] ?? null;
-      S.tileTermsTaken.push({ kind, index, term, wall: mine, lay });
+      // How its Skip layers and fades count on the wall goes with it
+      // (requested 2026-12-10).
+      const handed = S.tileLay.get(S.modelToken);
+      let skip = null;
+      if (handed && handed.skips && Array.isArray(handed.skips[kind])) {
+        skip = handed.skips[kind].splice(index, 1)[0] ?? null;
+      }
+      S.tileTermsTaken.push({ kind, index, term, wall: mine, lay, skip });
     }
     window.claylineTessellations?.termRemoved?.(kind, index, term);
   }
@@ -9183,6 +9190,12 @@
         const lays = held.lays[kind];
         while (lays.length < index) lays.push("across");
         lays.splice(index, 0, back && back.lay === "same" ? "same" : "across");
+      }
+      const handed = S.tileLay.get(S.modelToken);
+      if (handed && handed.skips && Array.isArray(handed.skips[kind])) {
+        const skips = handed.skips[kind];
+        while (skips.length < index) skips.push("tile");
+        skips.splice(index, 0, back && back.skip === "wall" ? "wall" : "tile");
       }
     }
     window.claylineTessellations?.termRestored?.(kind, index, term);

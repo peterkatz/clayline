@@ -1011,6 +1011,9 @@ def shaped_look(
         meter = SagMeter(sag)
     if clay is not None:
         clay.start_pieces()
+    # A coarse picture of a patterned wall shows each sample's layers
+    # averaged (clayline.relief_tiles._look, found 2026-12-10).
+    spread = pattern is not None and cell > job.layer_mm / 2.0
     for batch in _batches(plan.tiles, plan.row_seats):
         first = batch[0]
         rise = printed_rise(plan, first)
@@ -1093,18 +1096,28 @@ def shaped_look(
             if not hit.any():
                 continue
             along, height = tile_to_print(tile, under_u[hit], under_v[hit])
-            between = np.clip(height / job.layer_mm - 0.5, 0.0, layers - 1.0)
-            layer_a = np.floor(between).astype(np.intp)
-            layer_b = np.minimum(layer_a + 1, layers - 1)
-            layer_part = between - layer_a
             at = np.clip((along - band.along[0]) / band.step, 0.0, len(band.along) - 1.0)
             lower = np.floor(at).astype(np.intp)
             upper = np.minimum(lower + 1, len(band.along) - 1)
             part = at - lower
             here = outside[:, index]
-            shown_a = here[layer_a, lower] * (1.0 - part) + here[layer_a, upper] * part
-            shown_b = here[layer_b, lower] * (1.0 - part) + here[layer_b, upper] * part
-            surface[rows, columns][hit] = shown_a * (1.0 - layer_part) + shown_b * layer_part
+            if spread:
+                # A patterned face averaged over the layers about each sample,
+                # as clayline.relief_tiles._look draws it on a coarse picture.
+                which, shares = rt.layer_shares(
+                    height, layers, job.layer_mm, rt._SPREAD_CELLS * cell
+                )
+                shown = here[which, lower[:, None]] * (1.0 - part[:, None])
+                shown = shown + here[which, upper[:, None]] * part[:, None]
+                surface[rows, columns][hit] = (shown * shares).sum(axis=1)
+            else:
+                between = np.clip(height / job.layer_mm - 0.5, 0.0, layers - 1.0)
+                layer_a = np.floor(between).astype(np.intp)
+                layer_b = np.minimum(layer_a + 1, layers - 1)
+                layer_part = between - layer_a
+                shown_a = here[layer_a, lower] * (1.0 - part) + here[layer_a, upper] * part
+                shown_b = here[layer_b, lower] * (1.0 - part) + here[layer_b, upper] * part
+                surface[rows, columns][hit] = shown_a * (1.0 - layer_part) + shown_b * layer_part
             if cell <= job.layer_mm / 2.0:
                 dim = np.abs((height / job.layer_mm) % 1.0 - 0.5) > 0.3
                 block = lines[rows, columns]
@@ -1199,8 +1212,10 @@ def shaped_part(plan: rt.WallPlan, u: FloatArray, v: FloatArray, pattern: Any | 
         rise = printed_rise(plan, mine[0])
         layers = rt.print_layers(rise, job.layer_mm)
         # Each layer as its print file has it: cut through the piece at its
-        # top, and its pattern read there.
-        cut, levels = rt.print_levels(rise, layers, job.layer_mm)
+        # top, and its pattern read at its coil's middle, as the print file
+        # reads it.
+        cut, printed = rt.print_levels(rise, layers, job.layer_mm)
+        levels = printed - 0.5 * job.layer_mm
         band = _band(plan, mine, cut, reach)
         eased = band.eased
         if pattern is not None:

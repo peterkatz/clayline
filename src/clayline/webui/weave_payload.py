@@ -17,10 +17,10 @@ from clayline.wave import (
     has_wall_clay,
     held_flow,
     held_phase_shift,
+    layer_skip_scale,
     load_pattern,
     modulate_ring,
     pattern_from_json,
-    pattern_layer_is_active,
     pattern_to_json,
     preset_pattern,
     printed_weaves,
@@ -613,18 +613,7 @@ def _layered_swing_rows(
     return (
         ring_amplitude_scale(ring, settings)
         * profile_amplitude_scale(ring.z, bottom_z, top_z, settings)
-        * (
-            1.0
-            if (
-                not settings.layer_skip_enabled
-                or pattern_layer_is_active(
-                    settings,
-                    ring.provenance.layer_index,
-                    len(sliced.layers),
-                )
-            )
-            else 0.0
-        )
+        * layer_skip_scale(ring, settings, ring.provenance.layer_index, len(sliced.layers))
         for layer in sliced.layers
         for ring in layer.rings
     )
@@ -707,17 +696,8 @@ def amplitude_swing_readout(
         scale_rows = tuple(
             ring_amplitude_scale(ring, pattern.settings)
             * profile_amplitude_scale(ring.z, bottom_z, top_z, pattern.settings)
-            * (
-                1.0
-                if (
-                    not pattern.settings.layer_skip_enabled
-                    or pattern_layer_is_active(
-                        pattern.settings,
-                        ring.provenance.layer_index,
-                        len(sliced.layers),
-                    )
-                )
-                else 0.0
+            * layer_skip_scale(
+                ring, pattern.settings, ring.provenance.layer_index, len(sliced.layers)
             )
             for layer in sliced.layers
             for ring in layer.rings
@@ -1148,15 +1128,7 @@ def unrolled_pattern_payload(
             else:
                 pattern_scale = np.full(
                     len(u),
-                    (
-                        1.0
-                        if pattern_layer_is_active(
-                            pattern.settings,
-                            layer_index,
-                            len(sliced.layers),
-                        )
-                        else 0.0
-                    ),
+                    layer_skip_scale(ring, pattern.settings, layer_index, len(sliced.layers)),
                     dtype=np.float64,
                 )
             local_amplitude *= pattern_scale
@@ -1922,17 +1894,8 @@ def drag_trace_payload(
                     ring,
                     pattern,
                     layer_coordinate=ring.provenance.layer_index + sliced.source_layer_start,
-                    pattern_scale=(
-                        1.0
-                        if (
-                            not pattern.settings.layer_skip_enabled
-                            or pattern_layer_is_active(
-                                pattern.settings,
-                                ring.provenance.layer_index,
-                                len(sliced.layers),
-                            )
-                        )
-                        else 0.0
+                    pattern_scale=layer_skip_scale(
+                        ring, pattern.settings, ring.provenance.layer_index, len(sliced.layers)
                     ),
                     profile_scale=profile_amplitude_scale(
                         ring.z,

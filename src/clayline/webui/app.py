@@ -2170,7 +2170,14 @@ def _modulate_weave_payload(
         # before any press (requested 2026-12-08).  Each has its own choice,
         # and each reads its own frame: the tile's place on the wall, or its
         # pattern cell (requested 2026-12-09).
-        from clayline.same_pattern import Lattice, add_cells, nudge, read_lays
+        from clayline.same_pattern import (
+            Lattice,
+            add_cells,
+            mark_skips,
+            nudge,
+            read_lays,
+            read_skips,
+        )
 
         if not isinstance(lay, dict):
             raise UiRequestError("wall_lay must give the wall's two steps")
@@ -2180,6 +2187,13 @@ def _modulate_weave_payload(
             steps = Lattice.from_json(lay) if "across" in lay else None
             if steps is not None and "moved" in lay:
                 sliced = add_cells(sliced, lay)
+            # Each one's Skip layers and fades, counted along the wall or on
+            # each tile (requested 2026-12-10).
+            skips = lay.get("skips")
+            if skips is not None and not isinstance(skips, dict):
+                raise ValueError("a wall tile's skips are an object")
+            weave_skips = read_skips((skips or {}).get("weaves"))
+            image_skips = read_skips((skips or {}).get("images"))
         except ValueError as exc:
             raise UiRequestError("wall_lay must give the wall's two steps") from exc
         if steps is not None:
@@ -2190,6 +2204,7 @@ def _modulate_weave_payload(
             # The numbers each prints with on this tile, for the page to say
             # beside its boxes (requested 2026-12-09).
             wall_laid = laid_json(laid)
+        pattern = mark_skips(pattern, weave_skips, image_skips)
     press = payload.get("wall_press")
     if (
         isinstance(press, int | float)

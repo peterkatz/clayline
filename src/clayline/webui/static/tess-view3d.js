@@ -1741,6 +1741,22 @@
     return { corners: kept.slice(0, count), smooth: keptSmooth };
   }
 
+  // The 3D views open now, each able to take the 3D mouse's motion while it
+  // shows (requested 2026-12-10: the 3D mouse moved Mesh Mode's view only).
+  const openViews = new Set();
+
+  // The Mac shell's 3D-mouse report, handed on by Mesh Mode's entry point
+  // (window.claylineSpaceMouse.motion in viewport3d.js) when its own view is
+  // not showing: the wall view showing takes it. Whether any view moved.
+  function spaceMouseMotion(tx, ty, tz, rx, ry, rz, reports) {
+    const raw = [tx, ty, tz, rx, ry, rz].map(Number);
+    if (!raw.every(Number.isFinite)) return false;
+    for (const view of openViews) {
+      if (view(raw, reports)) return true;
+    }
+    return false;
+  }
+
   function open(host, options = {}) {
     const THREE = window.THREE;
     const looked = options && typeof options.looked === "function" ? options.looked : null;
@@ -2184,6 +2200,73 @@
       drawSoon();
     }
 
+    // The 3D mouse (requested 2026-12-10) moves this view as it moves Mesh
+    // Mode's, with the same smoothing, speed and factors (Refab's, read from
+    // Mesh Mode's entry point): a twist turns the view round the wall, a tilt
+    // forward or back tilts it, a slide or lift slides it, and a push or pull
+    // zooms, never into the wall. A tilt to the side, which rolls Mesh Mode's
+    // view, leaves this one upright, as the mouse does. Only the view moves.
+    const smoothed = [0, 0, 0, 0, 0, 0];
+
+    function showing() {
+      if (closed || lost || !size || !host.isConnected) return false;
+      if (document.visibilityState === "hidden") return false;
+      if (!host.getClientRects().length) return false;
+      return host.clientWidth > 0 && host.clientHeight > 0;
+    }
+
+    function spaceMouse(raw, reports) {
+      const mouse = window.claylineSpaceMouse;
+      const tuning = mouse && mouse.tuning;
+      if (!tuning || typeof mouse.deltas !== "function" || !showing()) return false;
+      const count = Math.max(1, Math.min(tuning.maxReportsPerCall, Math.floor(Number(reports)) || 1));
+      const sample = raw.map((value) => Math.max(-tuning.axisLimit, Math.min(tuning.axisLimit, value)));
+      const blend = Math.max(0.08, 1 - 0.9 * tuning.smoothing);
+      const degree = Math.PI / 180;
+      const reach = Math.max(size.width, size.height, 1);
+      const middle = new THREE.Vector3(size.width / 2, size.height / 2, size.deep / 2);
+      const radius = Math.max(1, Math.hypot(size.width, size.height, size.deep) / 2);
+      const lens = Math.tan((FIELD * degree) / 2) / Math.tan((tuning.refabFovDegrees * degree) / 2);
+      for (let report = 0; report < count; report += 1) {
+        for (let axis = 0; axis < 6; axis += 1) smoothed[axis] += blend * (sample[axis] - smoothed[axis]);
+        const step = mouse.deltas(...smoothed.map((value) => value * tuning.speed));
+        if (step.orbitX) {
+          look.turn += step.orbitX * tuning.degreesPerUnit * degree;
+          look.turn = Math.atan2(Math.sin(look.turn), Math.cos(look.turn));
+        }
+        if (step.orbitY) {
+          look.tilt = Math.max(-MOST_TILT, Math.min(MOST_TILT, look.tilt + step.orbitY * tuning.degreesPerUnit * degree));
+        }
+        if (step.panX || step.panY) {
+          const toward = towardEye();
+          const right = new THREE.Vector3(0, 1, 0).cross(toward).normalize();
+          const upward = toward.clone().cross(right);
+          const away = Math.max(look.distance, nearest(toward));
+          const slide = tuning.panPerUnit * (away / tuning.refabDistancePerRadius) * lens;
+          const next = look.target.clone()
+            .addScaledVector(right, -step.panX * slide)
+            .addScaledVector(upward, step.panY * slide);
+          // As in Mesh Mode, it stops six of the wall's half-widths out; a
+          // view already taken further is never pulled back.
+          const bound = Math.max(Math.min(tuning.panLimit, radius * tuning.panLimitRadii), middle.distanceTo(look.target));
+          const after = middle.distanceTo(next);
+          if (after > bound) next.sub(middle).multiplyScalar(bound / after).add(middle);
+          if ([next.x, next.y, next.z].every(Number.isFinite)) look.target.copy(next);
+        }
+        if (step.zoom) {
+          const least = nearest(towardEye());
+          const now = Math.max(look.distance, least);
+          const scale = Math.exp(Math.max(-tuning.zoomLimit, Math.min(tuning.zoomLimit, step.zoom)) * tuning.zoomPerUnit);
+          look.distance = Math.max(least, Math.min(reach * 10, now * scale));
+        }
+      }
+      untouched = false;
+      place();
+      drawSoon();
+      return true;
+    }
+    openViews.add(spaceMouse);
+
     const noMenu = (event) => event.preventDefault();
     // A lost context is waited out; the view draws again once it is back.
     const onLost = (event) => {
@@ -2217,6 +2300,7 @@
     function close() {
       if (closed) return;
       closed = true;
+      openViews.delete(spaceMouse);
       if (frame) window.cancelAnimationFrame(frame);
       frame = 0;
       if (watcher) watcher.disconnect();
@@ -2251,6 +2335,6 @@
   }
 
   window.claylineTessView3d = Object.freeze({
-    open, wallGeometry, wallSolids, earClip, thinned, tileShades, sight, cornersWithout,
+    open, wallGeometry, wallSolids, earClip, thinned, tileShades, sight, cornersWithout, spaceMouseMotion,
   });
 })();

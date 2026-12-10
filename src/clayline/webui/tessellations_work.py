@@ -165,6 +165,14 @@ _SKIP_LAYERS_MIXED = (
     "Skip layers counts each tile's own layers. These tiles print on different edges "
     "or to different heights, so the skipped layers don't line up from tile to tile."
 )
+# Skip layers and fades counted along the wall (requested 2026-12-10) count
+# from the wall's edge, the way the layers stack.  A piece standing at its own
+# angle has layers that cross the wall's, so it keeps its own count, and the
+# potter is told.
+_SKIP_ALONG_ANGLED = (
+    "Skip layers and fades run along the wall, but the pieces standing at their own "
+    "angle count their own layers, so their bands don't line up with the rest."
+)
 # The tile maker's own sentences about a model all open this way and are
 # already in a potter's words.  What its file reader raises names parsers and
 # temporary paths, and never reaches the page.
@@ -505,6 +513,9 @@ def _job(sent: Any) -> tuple[relief_tiles.TileJob | None, list[str]]:
     try:
         values["weave_lays"] = same_pattern.read_lays(values["weave_lays"])
         values["image_lays"] = same_pattern.read_lays(values["image_lays"])
+        # How each one's Skip layers and fades count (requested 2026-12-10).
+        values["weave_skips"] = same_pattern.read_skips(values["weave_skips"])
+        values["image_skips"] = same_pattern.read_skips(values["image_skips"])
         values["tile_settings"] = same_pattern.read_tile_settings(values["tile_settings"])
     except ValueError as exc:
         raise UiRequestError(_JOB_UNREADABLE, status_code=400, code=JOB_UNREADABLE) from exc
@@ -1195,6 +1206,8 @@ def _laid_wall(plan: relief_tiles.WallPlan, sent: Any) -> same_pattern.TileLaid:
         layer_mm=float(job.layer_mm),
         wall_w=float(plan.wall_w),
         wall_h=float(plan.wall_h),
+        weave_skips=tuple(job.weave_skips),
+        image_skips=tuple(job.image_skips),
     )
     return laying.wall()
 
@@ -1237,10 +1250,26 @@ def _choice_words(
         return None
     nudged = laid.laid
     smooth = plan.lay is None
+    marked = laid.pattern
+    # Whether each one's Skip layers and fades run along the wall, as laid
+    # (requested 2026-12-10).
+    along = {
+        "weaves": [
+            marked.settings.wall_rhythm,
+            *(extra.wall_rhythm for extra in marked.extra_weaves),
+        ],
+        "images": [image.wall_rhythm for image in marked.images],
+    }
+
+    def counted(part: str, index: int) -> bool:
+        return index < len(along[part]) and bool(along[part][index])
+
     weaves = []
     for index, choice in enumerate(laid.weaves):
         found = None if nudged is None else nudged.weaves[index]
-        line, title, refused = same_pattern.weave_words(found, choice, smooth)
+        line, title, refused = same_pattern.weave_words(
+            found, choice, smooth, along=counted("weaves", index)
+        )
         was = None if found is None else found.was
         now = None if found is None else found.now
         weaves.append(
@@ -1257,12 +1286,15 @@ def _choice_words(
                 "line": line,
                 "title": title,
                 "refused": refused,
+                "along": counted("weaves", index),
             }
         )
     images = []
     for index, choice in enumerate(laid.images):
         found = None if nudged is None else nudged.images[index]
-        line, title, refused = same_pattern.image_words(found, choice, smooth)
+        line, title, refused = same_pattern.image_words(
+            found, choice, smooth, along=counted("images", index)
+        )
         images.append(
             {
                 "image": index + 1,
@@ -1280,6 +1312,7 @@ def _choice_words(
                 "line": line,
                 "title": title,
                 "refused": refused,
+                "along": counted("images", index),
             }
         )
     answer: dict[str, Any] = {
@@ -1580,8 +1613,12 @@ def _skip_layers_mixed(plan: relief_tiles.WallPlan, pattern: Any) -> bool:
     if not plan.tiles:
         return False
     weave_one, extras = printed_weaves(pattern)
+    # A weave whose Skip layers run along the wall (requested 2026-12-10)
+    # lines up whatever edge each tile stands on: _skip_along_angled.
     if not any(
-        weave.settings.wave_on and weave.settings.layer_skip_enabled
+        weave.settings.wave_on
+        and weave.settings.layer_skip_enabled
+        and not weave.settings.wall_rhythm
         for weave in (weave_one, *extras)
     ):
         return False
@@ -1602,6 +1639,24 @@ def _skip_layers_mixed(plan: relief_tiles.WallPlan, pattern: Any) -> bool:
     return len(kinds) > 1
 
 
+def _skip_along_angled(plan: relief_tiles.WallPlan, pattern: Any) -> bool:
+    """Whether a Weave or an Image counts its Skip layers and fades along the
+    wall (requested 2026-12-10) on a wall with pieces standing at their own
+    angle, whose layers cross the wall's and keep their own count."""
+
+    from clayline.wave import printed_weaves
+
+    if not any(
+        tile.angle is not None and abs(math.remainder(float(tile.angle), 90.0)) > 1e-6
+        for tile in plan.tiles
+    ):
+        return False
+    weave_one, extras = printed_weaves(pattern)
+    return any(
+        weave.settings.wave_on and weave.settings.wall_rhythm for weave in (weave_one, *extras)
+    ) or any(image.enabled and image.wall_rhythm for image in pattern.images)
+
+
 # The lines beside Alternate the edge it stands on (requested 2026-12-08;
 # docs/plan-size-fields-and-outline-shapes.md, section 13.2).
 _EASED_EACH_EDGE = (
@@ -1611,6 +1666,10 @@ _SKIP_BASKET = "Skip layers runs across the turned tiles, so its bands make a ba
 _FADES_TURN = (
     "Fade in and Fade out start from the edge each tile stands on, so on the turned tiles "
     "they run the other way."
+)
+_FADES_ALONG_TURN = (
+    "Fades counted along the wall start from its left edge on tiles standing on a side, "
+    "and from its bottom on the turned tiles."
 )
 
 
@@ -1634,14 +1693,21 @@ def _alternate_lines(
         weaves = [view for view in (weave_one, *extras) if view.settings.wave_on]
         if any(view.settings.layer_skip_enabled for view in weaves):
             lines.append(_SKIP_BASKET)
-        faded = any(
-            view.settings.fade_in_layers > 0 or view.settings.fade_out_layers > 0 for view in weaves
-        ) or any(
-            image.enabled and (image.fade_in_layers > 0 or image.fade_out_layers > 0)
+        # Fades counted along the wall (requested 2026-12-10) start from the
+        # wall's edge, not from the edge each tile stands on.
+        fades = [
+            bool(view.settings.wall_rhythm)
+            for view in weaves
+            if view.settings.fade_in_layers > 0 or view.settings.fade_out_layers > 0
+        ] + [
+            bool(image.wall_rhythm)
             for image in getattr(pattern, "images", ())
-        )
-        if faded:
+            if image.enabled and (image.fade_in_layers > 0 or image.fade_out_layers > 0)
+        ]
+        if not all(fades):
             lines.append(_FADES_TURN)
+        if any(fades):
+            lines.append(_FADES_ALONG_TURN)
     sag = answer.get("sag") or []
     edges = {item["edge"] for item in sag}
     if turned and len(edges) == 1:
@@ -1791,15 +1857,31 @@ class Tessellations:
         sent = payload.get("pattern")
         if pattern is None:
             # With nothing laid there is nothing to lay tile by tile.
-            job = dataclasses.replace(job, weave_lays=(), image_lays=(), tile_settings=None)
+            job = dataclasses.replace(
+                job,
+                weave_lays=(),
+                image_lays=(),
+                tile_settings=None,
+                weave_skips=(),
+                image_skips=(),
+            )
         elif relief_tiles.is_smooth(job):
             # Every tile its own size: nothing repeats, so every Weave and
-            # Image runs across the wall.  A tile's own settings still hold.
-            job = dataclasses.replace(job, weave_lays=(), image_lays=())
+            # Image runs across the wall, and its Skip layers and fades count
+            # on each tile.  A tile's own settings still hold.
+            job = dataclasses.replace(
+                job, weave_lays=(), image_lays=(), weave_skips=(), image_skips=()
+            )
+        if job.vase:
+            # Vase mode climbs in one line with no layers to count along the
+            # wall (requested 2026-12-10): they count on each tile.
+            job = dataclasses.replace(job, weave_skips=(), image_skips=())
         laid = None
         cell = None
-        tile_by_tile = same_pattern.any_same(job.weave_lays, job.image_lays) or bool(
-            job.tile_settings
+        tile_by_tile = (
+            same_pattern.any_same(job.weave_lays, job.image_lays)
+            or bool(job.tile_settings)
+            or same_pattern.any_wall(job.weave_skips, job.image_skips)
         )
         if tile_by_tile:
             # The Weaves and Images laid the same on every tile are nudged
@@ -2019,6 +2101,10 @@ class Tessellations:
                     answer["warnings"].append(_SKIP_LAYERS_MIXED)
                     answer["warning_kinds"].append("wall")
                     answer["facts"]["warnings"].append(_SKIP_LAYERS_MIXED)
+                if _skip_along_angled(plan, pattern):
+                    answer["warnings"].append(_SKIP_ALONG_ANGLED)
+                    answer["warning_kinds"].append("wall")
+                    answer["facts"]["warnings"].append(_SKIP_ALONG_ANGLED)
             # How far a coil may sit from the coil below, as Mesh Mode's own
             # check reads the Weaves and Images sent, laid or not.
             limit = tile_sag.sag_limit(job.coil_mm, pattern if pattern is not None else sized)

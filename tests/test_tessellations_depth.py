@@ -152,8 +152,10 @@ def test_a_wall_shorter_than_one_wave_is_measured_on_the_wall_alone() -> None:
 def test_a_last_layer_past_the_walls_top_is_measured_too() -> None:
     # A tile standing on its bottom edge is sliced in whole layers, and its
     # last layer goes on when half a layer or more is left, so the top row's
-    # last layer can lie past the top of the wall.  A weave that dips steeply
-    # just there dips that layer's face, and the wall's measure holds it.
+    # last layer can be cut past the top of the wall.  Read at its coil's
+    # middle (2026-12-10) it stays within half a layer under the top.  A weave
+    # that dips steeply just there dips that layer's face, and the wall's
+    # measure holds it.
     plan = blank_wall(240.0, 161.0, 2, 2, stand_on="bottom")
     dip = (CurvePoint(0.0, 0.0), CurvePoint(0.9, 0.0), CurvePoint(0.95, -1.0))
     base = preset_pattern("sine")
@@ -164,7 +166,9 @@ def test_a_last_layer_past_the_walls_top_is_measured_too() -> None:
     )
     sliced = sliced_tile(plan, 1, 0)
     top = max(float(np.max(ring.wall.along_mm)) for layer in sliced.layers for ring in layer.rings)
-    assert top > plan.wall_h + 0.1
+    layer = plan.job.layer_mm
+    assert top + layer > plan.wall_h + 0.1
+    assert plan.wall_h - layer / 2.0 - 1e-9 <= top <= plan.wall_h
     deepest = 0.0
     for layer in sliced.layers:
         for ring in layer.rings:

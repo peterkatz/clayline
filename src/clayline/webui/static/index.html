@@ -1445,27 +1445,47 @@
             <div class="section-body">
               <h2>Weaves and Images</h2>
               <p class="section-copy">Lay Mesh Mode's Weaves and Images on the wall's face. They run on from tile to tile.</p>
-              <label class="switch-row" id="tessPatternRow" title="Lays the Weaves and Images below on the face of every tile, as one pattern over the whole wall. Waves run up each tile, and Twist steps them across it layer by layer: at Twist 0 the ridges run level along the wall. An Image hangs upright, and its Position starts from the middle of the wall. Skip layers and the fades count each tile's own layers. The same Weaves and Images are Mesh Mode's: a change here shows there too."><span><strong>Weaves and Images</strong><small id="tessPatternHint">Off: the wall prints as the relief alone.</small></span><input id="tessPattern" type="checkbox" role="switch"></label>
+              <label class="switch-row" id="tessPatternRow" title="Lays the Weaves and Images below on the face of every tile, as one pattern over the whole wall. Waves run up each tile, and Twist steps them across it layer by layer: at Twist 0 the ridges run level along the wall. An Image hangs upright, and its Position starts from the middle of the wall. Skip layers and the fades count each tile's own layers, or along the whole wall where you choose. The same Weaves and Images are Mesh Mode's: a change here shows there too."><span><strong>Weaves and Images</strong><small id="tessPatternHint">Off: the wall prints as the relief alone.</small></span><input id="tessPattern" type="checkbox" role="switch"></label>
               <!-- Each Weave's and each Image's own choice (requested 2026-12-09):
                    across the wall, or the same on every tile. Each sits under
                    its picker in the lent Pattern and Images panels while the
                    wall shows them, and waits here otherwise. -->
               <div class="tess-term-lay-home" id="tessTermLayHome" hidden>
                 <div class="tess-lay" id="tessWeaveLay" hidden>
-                  <fieldset class="segmented tess-lay-control" id="tessWeaveLayControl" aria-label="How this Weave is laid on the wall" title="Across the wall lays this Weave over the whole wall, so it is different on every tile. The same on every tile nudges it a little, so it repeats every tile and the gap beside it: whole tiles of one size come out the same and share one print file, and it still meets at the joints. The boxes keep your numbers.">
+                  <fieldset class="segmented tess-lay-control" id="tessWeaveLayControl" aria-label="How this Weave is laid on the wall" title="Across the wall lays this Weave over the whole wall, so it is different on every tile. The same on every tile nudges it a little, so it repeats every tile and the gap beside it: whole tiles of one size come out the same and share one print file, unless its Skip layers and fades run along the wall, and it still meets at the joints. The boxes keep your numbers.">
                     <label><input type="radio" name="tessWeaveLay" value="across" checked><span>Across the wall</span></label>
                     <label><input type="radio" name="tessWeaveLay" value="same"><span>The same on every tile</span></label>
                   </fieldset>
                   <p class="field-hint" id="tessWeaveLayHint" role="status" hidden></p>
                   <p class="field-hint" id="tessWeaveLayFiles" hidden></p>
+                  <!-- How this Weave's Skip layers and fades count (requested 2026-12-10),
+                       shown only while it has Skip layers or a fade on. -->
+                  <div class="tess-skip" id="tessWeaveSkip" hidden>
+                    <p class="control-label" id="tessWeaveSkipLabel">Skip layers and fades</p>
+                    <fieldset class="segmented tess-lay-control" id="tessWeaveSkipControl" aria-labelledby="tessWeaveSkipLabel" title="Along the wall counts this Weave's Skip layers and fades from the wall's edge, so their bands run on from tile to tile: upright stripes on tiles standing on their left or right edge, level bands on tiles standing on their bottom or top edge. On each tile counts them from the edge each tile stands on, so they start again on every tile.">
+                      <label><input type="radio" name="tessWeaveSkip" value="wall"><span>Along the wall</span></label>
+                      <label><input type="radio" name="tessWeaveSkip" value="tile" checked><span>On each tile</span></label>
+                    </fieldset>
+                    <p class="field-hint" id="tessWeaveSkipHint" role="status" hidden></p>
+                  </div>
                 </div>
                 <div class="tess-lay" id="tessImageLay" hidden>
-                  <fieldset class="segmented tess-lay-control" id="tessImageLayControl" aria-label="How this Image is laid on the wall" title="Across the wall lays this Image over the whole wall, so it is different on every tile. The same on every tile fits it to every tile and the gap beside it: whole tiles of one size come out the same and share one print file, and a repeated Image still meets at the joints. The boxes keep your numbers.">
+                  <fieldset class="segmented tess-lay-control" id="tessImageLayControl" aria-label="How this Image is laid on the wall" title="Across the wall lays this Image over the whole wall, so it is different on every tile. The same on every tile fits it to every tile and the gap beside it: whole tiles of one size come out the same and share one print file, unless its Skip layers and fades run along the wall, and a repeated Image still meets at the joints. The boxes keep your numbers.">
                     <label><input type="radio" name="tessImageLay" value="across" checked><span>Across the wall</span></label>
                     <label><input type="radio" name="tessImageLay" value="same"><span>The same on every tile</span></label>
                   </fieldset>
                   <p class="field-hint" id="tessImageLayHint" role="status" hidden></p>
                   <p class="field-hint" id="tessImageLayFiles" hidden></p>
+                  <!-- How this Image's Skip layers and fades count (requested 2026-12-10),
+                       shown only while it has Skip layers or a fade on. -->
+                  <div class="tess-skip" id="tessImageSkip" hidden>
+                    <p class="control-label" id="tessImageSkipLabel">Skip layers and fades</p>
+                    <fieldset class="segmented tess-lay-control" id="tessImageSkipControl" aria-labelledby="tessImageSkipLabel" title="Along the wall counts this Image's Skip layers and fades from the wall's edge, so their bands run on from tile to tile: upright stripes on tiles standing on their left or right edge, level bands on tiles standing on their bottom or top edge. On each tile counts them from the edge each tile stands on, so they start again on every tile.">
+                      <label><input type="radio" name="tessImageSkip" value="wall"><span>Along the wall</span></label>
+                      <label><input type="radio" name="tessImageSkip" value="tile" checked><span>On each tile</span></label>
+                    </fieldset>
+                    <p class="field-hint" id="tessImageSkipHint" role="status" hidden></p>
+                  </div>
                 </div>
               </div>
             </div>

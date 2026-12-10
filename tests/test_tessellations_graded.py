@@ -1198,7 +1198,7 @@ def test_ring_ends_of_tiles_at_their_own_angle_land_on_their_outline_when_sliced
     # Section 5's test for Smoothly: Mesh Mode reads each ring's place on the
     # wall from the tile's note, turned by the tile's own angle, so its ends
     # land on its outline within 0.05 mm, a whole tile and a part tile.
-    from test_wall_pattern import sliced_tile
+    from test_wall_pattern import at_the_cut, sliced_tile
 
     from clayline import wall_pattern as wp
 
@@ -1220,15 +1220,15 @@ def test_ring_ends_of_tiles_at_their_own_angle_land_on_their_outline_when_sliced
             for ring in layer.rings:
                 face = ring.wall
                 assert face is not None and face.across_each_mm is not None
-                u, v = face.across_each_mm - frame.left, face.along_mm - frame.bottom
+                cut_u, cut_v = at_the_cut(
+                    tile, plan.job.layer_mm, face.across_each_mm, face.along_mm
+                )
+                u, v = cut_u - frame.left, cut_v - frame.bottom
                 along, rise = u * c + v * s, u * s - v * c
                 if float(rise.mean()) > top:
                     continue
                 for end, way in ((int(np.argmin(along)), -1.0), (int(np.argmax(along)), 1.0)):
-                    tip = shapely.Point(
-                        face.across_each_mm[end] + way * half * c,
-                        face.along_mm[end] + way * half * s,
-                    )
+                    tip = shapely.Point(cut_u[end] + way * half * c, cut_v[end] + way * half * s)
                     assert outline.distance(tip) < 0.05, (tile.name, end)
                     checked += 1
         assert checked > 20, tile.name

@@ -430,3 +430,207 @@ def test_the_3d_mouse_code_touches_only_the_camera() -> None:
     # The shell reaches the page only through the motion entry point.
     assert "window.claylineSpaceMouse && window.claylineSpaceMouse.motion(" in BRIDGE
     assert "claylineDesktop" not in BRIDGE
+
+
+# ---------------------------------------------------------------------------
+# The Tessellations wall's 3D view (requested 2026-12-10: the 3D mouse moved
+# Mesh Mode's view only). The same report, handed to the same entry point,
+# moves the wall's view when Mesh Mode's is not showing, by the same numbers:
+# a twist turns it round the wall, a tilt forward or back tilts it, a slide
+# or lift slides it, a push or pull zooms; a tilt to the side leaves it
+# upright.
+
+WALL_HARNESS = r"""
+const vm = require("node:vm");
+const fs = require("node:fs");
+const assert = require("node:assert/strict");
+const STATIC = %(static)s;
+
+function element(extra) {
+  const listeners = {};
+  return Object.assign({
+    style: {}, className: "", isConnected: true, parentElement: null, listeners,
+    clientWidth: 800, clientHeight: 600,
+    classList: { add() {}, remove() {} },
+    append() {}, remove() {}, setPointerCapture() {}, releasePointerCapture() {},
+    addEventListener(type, fn) { (listeners[type] = listeners[type] || []).push(fn); },
+    removeEventListener(type, fn) {
+      listeners[type] = (listeners[type] || []).filter((f) => f !== fn);
+    },
+    getClientRects() { return [{}]; },
+    getBoundingClientRect() {
+      return { left: 0, top: 0, width: 800, height: 600, right: 800, bottom: 600 };
+    },
+    getContext() { return null; },
+  }, extra || {});
+}
+
+function studio() {
+  const frames = [];
+  const win = element();
+  const ctx = vm.createContext({
+    console, performance, devicePixelRatio: 1,
+    requestAnimationFrame: (cb) => { frames.push(cb); return frames.length; },
+    cancelAnimationFrame() {},
+    ResizeObserver: class { observe() {} disconnect() {} },
+    addEventListener: win.addEventListener,
+    removeEventListener: win.removeEventListener,
+    document: {
+      visibilityState: "visible", createElement: () => element(),
+      addEventListener() {}, removeEventListener() {},
+    },
+  });
+  ctx.window = ctx;
+  vm.runInContext(fs.readFileSync(STATIC + "/three.min.js", "utf8"), ctx);
+  const renderers = [];
+  ctx.THREE.WebGLRenderer = class {
+    constructor() { this.domElement = element(); renderers.push(this); }
+    setPixelRatio() {} setClearColor() {} setSize() {} dispose() {} forceContextLoss() {}
+    getContext() { return null; }
+    render(scene, camera) { this.camera = camera; }
+  };
+  vm.runInContext(fs.readFileSync(STATIC + "/viewport3d.js", "utf8"), ctx);
+  vm.runInContext(fs.readFileSync(STATIC + "/tess-view3d.js", "utf8"), ctx);
+  // Mesh Mode's view is set up but hidden, as it is in Tessellations.
+  const meshHost = element({ getClientRects: () => [] });
+  ctx.claylineViewport3d.init(meshHost);
+  const host = element();
+  const view = ctx.claylineTessView3d.open(host);
+  // The wall view's own drawing, apart from Mesh Mode's.
+  const drawn = renderers[renderers.length - 1];
+  // A plain 600 x 300 wall, 20 mm out.
+  const columns = 61, rows = 31;
+  const heights = new Float32Array(columns * rows).fill(20);
+  view.show({ columns, rows, width_mm: 600, height_mm: 300, depth_mm: 20, heights,
+    joint: new Uint8Array(columns * rows) });
+  const frame = () => frames.splice(0).forEach((cb) => cb());
+  frame();
+  return { ctx, sm: ctx.claylineSpaceMouse, view, host, frame, drawn, THREE: ctx.THREE };
+}
+
+const DEG = Math.PI / 180;
+function pose(s) {
+  s.frame();
+  const camera = s.drawn.camera;
+  return { p: camera.position.toArray(), q: camera.quaternion.toArray() };
+}
+// Where the view looks from: its middle, how far, and which way round.
+function looking(s) {
+  const camera = s.drawn.camera;
+  const forward = new s.THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
+  const up = new s.THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion);
+  const right = new s.THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion);
+  return { eye: camera.position.clone(), forward, up, right };
+}
+"""
+
+
+def _run_wall(scenario: str) -> dict[str, object]:
+    script = WALL_HARNESS % {"static": json.dumps(str(STATIC))} + scenario
+    completed = subprocess.run(
+        ["node", "-e", script], cwd=ROOT, check=True, capture_output=True, text=True
+    )
+    return json.loads(completed.stdout.strip().splitlines()[-1])
+
+
+def test_the_3d_mouse_moves_the_walls_view_when_mesh_modes_is_hidden() -> None:
+    smoothed = _smoothed([100, 100, 100])
+    degrees = sum(value * 0.02 * 0.35 for value in smoothed)
+    result = _run_wall(
+        """
+        const out = {};
+        const s = studio();
+        pose(s);
+        const before = looking(s);
+        for (let i = 0; i < 3; i += 1) assert.equal(s.sm.motion(0, 0, 0, 0, 0, 100), true);
+        pose(s);
+        const after = looking(s);
+        // A twist turns the view round the wall's upright: the eye keeps its
+        // height and the view stays upright.
+        const round = (look) => Math.atan2(look.forward.x, look.forward.z);
+        out.turned = round(after) - round(before);
+        out.heightKept = Math.abs(after.forward.y - before.forward.y) < 1e-9;
+        out.upright = Math.abs(after.right.y) < 1e-9;
+        console.log(JSON.stringify(out));
+        """
+    )
+    assert result["heightKept"] is True and result["upright"] is True
+    assert math.isclose(result["turned"], math.radians(degrees), rel_tol=1e-6)
+
+
+def test_tilt_slide_and_push_move_the_walls_view_and_a_roll_leaves_it_upright() -> None:
+    result = _run_wall(
+        """
+        const out = {};
+        const tilt = studio();
+        const t0 = looking((pose(tilt), tilt));
+        tilt.sm.motion(0, 0, 0, 150, 0, 0);
+        const t1 = looking((pose(tilt), tilt));
+        out.tilted = Math.asin(-t1.forward.y) - Math.asin(-t0.forward.y);
+
+        const roll = studio();
+        const r0 = pose(roll);
+        out.rolled = roll.sm.motion(0, 0, 0, 0, 200, 0);
+        out.rollStill = JSON.stringify(pose(roll)) === JSON.stringify(r0);
+
+        const slide = studio();
+        const s0 = looking((pose(slide), slide));
+        slide.sm.motion(100, 0, 0, 0, 0, 0);
+        const s1 = looking((pose(slide), slide));
+        const moved = s1.eye.clone().sub(s0.eye);
+        out.slideAcross = moved.dot(s0.right);
+        out.slideOnlyAcross = Math.abs(moved.dot(s0.up)) < 1e-6
+          && Math.abs(moved.dot(s0.forward)) < 1e-6;
+
+        const push = studio();
+        const p0 = looking((pose(push), push));
+        const target = new push.THREE.Vector3(300, 150, 10);
+        const d0 = p0.eye.distanceTo(target);
+        push.sm.motion(0, 100, 0, 0, 0, 0);
+        const p1 = looking((pose(push), push));
+        out.zoom = p1.eye.distanceTo(target) / d0;
+        // Pushing hard for a long time never takes the eye into the wall.
+        for (let i = 0; i < 400; i += 1) push.sm.motion(0, 400, 0, 0, 0, 0, 10);
+        out.stillInFront = looking((pose(push), push)).eye.z > 20;
+        console.log(JSON.stringify(out));
+        """
+    )
+    first = _smoothed([150])[0]
+    assert math.isclose(result["tilted"], math.radians(first * 0.02 * 0.35), rel_tol=1e-6)
+    # A tilt to the side is taken (the mouse's report is used) but the view
+    # stays as it was: upright, unmoved.
+    assert result["rolled"] is True and result["rollStill"] is True
+    # Slid to the left of the screen by the same share of the distance as in
+    # Mesh Mode, and only across.
+    assert result["slideAcross"] < 0 and result["slideOnlyAcross"] is True
+    assert result["zoom"] < 1.0
+    assert result["stillInFront"] is True
+
+
+def test_the_walls_view_takes_no_motion_hidden_closed_or_while_mesh_modes_shows() -> None:
+    result = _run_wall(
+        """
+        const out = {};
+        const hidden = studio();
+        hidden.host.getClientRects = () => [];
+        out.hidden = hidden.sm.motion(0, 0, 0, 0, 0, 200);
+
+        const closed = studio();
+        closed.view.close();
+        out.closed = closed.sm.motion(0, 0, 0, 0, 0, 200);
+
+        // With Mesh Mode's view showing, it takes the motion and the wall's
+        // view keeps still.
+        const both = studio();
+        both.ctx.claylineViewport3d.dispose();
+        const meshHost = element();
+        both.ctx.claylineViewport3d.init(meshHost);
+        both.ctx.claylineViewport3d.setMesh(
+          [[0,0,0],[40,0,0],[0,40,0],[0,0,40]], [[0,2,1],[0,1,3],[0,3,2],[1,2,3]]);
+        const w0 = pose(both);
+        out.meshTook = both.sm.motion(0, 0, 0, 0, 0, 200);
+        out.wallStill = JSON.stringify(pose(both)) === JSON.stringify(w0);
+        console.log(JSON.stringify(out));
+        """
+    )
+    assert result == {"hidden": False, "closed": False, "meshTook": True, "wallStill": True}

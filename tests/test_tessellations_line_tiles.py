@@ -545,9 +545,11 @@ def test_a_weave_is_one_pattern_over_the_wall_whichever_edge_the_tiles_stand_on(
                 (au, av), (zu, zv) = along_layer[stand_on], up_print[stand_on]
                 assert np.ptp(across - au * printed_x - zu * ring.z) <= 1e-6
                 assert np.ptp(up - av * printed_x - zv * ring.z) <= 1e-6
-                # One wave, read so far up the wall and so many layers across it.
+                # One wave, read so far up the wall and so many layers across
+                # it, each layer at its coil's middle, half a layer below
+                # where it is laid (found 2026-12-10).
                 face = ring.wall.weight == 1.0
-                phase = up / 23.0 + (across - start) / LAYER * 0.13
+                phase = up / 23.0 + (across - (start - LAYER / 2.0)) / LAYER * 0.13
                 wanted = 2.0 * np.asarray(evaluate_curve(pattern.wave, phase))
                 got = moved(ring, pattern, layer_coordinate=float(layer.index))[:, 1]
                 assert face.any()

@@ -337,6 +337,33 @@
     return Array.isArray(lays) ? lays : [];
   };
   const layOf = (job, kind, index) => (laysOf(job, kind)[index] === "same" ? "same" : "across");
+  // Each one's Skip layers and fades choice (requested 2026-12-10). A missing
+  // one counts on each tile.
+  const skipsOf = (job, kind) => {
+    const skips = job[kind === "weaves" ? "weave_skips" : "image_skips"];
+    return Array.isArray(skips) ? skips : [];
+  };
+  const skipOf = (job, kind, index) => (skipsOf(job, kind)[index] === "wall" ? "wall" : "tile");
+  // A Weave's or an Image's own settings in a pattern's JSON, Weave 1 first.
+  const termSettings = (pattern, kind, index) => {
+    if (!pattern) return null;
+    if (kind === "images") return (Array.isArray(pattern.images) ? pattern.images : [])[index] || null;
+    if (index === 0) return pattern.settings || null;
+    const extra = (Array.isArray(pattern.extra_weaves) ? pattern.extra_weaves : [])[index - 1];
+    return extra ? extra.settings || null : null;
+  };
+  // Whether one counts layers at all: Skip layers or a fade on.
+  const countsLayers = (pattern, kind, index) => {
+    const own = termSettings(pattern, kind, index);
+    return Boolean(own) && (own.layer_skip_enabled === true
+      || Number(own.fade_in_layers) > 0 || Number(own.fade_out_layers) > 0);
+  };
+  // Why the Skip layers and fades choice is greyed, or nothing.
+  const skipGreyed = (job) => (inSmooth(job) ? SKIP_SMOOTH : job.vase ? SKIP_VASE : "");
+  // Whether any Weave or Image that counts layers counts them along the wall.
+  const countedAlong = (job, pattern) => !skipGreyed(job) && Boolean(pattern)
+    && ["weaves", "images"].some((kind) => skipsOf(job, kind)
+      .some((skip, index) => skip === "wall" && countsLayers(pattern, kind, index)));
   // Whether any of a job's Weaves and Images is laid the same on every tile:
   // chosen, on a wall whose tiles are not each their own size.
   const laidSame = (job) => !inSmooth(job)
@@ -414,6 +441,13 @@
   // nudged to repeat every tile and the gap beside it (clayline.same_pattern
   // says the same words).
   const LAYS = ["across", "same"];
+  // How each Weave's and Image's Skip layers and fades count (requested
+  // 2026-12-10): on each tile, from the edge it stands on, or along the whole
+  // wall, from the wall's edge (clayline.same_pattern.SKIPS).
+  const SKIPS = ["tile", "wall"];
+  const SKIP_SMOOTH = "Smoothly makes every tile its own size, so Skip layers and fades count on each tile.";
+  const SKIP_VASE = "Vase mode climbs in one line, so Skip layers and fades count on each tile.";
+  const SKIP_OWN_FILES = "Every tile then comes out different, so each has its own print file.";
   // What a tile's own settings may change of a Weave, as a pattern's JSON
   // names it (clayline.same_pattern.WEAVE_PARTS and weave_setting_keys,
   // requested 2026-12-09): its wave, clay track, name and seed beside it, and
@@ -589,8 +623,17 @@
       "Step the wave a little further on each layer: ridges that climb across the wall."],
     [() => $("#weaveWaveRotateField"), "title",
       "Turns the whole weave on the wall about its middle, by this many degrees: at 0 its ridges run level, at 90 they run straight up the wall. The waves keep their spacing across the ridges and run on from tile to tile. Twist is different: it steps each layer's wave a little further, which tilts the ridges but packs them closer together."],
+    // On a wall Twist, not Wavelength, sets how far apart the ridges lie
+    // across it (found 2026-12-10: Wavelength seemed to do nothing with
+    // Twist on, and the old words promised it set that spacing).
     [() => $("#weaveWavelengthField"), "title",
-      "Crest-to-crest spacing across the ridges, in millimetres: straight up the wall while Rotate is 0. A wall keeps it exactly, with no rounding to a whole count."],
+      "Crest-to-crest spacing, in millimetres, straight up the wall while Rotate is 0. A wall keeps it "
+      + "exactly, with no rounding to a whole count. It is the spacing across the ridges only at Twist 0: "
+      + "Twist packs them closer."],
+    [() => $("#weaveTwistField"), "title",
+      "How far each layer's wave steps on from the layer before, in cycles. On a wall this alone sets how "
+      + "far apart the ridges lie across it: the layer height divided by Twist, so 15 mm at 0.1 with 1.5 mm "
+      + "layers. Wavelength then tilts the ridges, and once it is much longer than that spacing it changes little."],
     [() => $("#weaveImagesIntro"), "text",
       "Repeat a depth map across the wall, or lay a single image on it. Images and Weaves add together."],
     [() => $('[data-image-key="placement"] option[value="repeat"]'), "text", "Repeat across"],
@@ -606,20 +649,23 @@
   // Laid the same on every tile (requested 2026-12-08), the rail's words are
   // a tile's, laid over the wall's; Across the wall keeps the wall's. Each
   // speaks for the Weave or the Image shown, or for either (requested
-  // 2026-12-09).
+  // 2026-12-09). The rail's title says nothing of shared print files: Skip
+  // layers and fades counted along the wall (requested 2026-12-10), or a
+  // Weave left across it, give every tile its own, and the line under each
+  // choice says which.
   const TILE_WORDS = [
     [() => $('section[data-section="weaves"] .section-copy'), "text",
       "The same on every tile, meeting at the joints where they can.", "any"],
     [() => $("#tessPatternRow"), "title",
-      "Lays the Weaves and Images below the same on the face of every tile, so whole tiles of one size "
-      + "share one print file. Each weave is nudged so it repeats every tile and the gap beside it, and "
-      + "meets at the joints. Waves run up each tile, and Twist steps them across it layer by layer. An "
-      + "Image hangs upright, and its Position starts from the middle of each tile and the gap beside it. "
-      + "Skip layers and the fades count each tile's own layers. The same Weaves and Images are Mesh "
-      + "Mode's: a change here shows there too, and the boxes keep your numbers.", "any"],
+      "Lays the Weaves and Images below the same on the face of every tile. Each weave is nudged so it "
+      + "repeats every tile and the gap beside it, and meets at the joints. Waves run up each tile, and "
+      + "Twist steps them across it layer by layer. An Image hangs upright, and its Position starts from "
+      + "the middle of each tile and the gap beside it. Skip layers and the fades count each tile's own "
+      + "layers, or along the whole wall where you choose. The same Weaves and Images are Mesh Mode's: a "
+      + "change here shows there too, and the boxes keep your numbers.", "any"],
     [() => $("#weaveWavelengthField"), "title",
-      "Crest-to-crest spacing across the ridges, in millimetres: straight up the wall while Rotate is 0. "
-      + "On each tile it is nudged so the waves run on from one tile to the next.", "weaves"],
+      "Crest-to-crest spacing, in millimetres, straight up the wall while Rotate is 0; Twist packs the "
+      + "ridges closer. On each tile it is nudged so the waves run on from one tile to the next.", "weaves"],
     [() => $("#weaveWaveRotateField"), "title",
       "Turns the whole weave by this many degrees: at 0 its ridges run level, at 90 they run straight up "
       + "the wall. On each tile it is nudged with the Wavelength so the ridges run on from one tile to the next.",
@@ -1101,6 +1147,11 @@
       // 2026-12-09). Empty is every one across the wall.
       weave_lays: [],
       image_lays: [],
+      // Each Weave's and Image's Skip layers and fades, Weave 1 first: on
+      // each tile, or along the wall (requested 2026-12-10). Empty is every
+      // one on each tile.
+      weave_skips: [],
+      image_skips: [],
       // Each tile's own settings, by its name: for each Weave and Image, the
       // fields it changes and its own choice (requested 2026-12-09).
       tile_settings: null,
@@ -1147,6 +1198,16 @@
     } else {
       delete job.weave_lays;
       delete job.image_lays;
+    }
+    // How each one's Skip layers and fades count goes only while some one
+    // counts them along the wall, so every other wall is asked for exactly
+    // as before (requested 2026-12-10).
+    if (countedAlong(job, S.pattern)) {
+      job.weave_skips = [...skipsOf(job, "weaves")];
+      job.image_skips = [...skipsOf(job, "images")];
+    } else {
+      delete job.weave_skips;
+      delete job.image_skips;
     }
     const own = S.pattern ? tileSettingsOf(job) : null;
     if (own) job.tile_settings = JSON.parse(JSON.stringify(own));
@@ -1287,6 +1348,9 @@
   // A Weave's or an Image's choices: each across or the same on every tile.
   const laysRead = (value) => (Array.isArray(value) && value.every((one) => LAYS.includes(one))
     ? [...value] : UNREAD);
+  // Each one's Skip layers and fades: on each tile or along the wall.
+  const skipsRead = (value) => (Array.isArray(value) && value.every((one) => SKIPS.includes(one))
+    ? [...value] : UNREAD);
   // Each tile's own settings: by its name, its Weaves and Images, each null
   // or the fields it changes; or none at all.
   const tileSettingsRead = (value) => {
@@ -1373,6 +1437,10 @@
     // 2026-12-08; each its own, 2026-12-09).
     weave_lays: { read: laysRead },
     image_lays: { read: laysRead },
+    // How each one's Skip layers and fades count, Weave 1 first (requested
+    // 2026-12-10). A file without them counts them on each tile.
+    weave_skips: { read: skipsRead },
+    image_skips: { read: skipsRead },
     // Each tile's own settings, by its name (requested 2026-12-09).
     tile_settings: { read: tileSettingsRead },
     // Mesh Mode's printer, coil width and layer height (printer()): a wall
@@ -2701,8 +2769,10 @@
     if (!S.pattern) return;
     const counts = { weaves: termCount(S.pattern, "weaves"), images: termCount(S.pattern, "images") };
     Object.entries(counts).forEach(([kind, count]) => {
-      const key = kind === "weaves" ? "weave_lays" : "image_lays";
-      if (Array.isArray(S.job[key]) && S.job[key].length > count) S.job[key] = S.job[key].slice(0, count);
+      [kind === "weaves" ? "weave_lays" : "image_lays", kind === "weaves" ? "weave_skips" : "image_skips"]
+        .forEach((key) => {
+          if (Array.isArray(S.job[key]) && S.job[key].length > count) S.job[key] = S.job[key].slice(0, count);
+        });
     });
     const all = S.job.tile_settings;
     if (!all || typeof all !== "object") return;
@@ -4669,8 +4739,14 @@
   // place, and under it what the newest plan says of the one shown
   // (requested 2026-12-08; each its own, 2026-12-09).
   const TERM_LAYS = {
-    weaves: { box: "#tessWeaveLay", name: "tessWeaveLay", hint: "#tessWeaveLayHint", files: "#tessWeaveLayFiles" },
-    images: { box: "#tessImageLay", name: "tessImageLay", hint: "#tessImageLayHint", files: "#tessImageLayFiles" },
+    weaves: {
+      box: "#tessWeaveLay", name: "tessWeaveLay", hint: "#tessWeaveLayHint", files: "#tessWeaveLayFiles",
+      skip: "#tessWeaveSkip", skipName: "tessWeaveSkip", skipHint: "#tessWeaveSkipHint",
+    },
+    images: {
+      box: "#tessImageLay", name: "tessImageLay", hint: "#tessImageLayHint", files: "#tessImageLayFiles",
+      skip: "#tessImageSkip", skipName: "tessImageSkip", skipHint: "#tessImageSkipHint",
+    },
   };
   // How many Weaves and Images the wall's pattern has.
   const termCount = (pattern, kind) => (!pattern ? 0 : kind === "weaves"
@@ -4721,6 +4797,28 @@
     else if (!title && hint.hasAttribute("title")) hint.removeAttribute("title");
     say(ids.files, files);
     hide(ids.files, !files);
+    showTermSkip(kind, index);
+  }
+
+  // How the shown one's Skip layers and fades count (requested 2026-12-10):
+  // shown only while it has Skip layers or a fade on, greyed under Smoothly
+  // and in Vase mode with the reason in place.
+  function showTermSkip(kind, index) {
+    const ids = TERM_LAYS[kind];
+    if (!$(ids.skip)) return;
+    hide(ids.skip, !countsLayers(S.pattern, kind, index));
+    const why = skipGreyed(S.job);
+    const shown = why ? "tile" : skipOf(S.job, kind, index);
+    $$('input[name="' + ids.skipName + '"]').forEach((radio) => {
+      const greyed = Boolean(why);
+      if (radio.disabled !== greyed) radio.disabled = greyed;
+      const picked = radio.value === shown;
+      if (radio.checked !== picked) radio.checked = picked;
+    });
+    $(ids.skip).querySelector("fieldset")?.classList.toggle("is-greyed", Boolean(why));
+    const words = why || (shown === "wall" && layOf(S.job, kind, index) === "same" ? filesWords(SKIP_OWN_FILES) : "");
+    say(ids.skipHint, words);
+    hide(ids.skipHint, !words);
   }
 
   // The choice boxes sit under the pickers of the lent panels, and go home
@@ -7795,6 +7893,11 @@
       // what came with the tile (requested 2026-12-08 and 2026-12-09).
       const handed = tileHandOver(plan, tile.name)
         || (lay && plan.pattern ? { ...copied(lay), ...tileLaysNow(tile.name) } : null);
+      // Each one's Skip layers and fades as the wall counts them now
+      // (requested 2026-12-10).
+      const skips = handed ? tileSkipsNow() : null;
+      if (handed && skips) handed.skips = skips;
+      else if (handed) delete handed.skips;
       const opened = Boolean(mesh) && mesh.openWallTile(file, {
         name: tile.name,
         coilMm: plan.request.job.coil_mm,
@@ -9236,6 +9339,10 @@
       const key = kind === "weaves" ? "weave_lays" : "image_lays";
       const lays = shift(laysOf(job, kind), run, "across", source ? laysOf(source, kind) : []);
       if (!sameStep(lays, laysOf(job, kind))) shifted[key] = lays;
+      // Its Skip layers and fades choice moves with it (requested 2026-12-10).
+      const skipKey = kind === "weaves" ? "weave_skips" : "image_skips";
+      const skips = shift(skipsOf(job, kind), run, "tile", source ? skipsOf(source, kind) : []);
+      if (!sameStep(skips, skipsOf(job, kind))) shifted[skipKey] = skips;
     });
     const tiles = (one) => (plainObject(one?.tile_settings) ? one.tile_settings : {});
     const [mine, theirs] = [tiles(job), tiles(source)];
@@ -9262,7 +9369,10 @@
   const TERMS = { list: true };
   const PATTERN_TERMS = { extra_weaves: TERMS, images: TERMS };
   const LAYS_LIST = { list: true, fill: "across" };
-  const JOB_TERMS = { weave_lays: LAYS_LIST, image_lays: LAYS_LIST };
+  const SKIPS_LIST = { list: true, fill: "tile" };
+  const JOB_TERMS = {
+    weave_lays: LAYS_LIST, image_lays: LAYS_LIST, weave_skips: SKIPS_LIST, image_skips: SKIPS_LIST,
+  };
   // A tile with none of its own for a Weave or Image changes no field of
   // it, so in a step it is an empty change, merged field by field: a step
   // that takes back a switch on the tile's card leaves the Amplitude Mesh
@@ -11159,6 +11269,17 @@
         S.job[key] = lays;
         changed(true);
       }));
+      // How its Skip layers and fades count (requested 2026-12-10).
+      $$('input[name="' + ids.skipName + '"]').forEach((radio) => radio.addEventListener("change", () => {
+        if (!radio.checked || radio.disabled) return;
+        const index = shownTerms()[kind];
+        const key = kind === "weaves" ? "weave_skips" : "image_skips";
+        const skips = [...skipsOf(S.job, kind)];
+        while (skips.length <= index) skips.push("tile");
+        skips[index] = radio.value;
+        S.job[key] = skips;
+        changed(true);
+      }));
     });
     // A tile's Weaves and Images, each on or off for it alone, and the
     // wall's own back (requested 2026-12-09).
@@ -11626,6 +11747,15 @@
     return { ...(own && own.wall_lay ? copied(own.wall_lay) : { ...plan.lay.steps }), ...tileLaysNow(name) };
   }
 
+  // How each one's Skip layers and fades count, as a tile is handed to Mesh
+  // Mode with them (requested 2026-12-10), or null where none counts along
+  // the wall.
+  function tileSkipsNow() {
+    if (!countedAlong(S.job, S.pattern)) return null;
+    const pick = (kind) => Array.from({ length: termCount(S.pattern, kind) }, (_, index) => skipOf(S.job, kind, index));
+    return { weaves: pick("weaves"), images: pick("images") };
+  }
+
   // A Weave or an Image taken off in Mesh Mode's panels, by its button or by
   // Undo or Redo: the choices and every tile's own settings follow the ones
   // that stay (requested 2026-12-09). What it had of them is kept, newest
@@ -11633,11 +11763,14 @@
   const termsTaken = [];
   function termRemoved(kind, index, term = null) {
     const key = kind === "weaves" ? "weave_lays" : "image_lays";
+    const skipKey = kind === "weaves" ? "weave_skips" : "image_skips";
     if (!Number.isInteger(index) || index < 0) return;
-    const before = JSON.stringify([S.job[key] ?? null, S.job.tile_settings ?? null]);
+    const before = JSON.stringify([S.job[key] ?? null, S.job.tile_settings ?? null, S.job[skipKey] ?? null]);
     const lays = laysOf(S.job, kind);
-    const taken = { kind, index, term, lay: lays[index] ?? null, tiles: {} };
+    const skips = skipsOf(S.job, kind);
+    const taken = { kind, index, term, lay: lays[index] ?? null, skip: skips[index] ?? null, tiles: {} };
     if (index < lays.length) S.job[key] = lays.filter((_, at) => at !== index);
+    if (index < skips.length) S.job[skipKey] = skips.filter((_, at) => at !== index);
     const all = S.job.tile_settings;
     if (all && typeof all === "object") {
       const kept = {};
@@ -11651,7 +11784,7 @@
       S.job.tile_settings = Object.keys(kept).length ? kept : null;
     }
     termsTaken.push(taken);
-    termsMoved(key, before);
+    termsMoved(key, before, skipKey);
   }
 
   // A Weave or an Image brought back by Undo or Redo at ``index``: its
@@ -11660,10 +11793,20 @@
   // for comes back across the wall.
   function termRestored(kind, index, term = null) {
     const key = kind === "weaves" ? "weave_lays" : "image_lays";
+    const skipKey = kind === "weaves" ? "weave_skips" : "image_skips";
     if (!Number.isInteger(index) || index < 0) return;
     const at = takenAt(termsTaken, kind, index, term);
     const back = at >= 0 ? termsTaken.splice(at, 1)[0] : null;
-    const before = JSON.stringify([S.job[key] ?? null, S.job.tile_settings ?? null]);
+    const before = JSON.stringify([S.job[key] ?? null, S.job.tile_settings ?? null, S.job[skipKey] ?? null]);
+    // Its Skip layers and fades choice comes back with it (requested 2026-12-10).
+    const skips = [...skipsOf(S.job, kind)];
+    const skip = back && SKIPS.includes(back.skip) ? back.skip : "tile";
+    if (index < skips.length) skips.splice(index, 0, skip);
+    else if (skip === "wall") {
+      while (skips.length < index) skips.push("tile");
+      skips.push(skip);
+    }
+    if (skips.length !== skipsOf(S.job, kind).length) S.job[skipKey] = skips;
     const lays = [...laysOf(S.job, kind)];
     const lay = back && LAYS.includes(back.lay) ? back.lay : "across";
     if (index < lays.length) lays.splice(index, 0, lay);
@@ -11689,7 +11832,7 @@
       else delete all[name];
     });
     S.job.tile_settings = Object.keys(all).length ? all : null;
-    termsMoved(key, before);
+    termsMoved(key, before, skipKey);
   }
 
   // Which kept Weave or Image is the one brought back: the newest that was
@@ -11704,8 +11847,8 @@
 
   // The wall is planned again when a choice or a tile's own settings moved;
   // otherwise the pattern's own change plans it.
-  function termsMoved(key, before) {
-    if (JSON.stringify([S.job[key] ?? null, S.job.tile_settings ?? null]) === before) return;
+  function termsMoved(key, before, skipKey) {
+    if (JSON.stringify([S.job[key] ?? null, S.job.tile_settings ?? null, S.job[skipKey] ?? null]) === before) return;
     tileCameBack = true;
     if (S.showing) {
       tileCameBack = false;

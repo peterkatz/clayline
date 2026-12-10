@@ -249,6 +249,13 @@ class TileJob:
     # missing one is across.  Never read where the tiles change size smoothly.
     weave_lays: tuple[str, ...] = ()
     image_lays: tuple[str, ...] = ()
+    # How each Weave's and each Image's Skip layers and fades count
+    # (clayline.same_pattern.SKIPS), Weave 1 first: on each tile, from the
+    # edge it stands on, or along the whole wall, from the wall's edge
+    # (requested 2026-12-10).  A missing one counts on each tile.  Never read
+    # where the tiles change size smoothly, nor in Vase mode.
+    weave_skips: tuple[str, ...] = ()
+    image_skips: tuple[str, ...] = ()
     # Each tile's own settings, by tile name (requested 2026-12-09): for each
     # Weave and Image by number, the fields the tile changes, as a pattern's
     # JSON names them, and ``lay`` for its own choice
@@ -5512,6 +5519,68 @@ def _look_counts(plan: WallPlan, max_cells: int) -> tuple[float, int, int]:
     return cell, max(8, round(plan.wall_w / cell)), max(8, round(plan.wall_h / cell))
 
 
+# How wide, in cells, the stretch is that one sample of a coarse picture of a
+# patterned wall shows the layers of (_layer_shares): wide enough that a Twist
+# stepping every layer half a wave on is drawn smoothed, not as ridges that
+# lean the wrong way (found 2026-12-10, a 600 x 300 mm wall's 3D view).
+_SPREAD_CELLS = 2.0
+
+
+def _hat_area(x: FloatArray, layer: float) -> FloatArray:
+    """How much of a layer's share, rising from nothing a layer below its
+    middle to all of it there and falling to nothing a layer above, lies
+    below ``x`` (from its middle): its area, a layer at the most."""
+
+    x = np.clip(x, -layer, layer)
+    below = (x + layer) ** 2 / (2.0 * layer)
+    above = layer - (layer - x) ** 2 / (2.0 * layer)
+    return np.where(x < 0.0, below, above)
+
+
+def layer_shares(
+    height: FloatArray, layers: int, layer: float, width: float
+) -> tuple[np.ndarray, FloatArray]:
+    """Which layers a picture's sample ``height`` up the print shows, and how
+    much of each, when it shows the face averaged over ``width`` about it.
+
+    The face between two layers' middles is drawn running straight from one
+    to the other, and held at the first and last layers' middles beyond them,
+    as the picture always drew it; this is that face averaged over the
+    stretch.  Answers each sample's layers (``(len(height), k)`` indices, each
+    within the tile's) and their shares, which add to one.  A ``width`` of 0
+    is the face at ``height`` itself.
+    """
+
+    height = np.asarray(height, dtype=np.float64)
+    first_middle, last_middle = 0.5 * layer, (layers - 0.5) * layer
+    low, high = height - width / 2.0, height + width / 2.0
+    count = math.ceil(width / layer) + 3
+    # Never so far up that the tile's last layer is left out.
+    start = np.floor((low - first_middle) / layer).astype(np.intp) - 1
+    start = np.clip(start, 0, max(0, layers - count))
+    index = start[:, None] + np.arange(count)[None, :]
+    middles = (index + 0.5) * layer
+    if width <= 0.0:
+        at = np.clip(height, first_middle, last_middle)
+        shares = np.clip(1.0 - np.abs(at[:, None] - middles) / layer, 0.0, 1.0)
+    else:
+        inside_low = np.clip(low, first_middle, last_middle)[:, None]
+        inside_high = np.clip(high, first_middle, last_middle)[:, None]
+        shares = _hat_area(inside_high - middles, layer) - _hat_area(inside_low - middles, layer)
+        # Beyond the first and last layers' middles the face is theirs.
+        shares = shares + np.where(
+            index == 0, np.clip(np.minimum(high, first_middle) - low, 0.0, None)[:, None], 0.0
+        )
+        shares = shares + np.where(
+            index == layers - 1,
+            np.clip(high - np.maximum(low, last_middle), 0.0, None)[:, None],
+            0.0,
+        )
+        shares = shares / width
+    # Layers past the tile's last take no share; read them as its last.
+    return np.minimum(index, layers - 1), np.where(index < layers, shares, 0.0)
+
+
 def _on_tiles(
     places: FloatArray, pitch: float, size: float, count: int
 ) -> tuple[np.ndarray, FloatArray, np.ndarray]:
@@ -5825,6 +5894,14 @@ def _look(
     layer_a = np.floor(between).astype(np.intp)
     layer_b = np.minimum(layer_a + 1, layers - 1)
     layer_part = (between - layer_a)[:, None]
+    # A picture coarser than half a layer shows a patterned face averaged over
+    # the layers about each sample, never read between two layers alone: so a
+    # Twist that steps the wave on a lot each layer is drawn smoothed, not as
+    # ridges leaning the wrong way (found 2026-12-10).  The print files, the
+    # clay count and every check read each layer as it is.
+    spread = None
+    if pattern is not None and cell > job.layer_mm / 2.0:
+        spread = layer_shares(local_u, layers, job.layer_mm, _SPREAD_CELLS * cell)
     surface = np.zeros((count_v, count_u), dtype=np.float64)
     moved = 0.0
     moved_cells = 0
@@ -5932,9 +6009,12 @@ def _look(
         lower = np.floor(at).astype(np.intp)
         upper = np.minimum(lower + 1, len(up) - 1)
         part = at - lower
-        shown = outside[layer_a, column] * (1.0 - layer_part) + outside[layer_b, column] * (
-            layer_part
-        )
+        if spread is None:
+            shown = outside[layer_a, column] * (1.0 - layer_part) + outside[layer_b, column] * (
+                layer_part
+            )
+        else:
+            shown = np.einsum("ck,ckj->cj", spread[1], outside[spread[0], column[:, None]])
         strip = shown[:, lower] * (1.0 - part) + shown[:, upper] * part
         surface[rows_here] = np.where(in_tile_u[:, None], strip, 0.0).T
     lines = np.ones(count_u)
@@ -6487,7 +6567,9 @@ def print_levels(rise: float, layers: int, layer: float) -> tuple[FloatArray, Fl
     stands at its top; a last layer the planes below leave over, when half a
     layer or more of the tile is left above them, is laid one layer up but
     cut through the middle of what is left (clayline.slice_form).  The
-    picture of the whole wall reads each layer at its middle instead.
+    picture of the whole wall reads each layer at its middle instead, and a
+    print file reads its Weaves and Images there too, half a layer below the
+    height it lays the layer at.
     """
 
     printed = (np.arange(layers) + 1.0) * layer
@@ -6516,8 +6598,9 @@ def _part_look(
     row, local_v, in_tile_v = _on_tiles(v, plan.pitch_v, plan.tile_h, job.rows)
     layers = print_layers(plan.tile_w, job.layer_mm)
     # Each layer as its print file has it: cut through the tile at its top,
-    # and its pattern read there.
-    cut, levels = print_levels(plan.tile_w, layers, job.layer_mm)
+    # and its pattern read at its coil's middle, as the print file reads it.
+    cut, printed = print_levels(plan.tile_w, layers, job.layer_mm)
+    levels = printed - 0.5 * job.layer_mm
     layer = np.clip(np.floor(local_u / job.layer_mm).astype(np.intp), 0, layers - 1)
     surface = np.zeros((len(v), len(u)), dtype=np.float64)
     wanted = np.unique(column[in_tile_u])

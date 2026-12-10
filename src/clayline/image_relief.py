@@ -107,6 +107,10 @@ class ImageEffect:
     # 2026-12-09, clayline.weave_models.WeaveSettings.wall_cell).  Never in a
     # pattern's JSON.
     wall_cell: bool = False
+    # Its Skip layers and fades counted along the whole wall (requested
+    # 2026-12-10, clayline.weave_models.WeaveSettings.wall_rhythm).  Never in
+    # a pattern's JSON.
+    wall_rhythm: bool = False
 
     def __post_init__(self) -> None:
         from clayline.weave_models import CurvePoint
@@ -233,6 +237,7 @@ class ImageEffect:
             "layer_skip_end",
             "fade_in_layers",
             "fade_out_layers",
+            "wall_rhythm",
         )
         # Older callers can load the source module before the wall engine is
         # upgraded; the current engine supplies these same fade fields.
@@ -246,7 +251,7 @@ def image_from_payload(value: Any) -> ImageEffect:
 
     if not isinstance(value, dict):
         raise ValueError("Each Image must be an object")
-    known = {item.name for item in fields(ImageEffect)} - {"wall_cell"}
+    known = {item.name for item in fields(ImageEffect)} - {"wall_cell", "wall_rhythm"}
     unknown = value.keys() - known
     if unknown:
         raise ValueError(f"Unknown Image settings: {', '.join(sorted(unknown))}")
@@ -269,8 +274,10 @@ def image_from_payload(value: Any) -> ImageEffect:
 def image_to_payload(effect: ImageEffect) -> dict[str, Any]:
     """Keep original uploaded bytes inside patterns and portable projects."""
     payload = {item.name: getattr(effect, item.name) for item in fields(effect)}
-    # Only the wall marks an Image laid the same on every tile; never saved.
+    # Only the wall marks an Image laid the same on every tile, or counted
+    # along it; never saved.
     payload.pop("wall_cell")
+    payload.pop("wall_rhythm")
     # Canonical restore capsules compare the original pattern bytes. Do not
     # add default sizing fields to artwork saved before linked sizing existed.
     if effect.repeat_size_mode == "manual" and effect.pattern_size_mm == 40.0:

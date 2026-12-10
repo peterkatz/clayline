@@ -17,7 +17,7 @@ from fastapi.testclient import TestClient
 from test_tessellations_api import EXPORT, MESH_MODE_ASKS, PLAN, SURFACE, follow, loaded, woven
 from test_tessellations_page import _run
 from test_tessellations_pins import leaning_relief
-from test_wall_pattern import sliced_tile
+from test_wall_pattern import at_the_cut, sliced_tile
 
 from clayline import relief_tiles as rt
 from clayline import shaped_tiles as st
@@ -223,14 +223,12 @@ def test_leaning_brick_ends_land_on_their_outline_when_sliced() -> None:
                 face = ring.wall
                 assert face is not None and face.across_each_mm is not None
                 _left, bottom, _width, height = tile.box
-                if not bottom <= float(face.along_mm.mean()) <= bottom + height:
+                us, vs = at_the_cut(tile, plan.job.layer_mm, face.across_each_mm, face.along_mm)
+                if not bottom <= float(vs.mean()) <= bottom + height:
                     # The slicer lays the last layer up to one layer past the top.
                     continue
-                for end in (
-                    int(np.argmin(face.across_each_mm)),
-                    int(np.argmax(face.across_each_mm)),
-                ):
-                    u, v = face.across_each_mm[end], face.along_mm[end]
+                for end in (int(np.argmin(us)), int(np.argmax(us))):
+                    u, v = us[end], vs[end]
                     near = min(
                         outline.distance(shapely.Point(u - half, v)),
                         outline.distance(shapely.Point(u + half, v)),

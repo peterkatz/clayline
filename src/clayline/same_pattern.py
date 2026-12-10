@@ -33,6 +33,10 @@ import numpy as np
 # How a wall's Weaves and Images are laid: across the whole wall, as always,
 # or the same on every tile (requested 2026-12-08).
 LAYS = ("across", "same")
+# How a Weave's or an Image's Skip layers and fades count on a wall
+# (requested 2026-12-10): on each tile, from the edge it stands on, or along
+# the whole wall, from the wall's edge.
+SKIPS = ("tile", "wall")
 
 # A count this near a half could as well have gone the other way: the
 # tooltip names both.
@@ -676,7 +680,7 @@ def image_keys() -> frozenset[str]:
 
     from clayline.image_relief import ImageEffect
 
-    return frozenset(item.name for item in fields(ImageEffect)) - {"wall_cell"}
+    return frozenset(item.name for item in fields(ImageEffect)) - {"wall_cell", "wall_rhythm"}
 
 
 def read_lays(sent: Any) -> tuple[str, ...]:
@@ -689,6 +693,59 @@ def read_lays(sent: Any) -> tuple[str, ...]:
     if not all(isinstance(value, str) and value in LAYS for value in sent):
         raise ValueError("each choice is across or same")
     return tuple(sent)
+
+
+def read_skips(sent: Any) -> tuple[str, ...]:
+    """Each Weave's or Image's Skip layers and fades choice, as a job holds
+    them; refused when unreadable."""
+
+    if sent is None:
+        return ()
+    if not isinstance(sent, list | tuple) or len(sent) > _MOST_TERMS:
+        raise ValueError("each choice is a list")
+    if not all(isinstance(value, str) and value in SKIPS for value in sent):
+        raise ValueError("each choice is tile or wall")
+    return tuple(sent)
+
+
+def any_wall(weaves: tuple[str, ...], images: tuple[str, ...]) -> bool:
+    return "wall" in weaves or "wall" in images
+
+
+def counts_layers(settings: Any) -> bool:
+    """Whether a Weave or an Image counts layers at all: Skip layers or a fade on."""
+
+    return bool(settings.layer_skip_enabled or settings.fade_in_layers or settings.fade_out_layers)
+
+
+def mark_skips(pattern: Any, weaves: tuple[str, ...], images: tuple[str, ...]) -> Any:
+    """A pattern with each Weave and Image whose Skip layers and fades count
+    along the wall marked ``wall_rhythm`` (requested 2026-12-10), Weave 1
+    first; a missing one counts on each tile.  Only one with Skip layers or a
+    fade on is marked: a choice left over from before counts nothing.  The
+    pattern itself where none is marked."""
+
+    def along(choices: tuple[str, ...], index: int, settings: Any) -> bool:
+        return index < len(choices) and choices[index] == "wall" and counts_layers(settings)
+
+    if not any_wall(weaves, images):
+        return pattern
+    marked = pattern
+    if along(weaves, 0, pattern.settings):
+        marked = replace(marked, settings=replace(marked.settings, wall_rhythm=True))
+    extras = tuple(
+        replace(extra, wall_rhythm=True) if along(weaves, index, extra) else extra
+        for index, extra in enumerate(pattern.extra_weaves, start=1)
+    )
+    if any(extra.wall_rhythm for extra in extras):
+        marked = replace(marked, extra_weaves=extras)
+    placed = tuple(
+        replace(image, wall_rhythm=True) if along(images, index, image) else image
+        for index, image in enumerate(pattern.images)
+    )
+    if any(image.wall_rhythm for image in placed):
+        marked = replace(marked, images=placed)
+    return marked
 
 
 def read_tile_settings(sent: Any) -> dict[str, dict[str, list[dict[str, Any] | None]]] | None:
@@ -786,6 +843,12 @@ def own_lays(lays: tuple[str, ...], count: int, changes: Any) -> tuple[str, ...]
     return tuple(chosen)
 
 
+def own_skips(skips: tuple[str, ...], count: int) -> list[str]:
+    """Each of ``count`` Weaves or Images' Skip layers and fades choice."""
+
+    return [skips[index] if index < len(skips) else "tile" for index in range(count)]
+
+
 def any_same(weaves: tuple[str, ...], images: tuple[str, ...]) -> bool:
     return "same" in weaves or "same" in images
 
@@ -833,9 +896,10 @@ class TileLaid:
     Mode is asked to print, with ``weaves`` and ``images``, each one's choice.
     ``pattern`` is that laid: pressed, nudged and marked.  ``cell_note`` is
     whether every Weave and Image that lays anything on it is the same on
-    every tile, so its file's note holds its pattern cell and tiles of one
-    size share a file.  ``own`` is whether it has settings of its own.
-    ``key`` is what two tiles must share to print the same.
+    every tile, its Skip layers and fades counted on each tile, so its file's
+    note holds its pattern cell and tiles of one size share a file.  ``own``
+    is whether it has settings of its own.  ``key`` is what two tiles must
+    share to print the same.
     """
 
     asked: dict[str, Any]
@@ -868,6 +932,10 @@ class Laying:
     layer_mm: float
     wall_w: float
     wall_h: float
+    # Each Weave's and Image's Skip layers and fades choice (SKIPS), the
+    # wall's own: a tile has none of its own (requested 2026-12-10).
+    weave_skips: tuple[str, ...] = ()
+    image_skips: tuple[str, ...] = ()
     _seen: dict[str, TileLaid] = field(default_factory=dict, compare=False, repr=False)
 
     def wall(self) -> TileLaid:
@@ -910,6 +978,7 @@ class Laying:
         if self.steps is not None and any_same(weaves, images):
             laid = nudge(pattern, self.steps, self.layer_mm, weaves, images)
             pattern = laid.pattern
+        pattern = mark_skips(pattern, self.weave_skips, self.image_skips)
         # Only Weaves and Images that lay anything decide its frame.
         cell_note = self.steps is not None
         if cell_note:
@@ -924,15 +993,26 @@ class Laying:
             for image in pattern.images:
                 if (
                     image.enabled
-                    and not image.wall_cell
+                    and (not image.wall_cell or image.wall_rhythm)
                     and lays_anything(replace(base, images=(image,)))
                 ):
+                    cell_note = False
+                    break
+        if cell_note:
+            # Skip layers and fades counted along the wall make every tile
+            # its own (requested 2026-12-10): its note holds its place.
+            for view in pattern.weave_views():
+                alone = replace(view, extra_weaves=(), images=())
+                if alone.settings.wave_on and alone.settings.wall_rhythm and lays_anything(alone):
                     cell_note = False
                     break
         marks = (
             [pattern.settings.wall_cell]
             + [extra.wall_cell for extra in pattern.extra_weaves]
             + [image.wall_cell for image in pattern.images]
+            + [pattern.settings.wall_rhythm]
+            + [extra.wall_rhythm for extra in pattern.extra_weaves]
+            + [image.wall_rhythm for image in pattern.images]
         )
         # A digest, never the pattern itself: an Image's picture rides in its
         # JSON, and the save keeps a key for every tile it groups.
@@ -963,6 +1043,13 @@ class Laying:
             "wall": [float(self.wall_w), float(self.wall_h)],
             "note": "cell" if tile.cell_note else "wall",
         }
+        if any_wall(self.weave_skips, self.image_skips):
+            # Each one's Skip layers and fades, counted along the wall or on
+            # each tile (requested 2026-12-10).
+            answer["skips"] = {
+                "weaves": own_skips(self.weave_skips, len(tile.weaves)),
+                "images": own_skips(self.image_skips, len(tile.images)),
+            }
         if self.steps is not None:
             du, dv = noted_shift(self.steps, left, bottom)
             answer.update(self.steps.as_json())
@@ -983,7 +1070,15 @@ def across_lay_request(plan: Any, sent: Any, left: float, bottom: float) -> dict
     is planned and saved exactly as before.
     """
 
-    if not isinstance(sent, dict) or plan.laying is not None or plan.problems:
+    laying = plan.laying
+    if (
+        not isinstance(sent, dict)
+        or plan.problems
+        or (laying is not None and (any_same(laying.weaves, laying.images) or laying.own))
+    ):
+        # A wall laid tile by tile hands its tiles over from its plan.  One
+        # laid as it is only to count Skip layers and fades along the wall
+        # (requested 2026-12-10) is across the wall all the same.
         return None
     from clayline import relief_tiles
 
@@ -995,14 +1090,22 @@ def across_lay_request(plan: Any, sent: Any, left: float, bottom: float) -> dict
     extras = sent.get("extra_weaves")
     images = sent.get("images")
     du, dv = noted_shift(steps, left, bottom)
-    return {
-        "weaves": ["across"] * (1 + (len(extras) if isinstance(extras, list) else 0)),
-        "images": ["across"] * (len(images) if isinstance(images, list) else 0),
+    weaves = 1 + (len(extras) if isinstance(extras, list) else 0)
+    pictures = len(images) if isinstance(images, list) else 0
+    answer: dict[str, Any] = {
+        "weaves": ["across"] * weaves,
+        "images": ["across"] * pictures,
         "wall": [float(plan.wall_w), float(plan.wall_h)],
         "note": "wall",
         **steps.as_json(),
         "moved": [float(du), float(dv)],
     }
+    if laying is not None and any_wall(laying.weave_skips, laying.image_skips):
+        answer["skips"] = {
+            "weaves": own_skips(laying.weave_skips, weaves),
+            "images": own_skips(laying.image_skips, pictures),
+        }
+    return answer
 
 
 def laying_of(plan: Any, sent: dict[str, Any] | None) -> Laying | None:
@@ -1014,7 +1117,11 @@ def laying_of(plan: Any, sent: dict[str, Any] | None) -> Laying | None:
         return None
     job = plan.job
     own = job.tile_settings or {}
-    if not any_same(job.weave_lays, job.image_lays) and not own:
+    if (
+        not any_same(job.weave_lays, job.image_lays)
+        and not own
+        and not any_wall(job.weave_skips, job.image_skips)
+    ):
         return None
     names = {tile.name for tile in _wall_tiles(plan)}
     return Laying(
@@ -1027,6 +1134,8 @@ def laying_of(plan: Any, sent: dict[str, Any] | None) -> Laying | None:
         layer_mm=float(job.layer_mm),
         wall_w=float(plan.wall_w),
         wall_h=float(plan.wall_h),
+        weave_skips=tuple(job.weave_skips),
+        image_skips=tuple(job.image_skips),
     )
 
 
@@ -1520,20 +1629,30 @@ def _as(numbers: tuple[float, float, float]) -> str:
     return said
 
 
-def _tail() -> str:
+def _tail(along: bool = False) -> str:
+    if along:
+        # Counted along the wall (requested 2026-12-10), the bands differ
+        # from tile to tile.
+        return (
+            "It repeats every tile and the gap beside it, but its Skip layers and fades run "
+            "along the wall, so every tile comes out different and has its own print file. "
+            "Your own numbers stay in the boxes."
+        )
     return (
         "It repeats every tile and the gap beside it, so whole tiles of one size come out the "
-        "same and share one print file. The fades and Skip layers start again on every tile as "
-        "they always do. Your own numbers stay in the boxes."
+        "same and share one print file. The fades and Skip layers start again on every tile. "
+        "Your own numbers stay in the boxes."
     )
 
 
 def weave_words(
-    nudged: WeaveNudge | None, choice: str, smooth: bool
+    nudged: WeaveNudge | None, choice: str, smooth: bool, along: bool = False
 ) -> tuple[str, str, str | None]:
     """The short line beside one Weave's choice, its tooltip, and why it
     can't be the same on every tile, or None (requested 2026-12-08; each its
-    own choice, 2026-12-09).  Nothing beside one laid across the wall."""
+    own choice, 2026-12-09).  Nothing beside one laid across the wall.
+    ``along`` is whether its Skip layers and fades run along the wall
+    (requested 2026-12-10)."""
 
     if choice != "same":
         return "", "", None
@@ -1542,15 +1661,15 @@ def weave_words(
     if nudged is None or not nudged.lays:
         return "", "", None
     if not nudged.moved:
-        return "It meets at the joints as it is.", _tail(), None
+        return "It meets at the joints as it is.", _tail(along), None
     title = f"{_as(nudged.was)} as set, {_as(nudged.now)} on each tile."
     if nudged.other is not None:
         title += f" {_as(nudged.other)} is almost as near."
-    return "Nudged to meet at the joints. " + _runs(nudged), title + " " + _tail(), None
+    return "Nudged to meet at the joints. " + _runs(nudged), title + " " + _tail(along), None
 
 
 def image_words(
-    nudged: ImageNudge | None, choice: str, smooth: bool
+    nudged: ImageNudge | None, choice: str, smooth: bool, along: bool = False
 ) -> tuple[str, str, str | None]:
     """The short line beside one Image's choice, its tooltip, and why it
     can't be the same on every tile, or None (requested 2026-12-08; each its
@@ -1578,7 +1697,7 @@ def image_words(
                 "the wall.",
                 None,
             )
-        return ONCE_LINE, _tail(), None
+        return ONCE_LINE, _tail(along), None
     across, up = nudged.copies or (1, 1)
     width, height = nudged.size_mm or (0.0, 0.0)
     resized = (
@@ -1589,7 +1708,7 @@ def image_words(
     turned = " before it is turned" if nudged.quarter else ""
     title = (
         f"{across} across and {up} up each tile, each copy {_mm(width)} wide and "
-        f"{_mm(height)} tall{turned}. " + _tail()
+        f"{_mm(height)} tall{turned}. " + _tail(along)
     )
     if not resized:
         return "It meets at the joints as it is.", title, None

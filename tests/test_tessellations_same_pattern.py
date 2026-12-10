@@ -1132,6 +1132,88 @@ def test_a_shaped_across_tile_handed_the_steps_prints_as_before(client: TestClie
     assert mesh_mode_prints(client, f"{whole}.obj", body, pattern, wall_lay=handed) == before
 
 
+# Skip layers on Weave 1: three plain, then two laid and two plain.
+SKIPPING = {
+    "layer_skip_enabled": True,
+    "layer_skip_start": 3,
+    "layer_skip_on": 2,
+    "layer_skip_off": 2,
+}
+
+
+def skipping_weaves() -> dict[str, Any]:
+    pattern = two_weaves()
+    pattern["settings"].update(SKIPPING)
+    return pattern
+
+
+def test_skip_layers_along_the_wall_give_every_tile_of_the_same_its_own_file(
+    client: TestClient,
+) -> None:
+    """The same on every tile with Skip layers and fades counted along the
+    wall (requested 2026-12-10): the bands differ from tile to tile, so no
+    two tiles share a print file, and the words under the choice say so."""
+
+    on_each = planned(client, {**SMALL, "pattern": skipping_weaves()})
+    assert on_each["lay"]["files"] == "18 tiles from 1 print file"
+    assert (
+        "The fades and Skip layers start again on every tile."
+        in (on_each["lay"]["weaves"][0]["title"])
+    )
+    assert on_each["lay"]["weaves"][0]["along"] is False
+
+    along = copy.deepcopy(SMALL)
+    along["job"]["weave_skips"] = ["wall"]
+    plan = planned(client, {**along, "pattern": skipping_weaves()})
+    names = [name for row in plan["names"] for name in row]
+    assert plan["lay"]["files"] == "18 print files: 18 for one tile each"
+    assert [group["count"] for group in plan["lay"]["groups"]] == [1] * 18
+    weave_1, weave_2 = plan["lay"]["weaves"]
+    assert weave_1["along"] is True and weave_2["along"] is False
+    assert "every tile comes out different and has its own print file" in weave_1["title"]
+    # Each tile's note holds its place on the wall, and Mesh Mode is handed
+    # how each one counts.
+    for name in names:
+        handed = plan["lay"]["tiles"][name]["wall_lay"]
+        assert handed["note"] == "wall"
+        assert handed["skips"] == {"weaves": ["wall", "tile"], "images": []}
+
+    # A choice left over on a Weave without Skip layers or a fade counts
+    # nothing: the tiles share their file as before.
+    plain = planned(client, {**along, "pattern": two_weaves()})
+    assert plain["lay"]["files"] == "18 tiles from 1 print file"
+    assert plain["lay"]["weaves"][0]["along"] is False
+
+
+def test_a_tile_counted_along_the_wall_prints_in_mesh_mode_as_the_save_prints_it(
+    client: TestClient, tmp_path: Path
+) -> None:
+    """On a wall laid all across it with Skip layers counted along the wall
+    (requested 2026-12-10), Open in Mesh Mode hands the tile how each Weave
+    counts, and Mesh Mode prints the save's print file; left without it, the
+    tile would count its own layers."""
+
+    pattern = skipping_weaves()
+    asked = copy.deepcopy(ACROSS)
+    asked["job"]["weave_skips"] = ["wall", "tile"]
+    asked["pattern"] = pattern
+    plan = planned(client, asked)
+    picked = plan["names"][0][1]
+    body, handed = tile_handed(client, asked, plan, picked)
+    assert handed is not None and handed["note"] == "wall"
+    assert handed["weaves"] == ["across", "across"]
+    assert handed["skips"] == {"weaves": ["wall", "tile"], "images": []}
+    _status, folder = saved(client, tmp_path, asked)
+    stem = plan["stem"]
+    assert (folder / f"{stem}-{picked}.obj").read_bytes() == body
+    printed = (folder / f"{stem}-{picked}.gcode").read_bytes()
+    theirs = mesh_mode_prints(client, f"{stem}-{picked}.obj", body, pattern, wall_lay=handed)
+    assert moves(theirs) == moves(printed)
+    own_count = {key: value for key, value in handed.items() if key != "skips"}
+    alone = mesh_mode_prints(client, f"{stem}-{picked}.obj", body, pattern, wall_lay=own_count)
+    assert moves(alone) != moves(printed)
+
+
 def test_a_smooth_wall_hands_no_steps(client: TestClient) -> None:
     asked = across_only(SMALL)
     asked["job"].update(tile_sizes="smooth", grow_point=[180, 75, 120])
@@ -1618,6 +1700,133 @@ def test_the_page_offers_each_weave_its_own_choice_and_each_tile_its_own(
     home = out["home"]
     assert home["notes"] == 0 and home["choice"] == "tessTermLayHome"
     assert "nudged" not in home["wavelength"] and "A wall keeps it" not in home["wavelength"]
+
+
+SKIP_PAGE = r"""
+  const blobs = [];
+  URL.createObjectURL = (blob) => { blobs.push(blob); return "blob:wall/" + blobs.length; };
+  URL.revokeObjectURL = () => {};
+  click("#tessEmptyBlankButton");
+  await settle(1000);
+  click('input[name="tessDesign"][value="flat"]');
+  type("#tessWallWidth", 360);
+  type("#tessWallHeight", 150);
+  type("#tessColumns", 6);
+  type("#tessRows", 3);
+  await settle(1000);
+  const job = () => jobs().at(-1);
+  const sentKey = (key) => (key in job() ? job()[key] : null);
+  const seen = () => ({
+    skip: shown("#tessWeaveSkip"),
+    inside: $("#tessWeaveSkip").parentNode.id,
+    radios: $$('input[name="tessWeaveSkip"]')
+      .map((radio) => [radio.value, radio.checked, radio.disabled]),
+    sent: sentKey("weave_skips"),
+    images: sentKey("image_skips"),
+    hint: shown("#tessWeaveSkipHint") ? words("#tessWeaveSkipHint") : "",
+    title: $("#tessWeaveSkipControl").getAttribute("title"),
+    label: words("#tessWeaveSkipLabel"),
+    row: $("#tessPatternRow").getAttribute("title"),
+    along: ((wall.state().plan || {}).lay || { weaves: [] }).weaves.map((one) => one.along),
+    files: shown("#tessWeaveLayFiles") ? words("#tessWeaveLayFiles") : "",
+    vase: wall.state().job.vase,
+  });
+  await weave(2);
+  out.plain = seen();
+  toggle("#weaveLayerSkipEnabled", true);
+  await settle(1000);
+  out.skipping = seen();
+  click('input[name="tessWeaveSkip"][value="wall"]');
+  await settle(1000);
+  out.along = seen();
+  // Kept in the wall file as chosen.
+  if (!wall.saveProject()) throw new Error("Save project kept nothing");
+  for (let wait = 0; wait < 200 && !blobs.length; wait += 1) await settle(100);
+  out.file = Buffer.from(await blobs.at(-1).arrayBuffer()).toString("base64");
+  click('input[name="tessWeaveLay"][value="same"]');
+  await settle(1000);
+  out.sameAlong = seen();
+  click('input[name="tessTileSizes"][value="smooth"]');
+  await settle(1000);
+  out.smooth = seen();
+  click('input[name="tessTileSizes"][value="same"]');
+  await settle(1000);
+  out.back = seen();
+  toggle("#weaveZBlend", true);
+  await settle(1000);
+  out.vase = seen();
+  toggle("#weaveZBlend", false);
+  await settle(1000);
+  toggle("#weaveLayerSkipEnabled", false);
+  await settle(1000);
+  out.off = seen();
+  toggle("#weaveLayerSkipEnabled", true);
+  await settle(1000);
+  out.again = seen();
+"""
+
+
+def test_the_page_offers_skip_layers_along_the_wall_while_a_weave_skips_layers(
+    tmp_path: Path,
+) -> None:
+    """Skip layers and fades, Along the wall or On each tile (requested
+    2026-12-10): under the Weave's choice only while it has Skip layers or a
+    fade on, On each tile to start, asked for and kept in the wall file once
+    chosen, greyed under Smoothly and in Vase mode with the reason, and never
+    asked for while nothing counts layers."""
+
+    import zipfile
+
+    from test_tessellations_page import _WEAVE, _run
+
+    out = _run(_WEAVE + SKIP_PAGE, studio_controls=True, CHOSEN=str(tmp_path))
+    plain, skipping, along = out["plain"], out["skipping"], out["along"]
+    assert not plain["skip"] and plain["sent"] is None
+    assert "or along the whole wall where you choose" in plain["row"]
+    assert skipping["skip"] and skipping["inside"] == "tessWeaveLay"
+    assert skipping["label"] == "Skip layers and fades"
+    assert skipping["radios"] == [["wall", False, False], ["tile", True, False]]
+    assert skipping["sent"] is None
+    assert (
+        "Along the wall counts this Weave's Skip layers and fades from the wall's edge"
+        in (skipping["title"])
+    )
+    assert along["radios"] == [["wall", True, False], ["tile", False, False]]
+    assert along["sent"] == ["wall"] and along["images"] == []
+    assert along["along"][:1] == [True] and not along["hint"]
+    with zipfile.ZipFile(io.BytesIO(base64.b64decode(out["file"]))) as handle:
+        kept = json.loads(handle.read("project.json"))["settings"]["job"]
+    assert kept["weave_skips"] == ["wall"] and kept["image_skips"] == []
+
+    same = out["sameAlong"]
+    assert same["hint"] == "Every tile then comes out different, so each has its own print file."
+    assert same["files"] == "18 print files: 18 for one tile each"
+    # The rail's title, now a tile's, neither promises a shared print file
+    # nor that the bands count on each tile (found 2026-12-10).
+    assert "the same on the face of every tile" in same["row"]
+    assert "or along the whole wall where you choose" in same["row"]
+    assert "share one print file" not in same["row"]
+
+    smooth = out["smooth"]
+    assert smooth["radios"] == [["wall", False, True], ["tile", True, True]]
+    assert smooth["hint"] == (
+        "Smoothly makes every tile its own size, so Skip layers and fades count on each tile."
+    )
+    assert smooth["sent"] is None
+    # Back from Smoothly, the choice is as it was left.
+    assert out["back"]["radios"] == along["radios"] and out["back"]["sent"] == ["wall"]
+    vase = out["vase"]
+    assert vase["vase"] is True
+    assert vase["radios"] == [["wall", False, True], ["tile", True, True]]
+    assert (
+        vase["hint"] == "Vase mode climbs in one line, so Skip layers and fades count on each tile."
+    )
+    assert vase["sent"] is None
+    # Skip layers off: nothing shown and nothing asked; on again, the choice
+    # is as it was left.
+    off = out["off"]
+    assert not off["skip"] and off["sent"] is None
+    assert out["again"]["radios"] == along["radios"] and out["again"]["sent"] == ["wall"]
 
 
 IMAGE_PAGE = r"""

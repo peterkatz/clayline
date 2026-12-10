@@ -3088,6 +3088,8 @@ def test_the_wall_borrows_mesh_modes_printer_weaves_and_images_and_hands_them_ba
   const said = () => ({
     ribs: $('[data-twist-preset="0"]').title,
     spiral: $('[data-twist-preset="0.1"]').title,
+    twist: $("#weaveTwistField").getAttribute("title"),
+    wavelength: $("#weaveWavelengthField").getAttribute("title"),
     intro: words("#weaveImagesIntro"),
     placement: $('[data-image-key="placement"] option[value="repeat"]').textContent,
     copies: named("repeats").textContent,
@@ -3127,13 +3129,26 @@ def test_the_wall_borrows_mesh_modes_printer_weaves_and_images_and_hands_them_ba
         "tessSupportsHost",
     ]
     assert on_the_wall["left"] == ["form", "wall", "print"]
-    # A wall's ribs run level along it, and an Image repeats across it.
+    # A wall's ribs run level along it, and an Image repeats across it. On a
+    # wall Twist sets how far apart the ridges lie, and Wavelength is that
+    # spacing only at Twist 0 (found 2026-12-10).
     assert on_the_wall["said"] == {
         "ribs": (
             "Line the wave's peaks up from layer to layer: ridges that run level along the wall."
         ),
         "spiral": (
             "Step the wave a little further on each layer: ridges that climb across the wall."
+        ),
+        "twist": (
+            "How far each layer's wave steps on from the layer before, in cycles. On a wall this "
+            "alone sets how far apart the ridges lie across it: the layer height divided by "
+            "Twist, so 15 mm at 0.1 with 1.5 mm layers. Wavelength then tilts the ridges, and "
+            "once it is much longer than that spacing it changes little."
+        ),
+        "wavelength": (
+            "Crest-to-crest spacing, in millimetres, straight up the wall while Rotate is 0. A "
+            "wall keeps it exactly, with no rounding to a whole count. It is the spacing across "
+            "the ridges only at Twist 0: Twist packs them closer."
         ),
         "intro": (
             "Repeat a depth map across the wall, or lay a single image on it. "
@@ -3152,6 +3167,11 @@ def test_the_wall_borrows_mesh_modes_printer_weaves_and_images_and_hands_them_ba
     assert in_mesh_mode["said"] == {
         "ribs": "Align neighbouring wave peaks into vertical ribs.",
         "spiral": "Turn the waveform gradually into a rising spiral.",
+        "twist": "How many waveform cycles the pattern turns between neighbouring layers.",
+        "wavelength": (
+            "Physical crest-to-crest spacing in millimetres; each closed ring rounds to a whole "
+            "wave count."
+        ),
         "intro": (
             "Wrap a repeating depth map around the form, or lay a single image against "
             "the clay. Images and Weaves add together."

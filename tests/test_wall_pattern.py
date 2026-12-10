@@ -11,6 +11,7 @@ from __future__ import annotations
 import base64
 import io
 from dataclasses import replace
+from itertools import pairwise
 from typing import Any
 
 import numpy as np
@@ -109,6 +110,25 @@ def quadrants_png() -> str:
     return base64.b64encode(out.getvalue()).decode("ascii")
 
 
+def at_the_cut(tile: Any, layer_mm: float, across: Any, up: Any) -> tuple[Any, Any]:
+    """Where a place the wall reads at its layer's coil middle was cut.
+
+    Each layer is read at its coil's middle (2026-12-10) but sliced at its
+    top, half a layer further the way the tile's layers stack, so that is
+    where its ends meet the outline."""
+
+    from clayline import wall_pattern as wp
+
+    if tile.angle is not None:
+        c, s = wp._turn(tile.angle)
+        way = (s, -c)
+    else:
+        way = {"left": (1.0, 0.0), "right": (-1.0, 0.0), "bottom": (0.0, 1.0), "top": (0.0, -1.0)}[
+            tile.edge
+        ]
+    return across + way[0] * layer_mm / 2.0, up + way[1] * layer_mm / 2.0
+
+
 def placed_once(plan: relief_tiles.WallPlan, amplitude: float = 2.0, **more: Any) -> Pattern:
     """One Image laid once over the whole wall, as the picture stands."""
 
@@ -184,7 +204,9 @@ def test_a_sliced_tile_knows_its_face_from_its_back(design: str) -> None:
         assert np.array_equal(face.push[:, 1], face.weight)
         assert face.wall_w == pytest.approx(plan.wall_w, abs=1e-3)
         assert face.layer_offset == pytest.approx(plan.tile_left(1) / LAYER, abs=1e-3)
-        assert face.across_mm == pytest.approx(plan.tile_left(1) + ring.z, abs=1e-3)
+        # Each layer sits across the wall at its coil's middle, half a layer
+        # below the height it is laid at (found 2026-12-10).
+        assert face.across_mm == pytest.approx(plan.tile_left(1) + ring.z - LAYER / 2, abs=1e-3)
         # Heights run from the tile's bottom edge to its top, on the wall.
         assert face.along_mm.min() == pytest.approx(plan.tile_bottom(0) + half, abs=1e-3)
         assert face.along_mm.max() == pytest.approx(
@@ -375,6 +397,280 @@ def test_the_picture_is_worked_out_by_the_function_that_shapes_the_print() -> No
             ring.wall.along_mm[face], plan.tile_bottom(row) + up, field[layer.index, column]
         )
         assert np.allclose(printed, drawn, atol=0.05)
+
+
+def stripes_png(stripes: int = 8) -> str:
+    """A picture of upright stripes, light to dark and back, ``stripes`` across it."""
+
+    from PIL import Image
+
+    across = np.arange(256)
+    row = (127.0 + 120.0 * np.sin(2.0 * np.pi * across * stripes / 256.0)).astype(np.uint8)
+    out = io.BytesIO()
+    Image.fromarray(np.tile(row, (64, 1)), mode="L").save(out, format="PNG")
+    return base64.b64encode(out.getvalue()).decode("ascii")
+
+
+def _wall_field_spy(monkeypatch: pytest.MonkeyPatch) -> list[tuple[dict[str, Any], np.ndarray]]:
+    """Every call the views make to wall_field, with what it answered."""
+
+    import clayline.wall_pattern as wp
+
+    calls: list[tuple[dict[str, Any], np.ndarray]] = []
+    real = wp.wall_field
+
+    def spy(pattern: Pattern, **asked: Any) -> Any:
+        answer = real(pattern, **asked)
+        calls.append((asked, answer))
+        return answer
+
+    monkeypatch.setattr(wp, "wall_field", spy)
+    return calls
+
+
+def _drawn_on_layer(
+    calls: list[tuple[dict[str, Any], np.ndarray]], layer: int, across: np.ndarray, up: np.ndarray
+) -> np.ndarray:
+    """How far a view moved the face at these places on the wall, on this layer
+    of a tile: read off the layer of the view's tiles whose line runs through
+    them, between its samples."""
+
+    best: tuple[float, np.ndarray] | None = None
+    for asked, answer in calls:
+        if asked.get("layer_index") is not None:
+            continue
+        levels = asked["levels"]
+        if layer >= len(levels):
+            continue
+        for tile in range(answer.shape[1]):
+            if asked["places"] is None:
+                line_across = np.full(answer.shape[2], asked["lefts"][tile] + levels[layer])
+                line_up = asked["bottom"] + asked["up"]
+            else:
+                line_across = asked["places"][0][layer, tile]
+                line_up = asked["places"][1][layer, tile]
+            upright = np.ptp(line_up) > np.ptp(line_across)
+            # A layer of a tile on its left or right edge runs up the wall, on
+            # its bottom or top edge across it.
+            runs, read, apart = (
+                (line_up, up, abs(float(np.mean(line_across - across.mean()))))
+                if upright
+                else (line_across, across, abs(float(np.mean(line_up - up.mean()))))
+            )
+            if read.min() < runs.min() - 1.0 or read.max() > runs.max() + 1.0:
+                continue
+            if best is None or apart < best[0]:
+                order = np.argsort(runs)
+                best = (apart, np.interp(read, runs[order], answer[layer, tile][order]))
+    # Within the rounding of the place a tile's file notes.
+    assert best is not None and best[0] < 0.01
+    return best[1]
+
+
+@pytest.mark.parametrize(
+    ("edge", "shape"),
+    [
+        ("left", "rectangle"),
+        ("right", "rectangle"),
+        ("bottom", "rectangle"),
+        ("top", "rectangle"),
+        ("right", "hexagon"),
+    ],
+)
+def test_the_print_lays_twist_rotate_and_images_where_both_views_draw_them(
+    monkeypatch: pytest.MonkeyPatch, edge: str, shape: str
+) -> None:
+    """Every layer of a tile reads its Weaves and Images at its coil's middle,
+    as the picture of the wall and the view zoomed in do (found 2026-12-10: a
+    tile standing on its right edge printed its Twist one layer off the tiles
+    beside it, tiles on their bottom or top edge half a layer, and every tile
+    laid its Images half a layer off the picture)."""
+
+    if shape == "hexagon":
+        # The oval leaves the first piece of each row standing on its right edge.
+        plan = wall(columns=3, rows=2, shape="hexagon", outline="oval")
+        tile = next(each for each in plan.tiles if each.edge == "right")
+        row, column = tile.row, tile.column
+    else:
+        plan = wall(columns=2, rows=2, stand_on=edge)
+        row, column = 1, 0
+        (tile,) = (
+            each for each in relief_tiles.wall_tiles(plan) if each.name == plan.tile_name(1, 0)
+        )
+    image = ImageEffect(
+        data_base64=stripes_png(),
+        placement="once",
+        width_mm=plan.wall_w,
+        height_mm=plan.wall_h,
+        amplitude=2.0,
+    )
+    pattern = replace(
+        turned(weave(amplitude=3.0, wavelength=40.0, twist=0.1), 25.0), images=(image,)
+    )
+    sliced = sliced_tile(plan, row, column)
+    calls = _wall_field_spy(monkeypatch)
+    relief_tiles.wall_look(plan, max_cells=4000, pattern=pattern)
+    picture = list(calls)
+    calls.clear()
+    left, bottom, width, height = tile.box
+    relief_tiles.wall_part(
+        plan,
+        (left + 2, bottom + 2, left + width - 2, bottom + height - 2),
+        max_cells=200_000,
+        pattern=pattern,
+    )
+    zoomed = list(calls)
+    for layer in sliced.layers[1:-1]:
+        (ring,) = layer.rings
+        face = ring.wall.weight == 1.0
+        across = np.broadcast_to(
+            ring.wall.across_mm if ring.wall.across_each_mm is None else ring.wall.across_each_mm,
+            face.shape,
+        )[face]
+        up = ring.wall.along_mm[face]
+        printed = moved(ring, pattern, layer_coordinate=float(layer.index))[:, 1][face]
+        for view in (picture, zoomed):
+            drawn = _drawn_on_layer(view, layer.index, across, up)
+            assert np.abs(printed - drawn).max() < 0.15
+
+
+def _skipped(pattern: Pattern, **more: Any) -> Pattern:
+    """``pattern`` with its Skip layers on: three plain, four laid, three plain."""
+
+    settings = replace(
+        pattern.settings,
+        layer_skip_enabled=True,
+        layer_skip_start=3,
+        layer_skip_on=4,
+        layer_skip_off=3,
+        layer_skip_end=2,
+        **more,
+    )
+    return replace(pattern, settings=settings)
+
+
+def test_a_layer_is_counted_along_the_wall_from_the_wall_s_edge() -> None:
+    """Skip layers and fades counted along the wall (requested 2026-12-10)
+    number each layer from the wall's left edge on tiles whose layers step
+    across it, from its bottom on tiles whose layers step up it, and leave a
+    tile standing at its own angle its own count."""
+
+    from clayline.weave_models import WallFace
+
+    def face(across: Any, up: Any, wide: float = 240.0, tall: float = 160.0) -> WallFace:
+        up = np.asarray(up, dtype=float)
+        each = None if np.ndim(across) == 0 else np.asarray(across, dtype=float)
+        return WallFace(
+            along_mm=up,
+            push=np.zeros((len(up), 2)),
+            weight=np.ones(len(up)),
+            across_mm=float(np.mean(across)),
+            layer_offset=0.0,
+            wall_w=wide,
+            wall_h=tall,
+            across_each_mm=each,
+            layer_offset_each=None if each is None else each / LAYER,
+            layer_mm=LAYER,
+        )
+
+    rising = np.linspace(10.0, 60.0, 5)
+    # Upright: counted across the wall, 240 / 1.5 = 160 layers.
+    assert face(0.75, rising).wall_layer() == (0, 160)
+    assert face(30.0 + 0.75, rising).wall_layer() == (20, 160)
+    # A coil middle on a whole layer's line, whatever its last digits, is the
+    # layer above it.
+    assert face(30.0 - 1e-9, rising).wall_layer() == (20, 160)
+    assert face(30.0 + 1e-9, rising).wall_layer() == (20, 160)
+    # Laid across: counted up the wall, 160 / 1.5 rounds to 107 layers.
+    level = np.full(5, 45.75)
+    assert face(rising, level).wall_layer() == (30, 107)
+    # Never past the wall's last layer, nor before its first.
+    assert face(239.9, rising).wall_layer() == (159, 160)
+    assert face(rising, np.full(5, 159.9)).wall_layer() == (106, 107)
+    # At its own angle the layer crosses the wall's: its own count.
+    assert face(rising, rising + 1.0).wall_layer() is None
+
+
+@pytest.mark.parametrize(
+    ("edge", "shape"),
+    [("right", "rectangle"), ("bottom", "rectangle"), ("right", "hexagon")],
+)
+def test_skip_layers_counted_along_the_wall_print_where_both_views_draw_them(
+    monkeypatch: pytest.MonkeyPatch, edge: str, shape: str
+) -> None:
+    """A Weave and an Image whose Skip layers and fades run along the wall
+    (requested 2026-12-10) count each layer of a tile from the wall's edge in
+    its print file exactly as the picture of the wall and the view zoomed in
+    count it."""
+
+    from clayline.same_pattern import mark_skips
+    from clayline.weave_analysis import weave_rhythm
+
+    if shape == "hexagon":
+        plan = wall(columns=3, rows=2, shape="hexagon", outline="oval")
+        tile = next(each for each in plan.tiles if each.edge == edge)
+        row, column = tile.row, tile.column
+    else:
+        plan = wall(columns=2, rows=2, stand_on=edge)
+        row, column = 1, 0
+        (tile,) = (
+            each for each in relief_tiles.wall_tiles(plan) if each.name == plan.tile_name(1, 0)
+        )
+    image = ImageEffect(
+        data_base64=stripes_png(),
+        placement="once",
+        width_mm=plan.wall_w,
+        height_mm=plan.wall_h,
+        amplitude=2.0,
+        layer_skip_enabled=True,
+        layer_skip_start=5,
+        layer_skip_on=3,
+        layer_skip_off=2,
+        fade_in_layers=1,
+    )
+    laid = _skipped(weave(amplitude=3.0, wavelength=40.0, twist=0.1), fade_in_layers=1)
+    pattern = mark_skips(replace(laid, images=(image,)), ("wall",), ("wall",))
+    assert pattern.settings.wall_rhythm and pattern.images[0].wall_rhythm
+    sliced = sliced_tile(plan, row, column)
+    calls = _wall_field_spy(monkeypatch)
+    relief_tiles.wall_look(plan, max_cells=4000, pattern=pattern)
+    picture = list(calls)
+    calls.clear()
+    left, bottom, width, height = tile.box
+    relief_tiles.wall_part(
+        plan,
+        (left + 2, bottom + 2, left + width - 2, bottom + height - 2),
+        max_cells=200_000,
+        pattern=pattern,
+    )
+    zoomed = list(calls)
+    rhythm = weave_rhythm(sliced, pattern)
+    assert rhythm.weave_one is not None
+    counted = []
+    for layer in sliced.layers[1:-1]:
+        (ring,) = layer.rings
+        counted.append(ring.wall.wall_layer())
+        face = ring.wall.weight == 1.0
+        across = np.broadcast_to(
+            ring.wall.across_mm if ring.wall.across_each_mm is None else ring.wall.across_each_mm,
+            face.shape,
+        )[face]
+        up = ring.wall.along_mm[face]
+        printed = moved(
+            ring,
+            pattern,
+            layer_coordinate=float(layer.index),
+            pattern_scale=rhythm.weave_one[layer.index],
+        )[:, 1][face]
+        for view in (picture, zoomed):
+            drawn = _drawn_on_layer(view, layer.index, across, up)
+            assert np.abs(printed - drawn).max() < 0.15
+    # Each layer one on from the last the way the layers stack, from the edge
+    # the tile stands on, and never the tile's own count.
+    numbers = [number for number, _count in counted]
+    step = -1 if edge == "right" else 1
+    assert all(b - a == step for a, b in pairwise(numbers))
+    assert numbers[0] != 1
 
 
 # ------------------------------------------------------------- room for it
