@@ -132,9 +132,14 @@ def test_only_a_refusal_said_for_the_potter_is_kept(
 # ------------------------------------------------------------- the save itself
 
 
-def test_vase_mode_with_a_solid_interior_says_why_no_tile_has_a_print_file(
+def test_mesh_modes_vase_mode_and_solid_inside_no_longer_stop_a_walls_print_files(
     client: TestClient, tmp_path: Path
 ) -> None:
+    # This save once ended with Mesh Mode's own refusal: Vase mode and a
+    # solid inside, set for a pot, reached every tile.  Since the wall keeps
+    # its own Inside (requested 2026-12-08), the pot's settings never reach
+    # it, and the same save makes every print file.  The refusal's words are
+    # still passed on when Mesh Mode gives them (the test below).
     width, height = WALLS["flat"]
     started = client.post(
         EXPORT,
@@ -149,14 +154,11 @@ def test_vase_mode_with_a_solid_interior_says_why_no_tile_has_a_print_file(
     status = follow(client, started.json()["export_id"])
 
     assert status["state"] == "finished", status
-    assert status["print_files"] == {
-        "made": 0,
-        "without": ["r01c01", "r01c02"],
-        "warned": [],
-        "reasons": [{"sentence": VASE_SOLID, "tiles": ["r01c01", "r01c02"]}],
-    }
+    assert status["print_files"]["made"] == 2
+    assert status["print_files"]["without"] == []
+    assert "reasons" not in status["print_files"]
     folder = Path(started.json()["folder"])
-    assert not list(folder.glob("*.gcode"))
+    assert len(list(folder.glob("*.gcode"))) == 2
     assert len(list(folder.glob("*.obj"))) == 2
 
 

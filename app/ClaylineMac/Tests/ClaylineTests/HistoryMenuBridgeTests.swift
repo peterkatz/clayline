@@ -118,7 +118,7 @@ final class HistoryMenuBridgeTests: XCTestCase {
         let (actions, coordinator, webView) = makeStudio()
         defer { coordinator.invalidate(webView: webView) }
         var native: [HistoryMenuBridge.Direction] = []
-        actions.performNativeHistory = { native.append($0) }
+        actions.performNativeHistory = { direction, _ in native.append(direction) }
 
         // Before the page is ready the menu does nothing at all.
         actions.undo()
@@ -154,11 +154,57 @@ final class HistoryMenuBridgeTests: XCTestCase {
         XCTAssertEqual(try evaluate("window.steps.length", in: webView) as? Int, 1)
     }
 
+    func testAnotherWindowInFrontKeepsUndoToItsOwnTyping() throws {
+        let (actions, coordinator, webView) = makeStudio()
+        defer { coordinator.invalidate(webView: webView) }
+        var native: [HistoryMenuBridge.Direction] = []
+        var sentTo: [NSWindow?] = []
+        actions.performNativeHistory = { direction, window in
+            native.append(direction)
+            sentTo.append(window)
+        }
+        actions.markReady()
+        let studio = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 400, height: 300),
+            styleMask: [.titled], backing: .buffered, defer: true
+        )
+        studio.isReleasedWhenClosed = false
+        studio.contentView = webView
+        let recentFiles = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 400, height: 300),
+            styleMask: [.titled], backing: .buffered, defer: true
+        )
+        recentFiles.isReleasedWhenClosed = false
+        defer {
+            studio.contentView = nil
+            withExtendedLifetime(recentFiles) {}
+        }
+
+        // Recent Files in front, typing in its search: Command-Z and
+        // Shift-Command-Z take back the typing, and the design is untouched.
+        actions.frontWindow = { recentFiles }
+        actions.undo()
+        settle()
+        actions.redo()
+        settle()
+        XCTAssertEqual(native, [.undo, .redo])
+        // Each goes to the window in front, whose search is being typed in.
+        XCTAssertTrue(sentTo.allSatisfy { $0 === recentFiles })
+        XCTAssertEqual(try evaluate("window.steps.length", in: webView) as? Int, 0)
+
+        // The studio back in front: one step of the design.
+        actions.frontWindow = { studio }
+        actions.undo()
+        settle()
+        XCTAssertEqual(try evaluate("window.steps.join(',')", in: webView) as? String, "undo")
+        XCTAssertEqual(native, [.undo, .redo])
+    }
+
     func testFreeTextKeepsItsOwnNativeUndo() throws {
         let (actions, coordinator, webView) = makeStudio()
         defer { coordinator.invalidate(webView: webView) }
         var native: [HistoryMenuBridge.Direction] = []
-        actions.performNativeHistory = { native.append($0) }
+        actions.performNativeHistory = { direction, _ in native.append(direction) }
         actions.markReady()
         _ = try evaluate("window.answer = 'native'; true", in: webView)
 

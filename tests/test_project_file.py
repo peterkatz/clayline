@@ -199,13 +199,17 @@ def test_write_and_read_round_trip_both_modes_in_the_page() -> None:
         })().catch((error) => { console.error(error); process.exit(1); });
         """
     )
+    # A Tessellations wall is a third mode, written as project v2 (requested
+    # 2026-12-08); tests/test_tessellations_wall_file.py holds its cases.
     assert result["surface"] == [
         "MAX_ARCHIVE_BYTES",
         "MAX_MANIFEST_BYTES",
         "MAX_REFERENCE_BYTES",
+        "MAX_WALL_MANIFEST_BYTES",
         "MESSAGES",
         "PROJECT_MEDIA_TYPE",
         "PROJECT_SCHEMA",
+        "PROJECT_SCHEMAS",
         "ProjectFileError",
         "SETTINGS_SCHEMA",
         "read",
@@ -222,6 +226,7 @@ def test_write_and_read_round_trip_both_modes_in_the_page() -> None:
     assert result["settings_schema"] == {
         "draw": "clayline.draw-settings.v2",
         "weave": "clayline.weave-settings.v1",
+        "tessellations": "clayline.wall-settings.v1",
     }
     assert result["caps"] == [1024 * 1024 * 1024, 72 * 1024 * 1024, 64 * 1024 * 1024]
     # The reopened job knows its own last layer, and that the artist typed it.

@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 struct ClaylineCommands: Commands {
@@ -26,9 +27,12 @@ struct ClaylineCommands: Commands {
             .keyboardShortcut("o", modifiers: .command)
             .disabled(!actions.isReady)
 
-            // As in other Mac apps: the last ten projects, models, drawings
-            // and print files opened or saved, newest first. Choosing one
-            // opens it as if it had been picked again.
+            // As in other Mac apps: the newest ten projects, models, drawings
+            // and print files opened or saved. Choosing one opens it as if it
+            // had been picked again. Clayline remembers every file, not only
+            // ten (Pete asked on 2026-12-09 for a way to see them all): once
+            // there are more than the menu shows, Show All Recent Files…
+            // lists every one.
             Menu("Open Recent") {
                 ForEach(recentFiles.entries) { entry in
                     Button(entry.title) {
@@ -38,7 +42,21 @@ struct ClaylineCommands: Commands {
                 if !recentFiles.urls.isEmpty {
                     Divider()
                 }
+                if recentFiles.hasMoreThanTheMenuShows {
+                    ShowAllRecentFilesButton()
+                }
+                // Forgets every file, those only the Recent Files window
+                // lists included. With more than the menu shows, it asks
+                // first: the list has no limit and nothing brings it back.
                 Button("Clear Menu") {
+                    if recentFiles.hasMoreThanTheMenuShows {
+                        let alert = NSAlert()
+                        alert.messageText = "Forget all \(recentFiles.urls.count) recent files?"
+                        alert.informativeText = "The files stay where they are. Open Recent and the Recent Files window start empty, and this can’t be undone."
+                        alert.addButton(withTitle: "Clear Menu")
+                        alert.addButton(withTitle: "Cancel")
+                        guard alert.runModal() == .alertFirstButtonReturn else { return }
+                    }
                     recentFiles.clear()
                 }
                 .disabled(recentFiles.urls.isEmpty)
@@ -98,6 +116,18 @@ struct ClaylineCommands: Commands {
                 actions.saveMesh()
             }
             .disabled(!actions.isReady)
+        }
+    }
+}
+
+/// Opens the Recent Files window. A view of its own, so it reads the window
+/// opener from the menu it sits in.
+private struct ShowAllRecentFilesButton: View {
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        Button("Show All Recent Files…") {
+            openWindow(id: RecentFilesWindow.sceneID)
         }
     }
 }

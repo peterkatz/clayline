@@ -860,7 +860,7 @@ def test_the_taper_steps_and_warns_unheld_and_stacks_held() -> None:
     unheld = analyze_overhang(sliced, _wave())
     assert [warning.message for warning in unheld] == [
         "Layers 13\N{EN DASH}14, island 0 lose bead-on-bead support: worst local offset "
-        "5.980 mm exceeds 4.000 mm."
+        "5.974 mm exceeds 4.000 mm."
     ]
     assert analyze_overhang(sliced, _wave(hold=True)) == ()
 

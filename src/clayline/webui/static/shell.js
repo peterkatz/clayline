@@ -33,6 +33,23 @@
       return current === "in" ? value / IN : value;
     },
     roundDisplay,
+    // A box marked data-inch-places shows inches to that many places and
+    // keeps the exact length it was given, so a switch to inches and back,
+    // or a box read without being typed in, never shortens a length
+    // (requested 2026-12-08).
+    shortInches(input, mm) {
+      const places = Number(input?.dataset?.inchPlaces);
+      if (current !== "in" || !places || !Number.isFinite(mm)) return null;
+      input.dataset.exactMm = String(mm);
+      return String(Number((mm / IN).toFixed(places)));
+    },
+    exactMm(input, shown, unit = current) {
+      const places = Number(input?.dataset?.inchPlaces);
+      if (unit !== "in" || !places || input?.dataset?.exactMm === undefined) return null;
+      const exact = Number(input.dataset.exactMm);
+      if (!Number.isFinite(exact) || Number((exact / IN).toFixed(places)) !== shown) return null;
+      return exact;
+    },
     // One formatter for every client-built dimension readout.
     fmt(mm, digits = 1) {
       if (!Number.isFinite(mm)) return "—";
@@ -58,7 +75,8 @@
     // Field labels carry their unit inline: "(mm)" <-> "(in)".
     const from = current === "in" ? "(mm)" : "(in)";
     const to = current === "in" ? "(in)" : "(mm)";
-    document.querySelectorAll("label.field > span, .compact-field > span").forEach((span) => {
+    const spans = "label.field > span, .compact-field > span, label.field .field-word";
+    document.querySelectorAll(spans).forEach((span) => {
       span.childNodes.forEach((node) => {
         if (node.nodeType === Node.TEXT_NODE && node.textContent.includes(from)) {
           node.textContent = node.textContent.replaceAll(from, to);
@@ -71,8 +89,11 @@
     document.querySelectorAll('input[data-unit="mm"]').forEach((input) => {
       const raw = Number(input.value);
       if (input.value !== "" && Number.isFinite(raw)) {
-        const mm = previous === "in" ? raw * IN : raw;
-        input.value = String(Number((current === "in" ? mm / IN : mm).toPrecision(15)));
+        const exact = units.exactMm(input, raw, previous);
+        const mm = exact ?? (previous === "in" ? raw * IN : raw);
+        const short = units.shortInches(input, mm);
+        if (short === null) delete input.dataset.exactMm;
+        input.value = short ?? String(Number((current === "in" ? mm / IN : mm).toPrecision(15)));
       }
       if (input.dataset.mmStep === undefined && input.step) input.dataset.mmStep = input.step;
       if (input.dataset.mmMin === undefined && input.min) input.dataset.mmMin = input.min;

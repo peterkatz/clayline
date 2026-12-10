@@ -371,7 +371,17 @@ def analyze_overhang(
     *,
     modulated: Mapping[RingProvenance, ModulatedRing] | None = None,
 ) -> tuple[FormWarning, ...]:
-    """Group contiguous unsupported corresponding-ring transitions by track."""
+    """Group contiguous unsupported corresponding-ring transitions by track.
+
+    Each point of a ring is measured from the nearest clay of the ring below
+    it in its track, the whole line of it, not only the same sample: where a
+    Twist slides the wave along the wall, or a relief's face climbs steeply
+    along a layer, the same sample of the ring below can sit several
+    millimetres away while the coil below runs right beside the point
+    (requested 2026-12-08: a steep tile wall warned where every coil lay on
+    clay).  A point is only measured against the whole line when the same
+    sample is already too far, so a wall that holds costs what it did.
+    """
 
     resolved = _resolve_modulated(sliced, pattern, modulated)
     limit = sliced.bead_width * (1.0 - pattern.settings.overlap_fraction)
@@ -381,7 +391,8 @@ def analyze_overhang(
         for track in band.tracks:
             track_events: list[_OverhangEvent] = []
             for previous_address, current_address in pairwise(track.rings):
-                previous = resolved[previous_address].points
+                below = resolved[previous_address].points
+                previous = below
                 current = resolved[current_address].points
                 if rings[previous_address].closed:
                     previous = previous[:-1]
@@ -389,6 +400,10 @@ def analyze_overhang(
                 if len(previous) != len(current):
                     raise ValueError("corresponding modulated rings require equal sample counts")
                 offsets = np.linalg.norm(current - previous, axis=1)
+                if float(offsets.max(initial=0.0)) <= limit + _EPSILON:
+                    continue
+                far = offsets > limit + _EPSILON
+                offsets[far] = _nearest_clay(current[far], below)
                 worst_index = int(np.argmax(offsets))
                 worst = float(offsets[worst_index])
                 if worst <= limit + _EPSILON:
@@ -1013,11 +1028,7 @@ def _clay_hold_subject(named: tuple[tuple[int, bool, bool], ...]) -> tuple[str, 
         # asks; two tracks, or a track and Clay along the wall, ask.
         asks = "ask" if len(parts) > 1 or len(tracks) > 1 else "asks"
     if not walls:
-        fix = (
-            "A gentler clay track prints"
-            if len(tracks) == 1
-            else "Gentler clay tracks print"
-        )
+        fix = "A gentler clay track prints" if len(tracks) == 1 else "Gentler clay tracks print"
     elif not tracks:
         fix = "Gentler Clay along the wall prints"
     elif len(tracks) == 1:
@@ -1025,6 +1036,17 @@ def _clay_hold_subject(named: tuple[tuple[int, bool, bool], ...]) -> tuple[str, 
     else:
         fix = "Gentler clay tracks or Clay along the wall print"
     return who, asks, fix
+
+
+def _nearest_clay(points: np.ndarray, line: np.ndarray) -> np.ndarray:
+    """How far each point sits from the nearest point of the laid line ``line``
+    (a closed ring's line repeats its first point last)."""
+
+    if len(points) == 0:
+        return np.zeros(0)
+    if len(line) < 2 or float(np.ptp(line, axis=0).max()) <= _EPSILON:
+        return np.linalg.norm(points - line[0], axis=1)
+    return shapely.distance(shapely.points(points), LineString(line))
 
 
 def _merge_contiguous_overhang(events: list[_OverhangEvent]) -> tuple[_OverhangEvent, ...]:

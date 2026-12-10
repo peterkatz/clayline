@@ -63,3 +63,9 @@
   saved job and its audit recipe are excluded from public snapshots. Tests that
   require them skip only when the private files are absent; local verification
   continues to use the original project.
+- project-file-0.24.0.js is the project file reader and writer exactly as
+  Clayline 0.24.0 shipped it (src/clayline/webui/static/project-file.js,
+  unchanged from 0.14.0 to 0.24.0). tests/test_tessellations_wall_file.py
+  reads a wall file with it to check that an older Clayline says the file is
+  newer, and writes pots and drawings with both it and today's reader to check
+  they are written byte for byte as before (added 2026-12-09).

@@ -45,10 +45,12 @@ ABOUT_PRINT_FILES = (
     "For one tile on its own, pick it, choose Open in Mesh Mode, then slice it and save "
     "its print file there."
 )
+# Save project's tooltip, and what it says with nothing to keep (requested 2026-12-08).
 ABOUT_PROJECTS = (
-    "Tessellations has no project file yet. Save all tiles writes the wall's files; "
-    "the relief and these settings are not kept when you quit."
+    "Save project keeps the relief, the wall, its Weaves and Images in one file. "
+    "A wall you haven't saved is gone when Clayline quits."
 )
+LOAD_FIRST = "Load a relief or start a blank one first."
 NO_PRINT_SETTINGS = (
     "Clayline couldn't read how Mesh Mode is set, so it can't make the print files. "
     "Try again, or turn Print files off."
@@ -108,6 +110,7 @@ _PAGE = r"""
   // button. Left out, `statuses` are asked of the studio app.
   let save = null;
   const posted = [];
+  const walled = [];
   const stops = [];
   const reply = ([body, status = 200]) => Promise.resolve(new Response(JSON.stringify(body), {
     status, headers: { "Content-Type": "application/json" },
@@ -117,6 +120,11 @@ _PAGE = r"""
     if (save && path === EXPORT) {
       posted.push(JSON.parse(init.body));
       return reply(save.start);
+    }
+    // The wall file a save sends into its folder (requested 2026-12-08).
+    if (save && path.startsWith(`${EXPORT}/`) && path.endsWith("/wall-file")) {
+      walled.push(path);
+      return reply([{ written: "bump.clayline" }]);
     }
     if (save && path.startsWith(`${EXPORT}/`) && path.endsWith("/stop")) {
       stops.push({ method: init.method, path, body: init.body ?? null });
@@ -872,13 +880,15 @@ def test_in_inches_the_boxes_and_the_lines_follow_and_a_typed_size_is_inches(
         f"{_inches(160)} × {_inches(96)} in on the wall · relief {_inches(160 * depth)} in deep"
     )
     assert inches["tiles"] == f"2 tiles · each {_inches(78.5)} × {_inches(96)} in fired"
+    # Every box reads to three places in inches, worked out or typed
+    # (requested 2026-12-08).
     assert inches["boxes"] == [
         _box(160 / 25.4, 3),
-        _box(96 / 25.4, 2),
-        _box(78.5 / 25.4, 2),
-        _box(96 / 25.4, 2),
+        _box(96 / 25.4, 3),
+        _box(78.5 / 25.4, 3),
+        _box(96 / 25.4, 3),
         _box(3 / 25.4, 3),
-        _box(160 * depth / 25.4, 2),
+        _box(160 * depth / 25.4, 3),
     ]
     assert inches["widthIsNamed"] == "Width (in)"
     assert inches["chip"] == ["Ready", "exact"] and inches["saveAll"] is True
@@ -891,7 +901,7 @@ def test_in_inches_the_boxes_and_the_lines_follow_and_a_typed_size_is_inches(
     )
     # Two tiles share one 3 mm gap: 100.1 mm each, and the one row is the wall's height.
     assert typed["tiles"] == f"2 tiles · each {_inches(100.1)} × {_inches(121.92)} in fired"
-    assert typed["boxes"][:4] == ["8", "4.8", _box(100.1 / 25.4, 2), _box(121.92 / 25.4, 2)]
+    assert typed["boxes"][:4] == ["8", "4.8", _box(100.1 / 25.4, 3), _box(121.92 / 25.4, 3)]
     # Mesh Mode's coil box reads inches now, and the plan still gets 5 mm.
     assert typed["coil"] == start["coil"] == 5
 
@@ -906,9 +916,9 @@ def test_in_inches_the_boxes_and_the_lines_follow_and_a_typed_size_is_inches(
     assert tile["tiles"] == f"2 tiles · each {_inches((wide - 3) / 2)} × {_inches(tall)} in fired"
     assert tile["boxes"][:4] == [
         _box(wide / 25.4, 3),
-        _box(tall / 25.4, 2),
-        _box((wide - 3) / 2 / 25.4, 2),
-        _box(tall / 25.4, 2),
+        _box(tall / 25.4, 3),
+        _box((wide - 3) / 2 / 25.4, 3),
+        _box(tall / 25.4, 3),
     ]
     assert tile["chip"] == ["Ready", "exact"]
 
@@ -1119,6 +1129,24 @@ def test_a_ledge_tile_hangs_on_a_plain_strip_and_a_flat_one_has_no_rail(
     assert flat_again["advanced"] is True and flat_again["rails"] == []
 
 
+def tallest_words(design: str, tallest: float, thinnest: float, *, inches: bool = False) -> str:
+    """What the line under the rail boxes adds while the tiles hang (requested
+    2026-12-08): the tallest rail every tile that hangs keeps its hook on, rounded down,
+    and for a cleat the thinnest rail its sloped hook sits on, rounded up."""
+
+    def said(mm: float, rounding: Any) -> str:
+        if inches:
+            return f"{rounding(mm / 25.4 * 100.0) / 100.0:.2f} in"
+        return f"{rounding(mm * 2.0) / 2.0:g} mm"
+
+    most = said(tallest + 1e-6, math.floor)
+    wood, held = ("strip", "notch") if design == "ledge" else ("rail", "hook")
+    words = f" Every tile that hangs by its {held} keeps it on a {wood} up to {most} tall"
+    if design == "cleat" and thinnest > 0:
+        words += f"; a sloped hook needs a rail only {said(thinnest - 1e-6, math.ceil)} out"
+    return words + "."
+
+
 def test_the_rail_boxes_are_named_for_the_hanger_and_say_what_it_needs(
     bump: rt.Relief,
 ) -> None:
@@ -1147,6 +1175,7 @@ def test_the_rail_boxes_are_named_for_the_hanger_and_say_what_it_needs(
     summary: $('section[data-section="hanging"] .palette-summary').textContent,
     madeFlat: shown("#tessDesignMadeFlat"),
     facts: wall.state().plan.facts.hanger_needs,
+    tallest: wall.state().plan.facts.rail?.tallest ?? null,
   });
   out.cleat = seen();
   click('input[name="tessDesign"][value="ledge"]');
@@ -1180,15 +1209,21 @@ def test_the_rail_boxes_are_named_for_the_hanger_and_say_what_it_needs(
         "tile_depth_fired": 31,
         "rail_thickness": 12.5,
     }
+    # While the tiles hang the line also names the tallest rail they keep
+    # their hook on, and the thinnest a sloped hook sits on (requested
+    # 2026-12-08).
+    assert cleat["tallest"] > 38
     assert cleat == {
         "group": True,
         "heading": "Cleat size",
-        "needs": "This cleat needs tiles at least 61 mm tall and 31 mm deep.",
+        "needs": "This cleat needs tiles at least 61 mm tall and 31 mm deep."
+        + tallest_words("cleat", cleat["tallest"], 12.5),
         "boxes": [True, True],
         "together": True,
         "summary": "Cleat · rail 19 × 38 mm",
         "madeFlat": False,
         "facts": cleat["facts"],
+        "tallest": cleat["tallest"],
     }
 
     # The ledge's board is called a rail in the folded heading too.
@@ -1198,10 +1233,16 @@ def test_the_rail_boxes_are_named_for_the_hanger_and_say_what_it_needs(
 
     ledge = out["ledge"]
     assert ledge["heading"] == "Ledge size" and ledge["group"] is True
-    assert ledge["needs"] == "This ledge needs tiles at least 50 mm tall and 31 mm deep."
-    # A taller strip asks for taller tiles, by as much as it is taller.
+    assert ledge["needs"] == "This ledge needs tiles at least 50 mm tall and 31 mm deep." + (
+        tallest_words("ledge", ledge["tallest"], 0.0)
+    )
+    # A taller strip asks for taller tiles, by as much as it is taller; the
+    # tallest strip the tiles keep their notch on stays where it was.
     taller = out["taller"]
-    assert taller["needs"] == "This ledge needs tiles at least 62 mm tall and 31 mm deep."
+    assert taller["tallest"] == pytest.approx(ledge["tallest"])
+    assert taller["needs"] == "This ledge needs tiles at least 62 mm tall and 31 mm deep." + (
+        tallest_words("ledge", taller["tallest"], 0.0)
+    )
     assert taller["summary"] == "Ledge · rail 19 × 50 mm"
     # A ledge's notch takes any strip.
     assert taller["facts"]["rail_thickness"] == 0
@@ -1209,7 +1250,7 @@ def test_the_rail_boxes_are_named_for_the_hanger_and_say_what_it_needs(
     # A flat tile has no rail: no heading, no boxes, no line.
     flat = out["flat"]
     assert flat["group"] is False and flat["boxes"] == [False, False]
-    assert flat["needs"] is None and flat["facts"] is None
+    assert flat["needs"] is None and flat["facts"] is None and flat["tallest"] is None
     assert flat["summary"] == "Flat"
 
     # Two rows of 46.5 are too short for the cleat, so the tiles are made flat;
@@ -1218,6 +1259,7 @@ def test_the_rail_boxes_are_named_for_the_hanger_and_say_what_it_needs(
     made_flat = out["madeFlat"]
     assert made_flat["madeFlat"] is True and made_flat["heading"] == "Cleat size"
     assert made_flat["needs"] == "This cleat needs tiles at least 61 mm tall and 31 mm deep."
+    assert made_flat["tallest"] is None
     assert made_flat["summary"] == "Cleat · rail 19 × 38 mm · made flat"
 
     # In inches the line rounds up to the hundredth, so the size named is enough,
@@ -1248,6 +1290,7 @@ def test_a_rail_too_thin_for_the_sloped_hook_keeps_the_cleat() -> None:
     madeFlat: shown("#tessDesignMadeFlat"),
     warned: warned(),
     summary: $('section[data-section="hanging"] .palette-summary').textContent,
+    tallest: wall.state().plan.facts.rail?.tallest ?? null,
   });
   type("#tessRailThickness", 10);
   await settle(1000);
@@ -1271,6 +1314,7 @@ def test_a_rail_too_thin_for_the_sloped_hook_keeps_the_cleat() -> None:
     assert thin["needs"] == (
         "On a rail this thin the hook rests flat on the rail's top edge. "
         "This cleat needs tiles at least 50 mm tall and 22 mm deep."
+        + tallest_words("cleat", thin["tallest"], 12.5)
     )
     assert thin["madeFlat"] is False and thin["warned"] == ["Shrinkage is 0"]
     assert thin["summary"] == "Cleat · rail 10 × 38 mm"
@@ -1279,13 +1323,16 @@ def test_a_rail_too_thin_for_the_sloped_hook_keeps_the_cleat() -> None:
     assert out["inches"]["needs"] == (
         "On a rail this thin the hook rests flat on the rail's top edge. "
         "This cleat needs tiles at least 1.97 in tall and 0.87 in deep."
+        + tallest_words("cleat", out["inches"]["tallest"], 12.5, inches=True)
     )
 
     # A rail just thick enough keeps the cleat, and the line names the tiles again:
     # a groove of 14.5 asks for tiles 54.5 tall and 24.5 deep.
     enough = out["enough"]
     assert enough["madeFlat"] is False and enough["warned"] == ["Shrinkage is 0"]
-    assert enough["needs"] == "This cleat needs tiles at least 54.5 mm tall and 24.5 mm deep."
+    assert enough["needs"] == "This cleat needs tiles at least 54.5 mm tall and 24.5 mm deep." + (
+        tallest_words("cleat", enough["tallest"], 12.5)
+    )
     assert enough["summary"] == "Cleat · rail 12.5 × 38 mm"
 
 
@@ -1781,13 +1828,23 @@ def test_open_in_mesh_mode_hands_over_the_chosen_tile_and_the_coil_it_is_drawn_f
     assert handed["text"] == rt.obj_text(rt.build_tile(plan, 1, 1), title="bump")
     # A wall with no Weaves or Images of its own says so, and Mesh Mode
     # switches its own off for the tile.
-    assert handed["facts"] == {
+    facts = dict(handed["facts"])
+    inside = facts.pop("inside")
+    assert facts == {
         "name": "r02c02",
         "coilMm": 4,
         "layerMm": 1.2,
         "patterned": False,
         "oneLine": False,
+        # Nothing pressed: no Stands out at most typed (requested 2026-12-08).
+        "pressed": 1,
     }
+    # And the tile takes the wall's own Inside with it (requested 2026-12-08):
+    # no bottom, hollow, no vase mode and no supports.
+    assert inside["boxes"]["#weaveBottomLayers"] == "0"
+    assert inside["radios"]["weaveInterior"] == "hollow"
+    assert inside["switches"]["#weaveZBlend"] is False
+    assert inside["supports"]["enabled"] is False
 
     # And Mesh Mode has it. The wall was drawn for Mesh Mode's own coil and
     # layers, so there is nothing to set before slicing.
@@ -1804,7 +1861,8 @@ def test_open_in_mesh_mode_hands_over_the_chosen_tile_and_the_coil_it_is_drawn_f
 def test_a_one_line_tile_opens_in_mesh_mode_with_nothing_that_needs_a_closed_loop() -> None:
     """Requested 2026-12-07: Open in Mesh Mode sets a one-line tile up as its
     print files are made, with Bottom layers at 0, Interior on Hollow, and
-    Supports and Vase mode off, and one Undo puts them back."""
+    Supports and Vase mode off. Since 2026-12-08 a flat tile takes the wall's
+    own settings with it; one Undo puts the pot's back either way."""
 
     out = _run(
         r"""
@@ -1850,28 +1908,35 @@ def test_a_one_line_tile_opens_in_mesh_mode_with_nothing_that_needs_a_closed_loo
   };
 
   // Mesh Mode as a pot might have left it: a bottom and a base of supports.
+  click("#weaveModeButton");
+  await settle(500);
   type("#weaveBottomLayers", 3);
   page.S.supports = {
     ...page.S.supports, enabled: true, foot: { ...page.S.supports.foot, enabled: true },
   };
   out.left = await left();
-  // A flat tile leaves them as they are.
+  // The wall's own bottom, typed on its rail.
+  click("#tessellationsModeButton");
+  await settle(1000);
+  type("#weaveBottomLayers", 2);
+  await settle(1000);
+  // A flat tile takes the wall's; one Undo puts the pot's back.
   out.flat = await opened();
-  await undone();
-  // A one-line tile turns them off for itself, and one Undo puts them back.
+  out.flatUndone = await undone();
+  // A one-line tile has none, whatever the wall has; one Undo puts the pot's back.
   click("#tessellationsModeButton");
   click('input[name="tessDesign"][value="line"]');
   await settle(1000);
   out.line = await opened();
   out.undone = await undone();
 
-  // Ribs inside.
+  // Ribs inside the pot.
   click('input[name="weaveInterior"][value="infill"]');
   out.infillLeft = await left();
   out.infill = await opened();
   await undone();
 
-  // Vase mode, with a hollow inside.
+  // Vase mode, with a hollow inside, on the pot.
   click('input[name="weaveInterior"][value="hollow"]');
   $("#weaveZBlend").checked = true;
   out.vaseLeft = await left();
@@ -1884,7 +1949,9 @@ def test_a_one_line_tile_opens_in_mesh_mode_with_nothing_that_needs_a_closed_loo
     off = {"bottom": 0, "interior": "hollow", "vase": False, "supports": False}
     left = {"bottom": 3, "interior": "hollow", "vase": False, "supports": True}
     assert _part(out["left"], *keys) == left
-    assert _part(out["flat"], *keys) == left and out["flat"]["model"] == "bump-r01c01.obj"
+    assert _part(out["flat"], *keys) == {**off, "bottom": 2}
+    assert out["flat"]["model"] == "bump-r01c01.obj"
+    assert _part(out["flatUndone"], *keys) == left
     assert [facts["oneLine"] for facts in out["handed"]] == [False, True, True, True]
 
     line = out["line"]
@@ -1996,12 +2063,18 @@ def test_save_all_tiles_asks_for_the_wall_and_for_print_files_as_mesh_mode_is_se
     assert asked["slice"]["layer_range"] is None
 
     with_print_files, tiles_only = out["posted"]
+    # Both keep the wall's clay settings, so the save counts every tile for
+    # the sheet with Print files on or off (requested 2026-12-08).
+    counted = with_print_files.pop("print")
+    assert tiles_only.pop("print") == counted and counted["flow_multiplier"] == 1.25
+    # Both keep the wall file in the folder (requested 2026-12-08).
     assert with_print_files == {
         "relief_id": out["relief"],
         "job": out["job"],
         "file_type": "stl",
         "folder": "/walls",
         "print_files": asked,
+        "wall_file": True,
     }
     # With Print files off nothing is said about them at all.
     assert tiles_only == {
@@ -2009,6 +2082,7 @@ def test_save_all_tiles_asks_for_the_wall_and_for_print_files_as_mesh_mode_is_se
         "job": out["job"],
         "file_type": "obj",
         "folder": "/walls",
+        "wall_file": True,
     }
     assert out["sayingOn"] == "Saving tile 1 of 2 and its print file…"
     assert out["sayingOff"] == "Saving tile 1 of 2…"
@@ -2317,7 +2391,7 @@ def test_the_line_above_save_into_says_about_how_much_clay_the_wall_takes() -> N
   out.inches = line();
   click('[data-unit-choice="mm"]');
   await settle(1000);
-  // A solid inside, chosen in Mesh Mode while the wall is away.
+  // A solid inside, chosen in Mesh Mode for a pot while the wall is away.
   click("#weaveModeButton");
   await settle(500);
   click('input[name="weaveInterior"][value="solid"]');
@@ -2336,6 +2410,11 @@ def test_the_line_above_save_into_says_about_how_much_clay_the_wall_takes() -> N
         "bottom_layers": 0,
         "overlap_fraction": 0.2,
         "infill_spacing_beads": 3,
+        # Ribs' closed edges, and whether Supports are on, which the count
+        # leaves out and a tile's card says (requested 2026-12-08).
+        "infill_base_layers": 0,
+        "infill_cap_layers": 0,
+        "supports": False,
     }
     assert first["shown"] is True
     assert first["words"] == f"About {_clay_figures(first['clay'])}"
@@ -2356,14 +2435,16 @@ def test_the_line_above_save_into_says_about_how_much_clay_the_wall_takes() -> N
     inches = out["inches"]
     assert inches["words"] == f"About {_clay_figures(flow['clay'], inches=True)}"
     assert "bags of 25 lb." in inches["title"]
-    solid = out["solid"]
-    assert solid["print"]["interior"] == "solid"
-    assert solid["clay"]["solid_inside"] is True
-    assert solid["words"] == f"At least {_clay_figures(solid['clay'])}"
-    assert solid["title"].endswith(
-        "With a solid inside, the print files can hold up to about 30% more clay and time "
-        "than this."
-    )
+    # Since 2026-12-08 the wall's inside is its own: a pot's solid inside in
+    # Mesh Mode leaves the wall's count, and its print files, as they were.
+    # What goes with the printer's settings is read from Mesh Mode's controls,
+    # and on the wall's rail they hold the wall's hollow inside.
+    pots = out["solid"]
+    assert pots["print"]["interior"] == "hollow"
+    assert pots["clay"]["solid_inside"] is False
+    assert pots["clay"] == flow["clay"]
+    assert pots["words"] == f"About {_clay_figures(pots['clay'])}"
+    assert "30%" not in pots["title"]
 
 
 def test_a_one_line_tiles_brackets_are_counted_and_said() -> None:
@@ -2616,7 +2697,10 @@ def test_one_small_wall_is_saved_with_its_print_file_into_the_folder_chosen(
     assert during["chip"] == ["Saving…", "transient"] and during["saveLabel"] == "Saving…"
     assert during["footnote"] == "Saving tile 1 of 1 and its print file…"
     assert during["saveAll"] is False and during["stop"] is True
-    assert out["posted"] == [["file_type", "folder", "job", "print_files", "relief_id"]]
+    # The save keeps the wall file in the folder too (requested 2026-12-08).
+    assert out["posted"] == [
+        ["file_type", "folder", "job", "print", "print_files", "relief_id", "wall_file"]
+    ]
 
     # A new folder inside the one chosen, named for the wall.
     folder = tmp_path / "walls" / "bump-1x1-flat"
@@ -2629,7 +2713,11 @@ def test_one_small_wall_is_saved_with_its_print_file_into_the_folder_chosen(
         "bump-r01c01.obj",
         "bump-tile-sheet.html",
         "bump-wall.png",
+        "bump.clayline",
     ]
+    # The sheet says the wall file is there (requested 2026-12-08).
+    sheet = (folder / "bump-tile-sheet.html").read_text(encoding="utf-8")
+    assert "To make a tile again, open <b>bump.clayline</b> in Clayline." in sheet
     # The print file is the saved tile's own, at the wall's coil width and layer height.
     head = (folder / "bump-r01c01.gcode").read_text(encoding="utf-8")
     head = head[: head.index("; CLAYLINE_HEADER_END")]
@@ -2830,7 +2918,12 @@ def test_the_menu_items_explain_themselves_and_save_only_a_wall_that_is_ready() 
   out.asksFor = document.body.dataset.claylineFileRequest;
   out.nothingLoaded = wall.saveAll();
   out.gcode = explained(wall.explainGcode());
-  out.project = explained(wall.explainProject());
+  // Save Project on the wall saves the wall, and says on the wall's own
+  // project line when there is none yet (requested 2026-12-08).
+  const keeping = () => [
+    usable("#tessSaveProjectButton"), $("#tessSaveProjectButton").getAttribute("title"),
+  ];
+  out.project = [wall.saveProject(), words("#tessProjectStatus"), chip(), keeping()];
 
   type("#tessWallWidth", 160);
   type("#tessColumns", 2);
@@ -2842,7 +2935,7 @@ def test_the_menu_items_explain_themselves_and_save_only_a_wall_that_is_ready() 
   out.notReady = [wall.saveAll(), chip()];
   type("#tessRows", 1);
   await settle(1000);
-  out.projectOverAWall = explained(wall.explainProject());
+  out.projectOverAWall = [wall.saveProject(), words("#tessSaveFootnote"), chip(), keeping()];
 
   const running = {
     state: "running", done: 0, total: 2, folder: FOLDER, sheet: null, picture: null,
@@ -2862,12 +2955,18 @@ def test_the_menu_items_explain_themselves_and_save_only_a_wall_that_is_ready() 
     assert out["open"] is True and out["asksFor"] == "relief"
     assert out["nothingLoaded"] is False
     assert out["gcode"] == [True, ABOUT_PRINT_FILES, ["Empty"]]
-    assert out["project"] == [True, ABOUT_PROJECTS, ["Empty"]]
+    assert out["project"] == [False, LOAD_FIRST, ["Empty"], [False, LOAD_FIRST]]
 
     # Loading a relief takes the explanation away: the line is about the wall again.
     assert out["loaded"] == f"2 tiles and their print files {INTO_A_NEW_FOLDER}"
     assert out["notReady"] == [False, ["Not ready", "warning"]]
-    assert out["projectOverAWall"] == [True, ABOUT_PROJECTS, ["Ready", "exact"]]
+    # Never said under Save all tiles: that line stays about the tiles.
+    assert out["projectOverAWall"] == [
+        True,
+        f"2 tiles and their print files {INTO_A_NEW_FOLDER}",
+        ["Ready", "exact"],
+        [True, ABOUT_PROJECTS],
+    ]
 
     assert out["ready"] is True
     assert out["saving"] == [
@@ -2894,8 +2993,8 @@ PATTERN_NOT_SAVED = (
     "With Print files off, each tile's file is the plain tile."
 )
 SUPPORTS_ON = (
-    "Mesh Mode has Supports on. A wall with Weaves or Images prints without them: "
-    "turn Supports off there before you save."
+    "This wall has Supports on. A wall with Weaves or Images prints without them: "
+    "turn Supports off under Inside each tile before you save."
 )
 
 # A sine Weave so many millimetres deep, set in the panels the wall borrows.
@@ -2975,7 +3074,7 @@ def test_a_new_blank_relief_is_a_wall_of_any_size_cut_into_any_grid() -> None:
 def test_the_wall_borrows_mesh_modes_printer_weaves_and_images_and_hands_them_back() -> None:
     out = _run(
         r"""
-  const panels = ["printer", "pattern", "images"]
+  const panels = ["printer", "pattern", "images", "inside", "supports"]
     .map((name) => $(`section[data-weave-section="${name}"]`));
   const rail = $('section[data-weave-section="form"]').parentNode;
   // The wall's own rail: the Printer panel is the first thing in it, then Relief.
@@ -2995,7 +3094,9 @@ def test_the_wall_borrows_mesh_modes_printer_weaves_and_images_and_hands_them_ba
     across: named("offset_around_deg").textContent,
   });
   const places = () => panels.map((panel) => panel.parentNode.id || "the rail it came from");
-  const order = () => rail.children.map((section) => section.dataset.weaveSection);
+  const order = () => rail.children
+    .filter((section) => section.dataset.weaveSection)
+    .map((section) => section.dataset.weaveSection);
   // The preamble has already shown the wall. While the wave is flat the Twist
   // presets are greyed and say why, on the wall as in Mesh Mode.
   out.greyed = said().ribs;
@@ -3016,8 +3117,16 @@ def test_the_wall_borrows_mesh_modes_printer_weaves_and_images_and_hands_them_ba
     # Mesh Mode's Printer panel heads the wall's rail, over Relief (requested 2026-12-06).
     assert out["top"] == ["tessPrinterHost", "relief"] and out["printerFirst"] is True
     on_the_wall = out["onTheWall"]
-    assert on_the_wall["places"] == ["tessPrinterHost", "tessPatternHost", "tessPatternHost"]
-    assert on_the_wall["left"] == ["form", "wall", "inside", "supports", "print"]
+    # Inside and Supports sit under Inside each tile, holding the wall's own
+    # values (requested 2026-12-08).
+    assert on_the_wall["places"] == [
+        "tessPrinterHost",
+        "tessPatternHost",
+        "tessPatternHost",
+        "tessInsideHost",
+        "tessSupportsHost",
+    ]
+    assert on_the_wall["left"] == ["form", "wall", "print"]
     # A wall's ribs run level along it, and an Image repeats across it.
     assert on_the_wall["said"] == {
         "ribs": (
@@ -3038,7 +3147,7 @@ def test_the_wall_borrows_mesh_modes_printer_weaves_and_images_and_hands_them_ba
     # Mesh Mode has its panels back where they were, saying what they said.
     in_mesh_mode = out["inMeshMode"]
     everywhere = ["printer", "form", "wall", "pattern", "images", "inside", "supports", "print"]
-    assert in_mesh_mode["places"] == ["the rail it came from"] * 3
+    assert in_mesh_mode["places"] == ["the rail it came from"] * 5
     assert in_mesh_mode["order"] == everywhere
     assert in_mesh_mode["said"] == {
         "ribs": "Align neighbouring wave peaks into vertical ribs.",
@@ -3051,8 +3160,8 @@ def test_the_wall_borrows_mesh_modes_printer_weaves_and_images_and_hands_them_ba
         "copies": "Copies around",
         "across": "Position around (°)",
     }
-    assert out["again"] == ["tessPrinterHost", "tessPatternHost", "tessPatternHost"]
-    assert out["inDraw"] == {"places": ["the rail it came from"] * 3, "order": everywhere}
+    assert out["again"] == on_the_wall["places"]
+    assert out["inDraw"] == {"places": ["the rail it came from"] * 5, "order": everywhere}
 
 
 def test_weaves_and_images_are_switched_on_for_a_wall_and_shape_its_tiles() -> None:
@@ -3074,13 +3183,18 @@ def test_weaves_and_images_are_switched_on_for_a_wall_and_shape_its_tiles() -> N
     amplitude: bodies(PLAN).at(-1).pattern.settings.amplitude,
     swing: wall.state().plan.pattern,
     depth: depth(),
+    standsOut: wall.state().plan.depth.stands_out,
     saveAll: view().saveAll,
   };
 
   // A change in the borrowed panels is the wall's at once.
   type("#weaveAmplitude", 3);
   await settle(1000);
-  out.deeper = { hint: pattern().hint, amplitude: bodies(PLAN).at(-1).pattern.settings.amplitude };
+  out.deeper = {
+    hint: pattern().hint,
+    amplitude: bodies(PLAN).at(-1).pattern.settings.amplitude,
+    standsOut: wall.state().plan.depth.stands_out,
+  };
   // A weave switched off lays nothing: the wall is plain again, and says so.
   toggle("#weaveUseWeave", false);
   await settle(1000);
@@ -3109,6 +3223,22 @@ def test_weaves_and_images_are_switched_on_for_a_wall_and_shape_its_tiles() -> N
   window.claylineWeaveMode = meshMode;
   wall.patternChanged(true);
   out.neither = pattern().caution;
+  // The wall's own Supports, turned on before its Weaves and Images: the
+  // line says so, and its row stays usable so they can be turned off.
+  toggle("#tessPattern", false);
+  await settle(1000);
+  toggle("#tessSupports", true);
+  await settle(1000);
+  toggle("#tessPattern", true);
+  await settle(1000);
+  out.wallsOwn = { caution: pattern().caution, usable: !$("#tessSupports").disabled };
+  toggle("#tessSupports", false);
+  await settle(1000);
+  out.wallsOwnOff = {
+    caution: pattern().caution,
+    greyed: $("#tessSupports").disabled,
+    hint: words("#tessSupportsHint"),
+  };
 
   toggle("#tessPattern", false);
   await settle(1000);
@@ -3127,24 +3257,41 @@ def test_weaves_and_images_are_switched_on_for_a_wall_and_shape_its_tiles() -> N
     assert on["on"] is True and on["panels"] is True
     assert on["amplitude"] == 2
     assert on["swing"] == {"inward_fired": 2, "outward_fired": 2}
+    # Since 2026-12-08 the line says how far the wall stands out, not how much
+    # deeper each tile is drawn.
     assert on["hint"] == (
-        "On. The face moves up to 2 mm in and 2 mm out, so each tile is drawn 2 mm deeper."
+        "On. The face moves up to 2 mm in and 2 mm out. "
+        f"The wall stands out up to {round(on['standsOut'], 1):g} mm."
     )
     assert on["depth"] == pytest.approx(off["depth"] + 2)
     assert on["saveAll"] is True and on["caution"] == ""
 
-    assert out["deeper"] == {
-        "hint": "On. The face moves up to 3 mm in and 3 mm out, so each tile is drawn 3 mm deeper.",
-        "amplitude": 3,
-    }
+    deeper = out["deeper"]
+    assert deeper["amplitude"] == 3
+    assert deeper["hint"] == (
+        "On. The face moves up to 3 mm in and 3 mm out. "
+        f"The wall stands out up to {round(deeper['standsOut'], 1):g} mm."
+    )
+    # Each millimetre more each way adds one to the trough and one to the crest.
+    assert deeper["standsOut"] == pytest.approx(on["standsOut"] + 2, abs=0.05)
     unused = out["unused"]
     assert unused["hint"] == PATTERN_EMPTY and unused["swing"] is None
     assert unused["depth"] == pytest.approx(off["depth"])
 
     assert out["tilesOnly"] == PATTERN_NOT_SAVED and out["withPrintFiles"] == ""
-    # Vase mode lays the pattern on the face as it climbs, so it needs no word.
-    assert out["vase"] == "" and out["supports"] == SUPPORTS_ON
+    # Vase mode lays the pattern on the face as it climbs, so it needs no word,
+    # and since 2026-12-08 Mesh Mode's Supports are a pot's, not the wall's.
+    assert out["vase"] == "" and out["supports"] == ""
     assert out["neither"] == ""
+    # The wall's own Supports are said beside Print files, and can be turned off.
+    assert out["wallsOwn"] == {"caution": SUPPORTS_ON, "usable": True}
+    assert out["wallsOwnOff"]["caution"] == ""
+    # Off, the row is greyed and says the clay's reason in place.
+    assert out["wallsOwnOff"]["greyed"] is True
+    assert out["wallsOwnOff"]["hint"] == (
+        "A wall with Weaves or Images prints without supports: they are built "
+        "round the plain tile and would not fit its face."
+    )
 
     off_again = out["offAgain"]
     assert (off_again["on"], off_again["panels"], off_again["hint"]) == (False, False, PATTERN_OFF)
@@ -3375,7 +3522,16 @@ def test_a_patterned_wall_is_saved_and_opened_with_its_weaves_and_images() -> No
     )
     assert out["swing"] == {"inward_fired": 2, "outward_fired": 2}
     (asked,) = out["posted"]
-    assert sorted(asked) == ["file_type", "folder", "job", "pattern", "print_files", "relief_id"]
+    assert sorted(asked) == [
+        "file_type",
+        "folder",
+        "job",
+        "pattern",
+        "print",
+        "print_files",
+        "relief_id",
+        "wall_file",
+    ]
     assert asked["pattern"]["settings"]["amplitude"] == 2
     # The print files keep the weave on: it is the wall's.
     settings = asked["print_files"]["path"]["pattern"]["settings"]

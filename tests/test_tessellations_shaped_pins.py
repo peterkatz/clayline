@@ -154,92 +154,109 @@ def wall_digests(name: str) -> dict[str, str]:
     return found
 
 
+# Re-taken 2026-12-08 for every wall but the one-line one: a tile left to
+# follow is as deep as the least that prints (requested 2026-12-08: the
+# shallowest wall covering possible).  Typed at the depth the old auto gave,
+# every digest here gave its old bytes, woven picture and clay included.
+# Every sheet but the one-line wall's re-taken again 2026-12-08: the sheet
+# says each tile's inside as the wall has it, in place of "choose Infill,
+# then Lines". With the old line put back, each gives its old bytes.
+# The two hanger walls' facts were re-taken 2026-12-08: they say how far up
+# the tile the rail's top edge sits (rail.up_fired, for Up the tile), and the
+# tallest rail every tile keeps its hook on (rail.tallest, section 12, part
+# 3).  Re-taken once more where the two met (claude/tess-merge, 2026-12-08):
+# those facts with the shallower depth; every other byte is depth's.
+# Every sheet re-taken 2026-12-08: its list of tiles is one table with each
+# tile's size and a box to tick (section 13.4).  The three woven walls' clay
+# re-taken the same day: each tile's figures are kept by its name, not in
+# rows; the figures themselves are as pinned before.  Re-taken once more
+# where Depth and the tile table met (claude/tess-merge, 2026-12-09).
 PINS: dict[str, dict[str, str]] = {
     "brick-left-flat": {
-        "facts": "51423c83a7b9fa57d31e",
-        "obj-r01c01": "b83f019bc09d7359bd68",
-        "obj-r02c03": "1bfca887a669819a2aa9",
-        "obj-r03c03": "ae18f1c50a95055ac2b8",
+        "facts": "892ec7879050c7d02beb",
+        "obj-r01c01": "0a2a421c2eff52a4c0a6",
+        "obj-r02c03": "f41deba94674c5f66609",
+        "obj-r03c03": "9867ec33cf785147784e",
         "outlines": "6bed7433b6d27b719bdc",
-        "picture": "3a489abe64ddcd3b1fa1",
-        "sheet": "7e57074d58fce5af4b04",
-        "surface": "7bb7eddf72c7f2b6f200",
-        "woven-clay": "aead252f83f585bfd213",
-        "woven-picture": "98fb78042ad54b4eed47",
+        "picture": "1526620eb689d5f7a9ae",
+        "sheet": "d833f2456040fa9dd2c6",
+        "surface": "0086f79d8dcf70b947de",
+        "woven-clay": "f3e3cde0cc756c21de90",
+        "woven-picture": "58f2b4ae75ed92077629",
     },
     "brick-right-cleat": {
-        "facts": "d9e7e0bf9b4ff180e80f",
-        "obj-r01c01": "38a6f8c50213a6c4dcd9",
-        "obj-r02c01": "b8727f34d91c12d0ccb6",
-        "obj-r02c03": "1c365393d226bda52819",
+        "facts": "f136e7fe281823a9cf5d",
+        "obj-r01c01": "4990d45076f3fddb1c09",
+        "obj-r02c01": "418e3e1075d3bfac07cf",
+        "obj-r02c03": "833fa36985747240b353",
         "outlines": "fb0fd3557942fa96de59",
-        "picture": "7552a30a69d47b71f43b",
-        "sheet": "ec744536a0ca71c6624b",
-        "surface": "a629d7cda85523c38824",
+        "picture": "27f89975706fbafa843d",
+        "sheet": "c566ad12a9d84e189fef",
+        "surface": "c1f5e2ebaa52be659177",
     },
     "diamond-flat": {
-        "facts": "c217f67af20fef67a5b9",
-        "obj-r01c01": "7c811644f2890b03e2ac",
-        "obj-r02c02": "40bda693888c8e6b6de1",
-        "obj-r03c03": "946aa80d05b0d13a8539",
+        "facts": "f2eabfc13567a687b27a",
+        "obj-r01c01": "933d887efb6ebfd575e4",
+        "obj-r02c02": "fca9228b19f9941aecfd",
+        "obj-r03c03": "e87e79038993bc2451ac",
         "outlines": "ca687220e3f2a91b5ef6",
-        "picture": "163e35ae3302cc81c4ea",
-        "sheet": "3e242b959bb401ca5904",
-        "surface": "cc51f166f50c67aeaae0",
+        "picture": "d4f5653103155716567b",
+        "sheet": "2a6bf37117705edcca75",
+        "surface": "6ff5b1ac43b36a1f2a1b",
     },
     "fish-scale-flat": {
-        "facts": "621b9dc56dbe5357fb46",
-        "obj-r01c01": "fb642f1d3bac233c8078",
-        "obj-r02c03": "579dc3777c8194347968",
-        "obj-r03c04": "39aea45c38e06ff6ad4f",
+        "facts": "71f47d1cc5be2bbcd59f",
+        "obj-r01c01": "f03c53710d5e7427b1b3",
+        "obj-r02c03": "e8d089c43bae4fe4f227",
+        "obj-r03c04": "eaebe18c77a0b04b5a55",
         "outlines": "f5ddafcf7f68b5f7f28f",
-        "picture": "5e523e073022a7d86ea6",
-        "sheet": "9e8e6922dd15edfcaa4a",
-        "surface": "dbba10748c3390745800",
+        "picture": "33c99eb5125d9d60f2d2",
+        "sheet": "4510cfb8c25d8e780acc",
+        "surface": "f53fdf5a582bfd6c142a",
     },
     "hexagon-left-flat": {
-        "facts": "69ee9a1dc4288336cf19",
-        "obj-r01c01": "e6b53462a9803b2b4ec8",
-        "obj-r02c03": "3832301119a05394d8ea",
-        "obj-r03c04": "5bd09db209e539a9748d",
+        "facts": "f793e846bd3090c5fc6b",
+        "obj-r01c01": "5137516d1f715ff8583d",
+        "obj-r02c03": "b396545ac9a6311e24ae",
+        "obj-r03c04": "ecd517510c668959bf47",
         "outlines": "4b0803d91c4b38b92520",
-        "picture": "332e87a02ce768ffd8e6",
-        "sheet": "7e818f353dd48c739779",
-        "surface": "17b5030eee51b1a0be5d",
+        "picture": "d58d838ebf5cec59ecc2",
+        "sheet": "c68cd0000de79aedda25",
+        "surface": "2cfcdd3923193e4d3d4f",
     },
     "leaning-bottom-flat": {
-        "facts": "bbda5f0d37f665a1db73",
-        "obj-r01c01": "6a1157625390d412c960",
-        "obj-r02c03": "aefbb454f525bbc79ab3",
-        "obj-r03c04": "edaa300d1d32d74ce513",
+        "facts": "6a31963d5b52816b8341",
+        "obj-r01c01": "f9194afa8b214263fde4",
+        "obj-r02c03": "65f98b1a70b17c3181bf",
+        "obj-r03c04": "323b2ad94f5ac922e13c",
         "outlines": "8c56c406d2f2f921a562",
-        "picture": "75f74d730a7cc7b8b313",
-        "sheet": "a30aebdb3fd67794e957",
-        "surface": "ee382454a4edf86cddd2",
-        "woven-clay": "a505680adc06b288758b",
-        "woven-picture": "0ff82cc21baae009ab10",
+        "picture": "adf391b90c2fdc3fc9bc",
+        "sheet": "0ad39f37ad92f1a0af0e",
+        "surface": "3bff47533b30120769ba",
+        "woven-clay": "52ed4deb3f6a1fe072ff",
+        "woven-picture": "ba11acca49e3eda0f965",
     },
     "steps-bottom-flat": {
-        "facts": "5be941520f0adda1123e",
-        "obj-r01c01-1-1": "a239de322574da00712d",
-        "obj-r02c03-2-4": "bca54283681b0a5eb1fd",
-        "obj-r03c04-4-4": "3062bd7e3eb0f831750d",
+        "facts": "25b6aa7dd1cfe96f8b2c",
+        "obj-r01c01-1-1": "b2a6c8c35b9690d0ccb5",
+        "obj-r02c03-2-4": "fc0beb401177d5dbfd94",
+        "obj-r03c04-4-4": "3e6fc4958a497ce26db6",
         "outlines": "7a03140b1a942bc481c8",
-        "picture": "cf829a7479e2e105e6e5",
-        "sheet": "f4978ad80f05b2ddee66",
-        "surface": "cee752aa45e1067d3199",
+        "picture": "59ab0a3ee0a0b688a966",
+        "sheet": "c5e1dd8740c96d453f12",
+        "surface": "8127c1bd422ee4d99359",
     },
     "steps-left-cleat": {
-        "facts": "3b46efeb32ebbb849b08",
-        "obj-r01c01-1-1": "87930cd6999375da29b2",
-        "obj-r02c04": "8cd51c268ccad085792c",
-        "obj-r03c06-4-4": "c519207cee4834bd4e19",
+        "facts": "cf9b35b0753505d542a3",
+        "obj-r01c01-1-1": "1644b9f586059a5e0009",
+        "obj-r02c04": "41aba24f93b36a7b5661",
+        "obj-r03c06-4-4": "db350b2775e907dfe66e",
         "outlines": "0b4797559175d2d0375e",
-        "picture": "cbebe8f7a36fe1d405e1",
-        "sheet": "3d754ad533ffcc08770e",
-        "surface": "f7a1fd19731eb03d564c",
-        "woven-clay": "dfe80fae1c76602ef094",
-        "woven-picture": "c1e223c9f0bbfe99e6fc",
+        "picture": "ff3eb5ee07678224c1b7",
+        "sheet": "050e3b83b238d5746587",
+        "surface": "2f7db133b73d060e4baf",
+        "woven-clay": "338c0a35fb5a08577f22",
+        "woven-picture": "19a1b0de6f72da817882",
     },
     "steps-right-line": {
         "facts": "c7c4d5ac6a49040d7544",
@@ -248,18 +265,18 @@ PINS: dict[str, dict[str, str]] = {
         "obj-r02c03": "135ed68731fe39a236d5",
         "outlines": "1bb571fe0eaf2e01c1b7",
         "picture": "8daf5b6374cdc70275c4",
-        "sheet": "29d2e432dc0111076fa5",
+        "sheet": "e2513fb2453d0de0dbe3",
         "surface": "7bfd1737f2639bb5acd8",
     },
     "triangle-flat": {
-        "facts": "ffa7ffb6398ad01f13f1",
-        "obj-r01c01": "f3bc208ae55bbb71a7ec",
-        "obj-r02c01": "99c06cb84308d2f41e1c",
-        "obj-r02c05": "3aab07e2054d954cbdc5",
+        "facts": "84e19d3a2615d6da2ea2",
+        "obj-r01c01": "55a5454e0134e0e86fa7",
+        "obj-r02c01": "429feeb344c8292e0e13",
+        "obj-r02c05": "591958363b524b6ebced",
         "outlines": "1c8ca88e77c98e4ba837",
-        "picture": "a6994066830f8000ce3f",
-        "sheet": "bd95aeb4c5b023bff79d",
-        "surface": "0244ca556eb86e66c24a",
+        "picture": "36b3679ccfb5805aa244",
+        "sheet": "98f8b93faec8581931f3",
+        "surface": "91162bb5f01a48764c06",
     },
 }
 
@@ -282,9 +299,11 @@ PRINTED = {
 }
 # These tiles' Weave stays within each tile's own bounds, so since 5302e47
 # they keep the bytes they had before 0c65b12 moved every wall tile on the bed.
+# Re-taken 2026-12-08: the tiles are as deep as the least that prints, so
+# their print files are too.
 PRINT_PINS: dict[str, str] = {
-    "leaning-bottom-flat": "a49e8f4fd68ff210645a",
-    "steps-left-cleat": "a544f81aee32a60d5a87",
+    "leaning-bottom-flat": "553c83dc1f0dbef9f1e8",
+    "steps-left-cleat": "4f81d0d6a60d6068e8f3",
 }
 
 

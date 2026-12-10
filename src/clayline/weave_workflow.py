@@ -788,6 +788,13 @@ def prepare_weave_result(
             lead_in=lead_in,
             _from_the_rim=False,
         )
+    if ring is not None and not ring.laid:
+        from clayline.wall_pattern import on_a_wall
+
+        if on_a_wall(selected):
+            # A wall tile the ring cannot run into is exactly the plain pile
+            # job, its file included (requested 2026-12-08).
+            lead_in = None
     settings = EmissionSettings(
         bead_width=selected.bead_width,
         layer_height=selected.layer_height,
@@ -1007,6 +1014,14 @@ def _with_lead_in(
         raise WeaveWorkflowError(str(error)) from error
     if laid.note is None:
         return laid.stream, (laid if lead_in is not None else None)
+    if not laid.laid:
+        from clayline.wall_pattern import on_a_wall
+
+        if on_a_wall(sliced):
+            # A wall tile the ring cannot run into, such as one whose inside is
+            # filled, starts on the plain pile and says nothing: every tile of
+            # the wall would say it (requested 2026-12-08).
+            return laid.stream, laid
     return replace(
         laid.stream,
         warnings=(

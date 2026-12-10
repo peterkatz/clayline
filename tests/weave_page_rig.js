@@ -622,6 +622,9 @@ if (TESSELLATIONS) {
   // Draw in Clay's SVG reading, which the wall's Outline view reads an SVG
   // shape with (requested 2026-12-07), loaded before it as index.html does.
   vm.runInThisContext(fs.readFileSync(`${STATIC}/draw-core.js`, "utf8"), { filename: "draw-core.js" });
+  // Draw in Clay's shapes for the wall's views (requested 2026-12-08), on
+  // draw-core, loaded before the panel as index.html does.
+  vm.runInThisContext(fs.readFileSync(`${STATIC}/tess-shapes.js`, "utf8"), { filename: "tess-shapes.js" });
   // The wall's panel, whole and unchanged, after Mesh Mode as index.html has it.
   vm.runInThisContext(fs.readFileSync(`${STATIC}/tessellations.js`, "utf8"), { filename: "tessellations.js" });
 }

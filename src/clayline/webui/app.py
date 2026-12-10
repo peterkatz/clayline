@@ -47,6 +47,10 @@ _MAX_REQUEST_BYTES = 72 * 1024 * 1024
 # never to refuse an artist's real file. Scanned meshes routinely run
 # hundreds of MB as ASCII OBJ/PLY (Pete's 892k-triangle scans).
 _MAX_MESH_BYTES = 1024 * 1024 * 1024
+# A Tessellations wall file: its relief, held to a mesh's bound, and the
+# project's settings, held to project-file.js's MAX_WALL_MANIFEST_BYTES
+# (requested 2026-12-08).
+_MAX_WALL_FILE_BYTES = _MAX_MESH_BYTES + 80 * 1024 * 1024
 _MAX_GCODE_BYTES = 64 * 1024 * 1024
 # A phone photo, not a scan — nowhere near the mesh bound above.
 _MAX_IMAGE_BYTES = 64 * 1024 * 1024
@@ -1017,11 +1021,39 @@ def create_app(
     async def tessellations_tile(request: Request) -> Any:
         try:
             payload = await _read_json_request(request, required_origin=desktop_origin)
-            content, media_type, disposition = await asyncio.to_thread(tessellations.tile, payload)
+            content, media_type, disposition, handed = await asyncio.to_thread(
+                tessellations.tile_handed, payload
+            )
+            headers = {"Content-Disposition": disposition}
+            if handed is not None:
+                # On a wall whose every Weave and Image is laid across it,
+                # what Mesh Mode is handed with the tile, so it can lay one
+                # the same on every tile for this tile alone (requested
+                # 2026-12-09).  Any other wall's plan hands it over already.
+                headers["X-Clayline-Wall-Lay"] = json.dumps(handed, separators=(",", ":"))
+            return Response(content=content, media_type=media_type, headers=headers)
+        except UiRequestError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+        except Exception as exc:
+            raise HTTPException(status_code=422, detail=tessellations_work.FAILED) from exc
+
+    @app.post("/api/tessellations/test-bar", include_in_schema=False)
+    async def tessellations_test_bar(request: Request) -> Any:
+        """The shrinkage test bar's print file (requested 2026-12-08), with the
+        bar's length and height as printed in a header."""
+
+        try:
+            payload = await _read_json_request(request, required_origin=desktop_origin)
+            content, disposition, (length, height) = await asyncio.to_thread(
+                tessellations.test_bar, payload
+            )
             return Response(
                 content=content,
-                media_type=media_type,
-                headers={"Content-Disposition": disposition},
+                media_type="text/plain; charset=utf-8",
+                headers={
+                    "Content-Disposition": disposition,
+                    "X-Clayline-Bar-Size": f"{length:g} {height:g}",
+                },
             )
         except UiRequestError as exc:
             raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
@@ -1045,6 +1077,27 @@ def create_app(
     async def tessellations_export_status(export_id: str) -> Any:
         try:
             return _json_response(Response, tessellations.export_status(export_id))
+        except UiRequestError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+
+    @app.post("/api/tessellations/export/{export_id}/wall-file", include_in_schema=False)
+    async def tessellations_export_wall_file(export_id: str, request: Request) -> Any:
+        """Write the page's wall file into a save's folder, beside its tiles
+        (requested 2026-12-08).  Refused once the save is gone."""
+
+        try:
+            # A page from elsewhere is refused before it can touch the save.
+            _require_local_origin(request, desktop_origin)
+            try:
+                body = await _read_mesh_request(
+                    request, required_origin=desktop_origin, limit=_MAX_WALL_FILE_BYTES
+                )
+            except UiRequestError:
+                # Nothing to write: the save's sheet goes on without it.
+                tessellations.let_wall_file_go(export_id)
+                raise
+            answer = await asyncio.to_thread(tessellations.write_wall_file, export_id, body)
+            return _json_response(Response, answer)
         except UiRequestError as exc:
             raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
 
@@ -1435,8 +1488,14 @@ async def _read_json_request(request: Any, *, required_origin: str | None = None
         raise UiRequestError("slice request contains invalid JSON") from exc
 
 
-async def _read_mesh_request(request: Any, *, required_origin: str | None = None) -> bytes:
-    """Read a bounded raw mesh upload; multipart and JSON are intentionally absent."""
+async def _read_mesh_request(
+    request: Any, *, required_origin: str | None = None, limit: int = _MAX_MESH_BYTES
+) -> bytes:
+    """Read a bounded raw mesh upload; multipart and JSON are intentionally absent.
+
+    ``limit`` is the most it takes: a mesh's own bound unless the caller reads
+    something that carries a mesh and more, such as a Tessellations wall file.
+    """
 
     content_type = request.headers.get("content-type", "").partition(";")[0].strip().lower()
     if content_type != "application/octet-stream":
@@ -1453,16 +1512,16 @@ async def _read_mesh_request(request: Any, *, required_origin: str | None = None
             raise UiRequestError("invalid Content-Length header", status_code=400) from exc
         if declared_length < 0:
             raise UiRequestError("invalid Content-Length header", status_code=400)
-        if declared_length > _MAX_MESH_BYTES:
+        if declared_length > limit:
             raise UiRequestError(
-                f"mesh upload exceeds the {_limit_label(_MAX_MESH_BYTES)} request limit",
+                f"mesh upload exceeds the {_limit_label(limit)} request limit",
                 status_code=413,
             )
     body = bytearray()
     async for chunk in request.stream():
-        if len(chunk) > _MAX_MESH_BYTES - len(body):
+        if len(chunk) > limit - len(body):
             raise UiRequestError(
-                f"mesh upload exceeds the {_limit_label(_MAX_MESH_BYTES)} request limit",
+                f"mesh upload exceeds the {_limit_label(limit)} request limit",
                 status_code=413,
             )
         body.extend(chunk)
@@ -2081,7 +2140,7 @@ def _modulate_weave_payload(
     from clayline.support_geometry import curtain_guides
     from clayline.support_models import parse_support_settings
     from clayline.support_primary import supported_vase_wall
-    from clayline.wall_pattern import face_room, lays_anything, on_a_wall, pattern_swing
+    from clayline.wall_pattern import face_room, lays_anything, on_a_wall, tile_swing
     from clayline.weave_emergence import find_island_emergence
     from clayline.weave_range import (
         bottom_disabled_hint,
@@ -2103,6 +2162,47 @@ def _modulate_weave_payload(
     if quality not in {"drag", "settle"}:
         raise UiRequestError("quality must be 'drag' or 'settle'")
     pattern = resolve_pattern(payload)
+    wall_laid: dict[str, Any] | None = None
+    lay = payload.get("wall_lay")
+    if lay is not None and on_a_wall(sliced):
+        # A tile from a wall whose Weaves and Images are the same on every
+        # tile: they are nudged to the wall's steps, as its print files are,
+        # before any press (requested 2026-12-08).  Each has its own choice,
+        # and each reads its own frame: the tile's place on the wall, or its
+        # pattern cell (requested 2026-12-09).
+        from clayline.same_pattern import Lattice, add_cells, nudge, read_lays
+
+        if not isinstance(lay, dict):
+            raise UiRequestError("wall_lay must give the wall's two steps")
+        try:
+            weaves = read_lays(lay["weaves"]) if "weaves" in lay else None
+            images = read_lays(lay["images"]) if "images" in lay else None
+            steps = Lattice.from_json(lay) if "across" in lay else None
+            if steps is not None and "moved" in lay:
+                sliced = add_cells(sliced, lay)
+        except ValueError as exc:
+            raise UiRequestError("wall_lay must give the wall's two steps") from exc
+        if steps is not None:
+            from clayline.same_pattern import laid_json
+
+            laid = nudge(pattern, steps, sliced.layer_height, weaves, images)
+            pattern = laid.pattern
+            # The numbers each prints with on this tile, for the page to say
+            # beside its boxes (requested 2026-12-09).
+            wall_laid = laid_json(laid)
+    press = payload.get("wall_press")
+    if (
+        isinstance(press, int | float)
+        and not isinstance(press, bool)
+        and 0.0 <= press < 1.0
+        and on_a_wall(sliced)
+    ):
+        # A tile from a wall pressed to Stands out at most: its Weaves and
+        # Images are pressed by the same share as the wall's own print files,
+        # so the tile prints as its wall was planned (requested 2026-12-08).
+        from clayline.wall_pattern import pressed
+
+        pattern = pressed(pattern, float(press))
     support_settings = (
         parse_support_settings(payload["support_settings"])
         if "support_settings" in payload
@@ -2119,9 +2219,10 @@ def _modulate_weave_payload(
         raise UiRequestError(WALL_TILE_PATTERN_NO_SUPPORTS)
     if patterned_wall_tile:
         # A tile is drawn only as deep as its wall's own Weaves and Images
-        # need.  One set by hand that reaches further in would press the
-        # face's coil into the coil of the tile's own back.
-        inward = pattern_swing(pattern)[0]
+        # need, where they really fall on it (requested 2026-12-08).  One set
+        # by hand that reaches further in would press the face's coil into
+        # the coil of the tile's own back.
+        inward = tile_swing(pattern, sliced)[0]
         room = face_room(sliced)
         if inward > room + 0.05:
             raise UiRequestError(
@@ -2265,6 +2366,7 @@ def _modulate_weave_payload(
             "schema": "clayline.ui.weave-result.v1",
             "quality": "drag",
             "exportable": False,
+            **({"wall_laid": wall_laid} if wall_laid is not None else {}),
             "trace": trace,
             "pattern": visuals,
             "print_range": layer_range_payload(selected),
@@ -2362,6 +2464,7 @@ def _modulate_weave_payload(
     return prepared_result, {
         "schema": "clayline.ui.weave-result.v1",
         "quality": "settle",
+        **({"wall_laid": wall_laid} if wall_laid is not None else {}),
         "geometry_exact": prepared_result.support_error is None,
         **({"support_guides": guides} if guides else {}),
         "finalizing": True,
@@ -2740,6 +2843,10 @@ _WALL_TILE_PATH_KEYS = (
     "lead_in",
     "keep_clay_flowing",
     "support_settings",
+    # What Mesh Mode is handed with a tile of a wall that lays its Weaves and
+    # Images tile by tile, so a save prints each group as Mesh Mode prints
+    # that tile (requested 2026-12-09).  Absent for every other wall.
+    "wall_lay",
 )
 
 

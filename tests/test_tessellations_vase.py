@@ -347,7 +347,8 @@ def test_a_plain_wall_saved_with_vase_mode_on_gets_a_print_file_for_every_tile(
 ) -> None:
     width, height = WALLS[design]
     width *= columns
-    job = {"wall_width_mm": width, "columns": columns, "rows": 1, "design": design}
+    # The wall's own Vase mode (requested 2026-12-08), with Mesh Mode's on too.
+    job = {"wall_width_mm": width, "columns": columns, "rows": 1, "design": design, "vase": True}
     started = client.post(
         EXPORT,
         json={
@@ -377,9 +378,9 @@ def test_a_plain_wall_saved_with_vase_mode_on_gets_a_print_file_for_every_tile(
     [
         # One bottom layer starts in its middle, so Mesh Mode leaves the
         # lead-in ring out and says so, as it does for any piece.
-        pytest.param("flat", {}, {"bottom_layers": 1}, {}, False, id="bottom-1"),
-        pytest.param("flat", {}, {"bottom_layers": 2}, {}, True, id="bottom-2"),
-        pytest.param("flat", {}, {"bottom_layers": 3}, {}, True, id="bottom-3"),
+        pytest.param("flat", {"bottom_layers": 1}, {"bottom_layers": 1}, {}, False, id="bottom-1"),
+        pytest.param("flat", {"bottom_layers": 2}, {"bottom_layers": 2}, {}, True, id="bottom-2"),
+        pytest.param("flat", {"bottom_layers": 3}, {"bottom_layers": 3}, {}, True, id="bottom-3"),
         pytest.param("flat", {}, {}, {"lead_in": None}, False, id="pile-start"),
         pytest.param("flat", {}, {}, {"keep_clay_flowing": False}, True, id="clay-stops"),
         pytest.param(
@@ -446,7 +447,8 @@ def test_a_bottom_that_lifts_between_its_floors_lifts_no_more_in_vase_mode(
     # A cleat tile's floor runs round its groove, and an alternating bottom
     # turns back on itself: each lifts between floors printed in layers too.
     # Vase mode adds no lift of its own, and above the bottom the wall climbs.
-    plan = one_tile(design)
+    # The wall's own bottom, as a save sends it, so the tile has room for it.
+    plan = one_tile(design, bottom_layers=settings["bottom_layers"])
     asked = vase(**settings)
     layered = copy.deepcopy(asked)
     layered["slice"]["z_blend"] = False
@@ -583,6 +585,21 @@ def clay(gcode: bytes) -> np.ndarray:
     return np.diff(np.asarray(totals))
 
 
+def at_own_place(ring: np.ndarray, values: np.ndarray, spots: np.ndarray) -> np.ndarray:
+    """``values``, one for each sample of a ring's line of ``ring`` points, read at
+    the place on that line nearest each of ``spots``."""
+
+    start, run = ring[:-1], ring[1:] - ring[:-1]
+    offset = spots[:, None, :] - start[None]
+    t = np.clip(
+        (offset * run[None]).sum(-1) / np.maximum((run * run).sum(-1), 1e-12)[None], 0.0, 1.0
+    )
+    gap = np.linalg.norm(offset - t[..., None] * run[None], axis=-1)
+    piece = gap.argmin(axis=1)
+    share = t[np.arange(len(spots)), piece][:, None]
+    return values[piece] * (1.0 - share) + values[piece + 1] * share
+
+
 @pytest.mark.parametrize(
     ("relief", "design", "job"),
     [
@@ -638,9 +655,18 @@ def test_vase_mode_lays_a_wall_tiles_weaves_and_images_on_its_face_as_the_layers
             # The back is never moved.
             back = (source.wall.weight == 0.0) & (target.wall.weight == 0.0)
             assert back.any() and np.all(here[back] == 0.0)
-            # Each lap leaves its own layer as laid and climbs to the next one's.
+            # Each lap leaves its own layer as laid and climbs to the next one's,
+            # never further from its own layer's face, where it is, than a
+            # quarter coil.  Where it is: the plain lap at each sample, read on
+            # its own layer's ring.  A relief changes each layer's ring near
+            # the tile's edges, so a sample of one ring can sit up to 2.5 mm
+            # along the face from the same sample of the next (measured
+            # 2026-12-09), and a twisted weave moves that far along a whole
+            # step; a blank tile's rings are all alike, and read the same
+            # either way.
             assert np.allclose(here[0], layered[0], rtol=0.0, atol=1e-9)
-            assert np.abs(here - layered).max() <= COIL / 4.0
+            spot = np.array([(point.x, point.y) for point in bare.points])
+            assert np.abs(here - at_own_place(source.points, layered, spot)).max() <= COIL / 4.0
             relief = max(relief, float(np.abs(here).max()))
             most = max(most, float(np.abs(layered).max()))
         # And the face carries the layers' relief.

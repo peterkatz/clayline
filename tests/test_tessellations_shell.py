@@ -84,17 +84,36 @@ def test_the_switch_shows_one_workspace_at_a_time() -> None:
 def test_the_menu_items_act_on_the_wall_while_tessellations_shows() -> None:
     start = APP.index("window.claylineDesktop = Object.freeze({")
     desktop = APP[start : APP.index("\n});", start)]
-    # File > Open asks for a relief; Export Mesh saves every piece. The two
-    # that have nothing to act on there say so on the page.
+    # File > Open asks for a relief; Export Mesh saves every piece; Save
+    # Project saves the wall (requested 2026-12-08). Export G-code has nothing
+    # to act on there and says so on the page.
     assert "if (wallModeShowing()) window.claylineTessellations?.open();" in desktop
     assert "if (wallModeShowing()) return window.claylineTessellations?.saveAll();" in desktop
     assert "if (wallModeShowing()) return window.claylineTessellations?.explainGcode();" in desktop
     assert (
-        "if (wallModeShowing()) return Boolean(window.claylineTessellations?.explainProject());"
+        "if (wallModeShowing()) return Boolean(window.claylineTessellations?.saveProject());"
         in desktop
     )
+    # The Mac app's answer to the wall's save goes back to the wall.
+    assert "return window.claylineTessellations.projectSaveResult(payload);" in desktop
     assert "folderChosen: (payload) => window.claylineTessellations?.folderChosen(payload)," in (
         desktop
+    )
+    # A wall file opens into Tessellations from any mode, and only a wall's
+    # refusal is said in the codec's sentence for why; pots and drawings say
+    # what they always said (requested 2026-12-08).
+    opening = _app_function("openProjectFile")
+    assert '} else if (project.mode === "tessellations") {' in opening
+    assert "else opened = Boolean(await openWall(project, name));" in opening
+    assert 'const wallRefusal = project.mode === "tessellations"' in opening
+    assert opening.index('project.mode === "weave"') < opening.index(
+        'project.mode === "tessellations"'
+    )
+    # The wall's project lines go on its own line, under Open and Save project.
+    status = _app_function("setProjectStatus")
+    assert (
+        "if (wallModeShowing() && window.claylineTessellations?.projectStatus?.(message)) return;"
+        in status
     )
     # Each wall branch comes before the two-way choice it joins, which is as it was.
     for route in ("open: () => {", "exportGcode: () => {", "exportMesh: () => {"):
@@ -115,7 +134,10 @@ class Element extends Node {
   matches(selector) {
     return selector === COMMITTABLE_FIELD && this.tag === "input" && this.type === "number";
   }
-  closest(selector) { return this.matches(selector) ? this : null; }
+  closest(selector) {
+    if (this.textUndo && selector.includes("[data-text-undo]")) return this;
+    return this.matches(selector) ? this : null;
+  }
   blur() { this.blurs += 1; document.activeElement = document.body; }
 }
 class HTMLElement extends Element {}
@@ -147,7 +169,11 @@ const press = (target) => {
 """
 
 
-def test_undo_in_tessellations_is_the_plain_text_undo_and_the_other_modes_keep_theirs() -> None:
+def test_command_z_in_a_wall_box_commits_it_and_steps_the_wall_as_in_the_other_modes() -> None:
+    """Requested 2026-12-09: Undo works for everything on the wall, so a wall
+    box is a setting like any other. Only the Save into folder keeps its own
+    text undo: it is free text, not a setting of the wall."""
+
     line = lambda name: APP[APP.index(name) : APP.index("\n", APP.index(name)) + 1]  # noqa: E731
     code = "\n".join(
         [
@@ -172,23 +198,44 @@ def test_undo_in_tessellations_is_the_plain_text_undo_and_the_other_modes_keep_t
         + HISTORY_DOM
         + """
 const out = {};
+let steps = 2;
+window.claylineTessellations = {
+  historyState: () => ({ canUndo: steps > 0, canRedo: false }),
+  undo() { if (!steps) return false; steps -= 1; stepped.push("wall-undo"); return true; },
+  redo() { return false; },
+};
 const box = new HTMLInputElement("input", "number");
 document.activeElement = box;
 syncHistoryButtons();
 out.wall = {
   buttons: disabled(),
   menu: historyCommand("undo"),
-  keyPrevented: press(box),
-  step: activeHistoryAction("undo"),
   blurs: box.blurs,
   stepped: stepped.splice(0),
 };
+document.activeElement = box;
+out.wallKey = { keyPrevented: press(box), blurs: box.blurs, stepped: stepped.splice(0) };
+// With no step left, the number typed is still committed.
+document.activeElement = box;
+out.wallNothing = { menu: historyCommand("undo"), blurs: box.blurs, stepped: stepped.splice(0) };
+const folder = new HTMLInputElement("input", "text");
+folder.textUndo = true;
+steps = 1;
+document.activeElement = folder;
+out.folder = {
+  menu: historyCommand("undo"),
+  keyPrevented: press(folder),
+  blurs: folder.blurs,
+  stepped: stepped.splice(0),
+};
+const other = new HTMLInputElement("input", "number");
+document.activeElement = other;
 document.body.dataset.claylineMode = "weave";
 syncHistoryButtons();
 out.weave = {
   buttons: disabled(),
   menu: historyCommand("undo"),
-  blurs: box.blurs,
+  blurs: other.blurs,
   stepped: stepped.splice(0),
 };
 document.body.dataset.claylineMode = "tiles";
@@ -202,16 +249,18 @@ console.log(JSON.stringify(out));
     )
     out = json.loads(completed.stdout)
 
-    # No history of its own: the header buttons stand down, the menu hands the
-    # key back for the field's own undo, and the number being typed is left alone.
+    # The wall's own steps: the number being typed is committed first, by the
+    # menu and by the key alike, and then the wall steps back.
     assert out["wall"] == {
-        "buttons": [True, True],
-        "menu": "native",
-        "keyPrevented": False,
-        "step": False,
-        "blurs": 0,
-        "stepped": [],
+        "buttons": [False, True],
+        "menu": "done",
+        "blurs": 1,
+        "stepped": ["wall-undo"],
     }
+    assert out["wallKey"] == {"keyPrevented": True, "blurs": 2, "stepped": ["wall-undo"]}
+    assert out["wallNothing"] == {"menu": "none", "blurs": 3, "stepped": []}
+    # The folder the tiles are saved into keeps its own text undo.
+    assert out["folder"] == {"menu": "native", "keyPrevented": False, "blurs": 0, "stepped": []}
     # Mesh Mode and Draw in Clay step their own history, as before.
     assert out["weave"] == {
         "buttons": [False, False],
@@ -222,9 +271,33 @@ console.log(JSON.stringify(out));
     assert out["draw"] == {"buttons": [False, True], "menu": "done", "stepped": ["draw-redo"]}
 
 
-def test_undo_in_tessellations_steps_the_outline_while_its_view_has_a_step() -> None:
-    """Requested 2026-12-07: the wall's Outline view has Undo and Redo, by the
-    header buttons, the keys and the Mac app's Edit menu, as elsewhere."""
+def test_every_free_text_box_keeps_its_own_text_undo() -> None:
+    """Only free text keeps the browser's own undo (app.js): a box of words
+    that sets nothing, such as the folder the tiles go into or the Images
+    panel's search, which the wall borrows, is marked so Command-Z there
+    takes back the typing and never steps the wall (requested 2026-12-09)."""
+
+    from weave_page_rig import html_tree
+
+    found: list[tuple[str, bool]] = []
+
+    def walk(node: list) -> None:
+        tag, attrs, children = node
+        if tag == "input" and attrs.get("type") in {"text", "search"}:
+            found.append((attrs.get("id", ""), "data-text-undo" in attrs))
+        for child in children:
+            if isinstance(child, list):
+                walk(child)
+
+    walk(html_tree(HTML))
+    assert {"tessFolder", "weaveImageGallerySearch"} <= {name for name, _ in found}
+    assert all(marked for _, marked in found), found
+
+
+def test_undo_in_tessellations_steps_the_wall_while_it_has_a_step() -> None:
+    """Requested 2026-12-07 for the Outline view and 2026-12-09 for the whole
+    wall: Undo and Redo, by the header buttons, the keys and the Mac app's Edit
+    menu, as elsewhere."""
 
     line = lambda name: APP[APP.index(name) : APP.index("\n", APP.index(name)) + 1]  # noqa: E731
     code = "\n".join(
@@ -253,7 +326,7 @@ const out = {};
 let steps = 1;
 window.claylineTessellations = {
   historyState: () => ({ canUndo: steps > 0, canRedo: false }),
-  undo() { if (!steps) return false; steps -= 1; stepped.push("outline-undo"); return true; },
+  undo() { if (!steps) return false; steps -= 1; stepped.push("wall-undo"); return true; },
   redo() { return false; },
 };
 document.activeElement = document.body;
@@ -278,11 +351,11 @@ console.log(JSON.stringify(out));
         "ready": [False, True],
         "menu": "done",
         "after": [True, True],
-        # With no outline step to take, a box keeps its own text undo.
-        "menuNothing": "native",
+        # With no step to take, there is nothing to do.
+        "menuNothing": "none",
         "keyPrevented": True,
         "keyNothing": False,
-        "stepped": ["outline-undo", "outline-undo"],
+        "stepped": ["wall-undo", "wall-undo"],
     }
 
 

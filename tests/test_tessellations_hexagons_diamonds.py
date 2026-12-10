@@ -124,8 +124,10 @@ def test_hexagons_stand_on_an_upright_side_with_flat_backs() -> None:
     assert wall("hexagon", "right", 3, 3, design="line").ok
     # Tall hexagons warn, then are refused, by how far a side steps each layer.
     assert wall("hexagon", "left", 6, 1, width=300.0, aspect=0.35).warnings == ()
+    # Past the free lean a blank wall has no relief to soften, so nothing is
+    # said (requested 2026-12-09: no false warnings).
     warned = wall("hexagon", "left", 2, 2, width=200.0, aspect=1.1)
-    assert warned.ok and "softened" in warned.warnings[0]
+    assert warned.ok and not any("softened" in said for said in warned.warnings)
     refused = wall("hexagon", "left", 3, 2, width=200.0, aspect=1.3)
     assert "too tall for their sides to stand" in refused.problems[0]
     # Short upright sides are never refused for being short (requested
@@ -364,14 +366,13 @@ def test_a_wall_saves_a_print_file_for_every_piece_and_its_clay_is_close(
     assert clay is not None and clay["tiles"] == exact["tiles"] == 5
     for key in ("volume_mm3", "wet_weight_g", "print_seconds"):
         assert clay[key] == pytest.approx(exact[key], rel=0.05), key
-    for row, line in enumerate(planned["names"]):
-        for column, name in enumerate(line):
-            (gcode,) = folder.glob(f"*-{name}.gcode")
-            stats = rt.print_stats(gcode.read_bytes())
-            assert stats is not None
-            tile = clay["per_tile"][row][column]
-            for key in ("volume_mm3", "print_seconds"):
-                assert tile[key] == pytest.approx(stats[key], rel=0.05), (name, key)
+    for name in (name for row in planned["names"] for name in row):
+        (gcode,) = folder.glob(f"*-{name}.gcode")
+        stats = rt.print_stats(gcode.read_bytes())
+        assert stats is not None
+        tile = clay["per_tile"][name]
+        for key in ("volume_mm3", "print_seconds"):
+            assert tile[key] == pytest.approx(stats[key], rel=0.05), (name, key)
 
 
 # --------------------------------------------------------------- the server

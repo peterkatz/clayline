@@ -472,15 +472,17 @@ def test_a_twisted_weave_is_brought_back_by_less_twist_whatever_its_wavelength(
         assert line.endswith("Less Twist or a smaller Amplitude brings them back.")
     assert planned(client, blank(job, 120.0, twisted(6.0, 0.1)))["sag"] == []
     assert planned(client, blank(job, 120.0, twisted(3.0, 0.25)))["sag"] == []
-    # On the bottom edge the Twist moves nothing from one layer to the next:
-    # the level ridges step as much with it as without it.
+    # On the bottom edge the Twist slides the level ridges along each layer:
+    # measured from the nearest clay below (requested 2026-12-08), that slide
+    # can bring the clay below a little nearer, never further, and the same
+    # tiles step too far with it as without it.
     bottom = {**job, "stand_on": "bottom"}
     steps = [
         [tile["step_mm"] for tile in planned(client, blank(bottom, 120.0, sent))["sag"]]
         for sent in (twisted(12.0, 0.0), twisted(12.0, 0.25))
     ]
     assert len(steps[0]) == len(steps[1]) == 2
-    assert steps[1] == pytest.approx(steps[0], abs=0.05)
+    assert all(twisted_step <= plain + 0.05 for plain, twisted_step in zip(*steps, strict=True))
     plan = planned(client, blank(bottom, 120.0, twisted(12.0, 0.25)))
     line = plan["warnings"][plan["warning_kinds"].index("sag")]
     assert line.endswith("A longer Wavelength or a smaller Amplitude brings them back.")
@@ -1007,3 +1009,71 @@ def test_the_page_hands_the_3d_view_the_tiles_that_may_sag(home: Path) -> None:
     # it tints them by: without it no tile was ever red in 3D (found 2026-12-08).
     assert out["drawn"] == [[0, 0], [0, 1]]
     assert out["again"] == 1
+
+
+def steep_rings_obj(width: float = 600.0, height: float = 203.0, depth: float = 19.0) -> bytes:
+    """A made-up relief of steep-walled rings, ``depth`` deep: their walls cross
+    every tile's layers at every angle, climbing about three times as fast as
+    they run, as a carved relief's petals do."""
+
+    across, up = 150, 52
+    centres = [(x, y) for x in np.linspace(60.0, width - 60.0, 6) for y in (55.0, height - 55.0)]
+
+    def face(x: float, y: float) -> float:
+        h = 0.0
+        for cx, cy in centres:
+            r = float(np.hypot(x - cx, y - cy))
+            h = max(h, min(1.0, max(0.0, 1.0 - abs(r - 28.0) / 6.0)))
+        return h
+
+    lines = []
+    for side in (1.0, -1.0):
+        for j in range(up + 1):
+            for i in range(across + 1):
+                x, y = width * i / across, height * j / up
+                rim = i in (0, across) or j in (0, up)
+                z = (4.0 + depth * (0.0 if rim else face(x, y))) if side > 0 else 0.0
+                lines.append(f"v {x:.4f} {y:.4f} {z:.4f}")
+    grid = (across + 1) * (up + 1)
+    for first, facing in ((1, True), (1 + grid, False)):
+        for j in range(up):
+            for i in range(across):
+                a = first + j * (across + 1) + i
+                b, c, d = a + 1, a + across + 2, a + across + 1
+                for corners in ((a, b, c), (a, c, d)):
+                    one, two, three = corners if facing else corners[::-1]
+                    lines.append(f"f {one} {two} {three}")
+    return ("\n".join(lines) + "\n").encode("ascii")
+
+
+def test_a_steep_relief_whose_coils_all_lie_on_clay_shows_no_red(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # Requested 2026-12-08: a steep relief on triangles showed 22 tiles red,
+    # "the face steps up to 8.9 mm from one layer to the next", though every
+    # coil of every print file lay within 2.1 mm of the clay below.  The
+    # check compared each place with the same place of the layer below; where
+    # the face climbs steeply along a layer that place is far off while the
+    # coil below runs right beside it.  Measured from the nearest clay below,
+    # nothing is red, and the print files agree.
+    relief = loaded(client, "rings.obj", steep_rings_obj())
+    job = {"wall_width_mm": 600, "columns": 6, "rows": 4, "shape": "triangle", "design": "flat"}
+    body = {"relief_id": relief["relief_id"], "job": job}
+    plan = planned(client, body)
+    assert plan["sag"] == [] and "sag" not in plan["warning_kinds"]
+    # Comparing the same place, as before, turns tiles of this wall red: the
+    # wall is one the old check got wrong.
+    measure = tile_sag.SagMeter.tile
+
+    def same_place(self: Any, key: Any, face: Any, inside: Any = None, spacing: Any = None):
+        return measure(self, key, face, inside)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(tile_sag.SagMeter, "tile", same_place)
+        assert planned(client, body)["sag"]
+    files: dict[str, bytes] = {}
+    print_file_overhangs(monkeypatch, client, body, tmp_path, files)
+    limit = tile_sag.sag_limit(5.0, None)
+    assert files
+    for name, gcode in files.items():
+        assert furthest_from_the_coil_below(gcode) <= limit, name

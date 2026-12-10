@@ -11,7 +11,7 @@
 [Read the guide](install.md){ .cl-quiet }
 </div>
 
-<p class="cl-fineprint">Version 0.24.0. For Apple silicon Macs running macOS 14 or later. Free and open source.</p>
+<p class="cl-fineprint">Version 0.25.2. For Apple silicon Macs running macOS 14 or later. Free and open source.</p>
 
 </div>
 
@@ -81,7 +81,7 @@ Draw in Clay and Mesh Mode show the nozzle path in 2D and 3D, with a move-by-mov
 | Control the wall and its interior | Depth and clay flow, skips and fades for each effect; spiral Vase mode; hollow walls, solid fill or sparse ribs, with floors and roof skins where needed. [Mesh Mode workflow](weave.md#the-workflow-top-to-bottom) |
 | Hold up a wall that leans out | A wider base, radial curtains, or one support where you click, each laid as part of the wall's own line and trimmed off afterwards. [Supports](weave.md#07-supports) |
 | Make a relief larger than the printer | A wall of tiles cut from a relief sculpture, or a blank wall with a picture laid on it, each tile with a groove for a wooden rail, a notch for a strip, or a flat back, saved one file to a tile with its print file beside it. [Tessellations](tessellations.md) |
-| Cover a wall with a pattern | A blank relief of any size, cut into any grid of tiles, with Weaves and Images running on from tile to tile. [Tessellations](tessellations.md#06-weaves-and-images) |
+| Cover a wall with a pattern | A blank relief of any size, cut into any grid of tiles, with Weaves and Images running on from tile to tile. [Tessellations](tessellations.md#07-weaves-and-images) |
 | Keep working on a design later | Portable projects include the drawings or model, settings and uploaded artwork. Save a surface pattern separately to use it on another form, or export G-code and the sliced coils as an OBJ. [Saving your work](weave.md#saving-your-project) |
 
 ## Out of the kiln

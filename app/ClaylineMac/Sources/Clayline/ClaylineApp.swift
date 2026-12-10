@@ -2,10 +2,12 @@ import SwiftUI
 
 @main
 struct ClaylineApp: App {
+    static let mainWindowID = "main"
+
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
     var body: some Scene {
-        Window("Clayline", id: "main") {
+        Window("Clayline", id: Self.mainWindowID) {
             RootView(coordinator: appDelegate.coordinator)
         }
         .windowStyle(.titleBar)
@@ -17,5 +19,17 @@ struct ClaylineApp: App {
                 updater: appDelegate.updater
             )
         }
+
+        // File → Open Recent → Show All Recent Files…: every file Clayline
+        // remembers, with a search. Opened only from that menu, so it is not
+        // also offered under Window.
+        Window("Recent Files", id: RecentFilesWindow.sceneID) {
+            RecentFilesWindow(
+                actions: appDelegate.coordinator.webActions,
+                recentFiles: appDelegate.coordinator.webActions.recentFiles
+            )
+        }
+        .defaultSize(width: 560, height: 520)
+        .commandsRemoved()
     }
 }

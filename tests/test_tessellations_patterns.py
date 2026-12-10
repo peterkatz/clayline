@@ -263,12 +263,14 @@ def test_a_woven_wall_mesh_mode_cannot_print_as_it_is_set_is_stopped_once(
     client: TestClient, tmp_path: Path
 ) -> None:
     # Vase mode lays the Weaves and Images on the face as it climbs
-    # (requested 2026-12-07), so a woven wall saves with it on.
+    # (requested 2026-12-07), so a woven wall saves with it on.  Since
+    # 2026-12-08 the wall's Vase mode and Supports are its own.
     vase = weave(2.0, z_blend=True)
     started = client.post(
         EXPORT,
         json={
             **ONE_TILE,
+            "job": {**ONE_TILE["job"], "vase": True},
             "pattern": vase,
             "folder": str(tmp_path / "vase"),
             "print_files": mesh_mode(vase),
@@ -284,9 +286,10 @@ def test_a_woven_wall_mesh_mode_cannot_print_as_it_is_set_is_stopped_once(
             EXPORT,
             json={
                 **ONE_TILE,
+                "job": {**ONE_TILE["job"], "supports": True},
                 "pattern": weave(2.0),
                 "folder": str(tmp_path / "supports"),
-                "print_files": mesh_mode(weave(2.0), supports_enabled=True),
+                "print_files": mesh_mode(weave(2.0)),
             },
         ),
         400,
@@ -294,7 +297,7 @@ def test_a_woven_wall_mesh_mode_cannot_print_as_it_is_set_is_stopped_once(
     )
     assert said == (
         "A wall with Weaves or Images prints without supports. "
-        "Turn Supports off in Mesh Mode, then save again."
+        "Turn Supports off under Inside each tile, then save again."
     )
     assert not (tmp_path / "supports").exists()
 

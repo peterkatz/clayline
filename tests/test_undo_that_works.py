@@ -669,7 +669,10 @@ def test_defect_6_loading_a_model_is_one_step_that_undo_reverses() -> None:
     assert "modelToken" not in snapshot
     apply = _weave_function("applyWeaveHistorySnapshot", "function restoreTextureChip")
     assert "const snapshot = settingsOfEntry(entry);" in apply
-    assert "saveMode(" in apply and "      snapshot,\n" in apply
+    # A pot's step saves the step itself; a wall tile's step saves the pot's
+    # own settings instead (requested 2026-12-08 and 2026-12-09).
+    assert "saveMode(" in apply
+    assert "S.potInside || heldTile() ? storedWeaveSnapshot() : snapshot,\n" in apply
     assert "if (modelChanged) switchWeaveModel(entry.model);" in apply
     load = _weave_function("setMeshFile", "function adoptWeaveModel")
     order = [

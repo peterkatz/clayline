@@ -137,10 +137,10 @@ def test_low_triangles_warn_and_are_refused_past_the_lean() -> None:
     warned = triangles(rows=5)
     step = warned.job.layer_mm * (warned.whole[0] - 20.0) / (2.0 * warned.tile_h)
     assert free < step <= st.lean_reach(warned.job)
-    assert warned.ok and warned.warnings == (
-        "These triangles' sides slant far enough that the relief near them is softened "
-        "as they print. Fewer rows keep more of it.",
-    )
+    # Each layer of a triangle on its long side stops short of the one below,
+    # so no side ever holds the relief near it back: nothing is said
+    # (requested 2026-12-09: no false warnings).
+    assert warned.ok and warned.warnings == ()
     refused = triangles(rows=7)
     assert refused.problems == (
         "These triangles are too low for their sides to stand. Use fewer rows.",
@@ -309,14 +309,13 @@ def test_a_wall_of_triangles_clay_comes_within_5_percent_of_its_print_files(
     for key in ("volume_mm3", "wet_weight_g", "print_seconds"):
         assert clay[key] == pytest.approx(exact[key], rel=0.05), key
     folder = Path(status["folder"])
-    for row, names in enumerate(planned["names"]):
-        for column, name in enumerate(names):
-            (gcode,) = folder.glob(f"*-{name}.gcode")
-            stats = rt.print_stats(gcode.read_bytes())
-            assert stats is not None
-            tile = clay["per_tile"][row][column]
-            for key in ("volume_mm3", "print_seconds"):
-                assert tile[key] == pytest.approx(stats[key], rel=0.05), (name, key)
+    for name in (name for row in planned["names"] for name in row):
+        (gcode,) = folder.glob(f"*-{name}.gcode")
+        stats = rt.print_stats(gcode.read_bytes())
+        assert stats is not None
+        tile = clay["per_tile"][name]
+        for key in ("volume_mm3", "print_seconds"):
+            assert tile[key] == pytest.approx(stats[key], rel=0.05), (name, key)
 
 
 # --------------------------------------------------------------- the server

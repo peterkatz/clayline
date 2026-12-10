@@ -39,6 +39,9 @@ from typing import Any
 
 import numpy as np
 
+from clayline import size_fields
+from clayline.size_fields import GrowField
+
 FloatArray = np.ndarray
 
 # How a tile hangs: a French cleat, a square ledge on a plain strip, or a flat
@@ -56,6 +59,14 @@ EDGES = ("left", "bottom", "right", "top")
 # its left or right edge only: on its bottom or top the groove would be laid
 # over nothing.
 HANGER_EDGES = ("left", "right")
+# Alternate the edge it stands on (requested 2026-12-08): off, every other
+# tile, or every other row stands on the edge a quarter turn from the one
+# chosen, so its coil lines run the other way on the wall.  Offered on
+# rectangles and level bricks, Flat and One-line tiles only (see
+# :func:`alternate_refusal`).
+ALTERNATES = ("off", "tiles", "rows")
+# The edge a quarter turn from each: left with bottom, right with top.
+TURNED_EDGE = {"left": "bottom", "bottom": "left", "right": "top", "top": "right"}
 FILE_TYPES = ("obj", "stl")
 # The shapes a wall is cut into (requested 2026-12-07, docs/plan-shaped-tiles.md).
 # Rectangles keep their own path here; every other shape is a list of tiles
@@ -73,16 +84,25 @@ DIAMOND_KINDS = ("tall", "wide")
 # further out split into four smaller tiles, and four again; or smoothly, the
 # tiles biggest at the point and smaller further out, each at its own angle.
 TILE_SIZES = ("same", "steps", "smooth")
-# The shapes whose tiles can come in steps: rectangles, and level bricks, which
-# split into two courses that keep the bond (requested 2026-12-07; leaning
-# bricks stay one size, see :func:`grades`).
-GRADED_SHAPES = ("rectangle", "brick")
-# The shapes whose tiles can change size smoothly.
-SMOOTH_SHAPES = ("rectangle",)
+# The shapes whose tiles can come in steps: rectangles and level bricks, which
+# split into smaller ones of themselves (requested 2026-12-07), and
+# hexagons, triangles and leaning bricks, laid at the biggest size with each
+# smaller size cut to its own part of the wall (requested 2026-12-08,
+# clayline.graded_shapes).  Diamonds and fish scales stay one size: where
+# the sizes meet some of their pieces stand on no edge, even joined.
+GRADED_SHAPES = ("rectangle", "brick", "triangle", "hexagon")
+# The shapes whose tiles can change size smoothly: rectangles and bricks, and
+# hexagons, triangles and tall diamonds on a grid of their own (requested
+# 2026-12-08).  Wide diamonds and fish scales stay one size, see
+# :func:`smooths`.
+SMOOTH_SHAPES = ("rectangle", "brick", "hexagon", "triangle", "diamond")
 # The wall's outline (requested 2026-12-07, docs/plan-wall-outlines.md): the
 # rectangle every wall had before, an oval filling the wall, the sculpture's
 # own footprint, or one drawn by hand.  Every tile is cut by it.
 OUTLINES = ("rectangle", "oval", "relief", "drawn")
+# What a wall's print files lay inside each tile, in Mesh Mode's own words:
+# nothing, ribs, or clay all through (requested 2026-12-08).
+INTERIORS = ("hollow", "infill", "solid")
 # Every tile, as it stands to print, is kept at least an inch shorter than the
 # printer's bed both ways (requested 2026-12-07).
 BED_MARGIN_MM = 25.4
@@ -141,6 +161,10 @@ class TileJob:
     profile: str = "potterbot-xl"
     # Which of the tile's edges, as it hangs, stands on the bed (EDGES).
     stand_on: str = "left"
+    # Every other tile or row standing on the edge a quarter turn from
+    # ``stand_on`` (ALTERNATES, requested 2026-12-08).  Read only where it is
+    # offered: anywhere else it is off.
+    alternate: str = "off"
     # A one-line tile's brackets: at each end of every layer the line turns
     # and runs straight back this far behind the face, so the tile stands
     # while it prints.  They are wired off once it is firm.  Read for the
@@ -171,6 +195,10 @@ class TileJob:
     # with a point placed: every other wall is built as before.
     tile_sizes: str = "same"
     grow_point: tuple[float, float, float] | None = None
+    # Places where the tiles are biggest, any number and any kind
+    # (clayline.size_fields, requested 2026-12-08).  Sent, they are read in
+    # place of the point; places that are exactly one dot are that point.
+    grow_fields: tuple[GrowField, ...] | None = None
     sizes: int | None = None
     # The wall's outline (OUTLINES).  A drawn one's points are (across, up)
     # pairs, fired mm from the wall's bottom left, and the line between them
@@ -178,9 +206,63 @@ class TileJob:
     outline: str = "rectangle"
     outline_points: tuple[tuple[float, float], ...] | None = None
     outline_smooth: bool = False
+    # A drawn outline's shapes, made with Draw in Clay's shape tools in the
+    # Outline view (requested 2026-12-08): each a dict as a place for big
+    # tiles is (docs/plan-size-fields-and-outline-shapes.md, section 1,
+    # without its reach), in shares of the wall's width and height, joined
+    # with the points where they overlap (clayline.wall_outlines.shape_points).
+    # None for none, as on every outline but a drawn one.
+    outline_shapes: tuple[dict[str, Any], ...] | None = None
+    # Openings in the wall (requested 2026-12-08: switches, sockets, mirrors
+    # and windows; clayline.wall_openings): each a dict with its kind (box,
+    # oval or polygon), its left, bottom, width, height and turn in fired
+    # millimetres from the wall's bottom left, its sides and its round.  They
+    # never stretch, and are read with every outline.  None for none.
+    openings: tuple[dict[str, Any], ...] | None = None
+    # Tiles left out (requested 2026-12-08): one (across, up) point each, in
+    # shares of the wall's width and height; the tile within half a joint of
+    # it is left out once every cut and join is made.  None for none.
+    gaps: tuple[tuple[float, float], ...] | None = None
     # Tiles that change size smoothly (requested 2026-12-07): the smallest
     # tile's width, fired, or None for half the biggest.  Read only then.
     smallest_mm: float | None = None
+    # Up the tile (requested 2026-12-08): how far up each tile, from its
+    # lowest edge as it hangs, the top edge of its rail sits, fired; None for
+    # auto, where each row's rail sits where the most of its tiles and part
+    # tiles keep a groove.  Read only for a cleat or ledge.
+    rail_up_mm: float | None = None
+    # The wall's own Inside for its print files, kept apart from a pot's in
+    # Mesh Mode (requested 2026-12-08: tiles print no bottom unless asked;
+    # docs/plan-size-fields-and-outline-shapes.md, 7b): how many layers close
+    # the edge each tile stands on, what is laid inside it (INTERIORS), how
+    # many close its last edge under ribs, supports, and one unbroken line up
+    # each tile.  The tile maker never reads them; the save and the clay count
+    # do.
+    bottom_layers: int = 0
+    interior: str = "hollow"
+    roof_layers: int = 0
+    supports: bool = False
+    vase: bool = False
+    # How each Weave and each Image is laid (clayline.same_pattern.LAYS), Weave
+    # 1 first: across the whole wall, or the same on every tile, nudged to
+    # repeat every pitch (requested 2026-12-08; each its own, 2026-12-09).  A
+    # missing one is across.  Never read where the tiles change size smoothly.
+    weave_lays: tuple[str, ...] = ()
+    image_lays: tuple[str, ...] = ()
+    # Each tile's own settings, by tile name (requested 2026-12-09): for each
+    # Weave and Image by number, the fields the tile changes, as a pattern's
+    # JSON names them, and ``lay`` for its own choice
+    # (clayline.same_pattern.read_tile_settings).  None for none.  The tile
+    # maker reads only which frame each tile's note holds.
+    tile_settings: dict[str, Any] | None = None
+    # The most the wall may stand out from the wall it hangs on, fired, or
+    # None to stand out as far as its Weaves and Images ask (requested
+    # 2026-12-08: Stands out at most).  The tile maker never reads it: the
+    # wall's Weaves and Images are pressed in proportion to fit it before the
+    # wall is planned, and ``pressed`` is the share of their Amplitudes kept,
+    # 1 where nothing was pressed.  Worked out, never sent.
+    stand_out_mm: float | None = None
+    pressed: float = 1.0
 
 
 @dataclass(frozen=True)
@@ -206,8 +288,10 @@ class Tile:
     # On a wall whose tiles change size smoothly, the turn from the print to
     # the wall, in degrees: the way the layers run on the wall, counter-
     # clockwise from its right, so the left edge is 90, the bottom 180, the
-    # right 270 and the top 0 (docs/plan-shaped-tiles.md, section 5).  None
-    # on every other wall, whose tiles stand on ``edge`` as a quarter turn.
+    # right 270 and the top 0 (docs/plan-shaped-tiles.md, section 5).  So too
+    # for a piece in steps, cut to fit where sizes meet, that stands on a
+    # slanted side of its own (clayline.graded_shapes).  None for every other
+    # tile, standing on ``edge`` as a quarter turn.
     angle: float | None = None
 
     @property
@@ -266,11 +350,60 @@ class WallPlan:
     # Empty on every other wall, whose tiles share ``back`` and ``rail_seat``.
     backs: tuple[FloatArray | None, ...] = ()
     rail_seats: tuple[float | None, ...] = ()
+    # On a cleat or ledge wall cut by an outline, each row's own back and rail
+    # seat where its rail sits lower than the wall's, so more of its part
+    # tiles keep a groove (requested 2026-12-08); None for a row whose tiles
+    # share ``back`` and ``rail_seat``.  Empty when every row shares them.
+    row_backs: tuple[FloatArray | None, ...] = ()
+    row_seats: tuple[float | None, ...] = ()
+    # What is said beside Up the tile about a height typed there: why the
+    # tiles cannot hold it (the wall is then built with its rails where auto
+    # puts them), or which smaller tiles in steps keep auto's.  Empty for none.
+    rail_up_note: str = ""
     # The wall's outline, printed, counter-clockwise; None for the rectangle.
     # The tiles whose pieces it left out, and those joined to a neighbour.
     outline: FloatArray | None = None
     left_out: tuple[str, ...] = ()
     joined: tuple[str, ...] = ()
+    # Every part of an outline of drawn shapes that don't touch, each
+    # counter-clockwise, bottom first, the first being ``outline``
+    # (requested 2026-12-08); empty for an outline of one part.
+    outline_parts: tuple[FloatArray, ...] = ()
+    # With Alternate on (requested 2026-12-08): the whole tiles too small to
+    # print on their place's edge, which stand on the chosen edge, and the
+    # sentence that says so; and on a plain grid, the wall planned wholly on
+    # each edge its tiles stand on, which builds each of them.
+    kept: tuple[str, ...] = ()
+    kept_says: str = ""
+    edge_plans: tuple[tuple[str, WallPlan], ...] = ()
+    # With the Weaves and Images the same on every tile (requested
+    # 2026-12-08), the wall's two steps as it hangs
+    # (clayline.same_pattern.Lattice): each tile's pattern frame is one cell
+    # of them.  None while they run across the wall.
+    lay: Any = None
+    # How the wall lays its Weaves and Images tile by tile, with the pattern
+    # sent (clayline.same_pattern.Laying, requested 2026-12-09), or None where
+    # every one is across the wall and no tile has settings of its own.
+    laying: Any = None
+    # The wall's openings as they cut it, joined where they overlap, printed,
+    # counter-clockwise, each with the numbers of the openings in it, from 1
+    # (requested 2026-12-08); the tiles split round them, the strips joined to
+    # a tile beside them (each strip's tile and the tile that took it), the
+    # tiles wholly inside them, and the words said beside each opening by its
+    # number.  Empty for none.
+    holes: tuple[tuple[FloatArray, tuple[int, ...]], ...] = ()
+    opening_split: tuple[str, ...] = ()
+    opening_joined: tuple[tuple[str, str], ...] = ()
+    opening_covered: tuple[str, ...] = ()
+    opening_says: tuple[tuple[int, str], ...] = ()
+    # The tiles the potter left out (requested 2026-12-08), kept for the Wall
+    # view and the sheet but never built or counted, and the gap points no
+    # tile holds any more, by their place in the job's list.
+    gap_tiles: tuple[Tile, ...] = ()
+    gap_numbers: tuple[int, ...] = ()
+    gaps_gone: tuple[int, ...] = ()
+    # Every gap point each tile left out holds, by its place in the job's list.
+    gap_held: tuple[tuple[int, ...], ...] = ()
 
     @property
     def ok(self) -> bool:
@@ -717,7 +850,22 @@ def back_for(plan: WallPlan, tile: Tile) -> FloatArray | None:
         return None
     if plan.backs:
         return plan.backs[tile.size]
+    if plan.row_backs and plan.row_backs[tile.row] is not None:
+        return plan.row_backs[tile.row]
     return plan.back
+
+
+def seat_for(plan: WallPlan, tile: Tile) -> float | None:
+    """How far up its whole tile, from the whole tile's bottom, the top edge of
+    a tile's rail sits, printed: its size's on a wall of tiles in steps, its
+    row's where that row's rail was moved, else the wall's.  None for a tile
+    with no hanger."""
+
+    if plan.rail_seats:
+        return plan.rail_seats[tile.size]
+    if plan.row_seats and plan.row_seats[tile.row] is not None:
+        return plan.row_seats[tile.row]
+    return plan.rail_seat
 
 
 def _least(mm: float) -> str:
@@ -742,8 +890,9 @@ def _over(mm: float) -> str:
 @dataclass(frozen=True)
 class _Back:
     """A tile's back, printed: the coil's middle up it, bottom corner to top
-    corner; how deep it is cut into the tile; the depth a tile is given when
-    none is typed; and how far up the tile its rail's top edge sits."""
+    corner; how deep it is cut into the tile; the depth a one-line tile is
+    given (every other tile left to follow is as deep as the least that
+    prints); and how far up the tile its rail's top edge sits."""
 
     points: FloatArray
     depth: float
@@ -879,6 +1028,132 @@ def _hanger(job: TileJob, tile_h: float, grow: float) -> tuple[_Back | None, str
     return _Back(points, depth=groove, body=body, seat=hook_bottom), ""
 
 
+# ------------------------------------------- where the groove sits up the tile
+#
+# Requested 2026-12-08 (docs/plan-size-fields-and-outline-shapes.md, section
+# 12): the groove need not sit high on every tile.  Each row's rail goes where
+# the most of its tiles and part tiles keep a groove, and Up the tile moves
+# every row's.  A height here is the top edge of the rail, up the tile from its
+# bottom edge as it hangs, printed.
+
+
+def _placed(job: TileJob, tile_h: float, grow: float, seat: float) -> _Back:
+    """The back of a tile ``tile_h`` tall whose rail's top edge sits ``seat`` up
+    it, printed.  The caller keeps ``seat`` inside :func:`seat_span`."""
+
+    coil = job.coil_mm
+    half = coil / 2.0
+    hook = _hook(job, grow)
+    body = hook.groove + 3.0 * coil
+    if not hook.notch:
+        tip_at = seat - (hook.thickness - hook.tip)
+        hook_top = tip_at + (hook.groove - hook.tip)
+        points = _cleat_back(tile_h, half, hook.groove, hook.tip, hook_top, tip_at - hook.opening)
+        return _Back(points, depth=hook.groove, body=body, seat=seat)
+    points = _ledge_back(tile_h, half, hook.groove, seat, seat - hook.opening)
+    return _Back(points, depth=hook.groove, body=body, seat=seat)
+
+
+def seat_span(
+    job: TileJob, tile_h: float, grow: float, *, lip_coils: float = 1.0
+) -> tuple[float, float]:
+    """The lowest and the highest a rail's top edge can sit up a tile ``tile_h``
+    tall, printed: ``lip_coils`` coils of clay under the groove at the lowest
+    (never less than a coil, and a hair more so the coil's run down to the wall
+    and back out are never one line, as :func:`_hanger` keeps them), and a
+    coil and that hair above the hook at the highest.  The highest is less
+    than the lowest when the tile is too short for the hanger."""
+
+    coil = job.coil_mm
+    hook = _hook(job, grow)
+    # A cleat's rail bears on the hook's slope above its tip; a notch's top
+    # rests on the rail's top edge.  The hook's top is above the rail's top
+    # edge by the room left over the rail's front.
+    rise = 0.0 if hook.notch else hook.thickness - hook.tip
+    above = 0.0 if hook.notch else hook.groove - hook.thickness
+    least = coil + _FOLD_MM
+    return (
+        max(lip_coils * coil, least) + hook.opening + rise,
+        tile_h - least - above,
+    )
+
+
+def balance_out(back: FloatArray, height: float, deepest: float, half: float) -> float:
+    """How far out from the wall a tile's weight sits, printed: as if it were
+    solid clay from the wall out to its furthest point ``deepest``, less the
+    groove (section 12 of the plan: further out than a hollow tile's, and a
+    face that dips below its furthest point only brings it nearer).
+
+    ``back`` is the coil's middle up the back (:func:`hung_back` or the back
+    as built, either way up): the groove is the room between the wall and the
+    coil's outside, half a coil nearer the wall.  Where the groove sits up the
+    tile does not change the answer, only its shape and the tile's height."""
+
+    points = np.asarray(back, dtype=np.float64)
+    outside = np.column_stack((points[:, 0], np.maximum(points[:, 1] - half, 0.0)))
+    groove_edge = np.vstack((outside, [(points[-1, 0], 0.0), (points[0, 0], 0.0)]))
+    x, y = groove_edge[:, 0], groove_edge[:, 1]
+    xn, yn = np.roll(x, -1), np.roll(y, -1)
+    cross = x * yn - xn * y
+    area = cross.sum() / 2.0
+    moment = ((y + yn) * cross).sum() / 6.0
+    if area < 0.0:
+        area, moment = -area, -moment
+    solid = height * deepest
+    return float((solid * deepest / 2.0 - moment) / max(solid - area, 1e-9))
+
+
+def tips_below(job: TileJob, grow: float, back: FloatArray, height: float, deepest: float) -> float:
+    """The lowest a rail's top edge can sit above a tile's lowest point on the
+    wall without the tile rolling forward off a cleat's sloped hook, printed:
+    its weight's distance out from the wall less the rail's thickness (section
+    12 of the plan).  0 for a square-topped hook, which the lip under its
+    groove keeps on the rail whatever its height."""
+
+    hook = _hook(job, grow)
+    if hook.notch:
+        return 0.0
+    out = balance_out(back, height, deepest, job.coil_mm / 2.0)
+    return max(0.0, out - hook.thickness)
+
+
+def _typed_seat(
+    job: TileJob,
+    tile_h: float,
+    grow: float,
+    deepest: float,
+    back: _Back,
+    words: str = "These tiles",
+) -> tuple[float | None, str]:
+    """Up the tile as typed, printed, when tiles ``tile_h`` tall hold it; else
+    None and the sentence said beside the box, with what brings it back."""
+
+    assert job.rail_up_mm is not None
+    seat = job.rail_up_mm * grow
+    low, high = seat_span(job, tile_h, grow)
+    tipping = tips_below(job, grow, back.points, tile_h, deepest)
+    if seat > high + 1e-9:
+        return None, (
+            f"{words} hold the top edge of their rail at most {_short(high / grow)} mm up: "
+            "higher leaves less than a coil of clay above the hook. A lower height, or auto, "
+            "puts it back on the tiles."
+        )
+    if tipping > low and seat < tipping - 1e-9:
+        out = balance_out(back.points, tile_h, deepest, job.coil_mm / 2.0)
+        return None, (
+            f"Lower than {_least(tipping / grow)} mm up, a tile would roll forward off the rail: "
+            f"its weight sits {out / grow:.0f} mm out from the wall. A higher height, a thicker "
+            "rail, or auto, puts it back on the tiles."
+        )
+    if seat < low - 1e-9:
+        return None, (
+            f"{words} hold the top edge of their rail at least {_least(low / grow)} mm up: "
+            "lower leaves less than a coil of clay under the groove. A higher height, or auto, "
+            "puts it back on the tiles."
+        )
+    return seat, ""
+
+
 def plan_wall(relief: Relief, job: TileJob) -> WallPlan:
     """Work a job out in printed millimetres and say what, if anything, stops it.
 
@@ -889,8 +1164,27 @@ def plan_wall(relief: Relief, job: TileJob) -> WallPlan:
     flat tile has, and the warning says why.
     """
 
+    plan = _plan_asked(relief, job)
+    if not plan.ok and job.openings and is_smooth(job):
+        # Where tiles that change size smoothly leave a piece by an opening
+        # that can't stand, the words offer In steps too, once the wall is
+        # planned so and stands (requested 2026-12-08: say what brings it
+        # back; measured 2026-12-09, In steps planned at every one of 74
+        # such places on a 600 x 400 mm wall).
+        from clayline import wall_openings
+
+        plan = wall_openings.with_steps_offered(plan, lambda asked: _plan_asked(relief, asked).ok)
+    return plan
+
+
+def _plan_asked(relief: Relief, job: TileJob) -> WallPlan:
+    """:func:`plan_wall` with nothing offered in place of what can't be done."""
+
     from clayline.shaped_hangers import flat_for_hanger
 
+    # Places that are exactly one dot are the wall of one point, planned as
+    # it always was (requested 2026-12-08).
+    job = size_fields.normal(job)
     longer = flat_for_hanger(job)
     if longer is None:
         return _plan_wall(relief, job)
@@ -904,6 +1198,38 @@ def plan_wall(relief: Relief, job: TileJob) -> WallPlan:
         # first warning (_plan_wall).
         plain = replace(plain, warnings=(hung.warnings[0], *plain.warnings[1:]))
     return plain
+
+
+def printed_wall_size(relief: Relief, job: TileJob) -> tuple[float, float]:
+    """A wall's width and height as it hangs, printed: grown for the clay's shrinkage."""
+
+    wall_w = job.wall_width_mm * (1.0 / (1.0 - job.shrinkage_percent / 100.0))
+    return wall_w, wall_w * relief.aspect
+
+
+def face_has_curves(relief: Relief, job: TileJob) -> bool:
+    """Whether a wall's face has curves for Wave depth on curves to follow.
+
+    A blank wall's face, or a relief laid at no depth, is flat on every tile,
+    so Mesh Mode lays every Weave and Image there at its own depth whatever
+    Wave depth on curves is set to (clayline.wave.wall_face_has_curves), and
+    the wall is measured that way (requested 2026-12-08: the shallowest wall
+    covering possible).
+
+    A wall cut to an outline is taken to have curves whatever its relief: a
+    piece cut from a cleat or ledge tile can end a layer on a slant that Mesh
+    Mode reads as a curve beside its corner (found 2026-12-09 on a blank
+    oval wall), and lays Wave depth on curves there.
+    """
+
+    if job.outline != "rectangle":
+        return True
+    heights = np.asarray(relief.heights, dtype=np.float64)
+    if not heights.size or float(np.ptp(heights)) <= 0.0:
+        return False
+    if job.relief_depth_mm is not None:
+        return job.relief_depth_mm > 0.0
+    return relief.depth_per_width is None or relief.depth_per_width > 0.0
 
 
 def _plan_wall(relief: Relief, job: TileJob) -> WallPlan:
@@ -931,9 +1257,24 @@ def _plan_wall(relief: Relief, job: TileJob) -> WallPlan:
         )
     if job.outline not in OUTLINES:
         raise ValueError(f"unknown outline {job.outline!r}; use one of {', '.join(OUTLINES)}")
+    if job.outline_shapes:
+        from clayline.wall_outlines import SHAPE_KINDS
+
+        for drawn in job.outline_shapes:
+            if drawn.get("kind") not in SHAPE_KINDS:
+                raise ValueError(
+                    f"unknown outline shape {drawn.get('kind')!r}; use one of "
+                    f"{', '.join(SHAPE_KINDS)}"
+                )
+    if job.alternate not in ALTERNATES:
+        raise ValueError(f"unknown alternate {job.alternate!r}; use one of {', '.join(ALTERNATES)}")
     if job.shape == "triangle" and job.stand_on != "bottom":
         # Each triangle stands on its own long side; the wall reads as standing on its bottom edge.
         job = replace(job, stand_on="bottom")
+    if job.alternate != "off" and alternate_refusal(job) is not None:
+        # Settled on the design asked, before a hanger that does not fit is
+        # left off: a cleat wall made flat still stands on one edge.
+        job = replace(job, alternate="off")
     if (
         job.design == "line"
         and job.brackets
@@ -944,8 +1285,7 @@ def _plan_wall(relief: Relief, job: TileJob) -> WallPlan:
     coil = job.coil_mm
     half = coil / 2.0
     grow = 1.0 / (1.0 - job.shrinkage_percent / 100.0)
-    wall_w = job.wall_width_mm * grow
-    wall_h = wall_w * relief.aspect
+    wall_w, wall_h = printed_wall_size(relief, job)
     joint = job.joint_mm * grow
     # The wall's size is the clay's, outer edge to outer edge: n tiles and the
     # n - 1 gaps between them.
@@ -960,7 +1300,39 @@ def _plan_wall(relief: Relief, job: TileJob) -> WallPlan:
     length, rise = (tile_w, tile_h) if upright else (tile_h, tile_w)
     shaped = None
     graded = is_graded(job)
+    # Every shape but rectangles and level bricks, in steps (requested
+    # 2026-12-08): each tile hangs by its own band, as a wall of them all the
+    # same hangs (clayline.graded_shapes).
+    from clayline.graded_shapes import own_path
+
+    own_steps = graded and own_path(job)
     smooth = is_smooth(job)
+    # Every shape but rectangles and level bricks in steps, and every shape
+    # changing size smoothly, is cut to the wall's outline as its tiles are
+    # laid (sizes inside outlines, requested 2026-12-08; plan, section 6),
+    # so the outline's own cut below is theirs already.
+    cut_first = job.outline != "rectangle" and (own_steps or smooth)
+    early_outline: tuple[Any, str | None] | None = None
+    region = None
+    if cut_first:
+        from clayline import wall_outlines
+
+        early_outline = wall_outlines.outline_points(relief, job, wall_w, wall_h, grow)
+        if early_outline[1] is None:
+            region = wall_outlines.outline_region(early_outline[0])
+    # Cut by an outline or by openings (requested 2026-12-08).  An opening
+    # wholly past the wall's edge cuts nothing: the wall is as with none.
+    from clayline.wall_openings import reach
+
+    opens = reach(job, wall_w, wall_h, grow)
+    cut_now = job.outline != "rectangle" or opens
+    # Cut once its whole tiles are planned and hung: by openings, or by an
+    # outline its tiles were not already cut to as they were laid.  Tiles cut
+    # to their outline as they were laid are cut again only by an opening
+    # that reaches inside it: one outside it leaves the wall as with none.
+    cut_later = (job.outline != "rectangle" and not cut_first) or bool(
+        opens and (region is None or reach(job, wall_w, wall_h, grow, within=region))
+    )
     if smooth:
         from clayline.smooth_tiles import plan_smooth
 
@@ -972,6 +1344,7 @@ def _plan_wall(relief: Relief, job: TileJob) -> WallPlan:
             pitch_v=pitch_v,
             joint=joint,
             grow=grow,
+            outline=region,
         )
         # The printer's size is checked on the longest tile as it stands.
         length, rise = shaped.length, shaped.rise
@@ -987,6 +1360,7 @@ def _plan_wall(relief: Relief, job: TileJob) -> WallPlan:
             pitch_v=pitch_v,
             joint=joint,
             grow=grow,
+            outline=region,
         )
         # The printer's size is checked on the biggest tile, a whole one.
         length, rise = shaped.length, shaped.rise
@@ -1008,9 +1382,10 @@ def _plan_wall(relief: Relief, job: TileJob) -> WallPlan:
         # The printer's size is checked on the longest tile as it stands.
         length, rise = shaped.length, shaped.rise
         problems.extend(shaped.problems)
-    elif job.outline != "rectangle":
+    elif needs_tile_list(job):
         # A wall of rectangles cut by an outline is a list of tiles, the grid's
-        # own, so each can be cut (requested 2026-12-07).
+        # own, so each can be cut (requested 2026-12-07); so is one whose tiles
+        # stand on more than one edge (requested 2026-12-08).
         from clayline.shaped_tiles import ShapedPlan
         from clayline.wall_outlines import grid_tiles
 
@@ -1023,6 +1398,13 @@ def _plan_wall(relief: Relief, job: TileJob) -> WallPlan:
             whole=(tile_w, tile_h),
             flat_only=False,
         )
+    # With Alternate on (requested 2026-12-08), each whole tile is judged on its
+    # own edge: one too small to print there stands on the chosen edge, and is
+    # named.  The layout stays the one planned on the chosen edge.
+    kept_why: tuple[tuple[str, str, float], ...] = ()
+    if shaped is not None and alternates(job) and not shaped.problems:
+        judged, kept_why = _own_edges(job, shaped.tiles)
+        shaped = replace(shaped, tiles=judged)
     # The edge is checked first: a hanger standing on an edge it cannot print
     # on is refused for that alone, never also made flat with a warning
     # (requested 2026-12-07).
@@ -1071,6 +1453,12 @@ def _plan_wall(relief: Relief, job: TileJob) -> WallPlan:
         # (requested 2026-12-07): wall_facts gives it back as typed.
         hanger_needs = (hook.need, hook.groove + flat_least, hook.thinnest)
     back: _Back | None = None
+    # A wall of rectangles or level bricks keeps its whole tiles' back the
+    # right way up, so its rows' rails can be placed once the outline has cut
+    # it, and says beside Up the tile why a height typed there is not taken
+    # (requested 2026-12-08).
+    upright_back: _Back | None = None
+    rail_up_note = ""
     # Too short along its layers, a tile has no room for the coil to turn.
     too_short = (
         f"These tiles are {_short(tile_w / grow)} mm wide, too small to print "
@@ -1102,11 +1490,44 @@ def _plan_wall(relief: Relief, job: TileJob) -> WallPlan:
         elif shaped is not None and takes_hanger(job):
             # Hung by the band every layer of a hexagon, fish scale or wide
             # diamond shares (requested 2026-12-07).
+            if own_steps:
+                # In steps (requested 2026-12-08), each tile whose band holds
+                # the groove hangs on a short rail of its own.
+                from clayline.graded_shapes import stepped_hanger
+                from clayline.shaped_tiles import plan_shaped
 
-            back, why, tall, notes = shaped_hanger(job, shaped, grow)
+                big = plan_shaped(
+                    job,
+                    wall_w=wall_w,
+                    wall_h=wall_h,
+                    pitch_u=pitch_u,
+                    pitch_v=pitch_v,
+                    joint=joint,
+                    tile_w=tile_w,
+                    tile_h=tile_h,
+                    grow=grow,
+                )
+                back, why, tall, notes = stepped_hanger(job, shaped, grow, big)
+            else:
+                back, why, tall, notes = shaped_hanger(job, shaped, grow)
             hanger_needs = (tall, hook.groove + flat_least, hook.thinnest)
         else:
             back, why = _hanger(job, tile_h, grow)
+            if back is not None and job.rail_up_mm is not None:
+                # Up the tile, typed: every tile's rail at that height, when
+                # the tiles hold it there (requested 2026-12-08).
+                deepest = (
+                    max(
+                        back.body + swing_in if typed_body is None else typed_body,
+                        back.depth + flat_least,
+                    )
+                    + relief_depth
+                    + swing_out
+                )
+                seat, rail_up_note = _typed_seat(job, tile_h, grow, deepest, back)
+                if seat is not None:
+                    back = _placed(job, tile_h, grow, seat)
+            upright_back = back
         if back is not None and typed_body is not None:
             least = back.depth + flat_least
             # A depth too shallow for the hanger, where a flat tile is fine.
@@ -1120,14 +1541,15 @@ def _plan_wall(relief: Relief, job: TileJob) -> WallPlan:
                     + f", so these tiles are flat for now. Deeper tiles bring the "
                     f"{job.design} back."
                 )
-        if back is not None and job.outline == "rectangle":
-            # A wall cut by an outline names its part tiles too short for the
-            # groove once they are cut (below).
+        if back is not None and not cut_later:
+            # A wall cut by an outline or by openings names its part tiles
+            # too short for the groove once they are cut (below), but for one
+            # whose tiles were cut to its outline as they were laid.
             warnings.extend(notes)
         if back is None:
             warnings.append(why)
             job = replace(job, design="flat")
-        elif graded and shaped is not None:
+        elif graded and shaped is not None and not own_steps:
             # Tiles in steps each hang on a short rail of their own, as wide as
             # the tile and at its own height (requested 2026-12-07).  Each
             # size gets the back a wall of only that size would have; a size
@@ -1135,6 +1557,30 @@ def _plan_wall(relief: Relief, job: TileJob) -> WallPlan:
             # said once for all of them.  The biggest is the wall's own back.
             heights = step_heights(pitch_v, joint, shaped.tiles)
             sized = [back] + [_hanger(job, height, grow)[0] for height in heights[1:]]
+            if job.rail_up_mm is not None and not rail_up_note:
+                # Up the tile on the smaller sizes too, each where it holds
+                # it; a size that cannot keeps the height auto gives it, and
+                # the line beside the box says so (requested 2026-12-08).
+                kept: list[str] = []
+                for size in range(1, len(sized)):
+                    own = sized[size]
+                    if own is None:
+                        continue
+                    deepest = max(own.body + swing_in, own.depth + flat_least)
+                    if typed_body is not None:
+                        deepest = max(typed_body, own.depth + flat_least)
+                    seat, _why = _typed_seat(
+                        job, heights[size], grow, deepest + relief_depth + swing_out, own
+                    )
+                    if seat is None:
+                        kept.append(_short(heights[size] / grow))
+                    else:
+                        sized[size] = _placed(job, heights[size], grow, seat)
+                if kept:
+                    rail_up_note = (
+                        f"The smaller tiles, {_and(kept)} mm tall, cannot hold their rail "
+                        f"{job.rail_up_mm:g} mm up, so theirs sits where auto puts it."
+                    )
             short = [size for size, own in enumerate(sized) if own is None]
             if short:
                 tall = _and([_short(heights[size] / grow) for size in short])
@@ -1150,7 +1596,7 @@ def _plan_wall(relief: Relief, job: TileJob) -> WallPlan:
                         "back on them."
                     )
 
-                if job.outline == "rectangle":
+                if not cut_now:
                     warnings.append(graded_flat(shaped.tiles))
                 else:
                     # Counted once the outline has cut the tiles, so the
@@ -1177,25 +1623,64 @@ def _plan_wall(relief: Relief, job: TileJob) -> WallPlan:
         if length < 4.0 * coil - 1e-9:
             problems.append(too_short)
     rail_seat = back.seat
-    own_body = back.body + swing_in
-    least_body = back.depth + flat_least
+    # Ribs, Solid or a closed edge inside a flat tile need a coil's room
+    # between the face's coil and the back's: side by side, the two leave no
+    # room inside to lay them, and the print file is refused (tried
+    # 2026-12-08: refused at two coils, laid at three).  A hanger's groove
+    # leaves them room beside it.  A flat wall cut by an outline needs two
+    # coils' room: a cut tile narrows to a tip, and too shallow its last
+    # layers are too small for a ring of clay and are left out (tried
+    # 2026-12-08: an oval wall's corner pieces lost layers at two coils, a
+    # drawn outline's sharp corner still lost one at three; both whole at
+    # four, the depth the outlines were built at).  Hexagons, triangles and
+    # leaning bricks in steps are cut to fit where the sizes meet, and their
+    # pieces narrow to tips the same way (2026-12-09: at two coils deep a
+    # triangle's and a leaning brick's cut pieces lost their last five
+    # layers; whole at four), so they keep the same room.
+    filled = job.interior != "hollow" or job.bottom_layers > 0
+    # Openings cut the wall as an outline does, and their pieces narrow to
+    # tips the same way (requested 2026-12-08), so they keep the same room.
+    outlined = cut_now or own_steps
+    roomed = job.design != "line" and back.depth == 0.0
+    inside_room = (2.0 * coil if outlined else coil if filled else 0.0) if roomed else 0.0
+    least_body = back.depth + flat_least + inside_room
+    # Left to follow, a tile is as deep as the least that prints: the back's
+    # coil and the face's side by side, behind the hanger's groove when it has
+    # one, and the Weaves' and Images' deepest press (requested 2026-12-08:
+    # the shallowest wall covering possible).  A one-line tile is its one
+    # coil and that press.
+    own_body = back.body + swing_in if job.design == "line" else least_body
     if typed_body is None or job.design == "line":
         # A one-line tile has no depth of its own to type.
         body = own_body
     else:
         body = typed_body
         if body < least_body - 1e-9:
+            least = _least(least_body / grow)
             problems.append(
-                f"With these Weaves and Images a tile needs a depth of at least "
-                f"{_least(least_body / grow)} mm."
+                f"A flat tile with its edge closed, or Ribs or Solid inside, needs a depth of "
+                f"at least {least} mm, for a coil between its face and its back."
+                if inside_room and not outlined
+                else f"A wall cut to an outline needs a depth of at least {least} mm, so the "
+                "narrow tips of its cut tiles have room for a ring of clay."
+                if inside_room and job.outline != "rectangle"
+                else f"A wall with openings needs a depth of at least {least} mm, so the narrow "
+                "tips of the pieces cut round them have room for a ring of clay."
+                if inside_room and opens
+                else f"These tiles in steps need a depth of at least {least} mm, so the narrow "
+                "tips of the pieces cut to fit where the sizes meet have room for a ring of clay."
+                if inside_room
+                else f"With these Weaves and Images a tile needs a depth of at least {least} mm."
                 if swing_in > 0.0
-                else f"This tile design needs a depth of at least {_least(least_body / grow)} mm."
+                else f"This tile design needs a depth of at least {least} mm."
             )
             body = least_body
     # The least the middle of the face's coil comes out from the wall.  A
     # one-line tile's is half a coil, and as far again as the Weaves and
-    # Images press its line in.
-    floor = half + swing_in if job.design == "line" else back.depth + half + coil
+    # Images press its line in.  A tile kept a coil deeper for its inside or
+    # its cut tips keeps that coil clear of the face too, so the Weaves and
+    # Images never press into it.
+    floor = half + swing_in if job.design == "line" else back.depth + half + coil + inside_room
 
     if rise < 4.0 * job.layer_mm - 1e-9:
         problems.append(
@@ -1210,17 +1695,24 @@ def _plan_wall(relief: Relief, job: TileJob) -> WallPlan:
     bounds = load_profile(job.profile).work_bounds
     bed_x = bounds.max_x - bounds.min_x
     bed_y = bounds.max_y - bounds.min_y
-    if rise > bounds.max_z + 1e-6:
-        problems.append(
-            f"A tile prints standing {_over(rise)} mm tall, more than this printer's "
-            f"{bounds.max_z:.0f} mm. " + ("Use more rows." if upright else "Use more tiles across.")
-        )
-    if length > bed_x - BED_MARGIN_MM + 1e-6:
-        problems.append(
-            f"A tile is {_over(length)} mm long on the bed. Keep every tile at least an inch "
-            f"(25.4 mm) shorter than this printer's {bed_x:.0f} mm bed. "
-            + ("Use more tiles across." if upright else "Use more rows.")
-        )
+    if alternates(job) and shaped is not None and shaped.tiles:
+        # The bed is checked on every edge a tile stands on (requested
+        # 2026-12-08): a tile that is not square is a different length on its
+        # other edge, and the refusal names the edge that doesn't fit.
+        problems.extend(_bed_on_edges(shaped.tiles, bounds, bed_x, job.stand_on))
+    else:
+        if rise > bounds.max_z + 1e-6:
+            problems.append(
+                f"A tile prints standing {_over(rise)} mm tall, more than this printer's "
+                f"{bounds.max_z:.0f} mm. "
+                + ("Use more rows." if upright else "Use more tiles across.")
+            )
+        if length > bed_x - BED_MARGIN_MM + 1e-6:
+            problems.append(
+                f"A tile is {_over(length)} mm long on the bed. Keep every tile at least an inch "
+                f"(25.4 mm) shorter than this printer's {bed_x:.0f} mm bed. "
+                + ("Use more tiles across." if upright else "Use more rows.")
+            )
     # A one-line tile's brackets run back behind its face on the bed too.
     on_bed = body + relief_depth + swing_out
     if job.design == "line" and job.brackets:
@@ -1237,49 +1729,185 @@ def _plan_wall(relief: Relief, job: TileJob) -> WallPlan:
         )
 
     outline = None
+    outline_parts: tuple[FloatArray, ...] = ()
     left_out: tuple[str, ...] = ()
     joined: tuple[str, ...] = ()
-    if job.outline != "rectangle" and shaped is not None:
+    noted = False
+    row_backs: tuple[FloatArray | None, ...] = ()
+    row_seats: tuple[float | None, ...] = ()
+    # The wall's openings as they cut it, and what was said of them; the tiles
+    # left out (requested 2026-12-08, clayline.wall_openings).
+    holes_cut: tuple[tuple[FloatArray, tuple[int, ...]], ...] = ()
+    opening_cut = None
+    opening_says: dict[int, str] = {}
+    gapped = None
+
+    def take_gaps() -> None:
+        # The potter's gaps, last, once every cut and join is made, and before
+        # each row's rail is placed: a tile left out leaves every count.
+        nonlocal shaped, gapped
+        if job.gaps and shaped is not None and not problems:
+            from clayline import wall_openings
+
+            gapped = wall_openings.leave_out(shaped.tiles, job.gaps, wall_w, wall_h, joint)
+            if not gapped.tiles:
+                # Every tile left out leaves nothing to save: said in place.
+                problems.append(wall_openings.ALL_LEFT_OUT)
+                return
+            shaped = replace(shaped, tiles=gapped.tiles)
+
+    if cut_now and shaped is not None:
         # Every tile cut by the wall's outline, once the whole tiles are known
-        # to print and their hanger is worked out (docs/plan-wall-outlines.md).
+        # to print and their hanger is worked out (docs/plan-wall-outlines.md),
+        # and then by its openings (requested 2026-12-08).
         from clayline import wall_outlines
 
-        outline, why = wall_outlines.outline_points(relief, job, wall_w, wall_h, grow)
-        if why is not None:
-            problems.append(why)
-        elif not problems:
-            cut = wall_outlines.cut_wall(
-                job,
-                shaped.tiles,
-                outline,
-                joint=joint,
-                grow=grow,
-                bed=(bed_x - BED_MARGIN_MM, bounds.max_z),
+        why = None
+        if job.outline != "rectangle":
+            parts, why = (
+                early_outline
+                if early_outline is not None
+                else wall_outlines.outline_points(relief, job, wall_w, wall_h, grow)
             )
-            problems.extend(cut.problems)
-            sizes_backs = backs
-
-            def own_back(size: int) -> FloatArray | None:
-                return sizes_backs[size] if sizes_backs else back.points
-
-            note = (
-                wall_outlines.flat_note(
+            if why is not None:
+                problems.append(why)
+            else:
+                assert parts is not None
+                outline = parts[0]
+                # An outline of shapes that don't touch is in parts: each part's
+                # tiles are cut by it (requested 2026-12-08).
+                outline_parts = parts if len(parts) > 1 else ()
+        if why is None and not problems:
+            bed_pair = (bed_x - BED_MARGIN_MM, bounds.max_z)
+            said: list[str] = []
+            if cut_first:
+                # Cut as they were laid: the pieces the planner left out at the
+                # outline and joined there.
+                left_out, joined = shaped.left_out, shaped.joined
+            elif job.outline != "rectangle":
+                cut = wall_outlines.cut_wall(
                     job,
-                    cut.tiles,
-                    lambda tile: wall_outlines.keeps_groove(job, tile, own_back, grow),
+                    shaped.tiles,
+                    outline_parts or outline,
+                    joint=joint,
+                    grow=grow,
+                    bed=bed_pair,
                 )
-                if job.design in HANGERS
-                else ""
-            )
+                problems.extend(cut.problems)
+                said.extend(cut.warnings)
+                shaped = replace(shaped, tiles=cut.tiles)
+                left_out, joined = cut.left_out, cut.joined
+            if job.openings and not problems:
+                import shapely
+                from shapely.geometry.polygon import orient
+
+                from clayline import wall_openings
+
+                wall_shape = (
+                    shapely.box(0.0, 0.0, wall_w, wall_h)
+                    if outline is None
+                    else shapely.union_all(
+                        [shapely.Polygon(ring) for ring in (outline_parts or (outline,))]
+                    )
+                )
+                walls = wall_openings.opened(job, wall_shape, wall_w, wall_h, grow)
+                problems.extend(walls.problems)
+                said.extend(walls.warnings)
+                opening_says.update(walls.says)
+                if not walls.problems and walls.holes:
+                    opening_cut = wall_openings.cut(
+                        job,
+                        shaped.tiles,
+                        walls,
+                        joint=joint,
+                        grow=grow,
+                        bed=bed_pair,
+                        hollow=wall_openings.hollow(job, body),
+                    )
+                    problems.extend(opening_cut.problems)
+                    said.extend(opening_cut.warnings)
+                    for number, words in opening_cut.says.items():
+                        opening_says.setdefault(number, words)
+                    if not opening_cut.tiles and not opening_cut.problems:
+                        problems.append(wall_openings.NO_WALL)
+                    shaped = replace(shaped, tiles=opening_cut.tiles)
+                    holes_cut = tuple(
+                        (
+                            np.asarray(orient(part, 1.0).exterior.coords, dtype=np.float64)[:-1],
+                            hole.members,
+                        )
+                        for hole in walls.holes
+                        for part in getattr(
+                            hole.shape.intersection(wall_shape),
+                            "geoms",
+                            [hole.shape.intersection(wall_shape)],
+                        )
+                        if part.geom_type == "Polygon" and part.area > 1e-3
+                    )
             if graded_flat_later is not None and any(
-                tile.size and own_back(tile.size) is None for tile in cut.tiles
+                tile.size and backs[tile.size] is None for tile in shaped.tiles
             ):
-                warnings.append(graded_flat_later(cut.tiles))
-            warnings.extend(cut.warnings)
-            if note:
-                warnings.append(note)
-            shaped = replace(shaped, tiles=cut.tiles)
-            left_out, joined = cut.left_out, cut.joined
+                warnings.append(graded_flat_later(shaped.tiles))
+            warnings.extend(said)
+            take_gaps()
+            # The part tiles too short for the groove are named once the
+            # rows' rails are placed and the plan is made (below); a wall cut
+            # to its outline as it was laid, and by no opening, named them
+            # with its hanger (above).
+            noted = cut_later and job.design in HANGERS
+            cut_tiles = shaped.tiles
+            if kept_why and cut_later:
+                # Only the tiles the outline keeps whole are named as kept on
+                # the chosen edge: a piece stands where the piece rules put it.
+                whole_kept = {tile.name for tile in cut_tiles if tile.cut_from is None}
+                kept_why = tuple(item for item in kept_why if item[0] in whole_kept)
+            if (
+                cut_later
+                and job.design in HANGERS
+                and upright_back is not None
+                and upright_back.seat is not None
+                and job.rail_up_mm is None
+                and not backs
+            ):
+                # Each row's rail where the most of its tiles and part tiles
+                # keep a groove: lower in a row the outline cuts from above,
+                # where it stays where nothing is cut (requested 2026-12-08).
+                seats = wall_outlines.rail_rows(
+                    job,
+                    cut_tiles,
+                    grow,
+                    upright_back,
+                    tile_h,
+                    body + relief_depth + swing_out,
+                    bed=(bed_x - BED_MARGIN_MM, bounds.max_z),
+                )
+                if any(seat is not None for seat in seats):
+                    row_seats = seats
+                    row_backs = tuple(
+                        None
+                        if seat is None
+                        else (
+                            _turned(_placed(job, tile_h, grow, seat), tile_h)
+                            if job.stand_on == "right"
+                            else _placed(job, tile_h, grow, seat)
+                        ).points
+                        for seat in seats
+                    )
+
+    if not cut_now:
+        if job.openings:
+            # Openings that miss the wall cut nothing, and say where they are
+            # beside them and in the list (requested 2026-12-08).
+            import shapely
+
+            from clayline import wall_openings
+
+            missed = wall_openings.opened(
+                job, shapely.box(0.0, 0.0, wall_w, wall_h), wall_w, wall_h, grow
+            )
+            warnings.extend(missed.warnings)
+            opening_says.update(missed.says)
+        take_gaps()
 
     # No finer than the tiles are sampled, so a small wall reads means, not single cells.
     heights = np.asarray(relief.heights, dtype=np.float64)
@@ -1288,7 +1916,8 @@ def _plan_wall(relief: Relief, job: TileJob) -> WallPlan:
         heights = _shrunk(heights, 2)
         cell = wall_w / heights.shape[1]
 
-    return WallPlan(
+    later = shaped.warnings if shaped is not None else ()
+    plan = WallPlan(
         job=job,
         relief=relief,
         grow=grow,
@@ -1306,17 +1935,243 @@ def _plan_wall(relief: Relief, job: TileJob) -> WallPlan:
         rail_seat=rail_seat,
         heights=heights,
         problems=tuple(problems),
-        warnings=tuple(warnings) + (shaped.warnings if shaped is not None else ()),
+        warnings=tuple(warnings) + later,
         design_asked=design_asked,
         hanger_needs=hanger_needs,
         tiles=shaped.tiles if shaped is not None and not problems else (),
         whole=shaped.whole if shaped is not None else None,
         backs=backs,
         rail_seats=rail_seats,
+        row_backs=row_backs,
+        row_seats=row_seats,
+        rail_up_note=rail_up_note,
         outline=outline,
         left_out=left_out,
         joined=joined,
+        outline_parts=outline_parts,
+        kept=tuple(name for name, _kind, _side in kept_why),
+        kept_says=_kept_says(job, kept_why, grow),
+        holes=holes_cut,
+        opening_split=opening_cut.split if opening_cut is not None else (),
+        opening_joined=opening_cut.joined if opening_cut is not None else (),
+        opening_covered=opening_cut.covered if opening_cut is not None else (),
+        opening_says=tuple(sorted(opening_says.items())),
+        gap_tiles=gapped.gaps if gapped is not None and not problems else (),
+        gap_numbers=gapped.numbers if gapped is not None and not problems else (),
+        gaps_gone=gapped.gone if gapped is not None else (),
+        gap_held=gapped.held if gapped is not None and not problems else (),
     )
+    if (
+        plan.tiles
+        and alternates(job)
+        and not graded
+        and job.shape == "rectangle"
+        and job.outline == "rectangle"
+        and not plan.holes
+        and not job.gaps
+    ):
+        # A plain grid's tiles are each built as the wall stood wholly on the
+        # tile's own edge builds it, so each is byte for byte that wall's tile
+        # (requested 2026-12-08).
+        own = {
+            edge: _plan_wall(relief, replace(job, stand_on=edge, alternate="off"))
+            for edge in sorted({tile.edge for tile in plan.tiles})
+        }
+        plan = replace(plan, edge_plans=tuple(own.items()))
+    if noted:
+        from clayline import wall_outlines
+
+        # Each cut piece on the upright edge it hangs from, once each row's
+        # rail is placed (requested 2026-12-08).
+        plan = replace(
+            plan, tiles=wall_outlines.restand(plan, (bed_x - BED_MARGIN_MM, bounds.max_z))
+        )
+        # The part tiles at the outline too short for the groove, once each
+        # row's rail is placed (requested 2026-12-07 and 2026-12-08).
+        note = wall_outlines.flat_note(
+            job, plan.tiles, lambda tile: wall_outlines.keeps_groove(plan, tile)
+        )
+        if note and job.openings:
+            # The pieces an opening cut are "at the openings", never "at the
+            # outline", and a rectangle wall's own part tiles are at its
+            # edges (requested 2026-12-08).
+            from clayline import wall_openings
+
+            note = wall_openings.flat_notes(
+                plan, lambda tile: wall_outlines.keeps_groove(plan, tile)
+            )
+        if note:
+            plan = replace(plan, warnings=(*warnings, note, *later))
+    asks_steps = "same" in job.weave_lays or "same" in job.image_lays or bool(job.tile_settings)
+    if asks_steps and not smooth and not plan.problems:
+        from clayline.same_pattern import lattice_of
+
+        lay = lattice_of(plan)
+        plan = replace(plan, lay=lay)
+        if plan.edge_plans:
+            # Every tile reads the pattern on the wall's one pair of steps, the
+            # ones it was nudged to, whichever edge it is built standing on
+            # (requested 2026-12-08).
+            plan = replace(
+                plan,
+                edge_plans=tuple((edge, replace(own, lay=lay)) for edge, own in plan.edge_plans),
+            )
+    return _softened_said(plan)
+
+
+# How far, fired, the relief near a slanted side must be moved as it prints
+# before the wall says it is softened: the half millimetre the sheet counts
+# as a change when it says how much the relief was eased.
+_SOFTENED_MM = 0.5
+# What every line saying so has in it, whichever planner said it.
+_SOFTENED_WORDS = "softened as they print"
+
+
+def _softened_said(plan: WallPlan) -> WallPlan:
+    """The plan with each line saying the relief near the tiles' slanted sides
+    is softened kept only where it is true of the print (requested 2026-12-09:
+    no false warnings).  The planners say it wherever a side leans past the
+    free share of what a layer can step; it is true only where the relief
+    near such a side is moved by the lean as it prints, so a blank wall or a
+    flat relief never says it.  The pieces where the tile sizes meet, and
+    the part tiles at an outline, are measured for their own lines; every
+    other line is the whole wall's."""
+
+    said = [line for line in plan.warnings if _SOFTENED_WORDS in line]
+    if not said:
+        return plan
+    if plan.relief_depth <= 0.0 or not float(np.ptp(plan.heights)) > 0.0:
+        # Nothing on a blank wall or a flat relief to soften, refused or not.
+        return replace(plan, warnings=tuple(line for line in plan.warnings if line not in said))
+    if plan.problems or not plan.tiles:
+        # A refused wall prints nothing to measure; its lines stand as said.
+        return plan
+    from clayline import shaped_tiles as st
+
+    # The lines speak of the sides that lean past the free share of what a
+    # layer can step, as the planners say them; only such a side stepping out
+    # past the layer below holds the relief near it back.  The steepest are
+    # measured first, and a line is kept at the first piece found softened.
+    free = st._FREE_SHARE * st.lean_reach(plan.job) + 1e-9
+    steps = {k: st.outward_step(plan, tile) for k, tile in enumerate(plan.tiles)}
+    found: dict[int, bool] = {}
+
+    def softened(index: int) -> bool:
+        if index not in found:
+            found[index] = steps[index] > free and (
+                plan.fired(st.side_softened(plan, plan.tiles[index])) > _SOFTENED_MM + 1e-9
+            )
+        return found[index]
+
+    def true_of(line: str) -> bool:
+        if line.startswith(("Some pieces where the tile sizes meet", "Some pieces at the outline")):
+            # A wall in steps of a shape cut to fit (clayline.graded_shapes).
+            measured = [k for k, tile in enumerate(plan.tiles) if tile.cut_from is not None]
+        elif line.startswith("Some part tiles at the outline"):
+            # The pieces an outline cut (clayline.wall_outlines.cut_wall).
+            measured = [
+                k for k, tile in enumerate(plan.tiles) if tile.part or tile.cut_from is not None
+            ]
+        else:
+            measured = list(range(len(plan.tiles)))
+        return any(softened(k) for k in sorted(measured, key=lambda k: (-steps[k], k)))
+
+    kept = tuple(line for line in plan.warnings if line not in said or true_of(line))
+    return plan if kept == plan.warnings else replace(plan, warnings=kept)
+
+
+def _fits_edge(job: TileJob, edge: str, width: float, height: float) -> tuple[bool, bool]:
+    """Whether a tile this size, standing on ``edge``, has four coils along its
+    layers and four layers up, as every tile needs to print."""
+
+    along, rise = (width, height) if edge in ("bottom", "top") else (height, width)
+    return along >= 4.0 * job.coil_mm - 1e-9, rise >= 4.0 * job.layer_mm - 1e-9
+
+
+def _own_edges(
+    job: TileJob, tiles: Sequence[Tile]
+) -> tuple[tuple[Tile, ...], tuple[tuple[str, str, float], ...]]:
+    """The tiles with every whole tile too small to print on its place's edge
+    standing on the chosen edge instead, and for each of those its name, which
+    rule it fails (``coil`` along its layers, ``rise`` up them) and the size
+    that fails it (requested 2026-12-08).  Part tiles were stood by the piece
+    rules."""
+
+    judged = []
+    kept: list[tuple[str, str, float]] = []
+    for tile in tiles:
+        if tile.edge != job.stand_on and not tile.part:
+            _left, _bottom, width, height = tile.box
+            along_ok, rise_ok = _fits_edge(job, tile.edge, width, height)
+            if not (along_ok and rise_ok):
+                upright = tile.edge in ("bottom", "top")
+                if not along_ok:
+                    kept.append((tile.name, "coil", width if upright else height))
+                else:
+                    kept.append((tile.name, "rise", height if upright else width))
+                tile = replace(tile, edge=job.stand_on)
+        judged.append(tile)
+    return tuple(judged), tuple(kept)
+
+
+def _kept_says(job: TileJob, kept: Sequence[tuple[str, str, float]], grow: float) -> str:
+    """The sentence naming how many whole tiles stand on the chosen edge too,
+    and why, or empty for none (requested 2026-12-08)."""
+
+    if not kept:
+        return ""
+    turned = TURNED_EDGE[job.stand_on]
+    upright = turned in ("bottom", "top")
+    count = len(kept)
+    many = "tiles stand" if count != 1 else "tile stands"
+    them = "they are" if count != 1 else "it is"
+    kinds = {kind for _name, kind, _side in kept}
+    sides = sorted({round(side / grow, 6) for _name, _kind, side in kept})
+    if kinds == {"coil"}:
+        words = "wide" if upright else "tall"
+        size = f"{_short(sides[0])} mm {words}, " if len(sides) == 1 else ""
+        why = f"{them} {size}too small to print with a {job.coil_mm:g} mm coil"
+    elif kinds == {"rise"}:
+        words = "tall" if upright else "wide"
+        size = f"{_short(sides[0])} mm {words}, " if len(sides) == 1 else ""
+        why = f"{them} {size}too short to stand four layers tall"
+    else:
+        why = f"{them} too small to print"
+    return (
+        f"{count:,} {many} on {'their' if count != 1 else 'its'} {job.stand_on} edge too: on "
+        f"{'their' if count != 1 else 'its'} {turned} edge {why}."
+    )
+
+
+def _bed_on_edges(tiles: Sequence[Tile], bounds: Any, bed_x: float, chosen: str) -> list[str]:
+    """Each edge's refusal when a tile standing on it does not fit the printer,
+    naming the edge (requested 2026-12-08).  On the edge a quarter turn from
+    the ``chosen`` one, the tiles stand there only for Alternate, so the
+    refusal offers turning it off too."""
+
+    problems = []
+    for edge in EDGES:
+        on = [tile.box for tile in tiles if tile.edge == edge]
+        if not on:
+            continue
+        upright = edge in ("bottom", "top")
+        length = max(width if upright else height for _l, _b, width, height in on)
+        rise = max(height if upright else width for _l, _b, width, height in on)
+        off = "" if edge == chosen else ", or turn Alternate off"
+        if rise > bounds.max_z + 1e-6:
+            problems.append(
+                f"On their {edge} edge the tiles print standing {_over(rise)} mm tall, more than "
+                f"this printer's {bounds.max_z:.0f} mm. "
+                + ("Use more rows" if upright else "Use more tiles across")
+                + f"{off}."
+            )
+        if length > bed_x - BED_MARGIN_MM + 1e-6:
+            problems.append(
+                f"On their {edge} edge the tiles are {_over(length)} mm long on the bed. Keep "
+                f"every tile at least an inch (25.4 mm) shorter than this printer's {bed_x:.0f} "
+                "mm bed. " + ("Use more tiles across" if upright else "Use more rows") + f"{off}."
+            )
+    return problems
 
 
 def wall_tiles(plan: WallPlan) -> tuple[Tile, ...]:
@@ -1675,7 +2530,13 @@ def build_tile(plan: WallPlan, row: int, column: int) -> TileMesh:
     if plan.tiles:
         from clayline.shaped_tiles import build_piece
 
-        return build_piece(plan, plan.tile_at(row, column))
+        tile = plan.tile_at(row, column)
+        own = dict(plan.edge_plans).get(tile.edge)
+        if own is not None:
+            # A plain grid with Alternate on: the tile as the wall stood wholly
+            # on its edge builds it (requested 2026-12-08).
+            return build_tile(own, row, column)
+        return build_piece(plan, tile)
     job = plan.job
     if not (0 <= row < job.rows and 0 <= column < job.columns):
         raise ValueError("That tile is not on this wall.")
@@ -1695,12 +2556,22 @@ def build_tile(plan: WallPlan, row: int, column: int) -> TileMesh:
     moved = float(np.abs(front - designed[:, 0, :]).max())
     from clayline.wall_pattern import WallTileFrame, frame_note
 
+    left, bottom = plan.tile_left(column), plan.tile_bottom(row)
+    wall_w, wall_h = plan.wall_w, plan.wall_h
+    if plan.laying is not None:
+        # The same pattern on every tile (requested 2026-12-08): its cell,
+        # when all it lays is the same on every tile (2026-12-09).
+        from clayline.same_pattern import pattern_frame
+
+        left, bottom, wall_w, wall_h = pattern_frame(
+            plan, plan.tile_name(row, column), left, bottom
+        )
     note = frame_note(
         WallTileFrame(
-            left=plan.tile_left(column),
-            bottom=plan.tile_bottom(row),
-            wall_w=plan.wall_w,
-            wall_h=plan.wall_h,
+            left=left,
+            bottom=bottom,
+            wall_w=wall_w,
+            wall_h=wall_h,
             floor=plan.floor,
             coil=job.coil_mm,
             edge=job.stand_on,
@@ -1934,6 +2805,8 @@ def export_tiles(
     progress: Callable[[int, int], None] | None = None,
     print_file: Callable[[TileMesh, str, bytes], tuple[bytes, int] | None] | None = None,
     pattern: Any | None = None,
+    counter: Any | None = None,
+    wall_file: Callable[[], str | None] | None = None,
 ) -> dict[str, Any]:
     """Write every tile of the wall into ``folder``, with a sheet that maps them.
 
@@ -1948,10 +2821,21 @@ def export_tiles(
     as the coil is laid, so they are in the print files alone: a tile's own
     file is the plain tile.  The picture shows them, and the sheet says so.
 
+    ``counter``, a :class:`clayline.wall_clay.ClayCounter` for this wall, is
+    filled while the picture is drawn, so every tile's clay and printing time
+    is known even with no print file; the sheet's list of tiles gives them as
+    about so much (requested 2026-12-08).
+
+    ``wall_file``, when given, is asked once the tiles are written for the
+    name of the wall's project file in ``folder``, or ``None`` when it is not
+    there; the sheet names it, so the folder is enough to make any tile again
+    (requested 2026-12-08).
+
     Returns the folder, the tiles written (name, row, column, file, print file,
     its warnings and facts), and the names of the sheet and of the picture of
     the wall.  ``clay`` is the print files' clay and printing time added up
-    (:func:`clay_totals`), or None when no print file gave them.
+    (:func:`clay_totals`), or None when no print file gave them; ``counted``
+    is ``counter``'s figures (each tile's by name), or None without one.
     """
 
     if file_type not in FILE_TYPES:
@@ -1971,6 +2855,17 @@ def export_tiles(
         else [(row, column) for row in range(job.rows) for column in range(job.columns)]
     )
     total = len(places)
+    groups: list[dict[str, Any]] | None = None
+    if plan.laying is not None:
+        # The same pattern on every tile (requested 2026-12-08), or tiles with
+        # settings of their own (2026-12-09): tiles that are the same share one
+        # file and one print file, and each prints with its own pattern.
+        from clayline.same_pattern import write_groups
+
+        written, figures, groups = write_groups(
+            plan, target, places, file_type=file_type, progress=progress, print_file=print_file
+        )
+        places = []
     for row, column in places:
         tile = build_tile(plan, row, column)
         path = target / f"{stem}-{tile.name}.{file_type}"
@@ -2002,9 +2897,10 @@ def export_tiles(
         )
         if progress is not None:
             progress(len(written), total)
-    look = wall_look(plan, pattern=pattern)
+    look = wall_look(plan, pattern=pattern, clay=counter)
     picture = png_bytes(shaded(look["surface"], look["cell"], look["lines"]))
     clay = clay_totals(figures)
+    counted = None if counter is None else counter.totals()
     picture_name = f"{stem}-wall.png"
     sheet_name = f"{stem}-tile-sheet.html"
     (target / picture_name).write_bytes(picture)
@@ -2022,10 +2918,14 @@ def export_tiles(
             warned=[tile["name"] for tile in written if tile["print_warnings"]],
             patterned=pattern is not None,
             clay=clay,
+            per_tile=figures,
+            counted=counted,
+            wall_file=None if wall_file is None else wall_file(),
+            groups=groups,
         ),
         encoding="utf-8",
     )
-    return {
+    answer = {
         "folder": str(target),
         "tiles": written,
         "sheet": sheet_name,
@@ -2033,7 +2933,11 @@ def export_tiles(
         "eased_mm": look["eased"],
         "eased_share": look["eased_share"],
         "clay": clay,
+        "counted": counted,
     }
+    if groups is not None:
+        answer["groups"] = groups
+    return answer
 
 
 def _length(mm: float) -> str:
@@ -2064,14 +2968,249 @@ def pattern_room(plan: WallPlan) -> tuple[float | None, float | None, float | No
     if job.design == "line" or job.body_depth_mm is None:
         brackets = job.bracket_mm * plan.grow if job.design == "line" and job.brackets else 0.0
         return None, None, max(0.0, bed - brackets - (plan.body - swing_in) - plan.relief_depth)
-    # The back's two coils, and the hanger's groove while one is asked for.
+    # The back's two coils, and the hanger's groove while one is asked for;
+    # on a flat tile, the coil kept for its inside or its cut tips too.
     needs = plan.hanger_needs
-    back = needs[1] - swing_in if needs is not None else 2.0 * job.coil_mm
+    back = needs[1] - swing_in if needs is not None else plan.floor + 0.5 * job.coil_mm
     return (
         max(0.0, plan.body - back),
         max(0.0, bed - plan.body - plan.relief_depth),
         None,
     )
+
+
+def _sheet_inside(job: TileJob) -> str:
+    """What the sheet says of a tile's inside: the wall's own, as Inside each
+    tile has it (requested 2026-12-08), and how to set Mesh Mode to match for
+    a tile's file loaded there by hand."""
+
+    def layers(count: int) -> str:
+        return f"{count} layer" + ("" if count == 1 else "s")
+
+    if job.interior == "solid":
+        laid, mesh = "solid clay all through", "Interior to Solid"
+    elif job.interior == "infill":
+        closed = (
+            f"{layers(job.bottom_layers)} closing the edge it stands on and "
+            f"{layers(job.roof_layers)} its last edge"
+            if job.bottom_layers or job.roof_layers
+            else "open at both edges"
+        )
+        laid = f"laid with ribs inside, {closed}"
+        mesh = (
+            f"Interior to Infill, Base layers to {job.bottom_layers} and Roof layers to "
+            f"{job.roof_layers}"
+        )
+    else:
+        closed = (
+            f"{layers(job.bottom_layers)} closing the edge it stands on"
+            if job.bottom_layers
+            else "open at both edges"
+        )
+        laid = f"hollow, {closed}"
+        mesh = f"Interior to Hollow and Bottom layers to {job.bottom_layers}"
+    more = ""
+    if job.vase and job.interior == "hollow":
+        more += " It prints as one unbroken line up the tile."
+        mesh += ", with Vase mode on"
+    if job.supports:
+        more += " Supports are built round it."
+        mesh += ", with Supports on"
+    return (
+        f"<li>Each tile is {laid}, as Inside each tile is set on the wall.{more} Opened with "
+        f"Open in Mesh Mode, a tile takes these settings with it; loaded there by hand, set "
+        f"{mesh}.</li>"
+    )
+
+
+def stand_off_printed(plan: WallPlan) -> dict[str, float]:
+    """How far a wall stands out from the wall it hangs on, and what makes that up.
+
+    Printed millimetres.  ``stands_out`` is the wall to the furthest point of
+    a tile's face.  It is ``back``, everything behind the face's deepest
+    press (the hanger's groove, which ``hanger`` gives alone, the back's
+    coils, any room kept inside, and the depth typed past the least), then
+    ``trough`` and ``crest``, how far the Weaves and Images press the face in
+    and push it out, and ``relief``, the relief's own depth.  ``least`` is the
+    shallowest Tile depth that prints on this wall, and ``least_back`` the
+    back's share of it.  ``flat_back`` and ``line_back`` are what the back
+    takes on a flat tile and on a one-line tile (requested 2026-12-08: the
+    shallowest wall covering possible).
+    """
+
+    job = plan.job
+    coil = job.coil_mm
+    trough = max(0.0, job.swing_in_mm)
+    crest = max(0.0, job.swing_out_mm)
+    # A flat tile with its edge closed, or Ribs or Solid inside, keeps a coil
+    # more; one cut to an outline, or cut to fit where sizes meet, keeps two
+    # (plan_wall).
+    filled = job.interior != "hollow" or job.bottom_layers > 0
+    from clayline.graded_shapes import own_path
+    from clayline.wall_openings import reach
+
+    outlined = (
+        job.outline != "rectangle"
+        or reach(job, plan.wall_w, plan.wall_h, plan.grow)
+        or (is_graded(job) and own_path(job))
+    )
+    flat_back = 2.0 * coil + (2.0 * coil if outlined else coil if filled else 0.0)
+    if plan.one_line:
+        least_back = plan.body - trough
+        hanger = 0.0
+    else:
+        least_back = plan.floor + 0.5 * coil
+        hanger = max(0.0, least_back - 2.0 * coil) if job.design in HANGERS else 0.0
+    return {
+        "stands_out": plan.body + plan.relief_depth + crest,
+        "back": plan.body - trough,
+        "hanger": hanger,
+        "trough": trough,
+        "crest": crest,
+        "relief": plan.relief_depth,
+        "least": least_back + trough,
+        "least_back": least_back,
+        "flat_back": flat_back,
+        "line_back": coil,
+    }
+
+
+def stand_off(plan: WallPlan) -> dict[str, float]:
+    """:func:`stand_off_printed`, fired."""
+
+    return {key: plan.fired(value) for key, value in stand_off_printed(plan).items()}
+
+
+def printed_across(job: TileJob, extent: float) -> float:
+    """A tile's size across its layers as it prints, printed: whole layers, the
+    first one layer up, and one more where half a layer or more of the tile
+    is left above the last (clayline.slice_form._top_layer_heights)."""
+
+    layer = job.layer_mm
+    count = math.floor(extent / layer + 1e-9)
+    if extent - count * layer >= 0.5 * layer - max(1e-9, abs(extent) * 1e-9):
+        count += 1
+    return count * layer
+
+
+def _printed_box(job: TileJob, tile: Tile) -> tuple[float, float, float, float]:
+    """A tile's left, bottom, right and top on the wall as it prints, printed:
+    its size across its layers rounds to whole layers from the edge on the bed."""
+
+    left, bottom, width, height = tile.box
+    if tile.edge in ("left", "right"):
+        across = printed_across(job, width)
+        if tile.edge == "right":
+            left += width - across
+        return left, bottom, left + across, bottom + height
+    across = printed_across(job, height)
+    if tile.edge == "top":
+        bottom += height - across
+    return left, bottom, left + width, bottom + across
+
+
+def turned_joints(plan: WallPlan) -> dict[str, Any] | None:
+    """With Alternate on (requested 2026-12-08): how much taller and wider the
+    turned tiles print than the tiles on the chosen edge, and the narrowest and
+    widest joints beside them, fired; None with Alternate off or no tile turned.
+
+    A tile's size across its layers rounds to whole layers, so a tile turned a
+    quarter rounds the other way.  Read from the sizes the slicer prints at,
+    the first layer one layer up."""
+
+    job = plan.job
+    if not alternates(job) or not plan.tiles:
+        return None
+    turned = TURNED_EDGE[job.stand_on]
+    on_turned = [tile for tile in plan.tiles if tile.edge == turned and tile.cut_from is None]
+    if not on_turned:
+        return None
+    taller = wider = 0.0
+    for tile in on_turned:
+        _left, _bottom, width, height = tile.box
+        if turned in ("bottom", "top"):
+            tall, wide = printed_across(job, height) - height, width - printed_across(job, width)
+        else:
+            tall, wide = height - printed_across(job, height), printed_across(job, width) - width
+        taller = tall if abs(tall) > abs(taller) else taller
+        wider = wide if abs(wide) > abs(wider) else wider
+    boxes = {id(tile): _printed_box(job, tile) for tile in plan.tiles}
+    by_left: dict[float, list[Tile]] = {}
+    by_bottom: dict[float, list[Tile]] = {}
+    for tile in plan.tiles:
+        left, bottom, _width, _height = tile.box
+        by_left.setdefault(round(left, 5), []).append(tile)
+        by_bottom.setdefault(round(bottom, 5), []).append(tile)
+    gaps = []
+    for tile in plan.tiles:
+        left, bottom, width, height = tile.box
+        mine = boxes[id(tile)]
+        for other in by_left.get(round(left + width + plan.joint, 5), ()):
+            o_left, o_bottom, _w, o_height = other.box
+            if (tile.edge == turned or other.edge == turned) and (
+                min(bottom + height, o_bottom + o_height) - max(bottom, o_bottom) > 1e-6
+            ):
+                gaps.append(boxes[id(other)][0] - mine[2])
+        for other in by_bottom.get(round(bottom + height + plan.joint, 5), ()):
+            o_left, o_bottom, o_width, _h = other.box
+            if (tile.edge == turned or other.edge == turned) and (
+                min(left + width, o_left + o_width) - max(left, o_left) > 1e-6
+            ):
+                gaps.append(boxes[id(other)][1] - mine[3])
+    if not gaps:
+        return None
+    return {
+        "taller_fired": plan.fired(taller),
+        "wider_fired": plan.fired(wider),
+        "joints_fired": [plan.fired(min(gaps)), plan.fired(max(gaps))],
+    }
+
+
+def joint_words(joints: Mapping[str, Any] | None) -> str:
+    """The line beside Alternate about the joints at the turned tiles, or empty
+    when the turned tiles print the size of the rest (requested 2026-12-08)."""
+
+    if joints is None:
+        return ""
+    parts = []
+    taller, wider = joints["taller_fired"], joints["wider_fired"]
+    if abs(taller) >= 0.05:
+        parts.append(f"{abs(taller):.1f} mm {'taller' if taller > 0 else 'shorter'}")
+    if abs(wider) >= 0.05:
+        parts.append(f"{abs(wider):.1f} mm {'wider' if wider > 0 else 'narrower'}")
+    if not parts:
+        return ""
+    low, high = joints["joints_fired"]
+    if low < 0.05:
+        return (
+            f"The turned tiles come out {' and '.join(parts)}, so some of them meet the tile "
+            "beside them with no joint. A wider gap between tiles keeps a joint."
+        )
+    between = f"{low:.1f} mm" if f"{low:.1f}" == f"{high:.1f}" else f"{low:.1f} to {high:.1f} mm"
+    return (
+        f"The turned tiles come out {' and '.join(parts)}, so the joints beside them are {between}."
+    )
+
+
+def alternate_facts(plan: WallPlan) -> dict[str, Any]:
+    """What Alternate the edge it stands on does to a wall (requested 2026-12-08):
+    the choice, the edges, the tiles on each, those kept on the chosen edge and
+    why, and the joints beside the turned tiles."""
+
+    job = plan.job
+    turned = TURNED_EDGE[job.stand_on]
+    tiles = wall_tiles(plan)
+    joints = turned_joints(plan)
+    return {
+        "choice": job.alternate,
+        "edge": job.stand_on,
+        "turned_edge": turned,
+        "turned": [tile.name for tile in tiles if tile.edge == turned],
+        "kept": list(plan.kept),
+        "kept_says": plan.kept_says,
+        "joints": joints,
+        "joint_says": joint_words(joints),
+    }
 
 
 def wall_facts(plan: WallPlan) -> dict[str, Any]:
@@ -2141,14 +3280,25 @@ def wall_facts(plan: WallPlan) -> dict[str, Any]:
             # Tiles in steps each hang on a short rail of their own
             # (requested 2026-12-07), so the list has every piece.
             rail["pieces"] = rail_pieces(plan)
-        elif is_smooth(job) and plan.tiles:
+        elif (is_smooth(job) or _cut_to_fit(job)) and plan.tiles:
             # So does each tile that changes size smoothly and stands on an
             # upright edge; the rest are flat, and the sheet counts them
-            # (requested 2026-12-07).
+            # (requested 2026-12-07).  So does each tile of every other shape
+            # in steps whose band holds the groove (requested 2026-12-08).
             rail["pieces"] = rail_pieces(plan)
             rail["flat_tiles"] = len(plan.tiles) - len(rail["pieces"])
         else:
-            rail["top_edges_fired"] = [row * pitch + seat for row in range(job.rows)]
+            # A row whose rail was placed lower has its own height up its
+            # tiles (requested 2026-12-08).
+            rail["top_edges_fired"] = [
+                row * pitch
+                + (
+                    plan.fired(plan.row_seats[row])
+                    if plan.row_seats and plan.row_seats[row] is not None
+                    else seat
+                )
+                for row in range(job.rows)
+            ]
         # A cleat tile is offered up with its rail in the groove, then
         # lowered: the tip of its hook, two coils thick, starts above the
         # rail's top edge and ends this far below it.  A ledge's square
@@ -2158,6 +3308,24 @@ def wall_facts(plan: WallPlan) -> dict[str, Any]:
             if job.design == "cleat"
             else 0.0
         )
+        # Up the tile (requested 2026-12-08): how far up a whole tile, from
+        # its bottom edge, its rail's top edge sits, fired: the height typed
+        # when the tiles hold it, else auto's for the whole tiles (the
+        # biggest, on a wall of tiles in steps); each row's own where rows
+        # differ; and what is said beside the box, if anything.
+        rail["up_fired"] = seat
+        if plan.row_seats:
+            rail["rows_up_fired"] = [
+                plan.fired(own) if own is not None else seat for own in plan.row_seats
+            ]
+        if plan.rail_up_note:
+            rail["up_note"] = plan.rail_up_note
+        # The tallest rail every tile that hangs keeps its hook on, as the
+        # wood is cut (requested 2026-12-08): the line under the rail's boxes
+        # says it.
+        tallest = tallest_rail(plan)
+        if tallest is not None:
+            rail["tallest"] = tallest
         facts["rail"] = rail
     if job.shape != "rectangle":
         # Said for shaped walls only, so a wall of rectangles says what it said.
@@ -2185,44 +3353,128 @@ def wall_facts(plan: WallPlan) -> dict[str, Any]:
             facts["diamond_kind"] = job.diamond_kind
         from clayline.shaped_hangers import flat_need, rail_tops, takes_hanger
 
-        if "rail" in facts and plan.tiles and takes_hanger(job):
+        if (
+            "rail" in facts
+            and plan.tiles
+            and takes_hanger(job)
+            and not is_smooth(job)
+            and not _cut_to_fit(job)
+        ):
             # Each row's rail at its own band's top (requested 2026-12-07).
             # None for a row made flat all along: it needs no rail.
             facts["rail"]["top_edges_fired"] = [
                 None if top is None else plan.fired(top) for top in rail_tops(plan)
             ]
-        if facts["hanger_needs"] is not None and job.shape == "diamond" and takes_hanger(job):
+        if (
+            facts["hanger_needs"] is not None
+            and job.shape == "diamond"
+            and takes_hanger(job)
+            and not is_smooth(job)
+        ):
             # A wide diamond's groove runs along its flat at the points, so
             # the page's line names the flat it needs (requested 2026-12-07).
             asked = replace(job, design=plan.design_asked or job.design)
             facts["hanger_needs"]["point_flat_fired"] = plan.fired(flat_need(asked, plan.grow))
-    if job.outline != "rectangle":
-        # Said for a wall cut by an outline only (requested 2026-12-07), so a
-        # wall of the rectangle's outline says what it said.
-        facts["outline"] = job.outline
-        facts["parts"] = sum(1 for tile in plan.tiles if tile.part)
-        facts["left_out"] = list(plan.left_out)
-        facts["joined"] = list(plan.joined)
+    if alternates(job):
+        # Alternate the edge it stands on (requested 2026-12-08), said only
+        # when it is on, so every other wall says what it said.
+        facts["alternate"] = alternate_facts(plan)
         if plan.tiles:
+            from clayline.shaped_tiles import printed_rise
+
+            tallest = max(printed_rise(plan, tile) for tile in plan.tiles)
+            facts["layers"] = max(1, round(tallest / job.layer_mm))
+    if job.openings or job.gaps:
+        # Said for a wall with openings or tiles left out only (requested
+        # 2026-12-08), so every other wall says what it said.
+        from clayline import wall_openings
+
+        facts.update(wall_openings.facts(plan))
+    if job.outline != "rectangle" or plan.holes:
+        # Said for a wall cut by an outline only (requested 2026-12-07), or
+        # by openings (requested 2026-12-08), so every other wall says what
+        # it said.
+        # In the order they were said before openings, so an outline's facts
+        # answer byte for byte as they did.
+        if job.outline != "rectangle":
+            facts["outline"] = job.outline
+        facts["parts"] = sum(1 for tile in plan.tiles if tile.part)
+        if job.outline != "rectangle":
+            facts["left_out"] = list(plan.left_out)
+            facts["joined"] = list(plan.joined)
+        if plan.outline_parts:
+            # An outline of shapes that don't touch (requested 2026-12-08):
+            # where each part sits, fired from the wall's bottom left, and
+            # how many tiles it has.
+            from clayline.wall_outlines import parts_of
+
+            facts["outline_parts"] = [
+                {"across_fired": across, "up_fired": up, "tiles": len(names)}
+                for across, up, names in parts_of(plan)
+            ]
+        # Tiles that change size smoothly, and every other shape in steps,
+        # cut as they were laid (requested 2026-12-08): each stands at its
+        # own angle or on its own edge, read as it prints.
+        cut_first = is_smooth(job) or _cut_to_fit(job)
+        if plan.tiles and cut_first:
+            from clayline.shaped_tiles import printed_rise
+
+            tallest = max(printed_rise(plan, tile) for tile in plan.tiles)
+            facts["layers"] = max(1, round(tallest / job.layer_mm))
+        elif plan.tiles:
             from clayline.shaped_tiles import print_size
 
             tallest = max(print_size(tile.edge, tile.box)[1] for tile in plan.tiles)
             facts["layers"] = max(1, round(tallest / job.layer_mm))
         from clayline.shaped_hangers import takes_hanger
 
-        if "rail" in facts and plan.tiles and not plan.backs and not takes_hanger(job):
+        if (
+            "rail" in facts
+            and plan.tiles
+            and not plan.backs
+            and not takes_hanger(job)
+            and not cut_first
+        ):
             # A row whose every piece hangs without its groove needs no rail.
+            # (Hexagons, fish scales and wide diamonds say so by rail_tops.)
             from clayline.wall_outlines import keeps_groove
 
-            hung = {
-                tile.row
-                for tile in plan.tiles
-                if keeps_groove(job, tile, lambda _size: plan.back, plan.grow)
-            }
+            hung = {tile.row for tile in plan.tiles if keeps_groove(plan, tile)}
             facts["rail"]["top_edges_fired"] = [
                 top if row in hung else None
                 for row, top in enumerate(facts["rail"]["top_edges_fired"])
             ]
+        from clayline.shaped_hangers import takes_hanger as whole_rows
+
+        if (
+            "rail" in facts
+            and "top_edges_fired" in facts["rail"]
+            and (job.outline != "rectangle" or not whole_rows(job))
+        ):
+            # Hexagons, fish scales and wide diamonds cut by openings alone
+            # keep their whole-row rails, and the sheet says the rail shows
+            # through the openings (requested 2026-12-08).
+            # Each row's rail stops short of the outline, behind the layers
+            # that hold the whole groove (requested 2026-12-08): each
+            # stretch's left end from the wall's left edge, and its length.
+            # On every shape, so no rail runs behind a part tile with a flat
+            # back.
+            from clayline.wall_outlines import rail_runs
+
+            facts["rail"]["runs_fired"] = [
+                None
+                if spans is None
+                else [[plan.fired(start), plan.fired(end - start)] for start, end in spans]
+                for spans in rail_runs(plan)
+            ]
+        if "rail" in facts and plan.tiles and not cut_first:
+            # Part tiles hung by a hook shorter than they are wide take a dab
+            # of adhesive as well (requested 2026-12-08).
+            from clayline.wall_outlines import short_hooks
+
+            shorts = short_hooks(plan)
+            if shorts:
+                facts["rail"]["short_hooks"] = shorts
     if is_graded(job):
         # Said for tiles in steps only (requested 2026-12-07), so every other
         # wall says what it said.  ``tile_fired`` stays the biggest tile.
@@ -2230,17 +3482,219 @@ def wall_facts(plan: WallPlan) -> dict[str, Any]:
         facts["grow_point"] = [float(value) for value in job.grow_point or ()]
         facts["sizes_asked"] = job.sizes
         # The most sizes whose smallest still prints: what Sizes follows.
+        from clayline import graded_shapes
         from clayline.graded_tiles import most_sizes
 
-        facts["sizes_most"] = most_sizes(job, plan.pitch_u, plan.pitch_v, plan.joint)
+        cut_to_fit = graded_shapes.own_path(job)
+        # Every other shape in steps reads the job the wall was planned with,
+        # its hanger as asked, so Sizes on auto gives the number planned.
+        planned = replace(job, design=plan.design_asked or job.design) if cut_to_fit else job
+        if cut_to_fit and plan.outline is not None:
+            # Inside an outline (requested 2026-12-08), the number the wall
+            # was planned with there.
+            from clayline.wall_outlines import outline_region
+
+            facts["sizes_most"] = graded_shapes.sizes_most(
+                planned,
+                plan.pitch_u,
+                plan.pitch_v,
+                plan.joint,
+                outline_region(plan.outline_parts or (plan.outline,)),
+            )
+        else:
+            facts["sizes_most"] = most_sizes(planned, plan.pitch_u, plan.pitch_v, plan.joint)
         facts["sizes"] = graded_sizes(plan)
+        if cut_to_fit:
+            # The big tiles every other shape is laid from (requested
+            # 2026-12-08), so the page works out the steps while a place moves.
+            facts["steps_big"] = graded_shapes.big_facts(plan)
+        if size_fields.many(job):
+            # Any number of places of any kind (requested 2026-12-08); a wall
+            # of one dot says what it said.  A place keeps biggest the big
+            # tiles whose middles it holds.
+            from clayline.graded_tiles import big_middles
+
+            middles = (
+                graded_shapes.big_middles(plan)
+                if cut_to_fit
+                else big_middles(job, plan.pitch_u, plan.pitch_v, plan.joint)
+            )
+            facts.update(
+                size_fields.report(
+                    size_fields.fields_of(job), plan.wall_w, plan.wall_h, plan.grow, middles
+                )
+            )
     if is_smooth(job):
         # Said for tiles that change size smoothly only (requested
         # 2026-12-07).  ``tile_fired`` stays the biggest tile asked for.
         from clayline.smooth_tiles import smooth_facts
 
         facts.update(smooth_facts(plan))
+        if size_fields.many(job):
+            # The tiles' middles are where their names go.  A refused wall
+            # has no tiles, so no place is judged too small on it.
+            middles = (
+                [
+                    (
+                        sum(point[0] for point in tile.outline) / len(tile.outline),
+                        sum(point[1] for point in tile.outline) / len(tile.outline),
+                    )
+                    for tile in plan.tiles
+                ]
+                if plan.tiles
+                else None
+            )
+            facts.update(
+                size_fields.report(
+                    size_fields.fields_of(job), plan.wall_w, plan.wall_h, plan.grow, middles
+                )
+            )
+    if plan.holes and "places" in facts:
+        # A place whose middle an opening covers says so beside it
+        # (requested 2026-12-08).
+        from clayline import wall_openings
+
+        wall_openings.mark_places(plan, facts["places"])
     return facts
+
+
+def tallest_rail(plan: WallPlan) -> float | None:
+    """The tallest rail, as the wood is cut, on which every tile and part tile
+    of a wall of rectangles or level bricks that hangs now still keeps its hook
+    (requested 2026-12-08, plan section 12, part 3): a taller rail asks a taller
+    groove, reaching further down from the hook, and the tiles' height pays for
+    it.
+
+    A whole tile keeps its hook while it is as tall as the hanger needs
+    (:func:`_hanger`).  A part tile keeps it while its layers still hang with
+    the groove reaching that much further down (clayline.wall_outlines.lip_room),
+    its row's rail where it is: so while a row's own rail keeps the clay under
+    its groove that auto leaves (:func:`seat_span`), the wall's own rail stays
+    where it is (its tiles keep the full band above the hook), and a height
+    typed in Up the tile is still taken.  A taller rail never lets more pieces
+    hang at any height, so each row's rail then stays where it is.
+
+    Hexagons, fish scales and wide diamonds hang by the band their layers
+    share, the hook at the band's top whatever the rail: a tile that is not
+    cut keeps its hook while its band is as tall as the hanger needs, and a
+    part tile as above.  None for tiles that change size smoothly, and when
+    nothing hangs."""
+
+    job = plan.job
+    if plan.rail_seat is None or job.design not in HANGERS or plan.one_line:
+        return None
+    from clayline.shaped_hangers import takes_hanger
+    from clayline.wall_outlines import keeps_groove, lip_room, piece_groove
+
+    if is_smooth(job) or _cut_to_fit(job):
+        # Not worked out for every other shape in steps (requested
+        # 2026-12-08), so the line says nothing rather than name a rail too short.
+        return None
+    banded = takes_hanger(job)
+    if banded and (
+        job.shape == "diamond"
+        or (job.shape == "fish_scale" and any(tile.cut_from is not None for tile in plan.tiles))
+    ):
+        # Not worked out (checked 2026-12-08): fish scales cut by an outline
+        # still all hang 8 mm above the figure the band gives, and a wide
+        # diamond's flat is made as long as the hanger needs, so the line
+        # says nothing rather than name a rail too short.
+        return None
+    grow = plan.grow
+    coil = job.coil_mm
+    hook = _hook(job, grow)
+    rise = 0.0 if hook.notch else hook.thickness - hook.tip
+    if banded:
+        # Each tile's own band, the hanger laid in it as in a tile that tall
+        # (clayline.shaped_hangers.shaped_hanger), for every tile not cut by
+        # the outline that hangs now (requested 2026-12-08).
+        from clayline.shaped_hangers import band
+
+        heights = [
+            band(tile)[1] - band(tile)[0]
+            for tile in plan.tiles
+            if tile.cut_from is None and keeps_groove(plan, tile)
+        ]
+    elif plan.rail_seats:
+        # Each size that hangs, the biggest first (:func:`step_heights`).
+        heights = [
+            plan.pitch_v / 2.0**size - plan.joint
+            for size, seat in enumerate(plan.rail_seats)
+            if seat is not None
+        ]
+    else:
+        heights = [plan.tile_h]
+    # A whole tile's groove is the rail and the room over it, and the hook's
+    # slope below its top; a coil of clay above and below at the least.
+    below_hook = hook.need - 2.0 * coil - hook.opening
+    most = [(height - 2.0 * coil - hook.slack - below_hook) / grow for height in heights]
+    parts = []
+    for tile in plan.tiles:
+        if tile.cut_from is None:
+            continue
+        groove = piece_groove(plan, tile)
+        if groove is not None:
+            parts.append(job.rail_height_mm + lip_room(job, tile, groove) / grow)
+    if not most and not parts:
+        return None
+    # A height typed in Up the tile, and taken, stays taken: a coil of clay
+    # under the groove, whether or not the outline cuts any tile.
+    typed = (
+        not banded
+        and job.rail_up_mm is not None
+        and abs(plan.rail_seat - job.rail_up_mm * grow) < 1e-6
+    )
+    if typed:
+        most.append((plan.rail_seat - rise - hook.slack - coil - _FOLD_MM) / grow)
+    if parts and not banded and job.rail_up_mm is None and not plan.rail_seats:
+        # On auto a taller rail places each row's rail again where the most of
+        # its tiles keep a groove, so the tallest is found by placing them
+        # again, not by holding them where they are now, which named a rail
+        # 25 mm too short on the oval wall (checked 2026-12-08).
+        return max(job.rail_height_mm, _tallest_placed(plan, min(most)))
+    most += parts
+    return max(job.rail_height_mm, min(most))
+
+
+def _tallest_placed(plan: WallPlan, highest: float) -> float:
+    """The tallest rail, as the wood is cut, no taller than ``highest`` (what
+    the whole tiles allow), on which each row's rail placed again on auto
+    (clayline.wall_outlines.placed_rows) still hangs every part tile that
+    hangs now.  Halved to within a tenth of a millimetre or so, and only ever
+    a rail found to hang them all."""
+
+    from clayline import wall_outlines
+
+    job = plan.job
+    names = {
+        tile.name
+        for tile in plan.tiles
+        if tile.cut_from is not None and wall_outlines.piece_groove(plan, tile) is not None
+    }
+    layers = wall_outlines.piece_layers(job, plan.tiles, wall_outlines._bed(job))
+    furthest = wall_outlines.deepest(plan)
+
+    def holds(rail: float) -> bool:
+        asked = replace(job, rail_height_mm=rail)
+        back, _why = _hanger(asked, plan.tile_h, plan.grow)
+        if back is None or back.seat is None:
+            return False
+        _seats, hanging = wall_outlines.placed_rows(
+            asked, plan.tiles, plan.grow, back, plan.tile_h, furthest, layers
+        )
+        return names <= hanging
+
+    low = job.rail_height_mm
+    high = max(low, highest)
+    if holds(high):
+        return high
+    for _step in range(10):
+        middle = (low + high) / 2.0
+        if holds(middle):
+            low = middle
+        else:
+            high = middle
+    return low
 
 
 def rail_pieces(plan: WallPlan) -> list[dict[str, Any]]:
@@ -2255,8 +3709,12 @@ def rail_pieces(plan: WallPlan) -> list[dict[str, Any]]:
     from clayline.shaped_hangers import own_rail_top
 
     smooth = is_smooth(plan.job)
+    cut_to_fit = _cut_to_fit(plan.job)
     pieces = []
     for tile in plan.tiles:
+        if cut_to_fit and tile.angle is not None:
+            # A piece standing on a slanted side of its own has a flat back.
+            continue
         if tile.cut_from is not None:
             # A piece the wall's outline cut hangs on its whole tile's rail
             # only where it keeps that tile's groove (requested 2026-12-07).
@@ -2267,10 +3725,26 @@ def rail_pieces(plan: WallPlan) -> list[dict[str, Any]]:
         left, bottom, width, _height = tile.box
         if tile.cut_from is not None:
             # A cut piece keeps its whole tile's groove where the whole tile
-            # had it, so its rail is measured from the whole tile's bottom.
+            # had it, so its rail is measured from the whole tile's bottom,
+            # and runs only behind the layers that hold the whole groove, so
+            # it stops short of the outline (requested 2026-12-08).
             bottom = min(v for _u, v in tile.cut_from)
+            from clayline.wall_outlines import hook_run, piece_groove
+
+            run = hook_run(plan.job, tile, piece_groove(plan, tile))
+            if run is not None:
+                left, width = run[0], run[1] - run[0]
         if smooth:
             top = own_rail_top(plan, tile)
+        elif cut_to_fit:
+            # Every other shape in steps hangs by its band, a cut piece by
+            # its whole tile's (requested 2026-12-08).
+            whole = (
+                tile
+                if tile.cut_from is None
+                else replace(tile, outline=tile.cut_from, edge=plan.job.stand_on, cut_from=None)
+            )
+            top = own_rail_top(plan, whole)
         else:
             seat = plan.rail_seats[tile.size] if plan.rail_seats else None
             top = None if seat is None else bottom + seat
@@ -2298,9 +3772,15 @@ def graded_sizes(plan: WallPlan) -> list[dict[str, Any]]:
     too: ``halves`` says how many, and ``half_fired`` and ``half_printed`` their
     own size (requested 2026-12-07: each brick said at its own length)."""
 
+    from clayline.graded_shapes import own_path, sizes_of
+
     counts: dict[int, int] = {}
     halves: dict[int, int] = {}
-    bricks = plan.job.shape == "brick"
+    # Shapes cut to fit where sizes meet (requested 2026-12-08) say each size
+    # by its whole tile; level bricks keep their halves.
+    cut_to_fit = own_path(plan.job)
+    boxes = {step: (wide, tall) for step, wide, tall in sizes_of(plan)} if cut_to_fit else {}
+    bricks = plan.job.shape == "brick" and not cut_to_fit
     for tile in plan.tiles:
         counts[tile.size] = counts.get(tile.size, 0) + 1
         if bricks and tile.part:
@@ -2310,6 +3790,8 @@ def graded_sizes(plan: WallPlan) -> list[dict[str, Any]]:
         share = 2.0**level
         width = plan.pitch_u / share - plan.joint
         height = plan.pitch_v / share - plan.joint
+        if cut_to_fit:
+            width, height = boxes[level]
         size: dict[str, Any] = {
             "splits": level,
             "count": counts[level],
@@ -2321,7 +3803,7 @@ def graded_sizes(plan: WallPlan) -> list[dict[str, Any]]:
             size["halves"] = halves.get(level, 0)
             size["half_fired"] = [plan.fired(half), plan.fired(height)]
             size["half_printed"] = [half, height]
-        if plan.rail_seats:
+        if plan.rail_seats and level < len(plan.rail_seats):
             seat = plan.rail_seats[level]
             size["hung"] = seat is not None
             size["rail_up_fired"] = None if seat is None else plan.fired(seat)
@@ -2344,11 +3826,53 @@ def _rail_rows(rail: Mapping[str, Any]) -> str:
             for piece in rail["pieces"]
         )
     # A row made flat all along hangs on no rail, and its line says so
-    # (requested 2026-12-07).
+    # (requested 2026-12-07).  A row whose rail sits lower than the rest says
+    # how far up its tiles (requested 2026-12-08).
+    ups = rail.get("rows_up_fired", ())
+
+    def own(row: int, edge: float | None) -> str:
+        if edge is None or row >= len(ups) or abs(ups[row] - rail["up_fired"]) < 1e-6:
+            return ""
+        return f"<td>{escape(_length(ups[row]))} up its tiles</td>"
+
+    # On a wall cut by an outline each row's rail stops short of it
+    # (requested 2026-12-08), in one stretch or more.
+    runs = rail.get("runs_fired")
+
+    def cut(row: int, edge: float | None) -> str:
+        if edge is None or runs is None or row >= len(runs) or not runs[row]:
+            return ""
+        said = "; ".join(
+            f"{_length(left)} from the left, {_length(length)} long" for left, length in runs[row]
+        )
+        pieces = len(runs[row])
+        return f"<td>{escape(said if pieces == 1 else f'in {pieces} pieces: {said}')}</td>"
+
     return "".join(
         f"<tr><th>Row {row + 1}</th><td>"
-        f"{escape('Needs no rail' if edge is None else _length(edge))}</td></tr>"
+        f"{escape('Needs no rail' if edge is None else _length(edge))}</td>"
+        f"{own(row, edge)}{cut(row, edge)}</tr>"
         for row, edge in enumerate(rail["top_edges_fired"])
+    )
+
+
+def _short_hooks(rail: Mapping[str, Any]) -> str:
+    """The sheet's line naming the part tiles whose hook is shorter than they
+    are wide, which take a dab of adhesive as well (requested 2026-12-08)."""
+
+    from html import escape
+
+    names = list(rail.get("short_hooks", ()))
+    if not names:
+        return ""
+    if len(names) == 1:
+        return (
+            f"<p>Part tile {escape(names[0])} hangs by a hook shorter than it is wide: "
+            "give it a dab of adhesive on the back as well.</p>"
+        )
+    return (
+        f"<p>Part tiles {escape(_and(names))} hang by a hook shorter than they are wide: "
+        "give each a dab of adhesive on the back as well.</p>"
     )
 
 
@@ -2357,6 +3881,23 @@ def _rail_words(facts: Mapping[str, Any], wood: str) -> tuple[str, str]:
     each goes, for the sheet's Hanging part."""
 
     if "pieces" not in facts["rail"]:
+        if facts["rail"].get("runs_fired") is not None:
+            # A wall cut by an outline: each row's rail stops short of it
+            # (requested 2026-12-08).
+            # Or by openings (requested 2026-12-08).
+            short = (
+                "the outline"
+                if "outline" not in facts or "openings" not in facts
+                else "the outline and the openings"
+            )
+            if "outline" not in facts and "openings" in facts:
+                short = "the openings"
+            return (
+                f"Each row's {wood} stops short of {short}.",
+                f"<p>Where the top edge of each {wood} goes, measured up from the bottom edge "
+                f"of the bottom row of tiles, and where its left end goes, measured from the "
+                "left edge of the wall:</p>",
+            )
         return (
             f"One {wood} carries a whole row.",
             f"<p>Where the top edge of each {wood} goes, measured up from the bottom edge of "
@@ -2383,6 +3924,10 @@ def _rail_words(facts: Mapping[str, Any], wood: str) -> tuple[str, str]:
         )
         return carries, where
     carries = f"Each tile hangs on a short {wood} of its own, as long as the tile is wide."
+    if "outline" in facts:
+        # A part tile's runs only behind the layers that hold the whole
+        # groove (requested 2026-12-08).
+        carries = carries[:-1] + f"; a part tile's {wood} stops short of the outline."
     flat = [size for size in facts.get("sizes", ()) if size.get("hung") is False]
     if flat:
         count = sum(size["count"] for size in flat)
@@ -2398,6 +3943,27 @@ def _rail_words(facts: Mapping[str, Any], wood: str) -> tuple[str, str]:
     return carries, where
 
 
+def _fitted_tile_by_tile(laying: Any) -> bool:
+    """Whether a wall's own Weaves and Images really lay something tile by
+    tile: one is the same on every tile and not run across the wall because
+    it can't (requested 2026-12-09).  Tiles with settings of their own are
+    the sheet's other case."""
+
+    from clayline.wall_pattern import lays_anything
+
+    pattern = laying.wall().pattern
+    for view in pattern.weave_views():
+        alone = replace(view, extra_weaves=(), images=())
+        if alone.settings.wave_on and alone.settings.wall_cell and lays_anything(alone):
+            return True
+    base = replace(pattern, extra_weaves=(), images=())
+    base = replace(base, settings=replace(base.settings, wave_on=False))
+    return any(
+        image.enabled and image.wall_cell and lays_anything(replace(base, images=(image,)))
+        for image in pattern.images
+    )
+
+
 def tile_sheet_html(
     plan: WallPlan,
     look: dict[str, Any],
@@ -2408,6 +3974,10 @@ def tile_sheet_html(
     warned: Sequence[str] = (),
     patterned: bool = False,
     clay: Mapping[str, Any] | None = None,
+    per_tile: Mapping[str, Mapping[str, float]] | None = None,
+    counted: Mapping[str, Any] | None = None,
+    wall_file: str | None = None,
+    groups: Sequence[Mapping[str, Any]] | None = None,
 ) -> str:
     """One page to print and keep with the tiles: the map, the sizes, how to hang them.
 
@@ -2419,6 +3989,18 @@ def tile_sheet_html(
     files alone, and the sheet says where they are and where they are not.
     ``clay`` is the print files' clay and printing time added up
     (:func:`clay_totals`): given, the sheet lists them after the sizes.
+    ``per_tile`` is each print file's own figures by its tile's name, and
+    ``counted`` the wall's clay count (:class:`clayline.wall_clay.ClayCounter`'s
+    totals, each tile's by name): the sheet's list of every tile gives a
+    tile's print file's figures, or else the count's as about so much, and
+    with no print file's figures the count's totals stand in for ``clay``
+    (requested 2026-12-08).  ``wall_file`` is the name of the wall's project
+    file saved beside the tiles, when it is there: the sheet says to open it
+    to make a tile again (requested 2026-12-08).  ``groups`` are the files
+    tiles share when the pattern is the same on every tile
+    (:func:`clayline.same_pattern.write_groups`): the map marks each tile with
+    its file's letter, and the list of tiles is one row for each print file,
+    with a box for each tile it prints.
     """
 
     import base64
@@ -2426,6 +4008,19 @@ def tile_sheet_html(
 
     job = plan.job
     facts = wall_facts(plan)
+    # The letter of the file each tile shares, by tile name (requested 2026-12-08).
+    marks = {
+        name: str(group["letter"])
+        for group in groups or ()
+        if group.get("letter")
+        for name in group["tiles"]
+    }
+    shared = [group for group in groups or () if group.get("letter")]
+
+    def marked(tile_name: str) -> str:
+        mark = marks.get(tile_name)
+        return tile_name if mark is None else f"{tile_name} <b>{mark}</b>"
+
     name = escape(plan.relief.name)
     stem = escape(file_stem(plan))
     edge = job.stand_on
@@ -2451,30 +4046,96 @@ def tile_sheet_html(
             f"tall. The edge on the bed is the tile's {edge} edge on the wall, and each layer is "
             "one loop of clay.</li>"
         )
-        ribs = (
-            "<li>Hollow is enough for a small tile. For ribs inside a large one, choose Infill, "
-            "then Lines.</li>"
+        ribs = _sheet_inside(job)
+    # The pieces an opening cut are named on their own lines (requested
+    # 2026-12-08), never as pieces at the outline.
+    from clayline import wall_openings
+
+    opened = wall_openings.at_openings(plan)
+    own_tiles = [tile for tile in plan.tiles if tile.name not in opened]
+    if alternates(job):
+        # Every other tile or row stands on the edge a quarter turn from the
+        # chosen one (requested 2026-12-08); the map marks each.
+        standing = _alternate_standing(plan, facts["layers"])
+    elif (
+        plan.tiles
+        and job.openings
+        and job.outline == "rectangle"
+        and job.shape == "rectangle"
+        and not is_smooth(job)
+    ):
+        # Rectangles cut by openings alone: only their pieces stand otherwise.
+        pass
+    elif plan.tiles and is_smooth(job):
+        # Tiles that change size smoothly each stand on one of their own
+        # straight edges, a few degrees off upright or level on the wall
+        # (requested 2026-12-07).
+        standing = _smooth_standing(plan, facts["layers"])
+    elif plan.tiles and _cut_to_fit(job):
+        # Hexagons, triangles and leaning bricks in steps (requested
+        # 2026-12-08): whole tiles stand as a wall of them all the same does,
+        # and each piece cut to fit where sizes meet on a straight side of its
+        # own, by edge, or on a slanted side at its own angle.
+        whole = [t for t in plan.tiles if t.cut_from is None and t.angle is None and t.edge != edge]
+        if whole:
+            turned = ", ".join(f"<b>{escape(tile.name)}</b>" for tile in whole)
+            if job.shape == "triangle":
+                standing += (
+                    f"<li>These triangles point down and stand on their {whole[0].edge} edge "
+                    f"instead, their long side: {turned}.</li>"
+                )
+            elif job.shape == "brick":
+                standing += (
+                    f"<li>These part bricks stand on their {whole[0].edge} edge instead, the "
+                    f"longer of their two level sides: {turned}.</li>"
+                )
+            else:
+                standing += f"<li>These tiles stand on another edge instead: {turned}.</li>"
+        # Inside an outline (requested 2026-12-08) the outline cuts pieces too.
+        where = (
+            "where sizes meet"
+            if job.outline == "rectangle"
+            else "where sizes meet or at the outline"
         )
-    if plan.tiles and job.outline != "rectangle":
+        # The pieces an opening cut have lines of their own (below).
+        for side in EDGES:
+            other = [
+                tile
+                for tile in own_tiles
+                if tile.cut_from is not None
+                and tile.angle is None
+                and tile.edge != edge
+                and tile.edge == side
+            ]
+            if other:
+                turned = ", ".join(f"<b>{escape(tile.name)}</b>" for tile in other)
+                standing += (
+                    f"<li>These pieces cut to fit {where} stand on their {side} edge "
+                    f"instead, a straight side of their own: {turned}.</li>"
+                )
+        slanted = [tile for tile in own_tiles if tile.angle is not None]
+        if slanted:
+            turned = ", ".join(f"<b>{escape(tile.name)}</b>" for tile in slanted)
+            standing += (
+                f"<li>These pieces cut to fit {where} stand on a slanted side of their "
+                f"own, so their layers lean their own way on the wall and their top is level: "
+                f"{turned}.</li>"
+            )
+    elif plan.tiles and job.outline != "rectangle":
         # Each piece the outline cut stands on a straight side of its own
         # (requested 2026-12-07), which can be any edge.
         for side in EDGES:
-            other = [tile for tile in plan.tiles if tile.edge != edge and tile.edge == side]
+            other = [tile for tile in own_tiles if tile.edge != edge and tile.edge == side]
             if other:
                 turned = ", ".join(f"<b>{escape(tile.name)}</b>" for tile in other)
                 standing += (
                     f"<li>These part tiles at the outline stand on their {side} edge instead, "
                     f"a straight side of their own: {turned}.</li>"
                 )
-    elif plan.tiles and is_smooth(job):
-        # Tiles that change size smoothly each stand on one of their own
-        # straight edges, a few degrees off upright or level on the wall
-        # (requested 2026-12-07).
-        standing = _smooth_standing(plan, facts["layers"])
     elif plan.tiles:
         # A leaning wall's pieces at its sides stand on their longer level side,
         # which can be the other edge.
-        other = [tile for tile in plan.tiles if tile.edge != edge]
+        other = [tile for tile in own_tiles if tile.edge != edge]
         if other:
             turned = ", ".join(f"<b>{escape(tile.name)}</b>" for tile in other)
             standing += (
@@ -2484,6 +4145,10 @@ def tile_sheet_html(
                 else f"<li>These part bricks stand on their {other[0].edge} edge instead, the "
                 f"longer of their two level sides: {turned}.</li>"
             )
+    if opened and not alternates(job) and not is_smooth(job):
+        # Tiles that change size smoothly each lean their own way already, as
+        # the lines above say of them all.
+        standing += wall_openings.standing_words(plan)
     # Only Open in Mesh Mode clears what the last model left behind there.  A
     # tile's file loaded by hand is read with all of it, so the sheet says
     # what has to be put back first.
@@ -2510,6 +4175,29 @@ def tile_sheet_html(
         + "While this wall is still open in Tessellations, pick the "
         "tile and choose Open in Mesh Mode instead: that does all of it for you.</li>"
     )
+    fitted = patterned and plan.laying is not None and _fitted_tile_by_tile(plan.laying)
+    own = patterned and plan.laying is not None and bool(plan.laying.own)
+    if fitted or own:
+        # Laid tile by tile, or a tile with settings of its own (requested
+        # 2026-12-09): only the hand-over fits them, so the sheet says what a
+        # tile loaded by hand prints instead.  A tile whose own is a Weave
+        # switched off is printed with it on, which is no matter of joints.
+        if fitted and own:
+            what = (
+                "some Weaves and Images are fitted tile by tile, and some tiles have "
+                "settings of their own"
+            )
+            instead = "with the wall's settings and numbers, so they may not meet at the joints"
+        elif fitted:
+            what = "some Weaves and Images are fitted tile by tile"
+            instead = "with the wall's own numbers, so they may not meet at the joints"
+        else:
+            what = "some tiles have settings of their own"
+            instead = "with the wall's settings instead"
+        by_hand += (
+            f"<li>On this wall {what}. Only Open in Mesh Mode lays them that way: a tile "
+            f"loaded by hand prints {instead}.</li>"
+        )
     no_print_files = unprinted is None or len(unprinted) >= facts["tiles"]
     # A Weave or an Image is laid as the coil is laid, never drawn into a model.
     laid = ""
@@ -2560,9 +4248,23 @@ def tile_sheet_html(
         without = set(unprinted)
         places = (tile.name for tile in wall_tiles(plan))
         example = next(place for place in places if place not in without)
-        printing = (
+        beside = (
             "<li>Each tile's print file sits beside it, with the same name ending in .gcode: "
             f"<b>{stem}-{example}.gcode</b>. That is the file to print.</li>"
+        )
+        printed_shared = [group for group in shared if group.get("print_file")]
+        if printed_shared:
+            # Tiles that are the same share one print file (requested 2026-12-08).
+            first_shared = printed_shared[0]
+            beside = (
+                "<li>Tiles that are the same share one print file, which sits beside their "
+                "file with the same name ending in .gcode: "
+                f"<b>{escape(str(first_shared['print_file']))}</b> prints the "
+                f"{first_shared['count']} tiles marked {first_shared['letter']} on the map. "
+                "Print it once for each of them: the number after print says how many.</li>"
+            )
+        printing = (
+            f"{beside}"
             f"{laid}{missing}{standing}"
             f"<li>To print a tile another way, open its {file_type} file in Mesh Mode and leave "
             f"its size alone. Keep Coil width at {job.coil_mm:g} mm, the coil the files are "
@@ -2589,20 +4291,26 @@ def tile_sheet_html(
                 share = 100.0 * tile.box[2] / plan.wall_w / (0.62 * max(len(tile.name), 1))
                 fit = f";font-size:min(.62rem,{share:.3f}cqw)"
             spans.append(
-                f'<span style="left:{across:.3f}%;top:{100.0 - up:.3f}%{fit}">{tile.name}</span>'
+                f'<span style="left:{across:.3f}%;top:{100.0 - up:.3f}%{fit}">'
+                f"{marked(tile.name)}</span>"
             )
         labels = f'<div class="names shaped">{"".join(spans)}</div>'
     if plan.outline is not None:
         # The outline the tiles were cut by, drawn over the picture
-        # (requested 2026-12-07).
-        drawn = " ".join(f"{u:.2f},{plan.wall_h - v:.2f}" for u, v in plan.outline)
+        # (requested 2026-12-07), every part of it (requested 2026-12-08).
+        polygons = "".join(
+            '<polygon points="'
+            + " ".join(f"{u:.2f},{plan.wall_h - v:.2f}" for u, v in ring)
+            + '"/>'
+            for ring in (plan.outline_parts or (plan.outline,))
+        )
         labels = (
             f'<svg class="outline" viewBox="0 0 {plan.wall_w:.2f} {plan.wall_h:.2f}" '
-            f'preserveAspectRatio="none"><polygon points="{drawn}"/></svg>' + labels
+            f'preserveAspectRatio="none">{polygons}</svg>' + labels
         )
     elif not plan.tiles and job.columns <= 30 and job.rows <= 30:
         cells = "".join(
-            f"<span>{plan.tile_name(row, column)}</span>"
+            f"<span>{marked(plan.tile_name(row, column))}</span>"
             for row in range(job.rows - 1, -1, -1)
             for column in range(job.columns)
         )
@@ -2613,6 +4321,28 @@ def tile_sheet_html(
             f"column-gap:{100.0 * plan.joint / plan.wall_w:.4f}%;"
             f'row-gap:{100.0 * plan.joint / plan.wall_h:.4f}%">{cells}</div>'
         )
+    if plan.holes or plan.gap_tiles:
+        # The openings, and the tiles left out dashed, over the picture
+        # (requested 2026-12-08).
+        holes = "".join(
+            '<polygon class="hole" points="'
+            + " ".join(f"{u:.2f},{plan.wall_h - v:.2f}" for u, v in ring)
+            + '"/>'
+            for ring, _numbers in plan.holes
+        )
+        gaps = "".join(
+            '<polygon class="gap" points="'
+            + " ".join(f"{u:.2f},{plan.wall_h - v:.2f}" for u, v in tile.outline)
+            + '"/>'
+            for tile in plan.gap_tiles
+        )
+        labels = (
+            f'<svg class="openings" viewBox="0 0 {plan.wall_w:.2f} {plan.wall_h:.2f}" '
+            f'preserveAspectRatio="none">{holes}{gaps}</svg>' + labels
+        )
+    if alternates(job):
+        # The edge each tile stands on, marked on the map (requested 2026-12-08).
+        labels = _edge_marks(plan) + labels
     shrink = (
         f"{job.shrinkage_percent:g}%"
         if job.shrinkage_percent > 0.0
@@ -2702,6 +4432,7 @@ def tile_sheet_html(
             f"the notch, press it flat to the wall, then let it down onto the {wood}.{mouth}</p>"
             f"{where}"
             f"<table>{heights}</table>"
+            f"{_short_hooks(rail)}"
         )
     elif "rail" in facts:
         rail = facts["rail"]
@@ -2733,6 +4464,7 @@ def tile_sheet_html(
             f"sits on the cut.{mouth}{order}</p>"
             f"{where}"
             f"<table>{heights}</table>"
+            f"{_short_hooks(rail)}"
         )
     elif plan.one_line:
         hanging = (
@@ -2769,7 +4501,11 @@ def tile_sheet_html(
         )
     # The bottom left tile; on a wall cut by an outline, the first tile of its
     # lowest row, whatever its column was.
-    first = plan.tiles[0].name if plan.tiles and plan.outline is not None else plan.tile_name(0, 0)
+    first = (
+        plan.tiles[0].name
+        if plan.tiles and (plan.outline is not None or job.openings or job.gaps)
+        else plan.tile_name(0, 0)
+    )
     if smooth:
         # Rows bend around the big tiles, so the first tile of the bottom row
         # need not be at the wall's corner (requested 2026-12-07).
@@ -2784,16 +4520,49 @@ def tile_sheet_html(
             f"column, so <b>{first}</b> is the bottom left tile. Each file is named for its\n"
             f"place: <b>{stem}-{first}.{file_type}</b>."
         )
-    # Every tile of a wall that changes size smoothly is its own size, so the
-    # sheet gives one row for each (requested 2026-12-07).
-    each_tile = _smooth_tile_rows(plan) if smooth else ""
+    if shared:
+        # Tiles that are the same share one file (requested 2026-12-08).
+        alone = [group for group in groups or () if not group.get("letter")]
+        opening = opening.rsplit("Each file is named", 1)[0] + (
+            "Tiles that are the same share one file, named for the letter each carries on the "
+            "map and how many tiles it prints: "
+            f"<b>{escape(str(shared[0]['file']))}</b>."
+        )
+        if alone:
+            opening += (
+                " A tile with a file of its own is named for its place: "
+                f"<b>{escape(str(alone[0]['file']))}</b>."
+            )
+    if wall_file:
+        # The wall kept in a file beside its tiles (requested 2026-12-08).
+        opening += f" To make a tile again, open <b>{escape(wall_file)}</b> in Clayline."
+    # Every tile, one row each, in the order the files sort in the folder,
+    # with a box to tick once it is printed (requested 2026-12-08).
+    each_tile = (
+        _group_list(plan, groups, per_tile, counted)
+        if shared
+        else _tile_list(plan, per_tile, counted)
+    )
     encoded = base64.b64encode(picture).decode("ascii")
-    clay_part = "" if clay is None else _clay_section(plan, clay)
+    if clay is not None:
+        clay_part = _clay_section(plan, clay)
+    elif counted is not None:
+        # No print file gave its figures: the wall's own count, said as about
+        # so much (requested 2026-12-08).
+        clay_part = _clay_section(plan, counted, about=_about(counted))
+    else:
+        clay_part = ""
     shaped_css = (
         (_SHAPED_NAMES + _GRADED_NAMES if graded or smooth else _SHAPED_NAMES) if plan.tiles else ""
     )
+    opened_words = wall_openings.layout_words(plan)
+    opened_words += " " if opened_words else ""
     if plan.outline is not None:
         shaped_css += _OUTLINE_CSS
+    if plan.holes or plan.gap_tiles:
+        shaped_css += _OPENING_CSS
+    if alternates(job):
+        shaped_css += _EDGE_CSS
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <title>{name}: wall tiles</title>
@@ -2809,12 +4578,15 @@ color:#fff;text-shadow:0 0 3px #000,0 0 2px #000;padding-bottom:2px}}{shaped_css
 table{{border-collapse:collapse}}
 th{{text-align:left;font-weight:500;padding:.15rem 1.5rem .15rem 0}}
 td{{padding:.15rem 0}} ol{{padding-left:1.2rem}}
+.tiles td{{padding:.15rem 1.25rem .15rem 0;vertical-align:top}} .tiles .head th{{font-weight:600}}
+.tick{{display:inline-block;width:.85rem;height:.85rem;
+border:1.5px solid #2b2622;border-radius:2px}}
 @media print{{body{{background:#fff;margin:0}}}}
 </style></head><body>
 <h1>{name}: {facts["tiles"]} wall tiles</h1>
-<p>{_layout_words(plan)} {opening}</p>
+<p>{_layout_words(plan)} {opened_words}{opening}</p>
 <div class="wall"><img alt="The wall as it will print" src="data:image/png;base64,{encoded}">
-{labels}</div>
+{labels}</div>{_parts_section(plan)}{wall_openings.sheet_section(plan, facts)}
 <h2>Sizes</h2>
 <table>{sizes}</table>{each_tile}{clay_part}
 <h2>Printing a tile</h2>
@@ -2831,6 +4603,109 @@ a slope, so no coil is laid over nothing.</p>
 """
 
 
+# The edge each tile stands on, a dark bar along it on the map (requested
+# 2026-12-08).
+_EDGE_CSS = (
+    "\n.edges{position:absolute;inset:0;width:100%;height:100%}"
+    " .edges line{stroke:#2b2622;stroke-width:4;stroke-linecap:butt;"
+    "vector-effect:non-scaling-stroke}"
+)
+
+
+def _edge_marks(plan: WallPlan) -> str:
+    """The map's mark of the edge each tile stands on: a bar along that edge,
+    drawn just inside the tile (requested 2026-12-08)."""
+
+    inset = 0.04 * min(plan.pitch_u, plan.pitch_v)
+    bars = []
+    for tile in wall_tiles(plan):
+        left, bottom, width, height = tile.box
+        right, top = left + width, bottom + height
+        # Up the wall is down the picture.
+        low, high = plan.wall_h - bottom - inset, plan.wall_h - top + inset
+        u0, u1 = left + inset, right - inset
+        ends = {
+            "left": (u0, low, u0, high),
+            "right": (u1, low, u1, high),
+            "bottom": (u0, low, u1, low),
+            "top": (u0, high, u1, high),
+        }[tile.edge]
+        bars.append('<line x1="{:.2f}" y1="{:.2f}" x2="{:.2f}" y2="{:.2f}"/>'.format(*ends))
+    return (
+        f'<svg class="edges" viewBox="0 0 {plan.wall_w:.2f} {plan.wall_h:.2f}" '
+        f'preserveAspectRatio="none">{"".join(bars)}</svg>'
+    )
+
+
+def _alternate_standing(plan: WallPlan, layers: int) -> str:
+    """The sheet's lines on the edges an alternating wall's tiles stand on
+    (requested 2026-12-08)."""
+
+    from html import escape
+
+    job = plan.job
+    edge, turned = job.stand_on, TURNED_EDGE[job.stand_on]
+    runs = {"left": "up", "right": "up", "bottom": "across", "top": "across"}
+    which = "tile" if job.alternate == "tiles" else "row"
+    each = (
+        "Each layer is one line of clay along the tile's face, and the next layer starts "
+        "where it ended and runs back the other way, so the whole tile is one line with no "
+        "break."
+        + (
+            " At each end of every layer the line turns and runs straight back into a "
+            "bracket that holds the tile up while it prints."
+            if job.brackets
+            else ""
+        )
+        if plan.one_line
+        else "Each layer is one loop of clay."
+    )
+    # Said as the tiles stand, never as the choice reads: tiles kept on the
+    # chosen edge, or in steps only the smallest turning, are counted.
+    tiles = wall_tiles(plan)
+    on_turned = [tile for tile in tiles if tile.edge == turned]
+    count = len(on_turned)
+    if not on_turned:
+        standing = (
+            f"Every tile stands on its {edge} edge, so its coil lines run {runs[edge]} the wall."
+        )
+    elif not plan.kept and not is_graded(job):
+        standing = (
+            f"Every other {which} stands on its {turned} edge, so its coil lines run "
+            f"{runs[turned]} the wall; the rest stand on their {edge} edge."
+        )
+    else:
+        standing = (
+            f"{count:,} of the {len(tiles):,} tiles "
+            + (
+                f"stands on its {turned} edge, so its coil lines run"
+                if count == 1
+                else f"stand on their {turned} edge, so their coil lines run"
+            )
+            + f" {runs[turned]} the wall; the rest stand on their {edge} edge."
+        )
+    lines = (
+        f"<li>{standing} The map marks each with a dark bar along the edge that goes on the "
+        f"bed. The tallest prints about {layers} layers tall. {each}</li>"
+    )
+    if plan.kept:
+        names = ", ".join(f"<b>{escape(name)}</b>" for name in plan.kept)
+        lines += f"<li>{escape(plan.kept_says)} These are {names}.</li>"
+    parts = [tile for tile in wall_tiles(plan) if tile.part]
+    if parts:
+        on = []
+        for side in EDGES:
+            here = [f"<b>{escape(tile.name)}</b>" for tile in parts if tile.edge == side]
+            if here:
+                on.append(f"on their {side} edge {', '.join(here)}")
+        lines += (
+            "<li>Part tiles stand on a straight side of their own, as the map marks: "
+            + "; ".join(on)
+            + ".</li>"
+        )
+    return lines
+
+
 # A shaped wall's names are placed one by one, each at its own tile's middle.
 _SHAPED_NAMES = (
     "\n.names.shaped{display:block}"
@@ -2844,15 +4719,135 @@ _OUTLINE_CSS = (
     " .outline polygon{fill:none;stroke:#b0412e;stroke-width:2;"
     "vector-effect:non-scaling-stroke}"
 )
+# The openings drawn solid and the tiles left out dashed (requested 2026-12-08).
+_OPENING_CSS = (
+    "\n.openings{position:absolute;inset:0;width:100%;height:100%;overflow:visible}"
+    " .openings polygon{fill:none;stroke:#2b2622;stroke-width:1.5;"
+    "vector-effect:non-scaling-stroke} .openings .hole{fill:#f6f1e7}"
+    " .openings .gap{stroke-dasharray:5 4}"
+)
+
+
+def _places_words(plan: WallPlan) -> str:
+    """The sentence naming a wall's places, sizes fired (requested 2026-12-08)."""
+
+    fields = size_fields.fields_of(plan.job)
+    found, _off = size_fields.places(fields, plan.wall_w, plan.wall_h, plan.grow)
+    if not found:
+        return ""
+    wide, tall = plan.fired(plan.wall_w), plan.fired(plan.wall_h)
+    return size_fields.places_sentence(fields, found, wide, tall)
+
+
+def _parts_section(plan: WallPlan) -> str:
+    """Where each part of an outline in parts goes on the wall (requested
+    2026-12-08); nothing for an outline of one part."""
+
+    from html import escape
+
+    from clayline.wall_outlines import parts_of
+
+    parts = parts_of(plan)
+    if not parts:
+        return ""
+    rows = "".join(
+        f"<li>Part {number}: {escape(_length(across))} across and {escape(_length(up))} up. "
+        + (
+            f"{len(names)} tile{'' if len(names) == 1 else 's'}: "
+            + ", ".join(f"<b>{escape(name)}</b>" for name in names)
+            + "."
+            if names
+            else "It holds no piece that prints, so it has no tiles."
+        )
+        + "</li>"
+        for number, (across, up, names) in enumerate(parts, 1)
+    )
+    return (
+        f"\n<h2>Parts</h2>\n<p>The outline is in {len(parts)} parts, with bare wall between "
+        "them. Each part is measured from the wall's bottom left corner to the bottom left "
+        "corner of the part, as if a box were drawn round it.</p>\n<ol>" + rows + "</ol>"
+    )
+
+
+def _cut_to_words(plan: WallPlan) -> str:
+    """What a wall's outline is, as the sheet names it: "an oval", "a drawn
+    outline in 2 parts"."""
+
+    cut_to = {
+        "oval": "an oval",
+        "relief": "the sculpture's own outline",
+        "drawn": "a drawn outline",
+    }[plan.job.outline]
+    if plan.outline_parts:
+        cut_to += f" in {len(plan.outline_parts)} parts"
+    return cut_to
+
+
+def _cut_to_fit_words(plan: WallPlan, cut_to: str | None) -> str:
+    """How a wall of hexagons, triangles or leaning bricks in steps is laid, as
+    the sheet opens with it (requested 2026-12-08): laid smaller and cut to
+    fit where the sizes meet, each small tile named after the big tile its
+    middle is in; ``cut_to`` names the outline it is cut to, if any."""
+
+    job = plan.job
+    many = size_fields.many(job)
+    origin = "the places" if many else "the point"
+    named = f" {_places_words(plan)}" if many else ""
+    count = len(graded_sizes(plan))
+    kind = {
+        "brick": "leaning bricks",
+        "triangle": "triangles pointing up and down in turn",
+        "hexagon": "hexagons",
+    }[job.shape]
+    cut = sum(1 for tile in plan.tiles if tile.cut_from is not None)
+    where = "where sizes meet" if cut_to is None else "where sizes meet or at the outline"
+    pieces = f", and {cut} piece{'' if cut == 1 else 's'} cut to fit {where}"
+    turned = sum(1 for tile in plan.tiles if tile.angle is not None)
+    leaning_words = (
+        f" {turned} of those pieces {'stand' if turned > 1 else 'stands'} to print on a "
+        f"slanted side of {'their' if turned > 1 else 'its'} own, so "
+        f"{'their' if turned > 1 else 'its'} layers lean {'their' if turned > 1 else 'its'} "
+        "own way on the wall."
+        if turned
+        else ""
+    )
+    return (
+        f"{job.rows} rows of {kind}, with those further from {origin} laid smaller, "
+        f"{count} size{'' if count == 1 else 's'} in all"
+        + ("" if cut_to is None else f", cut to {cut_to}")
+        + (pieces if cut else "")
+        + "."
+        f"{leaning_words}{named} A smaller tile has the name of the big tile its middle is "
+        "in, with a letter on its end, read from the left along each row and from the "
+        "bottom row up: a, b, c, and after z, aa, ab."
+        + (
+            ""
+            if cut_to is None
+            else " Each big tile keeps the name of its place on the whole wall, so a row the "
+            "outline cuts short can start past column 1, and a second piece of a big tile the "
+            "outline cut in two has a name ending in a dash and a number, such as -2."
+        )
+    )
 
 
 def _layout_words(plan: WallPlan) -> str:
     """How the wall is cut, as the sheet opens with it."""
 
     job = plan.job
-    if not plan.tiles:
+    if not plan.tiles or (
+        # A grid of rectangles with Alternate on (requested 2026-12-08) is
+        # laid as the grid.
+        job.shape == "rectangle"
+        and job.outline == "rectangle"
+        and not is_graded(job)
+        and not is_smooth(job)
+    ):
         return f"{job.columns} across and {job.rows} up."
-    if job.outline != "rectangle":
+    if job.outline != "rectangle" and _cut_to_fit(job):
+        # Every other shape in steps inside an outline (requested
+        # 2026-12-08): laid smaller, then cut to the outline as it is laid.
+        return _cut_to_fit_words(plan, _cut_to_words(plan))
+    if job.outline != "rectangle" and not is_smooth(job):
         # A wall cut by an outline (requested 2026-12-07): how it is laid,
         # then how it is cut.
         kinds = {
@@ -2867,52 +4862,121 @@ def _layout_words(plan: WallPlan) -> str:
             if job.shape in kinds
             else f"{job.columns} across and {job.rows} up"
         )
-        if is_graded(job):
+        many = size_fields.many(job)
+        if is_graded(job) and job.shape == "brick":
+            # Level bricks in steps inside an outline (requested 2026-12-08;
+            # plan, section 6): split as on a whole wall, then cut.
             laid += (
-                ", with the tiles further from the point split into smaller tiles (a name "
-                "with -1 to -4 on its end is a quarter of the tile named before it: -1 bottom "
-                "left, -2 bottom right, -3 top left, -4 top right)"
+                f", with the bricks further from {'the places' if many else 'the point'} split "
+                "into two courses of smaller bricks (a name with -1 to -5 on its end was cut "
+                "from the brick named before it: -1 and -2 along the bottom course, -3 to -5 "
+                "along the top from the left; a -5 brick runs on across the brick to its right)"
             )
-        cut_to = {
-            "oval": "an oval",
-            "relief": "the sculpture's own outline",
-            "drawn": "a drawn outline",
-        }[job.outline]
+        elif is_graded(job):
+            laid += (
+                f", with the tiles further from {'the places' if many else 'the point'} split "
+                "into smaller tiles (a name with -1 to -4 on its end is a quarter of the tile "
+                "named before it: -1 bottom left, -2 bottom right, -3 top left, -4 top right)"
+            )
+        cut_to = _cut_to_words(plan)
         parts = sum(1 for tile in plan.tiles if tile.part)
+        # A wall of places (requested 2026-12-08) names them after the cut.
+        named = f" {_places_words(plan)}" if many and is_graded(job) else ""
         return (
             f"{laid}, cut to {cut_to}, with {parts} part tile{'' if parts == 1 else 's'} at the "
-            "outline. Each tile keeps the name of its place on the whole wall, so a row the "
-            "outline cuts short can start past column 1, and a second piece of a tile the "
+            f"outline.{named} Each tile keeps the name of its place on the whole wall, so a row "
+            "the outline cuts short can start past column 1, and a second piece of a tile the "
             "outline cut in two has a name ending in a dash and a number, such as -2."
         )
+    # A wall of places (requested 2026-12-08) names them; a wall of one dot
+    # says what it said.
+    many = size_fields.many(job)
+    origin = "the places" if many else "the point"
+    named = f" {_places_words(plan)}" if many else ""
+    if _cut_to_fit(job):
+        return _cut_to_fit_words(plan, None)
     if is_graded(job) and job.shape == "brick":
         count = len(graded_sizes(plan))
         parts = sum(1 for tile in plan.tiles if tile.part)
         halves = f", and {parts} half bricks where sizes change and at the wall's sides"
         return (
-            f"{job.rows} rows of bricks, with the bricks further from the point split into "
+            f"{job.rows} rows of bricks, with the bricks further from {origin} split into "
             f"two courses of smaller bricks, {count} size{'' if count == 1 else 's'} in all"
             + (halves if parts else "")
-            + ". A name with -1 to -5 on its end was cut from the brick named before it: -1 and "
-            "-2 along the bottom course, -3 to -5 along the top from the left. A -5 brick runs "
-            "on across the brick to its right."
+            + f".{named} A name with -1 to -5 on its end was cut from the brick named before "
+            "it: -1 and -2 along the bottom course, -3 to -5 along the top from the left. A -5 "
+            "brick runs on across the brick to its right."
         )
     if is_graded(job):
         count = len(graded_sizes(plan))
         return (
-            f"{job.columns} across and {job.rows} up, with the tiles further from the point "
-            f"split into smaller tiles, {count} size{'' if count == 1 else 's'} in all. A name "
-            "with -1 to -4 on its end is a quarter of the tile named before it: -1 bottom left, "
-            "-2 bottom right, -3 top left, -4 top right."
+            f"{job.columns} across and {job.rows} up, with the tiles further from {origin} "
+            f"split into smaller tiles, {count} size{'' if count == 1 else 's'} in all.{named} "
+            "A name with -1 to -4 on its end is a quarter of the tile named before it: -1 bottom "
+            "left, -2 bottom right, -3 top left, -4 top right."
+        )
+    # Inside an outline (requested 2026-12-08; plan, section 6) the tiles
+    # that change size smoothly are cut to it as they are laid.
+    cut_to = _cut_to_words(plan) if job.outline != "rectangle" else None
+    # A brick's halves are -1 and -2, so a brick's second piece starts at -3
+    # (smooth_tiles names them so).
+    second = "-3" if job.shape == "brick" else "-2"
+    missing = "A name that is missing was pushed off the wall" + (
+        " or left out at the outline, and a second piece of a tile the outline cut in two "
+        f"has a name ending in a dash and a number, such as {second}."
+        if cut_to
+        else "."
+    )
+    if is_smooth(job) and job.shape == "brick":
+        # Bricks changing size smoothly (requested 2026-12-08): rows are
+        # courses, and a brick that could not print whole is built as halves.
+        parts = sum(1 for tile in plan.tiles if tile.part)
+        cut = f", with {parts} part bricks at the wall's edges or built as halves" if parts else ""
+        if cut_to:
+            cut = f", cut to {cut_to}, with {parts} part bricks at the outline or built as halves"
+        halves = any(tile.name.endswith(("-1", "-2")) for tile in plan.tiles)
+        # Where courses bend, two bricks can stand at one place in a course;
+        # the second has -3 on its end (smooth_tiles names them so, found
+        # 2026-12-10), and on a wall with no outline nothing else does.
+        ends = [tile.name.rsplit("-", 1) for tile in plan.tiles if "-" in tile.name]
+        shared = not cut_to and any(end.isdigit() and int(end) >= 3 for _name, end in ends)
+        inside = "in the places" if many else "at the point"
+        return (
+            f"{len(plan.tiles):,} bricks that change size smoothly, the biggest {inside} and "
+            f"smaller further from {'them' if many else 'it'}{cut}.{named} Each brick stands to "
+            "print on one of its straight edges and leans its own way on the wall. Courses bend "
+            f"around the big bricks. {missing}"
+            + (
+                " A name with -1 or -2 on its end is the left or right half of the brick named "
+                "before it, built as two halves because it could not print whole."
+                if halves
+                else ""
+            )
+            + (
+                " A name with -3 on its end is a second brick at the same place in its course "
+                "as the brick named before it, where the courses bend."
+                if shared
+                else ""
+            )
         )
     if is_smooth(job):
         parts = sum(1 for tile in plan.tiles if tile.part)
         cut = f", with {parts} part tiles cut at the wall's edges" if parts else ""
+        if cut_to:
+            cut = f", cut to {cut_to}, with {parts} part tiles at the outline"
+        inside = "in the places" if many else "at the point"
+        # Hexagons, triangles and diamonds are named as the wall's own shape
+        # (requested 2026-12-08).
+        kind = {"hexagon": "hexagons", "triangle": "triangles", "diamond": "diamonds"}.get(
+            job.shape, "tiles"
+        )
+        if job.shape == "diamond" and job.diamond_kind == "wide":
+            kind = "wide diamonds"
         return (
-            f"{len(plan.tiles):,} tiles that change size smoothly, the biggest at the point and "
-            f"smaller further from it{cut}. Each tile stands to print on one of its straight "
-            "edges and leans its own way on the wall. Rows bend around the big tiles. A name "
-            "that is missing was pushed off the wall."
+            f"{len(plan.tiles):,} {kind} that change size smoothly, the biggest {inside} and "
+            f"smaller further from {'them' if many else 'it'}{cut}.{named} Each tile stands to "
+            "print on one of its straight edges and leans its own way on the wall. Rows bend "
+            f"around the big tiles. {missing}"
         )
     kind = "leaning bricks" if job.brick_kind == "leaning" else "bricks"
     piece = "part bricks"
@@ -2959,14 +5023,39 @@ def _smooth_standing(plan: WallPlan, layers: int) -> str:
         )
     else:
         laid = "Each layer is one loop of clay."
+    triangles = job.shape == "triangle"
+    if triangles:
+        stands = (
+            "Each triangle prints standing on its long side, the bottom of one pointing up and "
+            "the top of one pointing down"
+        )
+    else:
+        stands = (
+            "Each tile prints standing on one of its own straight edges, the one nearest its "
+            f"{edge} side on the wall"
+        )
     said = (
-        "<li>Each tile prints standing on one of its own straight edges, the one nearest its "
-        f"{edge} side on the wall, so its layers lean a little its own way on the wall. The "
-        f"tallest is about {layers} layers. {laid}</li>"
+        f"<li>{stands}, so its layers lean a little its own way on the wall. The tallest is "
+        f"about {layers} layers. {laid}</li>"
     )
+
+    def asked(tile: Tile) -> str:
+        # A triangle stands on its long side (requested 2026-12-08): its
+        # bottom if that side faces down on the wall, its top if up.
+        if not triangles:
+            return edge
+        points = np.asarray(tile.outline, dtype=np.float64)
+        sides = np.roll(points, -1, axis=0) - points
+        longest = sides[int(np.argmax(np.hypot(sides[:, 0], sides[:, 1])))]
+        # Going round anticlockwise, the outside of a side is to its right.
+        after = np.roll(points, -1, axis=0)
+        clockwise = float(np.sum(points[:, 0] * after[:, 1] - after[:, 0] * points[:, 1])) < 0.0
+        facing_down = (longest[0] < 0.0) == clockwise
+        return "bottom" if facing_down else "top"
+
     others: dict[str, list[str]] = {}
     for tile in plan.tiles:
-        if tile.edge != edge:
+        if tile.edge != asked(tile):
             others.setdefault(tile.edge, []).append(tile.name)
     for side in EDGES:
         if side in others:
@@ -2975,33 +5064,184 @@ def _smooth_standing(plan: WallPlan, layers: int) -> str:
                 f"<li>These stand on the edge nearest their {side} side instead, which their "
                 f"shape prints better on: {names}.</li>"
             )
+    # A sloping top is printed level (requested 2026-12-08), and the sheet
+    # says what that does to the gap, as the wall's warning does.
+    from clayline.smooth_tiles import level_tops, level_tops_said
+
+    words = ("brick", "bricks") if job.shape == "brick" else ("tile", "tiles")
+    level = level_tops_said(level_tops(plan), plan.grow, *words)
+    if level is not None:
+        said += f"<li>{escape(level)}</li>"
     return said
 
 
-def _smooth_tile_rows(plan: WallPlan) -> str:
-    """The sheet's table of every tile on a wall whose tiles change size
-    smoothly: its name, its size fired as it stands to print, and the edge it
-    stands on with how far that edge lies off upright or level on the wall."""
+def _about(counted: Mapping[str, Any]) -> str:
+    """How the wall's own count is said: at least so much with a solid inside,
+    which the print files can exceed (clayline.wall_clay), about so much else."""
+
+    return "at least" if counted.get("solid_inside") else "about"
+
+
+def _tile_list(
+    plan: WallPlan,
+    per_tile: Mapping[str, Mapping[str, float]] | None,
+    counted: Mapping[str, Any] | None,
+) -> str:
+    """The sheet's one table of every tile on every wall (requested 2026-12-08).
+
+    Bottom row first, each row from the left (:func:`wall_tiles`), the order
+    the files are written in and sort in the folder.  Each row: the tile's
+    name, its size fired, on a wall whose tiles change size smoothly the edge
+    it stands on, then its printing time and wet clay, and a box to tick once
+    it is printed.  The time and clay are its print file's (``per_tile``), or
+    else the wall's own count (``counted``) said as about so much; a wall with
+    neither has no such columns.
+    """
 
     from html import escape
 
     from clayline.shaped_tiles import tile_print_size
 
+    smooth = is_smooth(plan.job) and bool(plan.tiles)
+    exact = per_tile or {}
+    counts = (counted or {}).get("per_tile") or {}
+    about = _about(counted) if counted else "about"
+    figured = bool(exact) or bool(counts)
     lines = []
-    for tile in plan.tiles:
-        length, rise = tile_print_size(tile)
-        angle = 0.0 if tile.angle is None else float(tile.angle)
-        off = abs(angle - 90.0 * round(angle / 90.0))
-        way = "upright" if tile.edge in ("left", "right") else "level"
-        stands = f"on the edge nearest its {tile.edge} side"
-        if off >= 0.5:
-            stands += f", {off:.0f}° off {way}"
-        part = ", a part tile" if tile.part else ""
+    estimated = False
+    for tile in wall_tiles(plan):
+        cells = [escape(tile.name)]
+        if smooth:
+            length, rise = tile_print_size(tile)
+            cells.append(
+                f"{_length(plan.fired(length))} along its layers by {_length(plan.fired(rise))} up"
+            )
+            angle = 0.0 if tile.angle is None else float(tile.angle)
+            off = abs(angle - 90.0 * round(angle / 90.0))
+            way = "upright" if tile.edge in ("left", "right") else "level"
+            stands = f"on the edge nearest its {tile.edge} side"
+            if off >= 0.5:
+                stands += f", {off:.0f}° off {way}"
+            if tile.part:
+                stands += ", a part tile"
+            cells.append(stands)
+        else:
+            _left, _bottom, width, height = tile.box
+            cells.append(
+                f"{_length(plan.fired(width))} wide by {_length(plan.fired(height))} tall"
+                + (", a part tile" if tile.part else "")
+            )
+        if figured:
+            figures = exact.get(tile.name)
+            said = ""
+            if figures is None and tile.name in counts:
+                figures, said = counts[tile.name], f"{about} "
+                estimated = True
+            if figures is None:
+                cells += ["—", "—"]
+            else:
+                cells += [
+                    said + _hours(figures["print_seconds"]),
+                    said + _weight(figures["wet_weight_g"]),
+                ]
+        cells.append('<span class="tick"></span>')
         lines.append(
-            f"<tr><th>{escape(tile.name)}</th><td>{_length(plan.fired(length))} along its "
-            f"layers by {_length(plan.fired(rise))} up, fired; stands {stands}{part}</td></tr>"
+            "<tr><th>"
+            + cells[0]
+            + "</th>"
+            + "".join(f"<td>{cell}</td>" for cell in cells[1:])
+            + "</tr>"
         )
-    return "\n<h2>Each tile</h2>\n<table>" + "".join(lines) + "</table>"
+    # A smoothly changing tile's size says its own way: along its layers by up.
+    heads = ["Tile", "Size, fired"]
+    if smooth:
+        heads.append("Stands")
+    if figured:
+        heads += ["Printing time", "Wet clay"]
+    heads.append("Printed")
+    head = '<tr class="head">' + "".join(f"<th>{escape(word)}</th>" for word in heads) + "</tr>"
+    said = (
+        "Bottom row first, each row from the left: the order the files sort in the folder. "
+        "Tick each tile once it is printed."
+    )
+    if estimated:
+        said += (
+            f" A time or a weight that says {about} is worked out from the wall, not read from "
+            "a print file."
+        )
+    return (
+        f'\n<h2>Each tile</h2>\n<p>{said}</p>\n<table class="tiles">{head}'
+        + "".join(lines)
+        + "</table>"
+    )
+
+
+def _group_list(
+    plan: WallPlan,
+    groups: Sequence[Mapping[str, Any]] | None,
+    per_tile: Mapping[str, Mapping[str, float]] | None,
+    counted: Mapping[str, Any] | None,
+) -> str:
+    """The sheet's table of print files on a wall whose tiles share them
+    (requested 2026-12-08): one row for each, the tiles it prints, one print's
+    time and wet clay, and a box to tick for each tile it prints."""
+
+    from html import escape
+
+    exact = per_tile or {}
+    counts = (counted or {}).get("per_tile") or {}
+    about = _about(counted) if counted else "about"
+    figured = bool(exact) or bool(counts)
+    estimated = False
+    lines = []
+    for group in groups or ():
+        names = list(group["tiles"])
+        file_name = group.get("print_file") or group["file"]
+        head = escape(str(file_name))
+        if group.get("letter"):
+            head = f"{escape(str(group['letter']))}: {head}"
+        cells = [head, escape(", ".join(names))]
+        if figured:
+            figures = exact.get(names[0])
+            said = ""
+            if figures is None and names[0] in counts:
+                figures, said = counts[names[0]], f"{about} "
+                estimated = True
+            if figures is None:
+                cells += ["—", "—"]
+            else:
+                cells += [
+                    said + _hours(figures["print_seconds"]),
+                    said + _weight(figures["wet_weight_g"]),
+                ]
+        cells.append(" ".join('<span class="tick"></span>' for _name in names))
+        lines.append(
+            "<tr><th>"
+            + cells[0]
+            + "</th>"
+            + "".join(f"<td>{cell}</td>" for cell in cells[1:])
+            + "</tr>"
+        )
+    heads = ["Print file", "Tiles it prints"]
+    if figured:
+        heads += ["Printing time, each", "Wet clay, each"]
+    heads.append("Printed")
+    head_row = '<tr class="head">' + "".join(f"<th>{escape(word)}</th>" for word in heads) + "</tr>"
+    said = (
+        "One row for each print file, in the order the tiles come, bottom row first and each "
+        "row from the left. Tiles that are the same share one: it has a box for each tile it "
+        "prints, to tick each time you print it."
+    )
+    if estimated:
+        said += (
+            f" A time or a weight that says {about} is worked out from the wall, not read from "
+            "a print file."
+        )
+    return (
+        f'\n<h2>Each print file</h2>\n<p>{said}</p>\n<table class="tiles">{head_row}'
+        + "".join(lines)
+        + "</table>"
+    )
 
 
 def _standing(tile: Mapping[str, Any]) -> str:
@@ -3043,9 +5283,11 @@ def _hours(seconds: float) -> str:
     return " ".join(parts)
 
 
-def _clay_section(plan: WallPlan, clay: Mapping[str, Any]) -> str:
+def _clay_section(plan: WallPlan, clay: Mapping[str, Any], about: str = "") -> str:
     """The sheet's "Clay and printing time" table, from the print files' figures
-    added up (requested 2026-12-07)."""
+    added up (requested 2026-12-07), or with ``about`` ("about" or "at least")
+    from the wall's own count when no print file gave them (requested
+    2026-12-08)."""
 
     from html import escape
 
@@ -3053,19 +5295,20 @@ def _clay_section(plan: WallPlan, clay: Mapping[str, Any]) -> str:
     tiles = int(clay["tiles"])
     every = len(wall_tiles(plan))
     label = "Wet clay, every tile"
-    if tiles < every:
+    if tiles < every and not about:
         label = (
             f"Wet clay, the {tiles} tile{'' if tiles == 1 else 's'} that "
             f"{'has' if tiles == 1 else 'have'} a print file"
         )
+    said = f"{about} " if about else ""
     heaviest = clay["heaviest"]
     rows = [
-        (label, f"{_weight(clay['wet_weight_g'])}, {_volume(clay['volume_mm3'])}"),
-        ("Printing time, one tile after another", _hours(clay["print_seconds"])),
+        (label, f"{said}{_weight(clay['wet_weight_g'])}, {_volume(clay['volume_mm3'])}"),
+        ("Printing time, one tile after another", said + _hours(clay["print_seconds"])),
         (
             "The heaviest tile",
-            f"{heaviest['name']}: {_weight(heaviest['wet_weight_g'])}, "
-            f"{_hours(heaviest['print_seconds'])}",
+            f"{heaviest['name']}: {said}{_weight(heaviest['wet_weight_g'])}, "
+            f"{said}{_hours(heaviest['print_seconds'])}",
         ),
     ]
     table = "".join(f"<tr><th>{escape(a)}</th><td>{escape(b)}</td></tr>" for a, b in rows)
@@ -3073,21 +5316,42 @@ def _clay_section(plan: WallPlan, clay: Mapping[str, Any]) -> str:
         "Added up from the print files, with wet clay at 1.8 g per cm³. "
         "The time between tiles is not counted."
     )
+    if about:
+        note = (
+            "Worked out from the wall, with wet clay at 1.8 g per cm³: save the tiles with "
+            "Print files on and the print files give their own. The time between tiles is not "
+            "counted."
+        )
+        if about == "at least":
+            note += " With a solid inside, the print files can hold up to about 30% more."
     if plan.one_line and job.brackets:
         note += " The brackets count: they are printed, then wired off."
     return f"\n<h2>Clay and printing time</h2>\n<table>{table}</table>\n<p>{note}</p>"
 
 
+def smooths(job: TileJob) -> bool:
+    """Whether a job's shape can change size smoothly (requested 2026-12-08),
+    on any wall, inside an outline too (plan, section 6): every shape but wide
+    diamonds, whose pieces cut at the wall's top and bottom edges mostly can't
+    stand whole once they change size (on the starting wall no start a click
+    can place plans them cleanly; docs/plan-size-fields-and-outline-shapes.md,
+    section 5), and fish scales, whose curved sides already lean as far as the
+    clay holds."""
+
+    return job.shape in SMOOTH_SHAPES and not (
+        job.shape == "diamond" and job.diamond_kind == "wide"
+    )
+
+
 def is_smooth(job: TileJob) -> bool:
     """Whether a job's tiles change size smoothly: chosen, with a point placed, on
-    a shape that can, on a wall no outline cuts.  Every other job is built
-    exactly as before."""
+    a shape that can.  Inside an outline the tiles are cut by it as they are
+    laid (requested 2026-12-08).  Every other job is built exactly as before."""
 
     return (
         job.tile_sizes == "smooth"
-        and job.grow_point is not None
-        and job.shape in SMOOTH_SHAPES
-        and job.outline == "rectangle"
+        and (bool(job.grow_fields) or job.grow_point is not None)
+        and smooths(job)
     )
 
 
@@ -3102,20 +5366,106 @@ def tile_rows(plan: WallPlan) -> int:
 
 
 def grades(job: TileJob) -> bool:
-    """Whether a job's shape can come in steps: rectangles, and level bricks on a
-    wall no outline cuts (a cut piece would lose the half brick's place in the
-    bond)."""
+    """Whether a job's shape can come in steps, on any wall: rectangles and
+    bricks, triangles and hexagons (requested 2026-12-08).  Inside an outline
+    rectangles and level bricks are split first and cut by the outline after;
+    the other shapes are cut to it as each size is laid
+    (docs/plan-size-fields-and-outline-shapes.md, section 6)."""
 
-    return job.shape in GRADED_SHAPES and (
-        job.shape != "brick" or (job.brick_kind == "level" and job.outline == "rectangle")
-    )
+    return job.shape in GRADED_SHAPES
+
+
+def _cut_to_fit(job: TileJob) -> bool:
+    """Whether a job's tiles come in steps of a shape cut to fit where sizes
+    meet (requested 2026-12-08; clayline.graded_shapes)."""
+
+    from clayline.graded_shapes import own_path
+
+    return is_graded(job) and own_path(job)
 
 
 def is_graded(job: TileJob) -> bool:
     """Whether a job's tiles come in steps: chosen, with a point placed, on a shape
     that grades.  Every other job is built exactly as before."""
 
-    return job.tile_sizes == "steps" and job.grow_point is not None and grades(job)
+    return (
+        job.tile_sizes == "steps"
+        and (bool(job.grow_fields) or job.grow_point is not None)
+        and grades(job)
+    )
+
+
+# Why Alternate the edge it stands on is greyed, in the words its tooltip
+# says (docs/plan-size-fields-and-outline-shapes.md, section 13.2).
+ALTERNATE_GREYED = {
+    "hanger": (
+        "A cleat or ledge tile stands on its left or right edge so its groove runs along the "
+        "layers, so every tile's coil lines run up the wall. Choose Flat tile to alternate."
+    ),
+    "hexagon": "A quarter turn would stand a hexagon on a point.",
+    "triangle": (
+        "Each triangle stands on its own long side, and a quarter turn would stand it on a point."
+    ),
+    "diamond": (
+        "A diamond stands on the flat at its top or bottom point, and a quarter turn would "
+        "stand it on a side point."
+    ),
+    "wide_diamond": (
+        "A wide diamond stands on the flat at a side point, and a quarter turn would stand it "
+        "on its top or bottom point."
+    ),
+    "leaning": (
+        "A leaning brick stands on a long side, and a quarter turn would stand it on a slanted end."
+    ),
+    "fish_scale": "A fish scale has one straight side to stand on.",
+    "smooth": "Each tile already stands on the edge its shape prints best on.",
+}
+
+
+def alternate_refusal(job: TileJob) -> str | None:
+    """Why a job's tiles can't alternate the edge they stand on, in words, or
+    None where they can: rectangles and level bricks, whole or in steps, as
+    Flat or One-line tiles (requested 2026-12-08)."""
+
+    if job.design in HANGERS:
+        return ALTERNATE_GREYED["hanger"]
+    if job.shape == "diamond":
+        return ALTERNATE_GREYED["wide_diamond" if job.diamond_kind == "wide" else "diamond"]
+    if job.shape == "brick" and job.brick_kind == "leaning":
+        return ALTERNATE_GREYED["leaning"]
+    if job.shape in ALTERNATE_GREYED:
+        return ALTERNATE_GREYED[job.shape]
+    if job.tile_sizes == "smooth" and smooths(job):
+        return ALTERNATE_GREYED["smooth"]
+    return None
+
+
+def alternates(job: TileJob) -> bool:
+    """Whether a job's tiles alternate the edge they stand on: chosen, where it
+    is offered.  Every other job is built exactly as before."""
+
+    return job.alternate in ALTERNATES[1:] and alternate_refusal(job) is None
+
+
+def place_edge(job: TileJob, row: int, column: int) -> str:
+    """The edge a tile at this place on the wall stands on: the chosen edge, or
+    with Alternate on the one a quarter turn from it on every other tile or
+    row (requested 2026-12-08).  Goes by place, never by count, so a tile left
+    out turns no other."""
+
+    if not alternates(job):
+        return job.stand_on
+    turned = (row + column) % 2 == 1 if job.alternate == "tiles" else row % 2 == 1
+    return TURNED_EDGE[job.stand_on] if turned else job.stand_on
+
+
+def needs_tile_list(job: TileJob) -> bool:
+    """Whether a wall of rectangles is a list of tiles rather than the plain
+    grid: cut by an outline, with tiles standing on more than one edge, cut by
+    openings or with tiles left out (requested 2026-12-08).  The one test, so
+    every reader agrees."""
+
+    return job.outline != "rectangle" or alternates(job) or bool(job.openings) or bool(job.gaps)
 
 
 def file_stem(plan: WallPlan) -> str:
@@ -3124,7 +5474,7 @@ def file_stem(plan: WallPlan) -> str:
     return _file_stem(
         plan.relief.name,
         graded=is_graded(plan.job) or is_smooth(plan.job),
-        cut=plan.job.outline != "rectangle",
+        cut=plan.job.outline != "rectangle" or bool(plan.job.openings),
     )
 
 
@@ -3206,8 +5556,8 @@ def wall_look(
     wall's clay and print time on the way (requested 2026-12-07).  It changes
     nothing that is returned.
 
-    ``sag``, when given, is how far, printed, a coil may sit from the same
-    point of the coil below (:func:`clayline.tile_sag.sag_limit`).  Every
+    ``sag``, when given, is how far, printed, a coil may sit from the nearest
+    clay of the coil below (:func:`clayline.tile_sag.sag_limit`).  Every
     tile is then measured against it, layer by layer with the pattern laid,
     and ``sag`` is returned too: a :class:`clayline.tile_sag.Sag` for each
     tile by (row, column) on the wall as it hangs (requested 2026-12-07).
@@ -3327,10 +5677,22 @@ def _line_breaks(line: FloatArray, coil: float) -> int:
 
 
 def _hung_places(
-    hung: WallPlan, band: int, count: int, up: FloatArray, levels: FloatArray
+    hung: WallPlan,
+    band: int,
+    count: int,
+    up: FloatArray,
+    levels: FloatArray,
+    cell: bool = False,
+    tiles: Sequence[int] | None = None,
 ) -> tuple[FloatArray, FloatArray]:
     """Where the samples of one row of tiles of :func:`print_frame`'s wall sit
-    on the wall as it hangs: across it and up it, indexed [level, tile, place]."""
+    on the wall as it hangs: across it and up it, indexed [level, tile, place].
+
+    ``cell`` gives their places in each tile's pattern cell instead, for the
+    Weaves and Images laid the same on every tile (requested 2026-12-08).
+    ``tiles``, when given, are which tiles of the row the ``count`` are, in
+    order (a part of the wall, :func:`wall_part`); left out, the first
+    ``count`` of the row."""
 
     from clayline.wall_pattern import wall_places
 
@@ -3338,23 +5700,94 @@ def _hung_places(
     edge = job.stand_on
     across = np.empty((len(levels), count, len(up)))
     upward = np.empty_like(across)
-    for tile in range(count):
+    for index, each in enumerate(range(count) if tiles is None else tiles):
+        tile = int(each)
         if edge == "right":
             row, column = job.rows - 1 - band, job.columns - 1 - tile
         elif edge == "bottom":
             row, column = tile, job.columns - 1 - band
         else:
             row, column = job.rows - 1 - tile, band
-        across[:, tile], upward[:, tile] = wall_places(
+        left, bottom = hung.tile_left(column), hung.tile_bottom(row)
+        if cell:
+            from clayline.same_pattern import cell_frame
+
+            left, bottom, _wall_w, _wall_h = cell_frame(hung.lay, left, bottom)
+        across[:, index], upward[:, index] = wall_places(
             edge,
-            hung.tile_left(column),
-            hung.tile_bottom(row),
+            left,
+            bottom,
             hung.tile_w,
             hung.tile_h,
             up[None, :],
             levels[:, None],
         )
     return across, upward
+
+
+def hung_names(
+    hung: WallPlan, band: int, count: int, tiles: Sequence[int] | None = None
+) -> list[str]:
+    """The names of one row of tiles of :func:`print_frame`'s wall, in the
+    order :func:`_hung_places` gives them.  ``tiles``, when given, are which
+    tiles of the row the ``count`` are, as :func:`_hung_places` takes them."""
+
+    job = hung.job
+    names = []
+    for each in range(count) if tiles is None else tiles:
+        tile = int(each)
+        if job.stand_on == "right":
+            row, column = job.rows - 1 - band, job.columns - 1 - tile
+        elif job.stand_on == "bottom":
+            row, column = tile, job.columns - 1 - band
+        else:
+            row, column = job.rows - 1 - tile, band
+        names.append(hung.tile_name(row, column))
+    return names
+
+
+def row_cells(plan: WallPlan, band: int) -> tuple[FloatArray, FloatArray]:
+    """Each tile of a row standing on its left edge, in its pattern cell: its
+    left edge and its bottom edge there (requested 2026-12-08)."""
+
+    from clayline.same_pattern import cell_frame
+
+    bottom = plan.tile_bottom(band)
+    placed = [
+        cell_frame(plan.lay, float(left), bottom)
+        for left in np.arange(plan.job.columns) * plan.pitch_u
+    ]
+    return np.array([place[0] for place in placed]), np.array([place[1] for place in placed])
+
+
+def repeats_tile_by_tile(plan: WallPlan) -> bool:
+    """Whether a wall lays any of its Weaves and Images tile by tile, on steps
+    that repeat (requested 2026-12-09)."""
+
+    return plan.laying is not None and plan.lay is not None
+
+
+def laid_row(
+    plan: WallPlan,
+    names: list[str],
+    pattern: Any,
+    cells: dict[str, Any],
+) -> dict[str, Any]:
+    """What :func:`clayline.wall_pattern.wall_field` is handed for one row of a
+    wall whose Weaves and Images are laid tile by tile (requested 2026-12-09):
+    each tile's own pattern and, where the wall repeats, its pattern cell
+    (``cells``, worked out only where :func:`repeats_tile_by_tile`).  Nothing
+    for a wall laid across as always."""
+
+    if plan.laying is None:
+        return {}
+    from clayline.same_pattern import frame_wall, tile_patterns
+
+    handed: dict[str, Any] = {"patterns": tile_patterns(plan, names, pattern)}
+    if plan.lay is not None:
+        handed["cell_size"] = frame_wall(plan)
+        handed.update(cells)
+    return handed
 
 
 def _look(
@@ -3433,6 +5866,25 @@ def _look(
             from clayline.wall_pattern import wall_field
 
             counted = clay is not None and measure_lean
+            # Laid tile by tile (requested 2026-12-09): each tile's own
+            # pattern, and its pattern cell where the wall repeats.
+            if hung is None:
+                cells = {}
+                if repeats_tile_by_tile(plan):
+                    cells["cell_lefts"], cells["cell_bottoms"] = row_cells(plan, band)
+                handed = laid_row(
+                    plan,
+                    [plan.tile_name(band, column) for column in range(job.columns)],
+                    pattern,
+                    cells,
+                )
+            else:
+                cells = {}
+                if repeats_tile_by_tile(hung):
+                    cells["cell_places"] = _hung_places(
+                        hung, band, len(lefts), up, levels, cell=True
+                    )
+                handed = laid_row(hung, hung_names(hung, band, len(lefts)), pattern, cells)
             field = wall_field(
                 pattern,
                 up=up,
@@ -3447,6 +5899,7 @@ def _look(
                 wall_h=plan.wall_h if hung is None else hung.wall_h,
                 places=(None if hung is None else _hung_places(hung, band, len(lefts), up, levels)),
                 flow=counted,
+                **handed,
             )
             if counted:
                 clay.band(band, up, eased, laid=field)
@@ -3461,9 +5914,15 @@ def _look(
                 breaks = max(breaks, _line_breaks(eased, job.coil_mm))
         if meter is not None:
             # Each tile of the row as it prints, its pattern laid, measured
-            # under its own place on the wall as it hangs.
+            # under its own place on the wall as it hangs, from all the clay
+            # of the layer below: its face, its back and the turns between.
             for tile in range(len(lefts)):
-                meter.tile(_hung_tile(plan, hung, band, tile), eased[:, tile, :])
+                meter.loop(
+                    _hung_tile(plan, hung, band, tile),
+                    eased[:, tile, :],
+                    None if plan.one_line else plan.back - np.array((up[0], 0.0)),
+                    spacing=float(up[1] - up[0]),
+                )
         if not len(rows_here):
             continue
         outside = _roll(eased, _ball(half, float(up[1] - up[0])), over=True)
@@ -3711,14 +6170,510 @@ def wall_surface(
     return drawn
 
 
-def shaded(surface: FloatArray, cell: float, lines: FloatArray | None = None) -> np.ndarray:
+# ------------------------------------------------- a part of the wall, layer by layer
+
+
+def part_stack(plan: WallPlan) -> str | None:
+    """Which way the layers lie on the wall as it hangs, for :func:`wall_part`:
+    ``"u"`` where every tile's layers run up the wall (each stands on its
+    left or right edge, so its layers follow one another across the wall),
+    ``"v"`` where every tile's run across it, and None where the tiles stand
+    different ways or at angles of their own."""
+
+    return _stack_of(plan.tiles or (Tile("", 0, 0, (), plan.job.stand_on),))
+
+
+def _stack_of(tiles: Sequence[Tile]) -> str | None:
+    """:func:`part_stack` for these tiles."""
+
+    ways = set()
+    for tile in tiles:
+        if tile.angle is None:
+            ways.add("u" if tile.edge in ("left", "right") else "v")
+            continue
+        turn = tile.angle % 180.0
+        if abs(turn - 90.0) < 1e-6:
+            ways.add("u")
+        elif min(turn, 180.0 - turn) < 1e-6:
+            ways.add("v")
+        else:
+            return None
+    return ways.pop() if len(ways) == 1 else None
+
+
+def _part_box(
+    plan: WallPlan,
+    box: tuple[float, float, float, float],
+    focus: tuple[float, float] | None,
+    max_cells: int,
+) -> tuple[float, float, float, float, int, int]:
+    """Where a part of the wall is sampled: the first cell's left and bottom
+    edges, the step across and up, and how many samples each way.
+
+    The part asked for, kept on the wall, is grown to hold every tile it
+    touches whole.  Where the layers all lie one way, the samples step one
+    layer at a time across the layers and as finely along them as the
+    samples allow, never coarser than a coil nor finer than half a layer;
+    elsewhere one layer each way.  Half a layer apart instead, a way some
+    tile's last layer would otherwise fall between two samples.  A part that
+    cannot be held at a coil along the layers is cut down to whole tiles
+    about ``focus``.  The samples sit as far from every tile's layer edges
+    as they can, on each layer's middle when the tiles' layers are all in
+    step.
+    """
+
+    job = plan.job
+    layer = job.layer_mm
+    left, bottom, right, top = box
+    left, right = max(0.0, min(left, right)), min(plan.wall_w, max(left, right))
+    bottom, top = max(0.0, min(bottom, top)), min(plan.wall_h, max(bottom, top))
+    if right - left <= 1e-9 or top - bottom <= 1e-9:
+        raise ValueError("That part is not on the wall.")
+    tiles = wall_tiles(plan)
+    touched = []
+    for tile in tiles:
+        t_left, t_bottom, width, height = tile.box
+        if (
+            t_left < right - 1e-9
+            and t_left + width > left + 1e-9
+            and t_bottom < top - 1e-9
+            and t_bottom + height > bottom + 1e-9
+        ):
+            touched.append(tile)
+    if touched:
+        left = max(0.0, min(tile.box[0] for tile in touched))
+        bottom = max(0.0, min(tile.box[1] for tile in touched))
+        right = min(plan.wall_w, max(tile.box[0] + tile.box[2] for tile in touched))
+        top = min(plan.wall_h, max(tile.box[1] + tile.box[3] for tile in touched))
+    if focus is None:
+        focus = ((left + right) / 2.0, (bottom + top) / 2.0)
+    fx = min(max(float(focus[0]), left), right)
+    fy = min(max(float(focus[1]), bottom), top)
+    stack = part_stack(plan)
+    grown = (left, bottom, right, top)
+
+    def cut(pitch: dict[str, float]) -> tuple[float, float, float, float]:
+        # The grown part, cut down about the focus when it holds more than
+        # ``max_cells`` samples ``pitch`` apart across the layers each way
+        # and a coil apart along them.
+        g_left, g_bottom, g_right, g_top = grown
+        coarse_u = pitch["u"] if stack in ("u", None) else job.coil_mm
+        coarse_v = pitch["v"] if stack in ("v", None) else job.coil_mm
+
+        def count(width: float, height: float) -> int:
+            # One more each way for the first sample moved off the layers' edges.
+            return (math.ceil(width / coarse_u) + 1) * (math.ceil(height / coarse_v) + 1)
+
+        width, height = g_right - g_left, g_top - g_bottom
+        if count(width, height) <= max_cells:
+            return grown
+
+        # Cut down to whole tiles, the nearest the focus first, as many as
+        # the samples allow: the 3D view draws only a part's whole tiles from
+        # it, and a part cut across every tile would hold none of a few big
+        # ones.
+        def apart(tile: Tile) -> tuple[float, float]:
+            t_left, t_bottom, t_width, t_height = tile.box
+            off_u = max(t_left - fx, 0.0, fx - t_left - t_width)
+            off_v = max(t_bottom - fy, 0.0, fy - t_bottom - t_height)
+            middle = math.hypot(t_left + t_width / 2.0 - fx, t_bottom + t_height / 2.0 - fy)
+            return math.hypot(off_u, off_v), middle
+
+        held: tuple[float, float, float, float] | None = None
+        for tile in sorted(touched, key=apart):
+            t_left, t_bottom, t_width, t_height = tile.box
+            box = (t_left, t_bottom, t_left + t_width, t_bottom + t_height)
+            if held is not None:
+                box = (
+                    min(held[0], box[0]),
+                    min(held[1], box[1]),
+                    max(held[2], box[2]),
+                    max(held[3], box[3]),
+                )
+            box = (
+                max(box[0], g_left),
+                max(box[1], g_bottom),
+                min(box[2], g_right),
+                min(box[3], g_top),
+            )
+            if count(box[2] - box[0], box[3] - box[1]) <= max_cells:
+                held = box
+            elif held is None:
+                # The tile looked at is too big for one ask alone: never a
+                # smaller one further off in its place.
+                break
+        if held is not None:
+            return held
+        # A single tile too big for one ask: cut across it about the focus.
+        shrink = math.sqrt(max_cells * coarse_u * coarse_v / (width * height))
+        while shrink > 1e-6 and count(width * shrink, height * shrink) > max_cells:
+            shrink *= 0.98
+        width, height = width * shrink, height * shrink
+        c_left = min(max(fx - width / 2.0, g_left), g_right - width)
+        c_bottom = min(max(fy - height / 2.0, g_bottom), g_top - height)
+        return c_left, c_bottom, c_left + width, c_bottom + height
+
+    def runs(part: tuple[float, float, float, float]) -> list[tuple[str, float, int, int, float]]:
+        # Each tile in the part whose layers run across the wall or up it:
+        # which way they follow one another ("u" across, "v" up), where its
+        # first layer starts that way, which way its layers go (1 or -1),
+        # how many it prints and how tall it prints.  Tiles at angles of
+        # their own are left out.  Every tile on the wall that the part
+        # reaches counts, not only those the box asked for touched: grown to
+        # hold those whole, a part of tiles of mixed sizes holds others too,
+        # and its samples must miss none of their layers.
+        from clayline.shaped_tiles import printed_rise, tile_to_print
+
+        p_left, p_bottom, p_right, p_top = part
+        found = []
+        for tile in tiles:
+            t_left, t_bottom, t_width, t_height = tile.box
+            if not (
+                t_left < p_right - 1e-9
+                and t_left + t_width > p_left + 1e-9
+                and t_bottom < p_top - 1e-9
+                and t_bottom + t_height > p_bottom + 1e-9
+            ):
+                continue
+            own = _stack_of((tile,))
+            if own is None or (stack is not None and own != stack):
+                continue
+            rise = printed_rise(plan, tile)
+            # Its rise at both ends of its box, the other way through its middle.
+            if own == "u":
+                low, high = t_left, t_left + t_width
+                ends = (np.array([low, high]), np.full(2, t_bottom + t_height / 2.0))
+            else:
+                low, high = t_bottom, t_bottom + t_height
+                ends = (np.full(2, t_left + t_width / 2.0), np.array([low, high]))
+            _along, risen = tile_to_print(tile, *ends)
+            way = 1 if float(risen[1]) >= float(risen[0]) else -1
+            start = low - way * float(risen[0])
+            found.append((own, start, way, print_layers(rise, layer), rise))
+        return found
+
+    def lined_up(start: float, anchors: list[float], pitch: float) -> float:
+        # The first cell's edge at or below ``start`` whose samples, ``pitch``
+        # apart, sit in the middle of the widest gap between the anchors.
+        if not anchors:
+            return start
+        phases = sorted({round(anchor % pitch, 9) % pitch for anchor in anchors})
+        gaps = [
+            ((phases[(k + 1) % len(phases)] - phases[k]) % pitch or pitch, phases[k])
+            for k in range(len(phases))
+        ]
+        gap, after = max(gaps)
+        centre = (after + gap / 2.0) % pitch
+        return start - (start + pitch / 2.0 - centre) % pitch
+
+    def placed(
+        part: tuple[float, float, float, float], pitch: dict[str, float]
+    ) -> tuple[dict[str, float], set[str]]:
+        # The first cell's left and bottom edges for samples ``pitch`` apart
+        # across the layers, each way, and which ways leave some tile's last
+        # layer with no sample.  Every tile's layers have their own edges,
+        # and tiles of other sizes, or set a part of a layer apart, have them
+        # out of step: the samples are lined up as far from all of them as
+        # they can be, so none lies on the edge between two layers and every
+        # whole layer has its own, on each layer's middle when the tiles are
+        # in step.  A last layer laid over less than a whole layer of its
+        # tile can still fall between two samples a layer apart.
+        p_left, p_bottom, p_right, p_top = part
+        found = runs(part)
+        anchors: dict[str, list[float]] = {"u": [], "v": []}
+        for own, start, way, _layers, rise in found:
+            anchors[own] += [start, start + way * rise]
+        first = {
+            "u": lined_up(p_left, anchors["u"], pitch["u"]),
+            "v": lined_up(p_bottom, anchors["v"], pitch["v"]),
+        }
+        short: set[str] = set()
+        for own, start, way, layers, rise in found:
+            if own in short or layers * layer <= rise + 1e-9:
+                continue
+            # The last layer, from the top plane below it to the tile's end.
+            ends = sorted((start + way * (layers - 1) * layer, start + way * rise))
+            low_end, high_end = (p_left, p_right) if own == "u" else (p_bottom, p_top)
+            if ends[0] < low_end - 1e-9 or ends[1] > high_end + 1e-9:
+                continue
+            # The first sample past the layer's lower edge.
+            index = math.ceil((ends[0] - first[own]) / pitch[own] - 0.5)
+            sample = first[own] + (index + 0.5) * pitch[own]
+            if not ends[0] + 1e-9 < sample < ends[1] - 1e-9:
+                short.add(own)
+        return first, short
+
+    def holds_whole(box: tuple[float, float, float, float]) -> bool:
+        return any(
+            tile.box[0] >= box[0] - 1e-6
+            and tile.box[0] + tile.box[2] <= box[2] + 1e-6
+            and tile.box[1] >= box[1] - 1e-6
+            and tile.box[1] + tile.box[3] <= box[3] + 1e-6
+            for tile in tiles
+        )
+
+    # One sample to each printed layer; two, the way the layers follow one
+    # another, where one to a layer would leave a tile's last layer, laid
+    # over half a layer or more of tile, between two of them (tiles of one
+    # size are set a joint apart, so neighbours' layers are often out of
+    # step): half a layer apart, every layer of every tile has a sample of
+    # its own.  A part that would then hold no tile whole, where one to a
+    # layer holds one, keeps one to a layer: the 3D view draws only whole
+    # tiles from a part (a tile over about 410 mm tall along the largest
+    # bed, at a layer of 1.5 mm and a coil of 5 mm).
+    pitch = {"u": layer, "v": layer}
+    part = cut(pitch)
+    first, short = placed(part, pitch)
+    while short:
+        finer = {way: step / 2.0 if way in short else step for way, step in pitch.items()}
+        box = cut(finer)
+        if not (holds_whole(box) or not holds_whole(part)):
+            break
+        pitch, part = finer, box
+        first, short = placed(part, pitch)
+        # Half a layer apart, every layer of half a layer or more has a sample.
+        short = {way for way in short if pitch[way] >= layer}
+    _left, _bottom, right, top = part
+    left, bottom = first["u"], first["v"]
+    width, height = right - left, top - bottom
+    if stack == "u":
+        step_u = pitch["u"]
+        count_u = max(2, math.ceil(width / step_u - 1e-9))
+        step_v = min(job.coil_mm, max(layer / 2.0, height / max(1, max_cells // count_u)))
+        count_v = max(2, math.ceil(height / step_v - 1e-9))
+    elif stack == "v":
+        step_v = pitch["v"]
+        count_v = max(2, math.ceil(height / step_v - 1e-9))
+        step_u = min(job.coil_mm, max(layer / 2.0, width / max(1, max_cells // count_v)))
+        count_u = max(2, math.ceil(width / step_u - 1e-9))
+    else:
+        step_u, step_v = pitch["u"], pitch["v"]
+        count_u = max(2, math.ceil(width / step_u - 1e-9))
+        count_v = max(2, math.ceil(height / step_v - 1e-9))
+    return left, bottom, step_u, step_v, count_u, count_v
+
+
+def _part_gaps(
+    places: FloatArray, step: float, pitch: float, size: float, tiles: int, length: float
+) -> np.ndarray:
+    """:func:`_gaps` for samples ``step`` apart at ``places``, on the wall or past it."""
+
+    _index, _local, on_clay = _on_tiles(places, pitch, size, tiles)
+    gap = ~on_clay | (places < 0.0) | (places > length)
+    width = pitch - size
+    if width > 1e-9 and tiles > 1:
+        middles = np.arange(tiles - 1) * pitch + size + width / 2.0
+        cells = np.floor((middles - (places[0] - step / 2.0)) / step).astype(np.intp)
+        gap[cells[(cells >= 0) & (cells < len(places))]] = True
+    return gap
+
+
+def print_layers(rise: float, layer: float) -> int:
+    """How many layers a tile ``rise`` tall prints in: one to each plane below
+    its top, and one more when half a layer or more of it is left above the
+    last plane (clayline.slice_form), so 58.5 layers' worth prints 59."""
+
+    planes = max(0, math.floor((rise - max(1e-12, abs(rise) * 1e-12) - layer) / layer) + 1)
+    left = rise - planes * layer
+    more = 1 if left >= 0.5 * layer - max(1e-9, abs(rise) * 1e-9) else 0
+    return max(1, planes + more)
+
+
+def print_levels(rise: float, layers: int, layer: float) -> tuple[FloatArray, FloatArray]:
+    """Where a tile's print file cuts each of its ``layers`` through the tile,
+    and the height it lays each at, up from the edge it stands on.
+
+    Mesh Mode slices at every layer's top, so a layer shows the tile as it
+    stands at its top; a last layer the planes below leave over, when half a
+    layer or more of the tile is left above them, is laid one layer up but
+    cut through the middle of what is left (clayline.slice_form).  The
+    picture of the whole wall reads each layer at its middle instead.
+    """
+
+    printed = (np.arange(layers) + 1.0) * layer
+    cut = printed.copy()
+    planes = math.floor((rise - max(1e-12, abs(rise) * 1e-12) - layer) / layer) + 1
+    if 1 <= planes < layers:
+        cut[-1] = planes * layer + 0.5 * (rise - planes * layer)
+    return cut, printed
+
+
+def _part_look(
+    plan: WallPlan, u: FloatArray, v: FloatArray, pattern: Any | None, hung: WallPlan | None
+) -> FloatArray:
+    """:func:`_look`'s surface at the places ``u`` across and ``v`` up a wall whose
+    tiles stand on their left edges, each sample showing the one layer it lies
+    in as its tile's print file lays it (:func:`print_levels`), never between
+    two.  Only the tiles the samples fall on are worked out, each over every
+    one of its layers, so the Skip layers, fades and plain starts and ends
+    count from the tile's own first layer exactly as its print file does."""
+
+    from clayline.wall_pattern import wall_field
+
+    job = plan.job
+    half = job.coil_mm / 2.0
+    column, local_u, in_tile_u = _on_tiles(u, plan.pitch_u, plan.tile_w, job.columns)
+    row, local_v, in_tile_v = _on_tiles(v, plan.pitch_v, plan.tile_h, job.rows)
+    layers = print_layers(plan.tile_w, job.layer_mm)
+    # Each layer as its print file has it: cut through the tile at its top,
+    # and its pattern read there.
+    cut, levels = print_levels(plan.tile_w, layers, job.layer_mm)
+    layer = np.clip(np.floor(local_u / job.layer_mm).astype(np.intp), 0, layers - 1)
+    surface = np.zeros((len(v), len(u)), dtype=np.float64)
+    wanted = np.unique(column[in_tile_u])
+    if not len(wanted):
+        return surface
+    lefts = wanted * plan.pitch_u
+    which = np.clip(np.searchsorted(wanted, column), 0, len(wanted) - 1)
+    reach = _LEAN_MARGIN * job.lean_coils * job.coil_mm
+    for band in (int(each) for each in np.unique(row[in_tile_v])):
+        rows_here = np.flatnonzero((row == band) & in_tile_v)
+        up, _designed, eased = _band(plan, band, lefts, cut, reach)
+        if pattern is not None:
+            # Laid tile by tile as :func:`_look` and the print files lay them
+            # (requested 2026-12-09): each tile's own pattern, and its pattern
+            # cell where the wall repeats, for the tiles worked out here.
+            cells: dict[str, Any] = {}
+            if hung is None:
+                if repeats_tile_by_tile(plan):
+                    cell_lefts, cell_bottoms = row_cells(plan, band)
+                    cells["cell_lefts"] = cell_lefts[wanted]
+                    cells["cell_bottoms"] = cell_bottoms[wanted]
+                handed = laid_row(
+                    plan, [plan.tile_name(band, int(column)) for column in wanted], pattern, cells
+                )
+            else:
+                if repeats_tile_by_tile(hung):
+                    cells["cell_places"] = _hung_places(
+                        hung, band, len(lefts), up, levels, cell=True, tiles=wanted
+                    )
+                handed = laid_row(
+                    hung, hung_names(hung, band, len(lefts), tiles=wanted), pattern, cells
+                )
+            field = wall_field(
+                pattern,
+                up=up,
+                surface=eased,
+                levels=levels,
+                lefts=lefts,
+                bottom=plan.tile_bottom(band),
+                layer_mm=job.layer_mm,
+                wall_w=plan.wall_w if hung is None else hung.wall_w,
+                wall_h=plan.wall_h if hung is None else hung.wall_h,
+                places=(
+                    None
+                    if hung is None
+                    else _hung_places(hung, band, len(lefts), up, levels, tiles=wanted)
+                ),
+                **handed,
+            )
+            eased = eased + field
+        outside = _roll(eased, _ball(half, float(up[1] - up[0])), over=True)
+        at = np.clip((local_v[rows_here] - up[0]) / (up[1] - up[0]), 0.0, len(up) - 1.0)
+        lower = np.floor(at).astype(np.intp)
+        upper = np.minimum(lower + 1, len(up) - 1)
+        part = at - lower
+        shown = outside[layer, which]
+        strip = shown[:, lower] * (1.0 - part) + shown[:, upper] * part
+        surface[rows_here] = np.where(in_tile_u[:, None], strip, 0.0).T
+    return surface
+
+
+def wall_part(
+    plan: WallPlan,
+    box: tuple[float, float, float, float],
+    *,
+    max_cells: int,
+    pattern: Any | None = None,
+    focus: tuple[float, float] | None = None,
+) -> dict[str, Any]:
+    """A part of the wall's face, one sample to each printed layer, for the
+    views zoomed in close (requested 2026-12-09: Skip layers showed nothing on
+    a wall four feet wide, whose whole grid is coarser than a layer).
+
+    ``box`` is the part wanted, (left, bottom, right, top), and ``focus`` the
+    place it is cut down about when it holds more than ``max_cells`` samples,
+    both printed mm on the wall as it hangs.  The part is grown to hold every
+    tile it touches whole (:func:`_part_box`).  Each sample shows the one layer
+    of its tile it lies in, laid as that tile's print file lays it, so the
+    layers Skip layers leaves plain, the fades and Start and End plain show
+    as they print.
+
+    Returns ``heights`` (printed mm out from the wall, row 0 at the bottom,
+    0 in the gaps), ``joint`` (True for a sample in a gap), ``origin`` (the
+    first cell's left and bottom edges), ``step`` (printed mm from one sample
+    to the next across, then up; each sample at the middle of its cell) and
+    ``inside``, the tiles (as :func:`wall_tiles` lists them) the part holds
+    whole.
+    """
+
+    if plan.problems:
+        raise ValueError(plan.problems[0])
+    if max_cells < 64:
+        raise ValueError("A part of a wall needs at least 64 samples.")
+    left, bottom, step_u, step_v, count_u, count_v = _part_box(plan, box, focus, max_cells)
+    u = left + (np.arange(count_u) + 0.5) * step_u
+    v = bottom + (np.arange(count_v) + 0.5) * step_v
+    job = plan.job
+    if plan.tiles:
+        from clayline.shaped_tiles import shaped_part, shaped_part_joints
+
+        surface = shaped_part(plan, u, v, pattern)
+        joint = shaped_part_joints(plan, u, v, step_u, step_v)
+    else:
+        edge = job.stand_on
+        wide, tall = plan.wall_w, plan.wall_h
+        if edge == "left":
+            surface = _part_look(plan, u, v, pattern, None)
+        else:
+            # Worked out on the wall turned so the edge the tiles stand on is
+            # the left one, then turned back, as :func:`wall_look` is.
+            turned = print_frame(plan)
+            if edge == "right":
+                surface = _part_look(turned, wide - u[::-1], tall - v[::-1], pattern, plan)
+                surface = surface[::-1, ::-1]
+            elif edge == "bottom":
+                surface = _part_look(turned, v, wide - u[::-1], pattern, plan)[::-1].T
+            else:
+                surface = _part_look(turned, tall - v[::-1], u, pattern, plan)[:, ::-1].T
+        gap_u = _part_gaps(u, step_u, plan.pitch_u, plan.tile_w, job.columns, wide)
+        gap_v = _part_gaps(v, step_v, plan.pitch_v, plan.tile_h, job.rows, tall)
+        joint = gap_v[:, None] | gap_u[None, :]
+    right, top = left + count_u * step_u, bottom + count_v * step_v
+    inside = [
+        index
+        for index, tile in enumerate(wall_tiles(plan))
+        if tile.box[0] >= left - 1e-6
+        and tile.box[0] + tile.box[2] <= right + 1e-6
+        and tile.box[1] >= bottom - 1e-6
+        and tile.box[1] + tile.box[3] <= top + 1e-6
+    ]
+    return {
+        "heights": np.where(joint, 0.0, np.ascontiguousarray(surface)),
+        "joint": joint,
+        "origin": (float(left), float(bottom)),
+        "step": (float(step_u), float(step_v)),
+        "inside": inside,
+    }
+
+
+def shaded(
+    surface: FloatArray, cell: float | tuple[float, float], lines: FloatArray | None = None
+) -> np.ndarray:
     """A lit picture of a surface (row 0 at the bottom), as 8-bit grey with the top row first.
+
+    ``cell`` is the printed mm from one sample to the next, or (up, across)
+    where the two differ.
 
     ``lines`` dims whole columns of it, for the layer lines, or whole rows
     when it is one column wide.
     """
 
-    rise_v, rise_u = np.gradient(surface, cell)
+    # A part of the wall laid one row to a layer has cells of its own size
+    # each way (:func:`wall_part`): up, then across.
+    rise_v, rise_u = (
+        np.gradient(surface, *cell) if isinstance(cell, tuple) else np.gradient(surface, cell)
+    )
     light = np.array([-0.45, 0.55, 0.70])
     light = light / np.linalg.norm(light)
     lit = (-rise_u * light[0] - rise_v * light[1] + light[2]) / np.sqrt(

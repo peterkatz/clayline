@@ -820,7 +820,8 @@ def test_the_outline_view_adds_moves_and_takes_away_points_and_undo_steps_back(
   await settle(1000);
   out.fixed = [wall.state().plan.ok, outline().says];
 
-  // Undo reaches the outline only while its view shows.
+  // Undo reaches the outline from the Wall view too: everything on the wall
+  // is one history (requested 2026-12-09).
   click("#tessWallTab");
   await settle(1000);
   out.away = [wall.historyState().canUndo, wall.undo(), outline().points.length];
@@ -888,7 +889,7 @@ def test_the_outline_view_adds_moves_and_takes_away_points_and_undo_steps_back(
     assert crossing in crossed["problems"]
     assert crossing in crossed["says"]
     assert out["fixed"][0] is True and out["fixed"][1].startswith("Click the line")
-    assert out["away"] == [False, False, 13]
+    assert out["away"] == [True, True, 12]
     assert out["rectangleAgain"] == []
     kind, corners, smooth = out["corners"]
     assert kind == "drawn" and smooth is False
@@ -1135,7 +1136,7 @@ def test_a_drawn_outline_stretches_with_the_wall_and_steps_back_through_reset(
   out.picture = bodies(PLAN).at(-1).picture;
   out.before = { points: outline().points, size: size(), steps: outline().steps };
 
-  // A wider wall stretches the drawn points with it: no step of its own.
+  // A wider wall stretches the drawn points with it, in the width's own step.
   type("#tessWallWidth", 400);
   await settle(1000);
   out.wider = {
@@ -1144,10 +1145,15 @@ def test_a_drawn_outline_stretches_with_the_wall_and_steps_back_through_reset(
     size: size(),
     steps: outline().steps,
   };
-  // Undo then steps back the Smooth switch, on the wall as it is now.
+  // Undo steps back the width, the points with it, and then the Smooth switch.
+  wall.undo();
+  await settle(1000);
+  out.narrower = { points: outline().points, smooth: outline().smooth, size: size() };
   wall.undo();
   await settle(1000);
   out.undone = { points: outline().points, smooth: outline().smooth, size: size() };
+  wall.redo();
+  await settle(1000);
   wall.redo();
   await settle(1000);
 
@@ -1176,7 +1182,7 @@ def test_a_drawn_outline_stretches_with_the_wall_and_steps_back_through_reset(
     steps: outline().steps,
     width: size()[0],
   };
-  // Undo brings the drawn outline back, stretched to the wall Reset left.
+  // Undo brings the drawn outline back, and the wall it was drawn on.
   wall.undo();
   await settle(1000);
   out.back = {
@@ -1194,10 +1200,13 @@ def test_a_drawn_outline_stretches_with_the_wall_and_steps_back_through_reset(
     assert wider["size"] == pytest.approx([2 * value for value in before["size"]])
     assert np.allclose(wider["points"], np.asarray(before["points"]) * 2.0)
     assert np.allclose(wider["sent"], wider["points"])
-    assert wider["steps"] == before["steps"]
+    assert wider["steps"] == [before["steps"][0] + 1, 0]
+    narrower = out["narrower"]
+    assert narrower["smooth"] is False and narrower["size"] == pytest.approx(before["size"])
+    assert np.allclose(narrower["points"], before["points"])
     undone = out["undone"]
-    assert undone["smooth"] is True and undone["size"] == wider["size"]
-    assert np.allclose(undone["points"], wider["points"])
+    assert undone["smooth"] is True and undone["size"] == pytest.approx(before["size"])
+    assert np.allclose(undone["points"], before["points"])
     escaped = out["escaped"]
     assert escaped["point"] == pytest.approx(escaped["first"])
     assert escaped["steps"][0] == escaped["steps"][1]
@@ -1208,31 +1217,51 @@ def test_a_drawn_outline_stretches_with_the_wall_and_steps_back_through_reset(
     back = out["back"]
     assert back["kind"] == "drawn" and back["count"] == 12 and back["sent"] == "drawn"
     assert back["ok"] is True
-    scale = np.asarray(back["size"]) / np.asarray(wider["size"])
-    assert np.allclose(back["points"], np.asarray(wider["points"]) * scale)
+    assert back["size"] == pytest.approx(wider["size"])
+    assert np.allclose(back["points"], wider["points"])
 
 
-def test_smooth_tiles_and_bricks_in_steps_inside_an_outline_are_one_size() -> None:
-    # Smoothly and level bricks in steps met outlines in one build
-    # (2026-12-08): a piece an outline cut would lose its own lean, or its
-    # half brick's place in the bond, so tiles an outline cuts are planned one
-    # size, and the rectangle wall still changes size.
+def test_smooth_tiles_inside_an_outline_change_size_cut_as_they_are_laid() -> None:
+    # Sizes inside outlines (requested 2026-12-08; plan, section 6): tiles
+    # that change size smoothly are cut by the outline as they are laid,
+    # each inside it at its own angle, and the sheet says so.
     point = (0.5, 0.5, 0.3)
     smooth = wall(outline="oval", tile_sizes="smooth", grow_point=point)
     assert smooth.ok, smooth.problems
-    assert not rt.is_smooth(smooth.job)
-    assert [tile.name for tile in smooth.tiles] == [
-        tile.name for tile in wall(outline="oval").tiles
-    ]
-    assert all(tile.angle is None for tile in smooth.tiles)
+    assert rt.is_smooth(smooth.job)
+    oval = shapely.Polygon(smooth.outline).buffer(1e-6)
+    assert all(oval.contains(shape) for shape in polygons(smooth))
+    assert all(tile.angle is not None for tile in smooth.tiles)
+    areas = sorted(
+        shape.area
+        for shape, tile in zip(polygons(smooth), smooth.tiles, strict=True)
+        if not tile.part
+    )
+    assert areas[-1] > 1.5 * areas[0]
+    assert "that change size smoothly" in rt._layout_words(smooth)
+    assert "cut to an oval" in rt._layout_words(smooth)
+
+
+def test_level_bricks_in_steps_inside_an_outline_split_first_and_are_cut_after() -> None:
+    # Sizes inside outlines (requested 2026-12-08; plan, section 6): level
+    # bricks split as on the whole wall, and the outline cuts them after, as
+    # it cuts rectangles in steps.
+    point = (0.5, 0.5, 0.3)
     bricks = dict(shape="brick", brick_kind="level", tile_sizes="steps", grow_point=point)
     cut = wall(outline="oval", **bricks)
     assert cut.ok, cut.problems
-    assert not rt.is_graded(cut.job)
-    assert {tile.size for tile in cut.tiles} == {0}
-    whole = {"wall_width_mm": 600.0, "columns": 6, "rows": 3, "design": "flat"}
-    assert rt.is_smooth(rt.TileJob(**whole, tile_sizes="smooth", grow_point=point))
-    assert rt.is_graded(rt.TileJob(**whole, **bricks))
+    assert rt.is_graded(cut.job)
+    whole = wall(**bricks)
+    assert {tile.size for tile in cut.tiles} == {tile.size for tile in whole.tiles}
+    assert len({tile.size for tile in cut.tiles}) >= 2
+    by_name = {tile.name: tile for tile in whole.tiles}
+    for tile in cut.tiles:
+        stem = tile.name if tile.name in by_name else tile.name.rsplit("-", 1)[0]
+        assert tile.size == by_name[stem].size, tile.name
+        if tile.cut_from is None:
+            assert tile.outline == by_name[tile.name].outline, tile.name
+    words = rt._layout_words(cut)
+    assert "split into two courses of smaller bricks" in words and "cut to an oval" in words
 
 
 def test_a_cut_pieces_rail_is_measured_from_its_whole_tiles_bottom() -> None:
@@ -1262,10 +1291,10 @@ def test_a_cut_pieces_rail_is_measured_from_its_whole_tiles_bottom() -> None:
     assert trimmed, "no piece the oval trims from below keeps its groove"
 
 
-def test_an_outline_lets_go_of_smoothly_and_greys_in_steps_for_bricks(scratch_home: Path) -> None:
-    # Every way an outline comes to cut the wall lets Smoothly go, and greys
-    # it with the reason; level bricks keep In steps greyed inside an outline
-    # (found 2026-12-08).
+def test_an_outline_keeps_smoothly_and_in_steps_for_bricks(scratch_home: Path) -> None:
+    # Sizes come inside an outline too (requested 2026-12-08; plan, section
+    # 6): every way an outline comes to cut the wall keeps Smoothly and its
+    # point, and level bricks keep In steps, with no tip greying either.
     out = _page(
         r"""
   await smallWall(4, 2, 600);
@@ -1284,32 +1313,28 @@ def test_an_outline_lets_go_of_smoothly_and_greys_in_steps_for_bricks(scratch_ho
     outline: job.outline,
     sizes: job.tile_sizes,
     point: job.grow_point,
-    smallest: job.smallest_mm,
     disabled: smooth.disabled,
-    why: smooth.closest("label").getAttribute("title"),
-  };
-  click(radio("rectangle"));
-  await settle(3000);
-  out.back = {
-    sizes: jobs().at(-1).tile_sizes,
-    point: jobs().at(-1).grow_point,
-    disabled: smooth.disabled,
+    why: smooth.closest("label").getAttribute("title") || "",
+    ok: wall.state().plan.ok,
   };
   click('input[name="tessShape"][value="brick"]');
   await settle(1000);
-  click(radio("oval"));
+  click('input[name="tessTileSizes"][value="steps"]');
   await settle(3000);
   const steps = $('input[name="tessTileSizes"][value="steps"]');
-  out.bricks = { disabled: steps.disabled, why: steps.closest("label").getAttribute("title") };
+  out.bricks = {
+    disabled: steps.disabled,
+    why: steps.closest("label").getAttribute("title") || "",
+    sizes: jobs().at(-1).tile_sizes,
+    outline: jobs().at(-1).outline,
+  };
 """
     )
     assert out["placed"]["sizes"] == "smooth" and out["placed"]["point"] is not None
-    assert out["cut"]["outline"] == "drawn"
-    assert out["cut"]["sizes"] == "same"
-    assert out["cut"]["point"] is None and out["cut"]["smallest"] is None
-    assert out["cut"]["disabled"] is True
-    assert out["cut"]["why"].startswith("Tiles cut by an outline stay one size or come in steps")
-    # Back on the Rectangle, Smoothly is offered again but not chosen again.
-    assert out["back"] == {"sizes": "same", "point": None, "disabled": False}
-    assert out["bricks"]["disabled"] is True
-    assert out["bricks"]["why"].startswith("Bricks cut by an outline stay one size")
+    cut = out["cut"]
+    assert cut["outline"] == "drawn" and cut["ok"] is True
+    assert cut["sizes"] == "smooth" and cut["point"] == out["placed"]["point"]
+    assert cut["disabled"] is False and "outline" not in cut["why"]
+    bricks = out["bricks"]
+    assert bricks["disabled"] is False and "outline" not in bricks["why"]
+    assert bricks["sizes"] == "steps" and bricks["outline"] == "drawn"

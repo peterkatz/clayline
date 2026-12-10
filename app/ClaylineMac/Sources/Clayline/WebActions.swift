@@ -56,6 +56,9 @@ final class WebActions: ObservableObject {
     var onProjectOpened: ((URL) -> Void)?
     var hasPendingImports: Bool { !pendingImports.isEmpty }
     private weak var webView: WKWebView?
+    /// The studio's own window. A sheet or a project's name for the studio
+    /// goes here even while the Recent Files window is in front.
+    var studioWindow: NSWindow? { webView?.window }
     private var pendingImports: [ClaylineImportSelection] = []
     /// Where each imported design was read from, so an edit can be written back
     /// over the artist's own file instead of copied into Downloads.
@@ -156,17 +159,30 @@ final class WebActions: ObservableObject {
     }
 
     /// How a free-text field gets its own undo: the stock Edit menu action,
-    /// sent up the responder chain. Replaceable so the bridge can be tested.
-    var performNativeHistory: @MainActor (HistoryMenuBridge.Direction) -> Void = { direction in
-        _ = NSApp.sendAction(HistoryMenuBridge.nativeSelector(for: direction), to: nil, from: nil)
+    /// sent up the responder chain from what has focus in the window named,
+    /// or in the window in front when none is. Replaceable so the bridge can
+    /// be tested.
+    var performNativeHistory: @MainActor (HistoryMenuBridge.Direction, NSWindow?) -> Void = { direction, window in
+        HistoryMenuBridge.performNative(direction, in: window)
     }
+
+    /// The window in front, which Edit → Undo is meant for. Replaceable so a
+    /// test can put another window in front of the studio.
+    var frontWindow: @MainActor () -> NSWindow? = { NSApp?.keyWindow }
 
     private func stepHistory(_ direction: HistoryMenuBridge.Direction) {
         guard isReady, let webView else { return }
+        // Another window in front, such as Recent Files with its search, or a
+        // sheet over the studio: Command-Z takes back typing there and never
+        // a step of the design behind it.
+        if let front = frontWindow(), front !== webView.window {
+            performNativeHistory(direction, front)
+            return
+        }
         webView.evaluateJavaScript(HistoryMenuBridge.script(for: direction)) { [weak self] value, _ in
             guard HistoryMenuBridge.outcome(of: value) == .nativeText else { return }
             Task { @MainActor [weak self] in
-                self?.performNativeHistory(direction)
+                self?.performNativeHistory(direction, nil)
             }
         }
     }
@@ -177,15 +193,18 @@ final class WebActions: ObservableObject {
         recentFiles.note(url)
     }
 
-    /// File → Open Recent: the file opens exactly as if it had been chosen
-    /// again, and goes back to the top of the list once it has. One that is
-    /// gone is said so and leaves the list.
-    func openRecent(_ url: URL) {
+    /// File → Open Recent and the Recent Files window: the file opens
+    /// exactly as if it had been chosen again, and goes back to the top of
+    /// the list once it has. One that is gone is said so and leaves the
+    /// list. Returns whether the file was there to open.
+    @discardableResult
+    func openRecent(_ url: URL) -> Bool {
         guard let file = recentFiles.fileToReopen(url) else {
             presentMissingRecentFile(url)
-            return
+            return false
         }
         importDocuments([file])
+        return true
     }
 
     /// How a recent file that is gone is reported. Replaceable so the menu
@@ -591,7 +610,9 @@ final class WebActions: ObservableObject {
         alert.messageText = "“\(url.lastPathComponent)” can’t be found."
         alert.informativeText = "It may have been moved or deleted."
         alert.addButton(withTitle: "OK")
-        if let window = webView?.window {
+        // On the window the file was chosen in: the Recent Files window when
+        // it was chosen there, otherwise the studio.
+        if let window = NSApp.keyWindow ?? webView?.window {
             alert.beginSheetModal(for: window)
         } else {
             alert.runModal()

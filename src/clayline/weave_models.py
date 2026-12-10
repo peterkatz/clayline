@@ -345,6 +345,13 @@ class WallFace:
     layer_offset_each: FloatArray | None = field(default=None, repr=False, compare=False)
     one_line: bool = False
     layer_mm: float = 0.0
+    # The same face read in its pattern cell, for the Weaves and Images laid
+    # the same on every tile of a Tessellations wall (requested 2026-12-09,
+    # clayline.same_pattern): one pitch of the wall's tiles, the tile's place
+    # moved by whole steps into the wall's bottom-left cell.  A Weave or Image
+    # marked ``wall_cell`` reads it; every other reads this face.  None off
+    # such a wall.
+    cell: WallFace | None = field(default=None, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         along = _readonly_float_vector(self.along_mm, label="wall-face height")
@@ -798,6 +805,11 @@ class WeaveSettings:
     # the frozen default and writes nothing, so every pattern saved before
     # keeps its bytes.
     rotate_deg: float = 0.0
+    # Laid the same on every tile of a Tessellations wall (requested
+    # 2026-12-09): this weave reads each wall tile's face in its pattern cell
+    # (WallFace.cell), not at its place on the wall.  Never written to a
+    # pattern's JSON: the wall marks it on the server, weave by weave.
+    wall_cell: bool = False
 
     def __post_init__(self) -> None:
         numeric = {
@@ -1166,6 +1178,8 @@ class ExtraWeave:
     hold_wave_count: bool = False
     # Rotate, this weave's own (requested 2026-12-07); zero writes nothing.
     rotate_deg: float = 0.0
+    # Laid the same on every tile of a wall (WeaveSettings.wall_cell).
+    wall_cell: bool = False
     name: str | None = None
     seed: int | None = None
 
@@ -1219,6 +1233,7 @@ class ExtraWeave:
                 fade_out_layers=self.fade_out_layers,
                 wave_on=self.wave_on,
                 hold_wave_count=self.hold_wave_count,
+                wall_cell=self.wall_cell,
             ),
             version=4,
             name=self.name,

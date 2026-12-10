@@ -13,6 +13,7 @@ box.
 from __future__ import annotations
 
 import dataclasses
+import json
 import math
 import re
 import secrets
@@ -20,12 +21,14 @@ import tempfile
 import threading
 from base64 import b64encode
 from collections import OrderedDict
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, TypeVar
 from urllib.parse import quote
 
-from clayline import graded_tiles, relief_tiles, tile_sag, wall_clay
+import numpy as np
+
+from clayline import graded_tiles, relief_tiles, same_pattern, size_fields, tile_sag, wall_clay
 from clayline.webui.app import UiRequestError, _profile_label
 
 MODEL_ENDINGS = (".stl", ".obj", ".ply", ".3mf")
@@ -37,11 +40,19 @@ MOST_TILES = 10_000
 START_WALL = {"wall_width_mm": 600.0, "columns": 6, "rows": 3}
 RELIEFS_KEPT = 2
 SAVES_KEPT = 4
+# How long the end of a save waits for the page's wall file before the sheet
+# is written without naming it (requested 2026-12-08).  The page sends it the
+# moment the folder is made, so only a page that went away is waited for.
+WALL_FILE_WAIT_S = 120.0
 PICTURE_CELLS = 600_000
 # The most samples the 3D view of a whole wall is sent: a light grid, quick to
 # send and to turn on the page, a quarter of a megabyte of heights at most
 # (requested 2026-12-06).
 SURFACE_CELLS = 60_000
+# Zoomed in close, the views ask for the part of the wall in view at one
+# sample to each printed layer (requested 2026-12-09): the 3D view at most
+# SURFACE_CELLS heights an ask, and the flat view a picture of at most
+# PICTURE_CELLS, each as light as the whole wall's.
 # The picture of a wall is worked out one row of tiles at a time: every layer
 # of every tile in the row at once, at about 80 bytes for each point along each
 # layer (measured).  Past this many points one row takes about a gigabyte.  A
@@ -65,9 +76,17 @@ TILE_UNKNOWN = "tessellations_tile_unknown"
 TILE_FAILED = "tessellations_tile_failed"
 PICTURE_FAILED = "tessellations_picture_failed"
 SURFACE_FAILED = "tessellations_surface_failed"
+PART_UNREADABLE = "tessellations_part_unreadable"
 PRINT_SETTINGS_UNREADABLE = "tessellations_print_settings_unreadable"
 PATTERN_UNREADABLE = "tessellations_pattern_unreadable"
 PATTERN_NOT_PRINTED = "tessellations_pattern_not_printed"
+TEST_BAR_TOO_BIG = "tessellations_test_bar_too_big"
+TEST_BAR_FAILED = "tessellations_test_bar_failed"
+
+# The shrinkage test bar (requested 2026-12-08): a plain closed loop two coils
+# deep, standing on its long edge, this long and about this tall as printed.
+TEST_BAR_MM = (120.0, 50.0)
+TEST_BAR_NAME = "shrinkage-test-bar"
 
 _FAILED = "Clayline couldn't finish that. Try it again."
 # What a route answers when something fails that no sentence here covers: the
@@ -92,6 +111,8 @@ _STILL_SAVING = (
 _NO_FOLDER = "Choose a folder to save the tiles into."
 _CANT_SAVE_THERE = "Clayline can't save into that folder. Choose another folder."
 _JOB_UNREADABLE = "Clayline couldn't read this wall's numbers. Load the relief again."
+# A dot whose Reach is zero, sent as the point or as the one place.
+_NO_DOT_REACH = "Give the dot a Reach of more than zero."
 _DESIGN_UNKNOWN = "Choose the cleat tile, the ledge tile, the flat tile or the one-line tile."
 _EDGE_UNKNOWN = "Choose the edge each tile stands on to print: left, bottom, right or top."
 _SHAPE_UNKNOWN = (
@@ -102,6 +123,7 @@ _FILE_TYPE_UNKNOWN = "Tiles are saved as OBJ or STL files. Choose one of the two
 _PROFILE_UNKNOWN = "That printer is not in Clayline's list. Choose a printer from the list."
 _NOT_ON_THE_WALL = "That tile is not on this wall."
 _CANT_DRAW_WALL = "Clayline couldn't draw this wall. Try a different size or number of tiles."
+_PART_UNREADABLE = "Clayline couldn't tell which part of the wall to show. Zoom out and in again."
 _WALL_TOO_LARGE = (
     "This wall is too large for Clayline to draw. "
     "Make it narrower, or use more rows so each tile is shorter."
@@ -114,16 +136,26 @@ _NO_PRINT_SETTINGS = (
     "Clayline couldn't read how Mesh Mode is set, so it can't make the print files. "
     "Try again, or turn Print files off."
 )
+_TEST_BAR_FAILED = (
+    "Clayline couldn't make the test bar's print file. Check the printer under Printer, "
+    "then try again."
+)
+# The bar has no Print files switch to turn off, so it says only what it can't do.
+_TEST_BAR_NO_SETTINGS = (
+    "Clayline couldn't read how Mesh Mode is set, so it can't make the test bar. Try again."
+)
 _PATTERN_UNREADABLE = (
     "Clayline couldn't read this wall's Weaves and Images. "
     "Set them again, or turn Weaves and Images off."
 )
 # A Weave or an Image is laid on a tile's face.  Supports are built round the
 # plain tile and do not know the face from the back.  Vase mode lays them on
-# the face as it climbs (requested 2026-12-07), so it is not stopped.
+# the face as it climbs (requested 2026-12-07), so it is not stopped.  The
+# wall's Supports are its own (requested 2026-12-08), set under Inside each
+# tile on its rail.
 _PATTERN_NO_SUPPORTS = (
     "A wall with Weaves or Images prints without supports. "
-    "Turn Supports off in Mesh Mode, then save again."
+    "Turn Supports off under Inside each tile, then save again."
 )
 # Skip layers counts each tile's own layers, from the edge it prints on, so the
 # picture matches the print.  Where the tiles print on different edges or to
@@ -152,6 +184,8 @@ class _Box:
     # Left blank, the number follows the sculpture or the tile design.
     may_follow: bool = False
     above_low: bool = False
+    # Takes numbers up to ``high`` and never ``high`` itself.
+    below_high: bool = False
 
     def problem(self, value: Any) -> str | None:
         """Why ``value`` cannot go in this box, or None when it can."""
@@ -159,9 +193,15 @@ class _Box:
         number = _number(value)
         if number is None:
             return f"{self.words} needs a number."
+        if self.below_high:
+            if self.low <= number < self.high:
+                return None
+            return f"{self.words} must be from {self.low:,g} to under {self.high:,g}{self.unit}."
         if self.whole:
             if number.is_integer() and self.low <= number <= self.high:
                 return None
+            if math.isinf(self.high):
+                return f"{self.words} must be a whole number, {self.low:,g} or more."
             return f"{self.words} must be a whole number from {self.low:,g} to {self.high:,g}."
         if self.above_low:
             if self.low < number <= self.high:
@@ -184,7 +224,9 @@ _BOXES: dict[str, _Box] = {
     "columns": _Box("Across", 1, MOST_COLUMNS, whole=True),
     "rows": _Box("Up", 1, MOST_ROWS, whole=True),
     "joint_mm": _Box("Gap between tiles", 0, 50),
-    "shrinkage_percent": _Box("Clay shrinkage", 0, 30, unit="%"),
+    # The planner's own range: a tile is printed 1 / (1 - shrinkage) larger
+    # (requested 2026-12-08: the box follows the planner).
+    "shrinkage_percent": _Box("Clay shrinkage", 0, 50, unit="%", below_high=True),
     "relief_depth_mm": _Box("Relief depth", 0, 1000, may_follow=True),
     "body_depth_mm": _Box("Tile depth", 0, 1000, may_follow=True, above_low=True),
     "coil_mm": _Box("Coil width", 1, 15),
@@ -196,6 +238,10 @@ _BOXES: dict[str, _Box] = {
     "rail_thickness_mm": _Box("The rail, out from the wall", 0, math.inf, above_low=True),
     "rail_height_mm": _Box("The rail, up the wall", 0, math.inf, above_low=True),
     "rail_clearance_mm": _Box("Room around the rail", 0, math.inf),
+    # How far up each tile its rail's top edge sits, fired; left blank,
+    # where each row's tiles keep the most grooves (requested 2026-12-08).
+    # What the tiles can hold is the tile maker's to say, beside the box.
+    "rail_up_mm": _Box("Up the tile", 0, math.inf, may_follow=True, above_low=True),
     "bracket_mm": _Box("Bracket length", 5, 150),
     # A leaning brick's lean, in degrees from upright: negative leans left.
     # How far a brick may lean is the tile maker's to say, from the coil and
@@ -211,16 +257,33 @@ _BOXES: dict[str, _Box] = {
     # left blank, half the biggest (requested 2026-12-07).  What still prints
     # is the tile maker's to say, from the coil.
     "smallest_mm": _Box("Smallest tile", 0, math.inf, may_follow=True, above_low=True),
+    # The wall's own Inside (requested 2026-12-08): layers that close the edge
+    # each tile stands on, and under ribs its last edge.  Any number the clay
+    # can take; Mesh Mode says what it cannot lay.
+    "bottom_layers": _Box("Close the edge it stands on", 0, math.inf, unit="", whole=True),
+    "roof_layers": _Box("Close the last edge", 0, math.inf, unit="", whole=True),
+    # The most the wall may stand out from the wall it hangs on, fired; left
+    # blank, as far as its Weaves and Images ask (requested 2026-12-08).
+    # Typed, they are pressed to fit; a back that alone stands out further is
+    # said beside the switch, never refused.
+    "stand_out_mm": _Box("Stands out at most", 0, math.inf, may_follow=True, above_low=True),
 }
 # A flat tile has no rail, and the page puts these boxes away for it.
-_RAIL_BOXES = ("rail_thickness_mm", "rail_height_mm", "rail_clearance_mm")
+_RAIL_BOXES = ("rail_thickness_mm", "rail_height_mm", "rail_clearance_mm", "rail_up_mm")
 # Only a one-line tile has brackets, and only it reads these.
 _BRACKET_CHOICES = ("brackets", "bracket_mm")
+# The wall's own Inside, which its print files take instead of Mesh Mode's
+# (requested 2026-12-08).
+_INSIDE = ("bottom_layers", "interior", "roof_layers", "supports", "vase")
 # A new blank relief has no shape of its own, so its wall's height is typed too.
 _HEIGHT = _Box("Height", 20, 100_000)
 BLANK_NAME = "wall"
 # Worked out from the wall's Weaves and Images, never typed or sent.
-_WORKED_OUT = ("swing_in_mm", "swing_out_mm")
+_WORKED_OUT = ("swing_in_mm", "swing_out_mm", "pressed")
+# How many times the press is worked out again: the measure answers to within
+# its tolerance, so a second or third try fits the cap where the first is a
+# hair over.
+_PRESS_TRIES = 4
 
 
 def _number(value: Any) -> float | None:
@@ -233,6 +296,35 @@ def _number(value: Any) -> float | None:
     except (ValueError, OverflowError):
         return None
     return number if math.isfinite(number) else None
+
+
+def _part_asked(value: Any) -> dict[str, Any] | None:
+    """The part of the wall a zoomed view asks for, or None for the whole wall.
+
+    Sent as ``x_mm``, ``y_mm``, ``w_mm`` and ``h_mm``, fired, from the wall's
+    bottom left; ``focus_mm``, the place the part is cut down about when it
+    holds too many samples (its middle when left out); and ``picture``, true
+    for the flat view's picture of it rather than its heights.
+    """
+
+    if value is None:
+        return None
+    if not isinstance(value, Mapping):
+        raise UiRequestError(_PART_UNREADABLE, status_code=400, code=PART_UNREADABLE)
+    box = [_number(value.get(key)) for key in ("x_mm", "y_mm", "w_mm", "h_mm")]
+    if any(number is None for number in box) or box[2] <= 0.0 or box[3] <= 0.0:
+        raise UiRequestError(_PART_UNREADABLE, status_code=400, code=PART_UNREADABLE)
+    focus = value.get("focus_mm")
+    if focus is not None:
+        if not isinstance(focus, list | tuple) or len(focus) != 2:
+            raise UiRequestError(_PART_UNREADABLE, status_code=400, code=PART_UNREADABLE)
+        focus = [_number(number) for number in focus]
+        if any(number is None for number in focus):
+            raise UiRequestError(_PART_UNREADABLE, status_code=400, code=PART_UNREADABLE)
+    picture = value.get("picture", False)
+    if not isinstance(picture, bool):
+        raise UiRequestError(_PART_UNREADABLE, status_code=400, code=PART_UNREADABLE)
+    return {"box": box, "focus": focus, "picture": picture}
 
 
 def job_defaults() -> dict[str, Any]:
@@ -291,6 +383,47 @@ def _object(payload: Any) -> dict[str, Any]:
     return payload
 
 
+def _outline_shapes(sent: Any) -> tuple[dict[str, Any], ...] | None:
+    """A drawn outline's shapes as the page sends them (requested 2026-12-08,
+    docs/plan-size-fields-and-outline-shapes.md, section 8), each with only
+    the keys its kind reads; None for none.  A shape Clayline can't read
+    refuses the job, as a point it can't read does."""
+
+    from clayline import wall_outlines
+
+    if sent is None:
+        return None
+    if not isinstance(sent, list | tuple):
+        raise UiRequestError(_JOB_UNREADABLE, status_code=400, code=JOB_UNREADABLE)
+    shapes: list[dict[str, Any]] = []
+    for item in sent:
+        if not isinstance(item, dict) or item.get("kind") not in wall_outlines.SHAPE_KINDS:
+            raise UiRequestError(_JOB_UNREADABLE, status_code=400, code=JOB_UNREADABLE)
+        kind = item["kind"]
+        numbers = {key: _number(item.get(key)) for key in ("x", "y", "w", "h")}
+        numbers["turn"] = _number(item.get("turn", 0.0))
+        if kind != "oval":
+            numbers["round"] = _number(item.get("round", 0.0))
+        if any(value is None for value in numbers.values()) or not (
+            numbers["w"] > 0.0 and numbers["h"] > 0.0
+        ):
+            raise UiRequestError(_JOB_UNREADABLE, status_code=400, code=JOB_UNREADABLE)
+        shape: dict[str, Any] = {"kind": kind, **numbers}
+        if kind != "oval":
+            shape["round"] = min(max(shape["round"], 0.0), 1.0)
+        if kind == "polygon":
+            sides = _number(item.get("sides", 6))
+            if (
+                sides is None
+                or sides != int(sides)
+                or not wall_outlines.LEAST_SIDES <= sides <= wall_outlines.MOST_SIDES
+            ):
+                raise UiRequestError(_JOB_UNREADABLE, status_code=400, code=JOB_UNREADABLE)
+            shape["sides"] = int(sides)
+        shapes.append(shape)
+    return tuple(shapes) or None
+
+
 def _job(sent: Any) -> tuple[relief_tiles.TileJob | None, list[str]]:
     """The job a request describes, or the sentences that say why it is not one.
 
@@ -335,6 +468,12 @@ def _job(sent: Any) -> tuple[relief_tiles.TileJob | None, list[str]]:
     if values["shape"] == "triangle":
         # Each triangle stands on its own long side; the page offers no edge.
         values["stand_on"] = "bottom"
+    # Alternate the edge it stands on (requested 2026-12-08): put back to off
+    # wherever it is not offered, once the tile sizes are settled (below).
+    if not isinstance(values["alternate"], str) or values["alternate"] not in (
+        relief_tiles.ALTERNATES
+    ):
+        raise UiRequestError(_JOB_UNREADABLE, status_code=400, code=JOB_UNREADABLE)
     # Tile sizes (requested 2026-12-07): in steps only on a shape that grades,
     # and the point and the sizes read only then.
     if (
@@ -342,22 +481,34 @@ def _job(sent: Any) -> tuple[relief_tiles.TileJob | None, list[str]]:
         or values["tile_sizes"] not in relief_tiles.TILE_SIZES
     ):
         raise UiRequestError(_JOB_UNREADABLE, status_code=400, code=JOB_UNREADABLE)
-    if values["tile_sizes"] == "steps" and not (
-        values["shape"] in relief_tiles.GRADED_SHAPES
-        and (values["shape"] != "brick" or values["brick_kind"] == "level")
-    ):
-        # Rectangles and level bricks come in steps; leaning bricks stay one size.
+    if values["tile_sizes"] == "steps" and values["shape"] not in relief_tiles.GRADED_SHAPES:
+        # Every shape in GRADED_SHAPES comes in steps (requested 2026-12-08).
         values["tile_sizes"] = job_defaults()["tile_sizes"]
-    if values["shape"] not in relief_tiles.SMOOTH_SHAPES and values["tile_sizes"] == "smooth":
+    if values["tile_sizes"] == "smooth" and (
+        values["shape"] not in relief_tiles.SMOOTH_SHAPES
+        or (values["shape"] == "diamond" and values["diamond_kind"] == "wide")
+    ):
+        # Every shape but wide diamonds and fish scales changes size smoothly
+        # (requested 2026-12-08); those two stay one size.
         values["tile_sizes"] = job_defaults()["tile_sizes"]
     if values["tile_sizes"] == "same":
         values["grow_point"] = None
+        values["grow_fields"] = None
     if values["tile_sizes"] != "steps":
         values["sizes"] = None
     if values["tile_sizes"] != "smooth":
         # Only a wall whose tiles change size smoothly reads its smallest.
         values["smallest_mm"] = None
-    point_problem = None
+    # How each Weave and Image is laid, and each tile's own settings
+    # (requested 2026-12-08 and 2026-12-09).  Where every tile is its own size
+    # the wall has no steps, and they are laid across it.
+    try:
+        values["weave_lays"] = same_pattern.read_lays(values["weave_lays"])
+        values["image_lays"] = same_pattern.read_lays(values["image_lays"])
+        values["tile_settings"] = same_pattern.read_tile_settings(values["tile_settings"])
+    except ValueError as exc:
+        raise UiRequestError(_JOB_UNREADABLE, status_code=400, code=JOB_UNREADABLE) from exc
+    point_problems: list[str] = []
     if values["grow_point"] is not None:
         point = values["grow_point"]
         if not (
@@ -371,7 +522,28 @@ def _job(sent: Any) -> tuple[relief_tiles.TileJob | None, list[str]]:
         # lands on the edge.
         values["grow_point"] = (min(max(across, 0.0), 1.0), min(max(up, 0.0), 1.0), reach)
         if not reach > 0.0:
-            point_problem = "Drag the ring out from the point."
+            point_problems = [_NO_DOT_REACH]
+    # Places where the tiles are biggest, of any kind (requested 2026-12-08).
+    # Sent, they are read in place of the point.  A dot dropped just past
+    # the wall's edge lands on the edge; other places may hang off the wall,
+    # and only their part on it counts.
+    if values["grow_fields"] is not None:
+        try:
+            fields = size_fields.read(values["grow_fields"])
+        except ValueError:
+            raise UiRequestError(_JOB_UNREADABLE, status_code=400, code=JOB_UNREADABLE) from None
+        fields = tuple(
+            dataclasses.replace(field, x=min(max(field.x, 0.0), 1.0), y=min(max(field.y, 0.0), 1.0))
+            if field.kind == "point"
+            else field
+            for field in fields
+        )
+        values["grow_fields"] = fields or None
+        if len(fields) == 1 and fields[0].kind == "point":
+            # One dot is the point, and is told what the point is told.
+            point_problems = [] if fields[0].reach > 0.0 else [_NO_DOT_REACH]
+        elif fields:
+            point_problems = size_fields.problems(fields)
     # The wall's outline (requested 2026-12-07, docs/plan-wall-outlines.md).
     # A drawn one's points and its smooth switch are read only for it; any
     # other outline puts them back to their start.  A job sent without one,
@@ -381,8 +553,14 @@ def _job(sent: Any) -> tuple[relief_tiles.TileJob | None, list[str]]:
     if values["outline"] != "drawn":
         values["outline_points"] = job_defaults()["outline_points"]
         values["outline_smooth"] = job_defaults()["outline_smooth"]
+        values["outline_shapes"] = job_defaults()["outline_shapes"]
     else:
+        # A drawn outline's shapes (requested 2026-12-08); with one, the line
+        # of points may be left out.
+        values["outline_shapes"] = _outline_shapes(values["outline_shapes"])
         points = values["outline_points"]
+        if points is None and values["outline_shapes"]:
+            points = []
         if not isinstance(values["outline_smooth"], bool) or not (
             isinstance(points, list | tuple)
             and all(
@@ -396,6 +574,17 @@ def _job(sent: Any) -> tuple[relief_tiles.TileJob | None, list[str]]:
         values["outline_points"] = tuple(
             (float(_number(across)), float(_number(up))) for across, up in points
         )
+    # The wall's openings and the tiles left out (requested 2026-12-08), read
+    # with every outline, the rectangle included: an opening never changes the
+    # outline's kind.  One Clayline can't read refuses the job, as a point of
+    # the outline does.
+    from clayline import wall_openings
+
+    try:
+        values["openings"] = wall_openings.read(values["openings"])
+        values["gaps"] = wall_openings.read_gaps(values["gaps"])
+    except ValueError:
+        raise UiRequestError(_JOB_UNREADABLE, status_code=400, code=JOB_UNREADABLE) from None
     if design not in relief_tiles.HANGERS:
         values.update({key: job_defaults()[key] for key in _RAIL_BOXES})
     if design != "line":
@@ -411,6 +600,30 @@ def _job(sent: Any) -> tuple[relief_tiles.TileJob | None, list[str]]:
         # A one-line tile has no depth of its own, and the page puts Tile
         # depth away for it, so a depth typed before is never a problem.
         values["body_depth_mm"] = job_defaults()["body_depth_mm"]
+    # The wall's own Inside (requested 2026-12-08).  A choice Clayline does
+    # not have is refused outright, as a design is; what a choice does not
+    # read is put back to its start, as the rail's boxes are for a flat tile.
+    if not (
+        isinstance(values["interior"], str)
+        and values["interior"] in relief_tiles.INTERIORS
+        and isinstance(values["supports"], bool)
+        and isinstance(values["vase"], bool)
+    ):
+        raise UiRequestError(_JOB_UNREADABLE, status_code=400, code=JOB_UNREADABLE)
+    if design == "line":
+        # One open line a layer has nothing to close or fill, and supports
+        # and one climbing line need a loop of clay: the save turns them off.
+        values.update({key: job_defaults()[key] for key in _INSIDE})
+    elif values["interior"] != "hollow":
+        # Ribs or clay all through break out of one climbing line once a
+        # turn, as Mesh Mode says, so a filled tile prints in layers.
+        values["vase"] = job_defaults()["vase"]
+    if values["interior"] != "infill":
+        # Only ribs close a tile's last edge.
+        values["roof_layers"] = job_defaults()["roof_layers"]
+    if values["interior"] == "solid":
+        # Clay all through closes both edges itself.
+        values["bottom_layers"] = job_defaults()["bottom_layers"]
 
     problems: list[str] = []
     refused: set[str] = set()
@@ -424,8 +637,7 @@ def _job(sent: Any) -> tuple[relief_tiles.TileJob | None, list[str]]:
             continue
         number = _number(values[key])
         values[key] = int(number) if box.whole else number
-    if point_problem is not None:
-        problems.append(point_problem)
+    problems.extend(point_problems)
     if not refused & {"columns", "rows"}:
         # Bricks and hexagons add a part tile to every other row, fish
         # scales a half scale.  Tiles in steps are counted once they are
@@ -445,7 +657,11 @@ def _job(sent: Any) -> tuple[relief_tiles.TileJob | None, list[str]]:
             )
     if problems:
         return None, problems
-    return relief_tiles.TileJob(**values), []
+    job = relief_tiles.TileJob(**values)
+    if job.alternate != "off" and relief_tiles.alternate_refusal(job) is not None:
+        job = dataclasses.replace(job, alternate="off")
+    # Places that are exactly one dot are the point, as they always were.
+    return size_fields.normal(job), []
 
 
 def _row_points(plan: relief_tiles.WallPlan) -> int:
@@ -610,6 +826,10 @@ def _new_folder(chosen: Path, name: str) -> Path:
 
 def _folder_name(plan: relief_tiles.WallPlan) -> str:
     job = plan.job
+    if plan.edge_plans:
+        # A grid of rectangles with Alternate on (requested 2026-12-08) is
+        # named as the grid is.
+        return f"{_stem(plan)}-{job.columns}x{job.rows}-{job.design}"
     if plan.tiles and job.shape == "rectangle":
         # Rectangles in steps, changing size smoothly, or cut by an outline
         # (requested 2026-12-07): named for their count, as every wall not cut
@@ -627,22 +847,37 @@ def _folder_name(plan: relief_tiles.WallPlan) -> str:
     return f"{_stem(plan)}-{job.columns}x{job.rows}-{job.design}"
 
 
-def _tiles_fired(plan: relief_tiles.WallPlan) -> list[dict[str, Any]]:
+def _tiles_fired(
+    plan: relief_tiles.WallPlan, only: Sequence[relief_tiles.Tile] | None = None
+) -> list[dict[str, Any]]:
     """Every tile of a wall for the page, fired, from the wall's bottom left: the
     bottom row first, each row from the left.  ``x_mm`` to ``h_mm`` are its box,
     ``outline_mm`` its corners counter-clockwise and ``label_mm`` where its name
-    goes (requested 2026-12-07: the 3D view draws each tile from its outline)."""
+    goes (requested 2026-12-07: the 3D view draws each tile from its outline).
+    ``only``: these tiles instead, as the tiles left out (requested 2026-12-08)."""
 
     from clayline import shaped_tiles
 
     listed = []
     graded = relief_tiles.is_graded(plan.job)
-    for tile in relief_tiles.wall_tiles(plan):
+    from clayline.graded_shapes import own_path
+
+    cut_to_fit = graded and own_path(plan.job)
+    for tile in relief_tiles.wall_tiles(plan) if only is None else only:
         left, bottom, width, height = tile.box
         outline = [[float(plan.fired(u)), float(plan.fired(v))] for u, v in tile.outline]
         if graded:
             # How many times a tile in steps was split: 0 for a whole one.
             listed.append({"size": tile.size})
+            if cut_to_fit and tile.cut_from is not None:
+                # A piece cut to fit where sizes meet (requested 2026-12-08):
+                # the page draws it in a lighter tone.
+                listed[-1]["cut"] = True
+            if tile.angle is not None:
+                # A piece standing on a slanted side of its own, at its angle.
+                length, rise = shaped_tiles.tile_print_size(tile)
+                listed[-1]["angle"] = float(tile.angle)
+                listed[-1]["size_fired"] = [float(plan.fired(length)), float(plan.fired(rise))]
         elif tile.angle is not None:
             # A tile that changes size smoothly stands at its own angle: the
             # way its layers run on the wall, counter-clockwise from the
@@ -712,6 +947,18 @@ class _Save:
     # 2026-12-07).  A tile refused in words meant for no potter is in
     # ``unprinted`` alone.
     reasons: dict[str, list[str]] = dataclasses.field(default_factory=dict)
+    # The wall file the page sends into the folder (requested 2026-12-08): its
+    # name, when the save was asked for one; whether it is written; and set
+    # once the page's file has landed or been let go, so the sheet names it
+    # only when it is there.
+    wall_file: str | None = None
+    wall_file_written: bool = False
+    wall_file_landed: threading.Event = dataclasses.field(default_factory=threading.Event)
+    # With the pattern the same on every tile (requested 2026-12-08), the
+    # tiles that share one file: each group's letter, how many tiles it
+    # prints, their names and its files, once the save is over.  None for a
+    # wall whose every tile has its own.
+    groups: list[dict[str, Any]] | None = None
 
     def status(self) -> dict[str, Any]:
         print_files: dict[str, Any] | None = None
@@ -732,8 +979,13 @@ class _Save:
             # figures keeps its status as it was.
             clay = relief_tiles.clay_totals(self.figures)
             if clay is not None:
+                if self.state == "finished":
+                    # Each print file's figures by its tile's name, for the
+                    # tile card (requested 2026-12-08); only once the save is
+                    # over, so the status asked for while it runs stays small.
+                    clay["per_tile"] = {name: dict(stats) for name, stats in self.figures.items()}
                 print_files["clay"] = clay
-        return {
+        answer = {
             "schema": "clayline.ui.tessellations-export-status.v1",
             "state": self.state,
             "done": self.done,
@@ -744,6 +996,9 @@ class _Save:
             "message": self.message,
             "print_files": print_files,
         }
+        if self.groups is not None:
+            answer["groups"] = [dict(group) for group in self.groups]
+        return answer
 
 
 # What marks words as meant for a developer and not a potter: a name with an
@@ -891,16 +1146,392 @@ def _switched_off(pattern: dict[str, Any]) -> dict[str, Any]:
     return plain
 
 
-def _print_request(asked: dict[str, Any], pattern: dict[str, Any] | None) -> dict[str, Any]:
+def _pressed_wall(
+    relief: relief_tiles.Relief, plan: relief_tiles.WallPlan, pattern: Any
+) -> tuple[relief_tiles.WallPlan, Any]:
+    """The wall with its Weaves and Images pressed to stand out no further than typed.
+
+    Stands out at most (requested 2026-12-08): every Amplitude is pressed by
+    the same share, on this wall only, so the furthest point of the face is
+    no further from the wall than the number typed.  The back, the relief and
+    a Tile depth typed do not move; where they alone stand out further, the
+    Weaves and Images are pressed flat and the page says what the back needs.
+    The plan's job keeps the share in ``pressed``.
+    """
+
+    from clayline.wall_pattern import pressed
+
+    job = plan.job
+    cap = float(job.stand_out_mm) * plan.grow
+    # A tile left to follow grows with the deepest press, so the press moves
+    # both its depth and its face; a Tile depth typed moves only the face.
+    follows = job.body_depth_mm is None or plan.one_line
+    share = 1.0
+    for _ in range(_PRESS_TRIES):
+        parts = relief_tiles.stand_off_printed(plan)
+        moving = parts["crest"] + (parts["trough"] if follows else 0.0)
+        if parts["stands_out"] <= cap + 1e-9 or moving <= 1e-12:
+            break
+        still = parts["stands_out"] - moving
+        share *= max(0.0, cap - still) / moving
+        inward, outward = _swing(relief, job, pressed(pattern, share), plan)
+        job = dataclasses.replace(job, swing_in_mm=inward, swing_out_mm=outward, pressed=share)
+        plan = relief_tiles.plan_wall(relief, job)
+    return plan, pressed(pattern, share)
+
+
+def _laid_wall(plan: relief_tiles.WallPlan, sent: Any) -> same_pattern.TileLaid:
+    """The wall's own Weaves and Images as every tile without settings of its
+    own lays them, unpressed (requested 2026-12-09)."""
+
+    job = plan.job
+    laying = same_pattern.Laying(
+        steps=plan.lay,
+        sent=sent,
+        share=1.0,
+        weaves=tuple(job.weave_lays),
+        images=tuple(job.image_lays),
+        own={},
+        layer_mm=float(job.layer_mm),
+        wall_w=float(plan.wall_w),
+        wall_h=float(plan.wall_h),
+    )
+    return laying.wall()
+
+
+def _with_laying(plan: relief_tiles.WallPlan, sent: Any) -> relief_tiles.WallPlan:
+    """The planned wall with how it lays its Weaves and Images tile by tile,
+    on every plan its tiles are built from (requested 2026-12-09)."""
+
+    laying = same_pattern.laying_of(plan, sent)
+    plan = dataclasses.replace(plan, laying=laying)
+    if plan.edge_plans:
+        plan = dataclasses.replace(
+            plan,
+            edge_plans=tuple(
+                (edge, dataclasses.replace(own, laying=laying)) for edge, own in plan.edge_plans
+            ),
+        )
+    return plan
+
+
+def _choice_words(
+    plan: relief_tiles.WallPlan, laid: same_pattern.TileLaid | None
+) -> dict[str, Any] | None:
+    """What the page shows beside each Weave's and Image's choice (requested
+    2026-12-09), or None when every one is across the wall and no tile has
+    settings of its own.
+
+    ``steps`` are the wall's two steps, printed, or None where nothing
+    repeats; ``weaves`` and ``images`` each one's choice, the numbers laid on
+    each tile, printed, as the boxes hold them, and the line and tooltip
+    beside its choice (``refused`` when it can't be the same on every tile,
+    and why); ``groups`` the tiles that share a print file, by name, each
+    shared one with its letter; ``files`` the words for them; ``tiles``, by
+    name, what Mesh Mode is handed with each tile (``wall_lay``) and whether
+    it has settings of its own (``own``).
+    """
+
+    laying = plan.laying
+    if laying is None or laid is None:
+        return None
+    nudged = laid.laid
+    smooth = plan.lay is None
+    weaves = []
+    for index, choice in enumerate(laid.weaves):
+        found = None if nudged is None else nudged.weaves[index]
+        line, title, refused = same_pattern.weave_words(found, choice, smooth)
+        was = None if found is None else found.was
+        now = None if found is None else found.now
+        weaves.append(
+            {
+                "weave": index + 1,
+                "choice": choice,
+                "lays": None if found is None else found.lays,
+                "moved": bool(found is not None and found.same and found.moved),
+                "wavelength": None if now is None else float(now[0]),
+                "rotate_deg": None if now is None else float(now[1]),
+                "twist": None if now is None else float(now[2]),
+                # As set, so the page says only the numbers that moved.
+                "was": None if was is None else [float(value) for value in was],
+                "line": line,
+                "title": title,
+                "refused": refused,
+            }
+        )
+    images = []
+    for index, choice in enumerate(laid.images):
+        found = None if nudged is None else nudged.images[index]
+        line, title, refused = same_pattern.image_words(found, choice, smooth)
+        images.append(
+            {
+                "image": index + 1,
+                "choice": choice,
+                "kind": None if found is None else found.kind,
+                "lays": None if found is None else found.lays,
+                "copies": None if found is None or found.copies is None else list(found.copies),
+                "size_mm": (
+                    None
+                    if found is None or found.size_mm is None
+                    else [float(value) for value in found.size_mm]
+                ),
+                # Turned a quarter, a copy's width runs up the wall.
+                "quarter": bool(found is not None and found.quarter),
+                "line": line,
+                "title": title,
+                "refused": refused,
+            }
+        )
+    answer: dict[str, Any] = {
+        "steps": None if plan.lay is None else plan.lay.as_json(),
+        "weaves": weaves,
+        "images": images,
+        "groups": [],
+        "files": "",
+        "tiles": {
+            tile.name: {
+                "wall_lay": laying.lay_request(tile.name, tile.box[0], tile.box[1]),
+                "own": laying.of(tile.name).own,
+            }
+            for tile in relief_tiles.wall_tiles(plan)
+        },
+    }
+    if plan.lay is not None:
+        groups = same_pattern.predicted_groups(plan)
+        shared = 0
+        marked = []
+        for names in groups:
+            mark = None
+            if len(names) > 1:
+                mark = same_pattern.letter(shared)
+                shared += 1
+            marked.append({"letter": mark, "count": len(names), "tiles": names})
+        heights = np.asarray(plan.heights)
+        relief = heights.size > 0 and float(np.ptp(heights)) > 0.0
+        answer["groups"] = marked
+        answer["files"] = same_pattern.files_line(groups, relief)
+    return answer
+
+
+def _swing(
+    relief: relief_tiles.Relief,
+    job: relief_tiles.TileJob,
+    pattern: Any,
+    plan: relief_tiles.WallPlan | None,
+) -> tuple[float, float]:
+    """How far a wall's Weaves and Images move its tiles' faces in and out, printed.
+
+    Measured where they really fall on the wall (requested 2026-12-08): those
+    laid across the wall over the wall, and those laid the same on every tile
+    (marked, clayline.same_pattern) where the tiles lie in their cells, the
+    two added, never short (requested 2026-12-09).  A tile's own settings
+    never deepen the wall.  A face with no curves, such as a blank wall's,
+    takes Wave depth on curves at 1, as its tiles' faces are laid (requested
+    2026-12-08), wherever each is measured.
+    """
+
+    from clayline.wall_pattern import lays_anything, wall_swing
+
+    curves = relief_tiles.face_has_curves(relief, job)
+    if plan is None or plan.lay is None or not same_pattern.marks_any(pattern):
+        wall_w, wall_h = relief_tiles.printed_wall_size(relief, job)
+        return wall_swing(
+            pattern, wall_w=wall_w, wall_h=wall_h, layer_mm=job.layer_mm, curves=curves
+        )
+    across, same = same_pattern.split_laid(pattern)
+    inward, outward = wall_swing(
+        same,
+        wall_w=plan.lay.across,
+        wall_h=plan.lay.up,
+        layer_mm=job.layer_mm,
+        region=same_pattern.read_region(plan),
+        curves=curves,
+        reach=True,
+    )
+    if lays_anything(across):
+        wall_w, wall_h = relief_tiles.printed_wall_size(relief, job)
+        more_in, more_out = wall_swing(
+            across, wall_w=wall_w, wall_h=wall_h, layer_mm=job.layer_mm, curves=curves
+        )
+        inward, outward = inward + more_in, outward + more_out
+    return inward, outward
+
+
+def _most_amplitude(
+    plan: relief_tiles.WallPlan, sized: Any, curves: bool
+) -> dict[str, list[float | None]]:
+    """How far each Weave's and Image's Amplitude can go on a wall (its
+    slider's far end), each read in its own frame (requested 2026-12-09): one
+    laid across the wall over the wall, with the room the others take; one
+    laid the same on every tile over the cells, likewise.  ``curves`` is as
+    the plan measured the wall with (requested 2026-12-08)."""
+
+    from clayline.wall_pattern import amplitude_most, lays_anything, wall_swing
+
+    job = plan.job
+    room = relief_tiles.pattern_room(plan)
+    if plan.lay is None or not same_pattern.marks_any(sized):
+        return amplitude_most(
+            sized,
+            *room,
+            wall_w=plan.wall_w,
+            wall_h=plan.wall_h,
+            layer_mm=job.layer_mm,
+            curves=curves,
+        )
+    across, same = same_pattern.split_laid(sized)
+    cells = {
+        "wall_w": plan.lay.across,
+        "wall_h": plan.lay.up,
+        "layer_mm": job.layer_mm,
+        "region": same_pattern.read_region(plan),
+        "curves": curves,
+        "reach": True,
+    }
+    if not lays_anything(across):
+        return amplitude_most(same, *room, **cells)
+    wall = {
+        "wall_w": plan.wall_w,
+        "wall_h": plan.wall_h,
+        "layer_mm": job.layer_mm,
+        "curves": curves,
+    }
+
+    def less(taken: tuple[float, float]) -> tuple[float | None, ...]:
+        # The room one part leaves the other: in, out, and the two together.
+        took_in, took_out = taken
+        room_in, room_out, both = room
+        return (
+            None if room_in is None else max(0.0, room_in - took_in),
+            None if room_out is None else max(0.0, room_out - took_out),
+            None if both is None else max(0.0, both - took_in - took_out),
+        )
+
+    on_wall = amplitude_most(across, *less(wall_swing(same, **cells)), **wall)
+    in_cells = amplitude_most(same, *less(wall_swing(across, **wall)), **cells)
+    marks = {
+        "weaves": [sized.settings.wall_cell, *(extra.wall_cell for extra in sized.extra_weaves)],
+        "images": [image.wall_cell for image in sized.images],
+    }
+    return {
+        part: [
+            (in_cells if marked else on_wall)[part][index]
+            for index, marked in enumerate(marks[part])
+        ]
+        for part in ("weaves", "images")
+    }
+
+
+def _printed_pattern(
+    plan: relief_tiles.WallPlan, pattern: Any | None, sent: Any
+) -> dict[str, Any] | None:
+    """The Weaves and Images every tile's print file carries, or None for none.
+
+    As sent with the wall, byte for byte; pressed to Stands out at most
+    (requested 2026-12-08), as the wall was planned with them.  A wall laid
+    tile by tile (requested 2026-12-09) asks for each print file with its own
+    tile's pattern, by :func:`clayline.same_pattern.write_groups`; this is the
+    wall's own, for the check made once before the save.
+    """
+
+    if pattern is None:
+        return None
+    if plan.laying is not None:
+        return plan.laying.wall().asked
+    if plan.job.pressed == 1.0:
+        return sent
+    from clayline.wave import pattern_to_json
+
+    return json.loads(pattern_to_json(pattern))
+
+
+def _print_request(
+    asked: dict[str, Any],
+    pattern: dict[str, Any] | None,
+    wall_lay: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     """What is asked of Mesh Mode for each tile, carrying the wall's own pattern.
 
     ``pattern`` is the wall's Weaves and Images as sent with the wall, or None
-    for a wall that has none.  ``asked`` is not changed.
+    for a wall that has none.  ``wall_lay`` is what Mesh Mode is handed with a
+    tile of a wall laid tile by tile (requested 2026-12-09): the save asks for
+    its print files as Mesh Mode does.  ``asked`` is not changed.
     """
 
     path = dict(asked["path"])
     path["pattern"] = _switched_off(path["pattern"]) if pattern is None else pattern
+    # The wall's pattern is pressed here already, never again by Mesh Mode.
+    path.pop("wall_press", None)
+    path.pop("wall_lay", None)
+    if wall_lay is not None:
+        path["wall_lay"] = wall_lay
     return {**asked, "path": path}
+
+
+# The keys a pattern's settings give the inside of a piece, in Mesh Mode's own
+# names (weave.js INTERIOR_SETTINGS_KEYS).  A hollow piece carries none of them.
+_INTERIOR_KEYS = (
+    "interior",
+    "solid_pattern",
+    "infill_pattern",
+    "infill_spacing_beads",
+    "infill_angle_deg",
+    "infill_base_layers",
+    "infill_cap_layers",
+    "infill_ramp_layers",
+)
+
+
+def _inside_request(asked: dict[str, Any], job: relief_tiles.TileJob) -> dict[str, Any]:
+    """Mesh Mode's request for a tile with the wall's own Inside in place of Mesh Mode's.
+
+    A wall keeps its own Bottom, Interior, Supports and Vase mode, and a pot
+    in Mesh Mode keeps its own (requested 2026-12-08), so a bottom left on
+    from a pot never goes into every tile.  Each is written where Mesh Mode's
+    page writes it, so the request is the one the page would send with those
+    settings: Vase mode in the slice and the pattern, and the seam it chains;
+    Supports in the slice and the path; the inside in the pattern, a hollow one
+    carrying no inside keys at all.  Under ribs the layers that close the edge
+    a tile stands on are Mesh Mode's Base layers, and those closing its last
+    edge its Roof layers; a filled inside has no bottom of its own.  What the
+    wall does not choose, such as how far apart the ribs are, stays as Mesh
+    Mode has it.  A setting already as the wall asks is left exactly as sent.
+    ``asked`` is not changed.
+    """
+
+    slice_asked = dict(asked["slice"])
+    path = dict(asked["path"])
+    pattern = dict(path["pattern"])
+    settings = dict(pattern.get("settings") or {})
+    for place in (slice_asked, settings):
+        if "z_blend" in place or job.vase:
+            place["z_blend"] = job.vase
+    if job.vase:
+        settings["seam"] = "chained"
+    if "supports_enabled" in slice_asked or job.supports:
+        slice_asked["supports_enabled"] = job.supports
+    supports = path.get("support_settings")
+    if isinstance(supports, dict):
+        path["support_settings"] = {**supports, "enabled": job.supports}
+    elif job.supports:
+        path["support_settings"] = {"enabled": True}
+    kept = {key: settings.pop(key) for key in _INTERIOR_KEYS if key in settings}
+    bottom = job.bottom_layers if job.interior == "hollow" else 0
+    if "bottom_layers" in settings or bottom:
+        settings["bottom_layers"] = bottom
+    if job.interior != "hollow":
+        settings.update(kept)
+        settings["interior"] = job.interior
+        if job.interior == "infill":
+            settings["infill_base_layers"] = job.bottom_layers
+            settings["infill_cap_layers"] = job.roof_layers
+        # A filled inside cannot follow a wall that rises and falls as it
+        # climbs, as Mesh Mode's own page says.
+        if "profile_blend" in settings:
+            settings["profile_blend"] = False
+    pattern["settings"] = settings
+    path["pattern"] = pattern
+    return {**asked, "slice": slice_asked, "path": path}
 
 
 def _one_line_request(asked: dict[str, Any]) -> dict[str, Any]:
@@ -958,7 +1589,72 @@ def _skip_layers_mixed(plan: relief_tiles.WallPlan, pattern: Any) -> bool:
     kinds = {
         (tile.edge, tile.angle, round(printed_rise(plan, tile) / layer)) for tile in plan.tiles
     }
+    if relief_tiles.alternates(plan.job):
+        # With Alternate on (requested 2026-12-08) the turned tiles' bands are
+        # said under the choice, as a basket weave.  Tiles that differ on one
+        # edge, or stand on a third, still don't line up, as on any wall.
+        job = plan.job
+        edges = [edge for edge, _angle, _layers in kinds]
+        return len(edges) > len(set(edges)) or not set(edges) <= {
+            job.stand_on,
+            relief_tiles.TURNED_EDGE[job.stand_on],
+        }
     return len(kinds) > 1
+
+
+# The lines beside Alternate the edge it stands on (requested 2026-12-08;
+# docs/plan-size-fields-and-outline-shapes.md, section 13.2).
+_EASED_EACH_EDGE = (
+    "Steep edges are eased for each tile's own edge, so they may not meet across joints."
+)
+_SKIP_BASKET = "Skip layers runs across the turned tiles, so its bands make a basket weave."
+_FADES_TURN = (
+    "Fade in and Fade out start from the edge each tile stands on, so on the turned tiles "
+    "they run the other way."
+)
+
+
+def _alternate_lines(
+    plan: relief_tiles.WallPlan, answer: Mapping[str, Any], pattern: Any | None
+) -> dict[str, Any]:
+    """What Alternate does to this wall, for the lines under the choice: which
+    tiles stand on which edge, those kept on the chosen edge, and what changes
+    at the joints, each true of the print or not said."""
+
+    from clayline.wave import printed_weaves
+
+    facts = relief_tiles.alternate_facts(plan)
+    lines = [facts["kept_says"], facts["joint_says"]]
+    turned = bool(facts["turned"])
+    eased = answer.get("eased")
+    if turned and eased is not None and eased["most_mm"] > 0.5:
+        lines.append(_EASED_EACH_EDGE)
+    if turned and pattern is not None:
+        weave_one, extras = printed_weaves(pattern)
+        weaves = [view for view in (weave_one, *extras) if view.settings.wave_on]
+        if any(view.settings.layer_skip_enabled for view in weaves):
+            lines.append(_SKIP_BASKET)
+        faded = any(
+            view.settings.fade_in_layers > 0 or view.settings.fade_out_layers > 0 for view in weaves
+        ) or any(
+            image.enabled and (image.fade_in_layers > 0 or image.fade_out_layers > 0)
+            for image in getattr(pattern, "images", ())
+        )
+        if faded:
+            lines.append(_FADES_TURN)
+    sag = answer.get("sag") or []
+    edges = {item["edge"] for item in sag}
+    if turned and len(edges) == 1:
+        # A weave can step past what the coil holds on one edge only: those
+        # tiles are named on the wall and their cards, and this says so.
+        (edge,) = edges
+        count = len(sag)
+        lines.append(
+            f"Only tiles on their {edge} edge may sag: {count:,} "
+            f"{'tile, shown' if count == 1 else 'tiles, shown'} in red. " + sag[0]["brings_back"]
+        )
+    facts["lines"] = [line for line in lines if line]
+    return facts
 
 
 def _pattern_not_printed(asked: dict[str, Any], pattern: Any) -> str | None:
@@ -996,6 +1692,10 @@ class Tessellations:
         # never stand in for each other: each is overtaken only by a newer one
         # of its own.  They still draw one at a time.
         self._surface_asked = 0
+        # A part of the wall, for a view zoomed in close (requested
+        # 2026-12-09), has its own count too: a newer part overtakes it, and
+        # the whole wall and it never stand in for each other.
+        self._part_asked = 0
         self._drawing = threading.Lock()
 
     # ------------------------------------------------------------- the relief
@@ -1063,6 +1763,22 @@ class Tessellations:
         wall that has none.
         """
 
+        relief, plan, problems, pattern, _laid = self._planned_laid(payload)
+        return relief, plan, problems, pattern
+
+    def _planned_laid(
+        self, payload: dict[str, Any]
+    ) -> tuple[
+        relief_tiles.Relief,
+        relief_tiles.WallPlan | None,
+        list[str],
+        Any | None,
+        same_pattern.TileLaid | None,
+    ]:
+        """:meth:`_planned`, and the wall's own Weaves and Images as laid tile
+        by tile when any is the same on every tile or a tile has settings of
+        its own (requested 2026-12-08 and 2026-12-09), or None."""
+
         blank = payload.get("blank")
         relief = None if blank is not None else self._relief(payload.get("relief_id"))
         job, problems = _job(payload.get("job"))
@@ -1071,20 +1787,58 @@ class Tessellations:
             problems = [*problems, *more]
         pattern = _pattern(payload.get("pattern"))
         if job is None or problems:
-            return relief, None, problems, pattern
+            return relief, None, problems, pattern, None
+        sent = payload.get("pattern")
+        if pattern is None:
+            # With nothing laid there is nothing to lay tile by tile.
+            job = dataclasses.replace(job, weave_lays=(), image_lays=(), tile_settings=None)
+        elif relief_tiles.is_smooth(job):
+            # Every tile its own size: nothing repeats, so every Weave and
+            # Image runs across the wall.  A tile's own settings still hold.
+            job = dataclasses.replace(job, weave_lays=(), image_lays=())
+        laid = None
+        cell = None
+        tile_by_tile = same_pattern.any_same(job.weave_lays, job.image_lays) or bool(
+            job.tile_settings
+        )
+        if tile_by_tile:
+            # The Weaves and Images laid the same on every tile are nudged
+            # before they are measured and pressed: the wall's steps come
+            # first, from the wall as planned without them (requested
+            # 2026-12-08; each its own choice, 2026-12-09).
+            try:
+                cell = relief_tiles.plan_wall(relief, job)
+            except ValueError as exc:
+                return relief, None, [str(exc)], pattern, None
+            laid = _laid_wall(cell, sent)
+            pattern = laid.pattern
         if pattern is not None:
-            from clayline.wall_pattern import pattern_swing
-
-            inward, outward = pattern_swing(pattern)
+            # Measured where the Weaves and Images really fall on this wall,
+            # so the tiles are no deeper than they need (requested 2026-12-08).
+            # A blank wall has no curves, so Wave depth on curves is taken
+            # at 1 there, as its tiles' faces are laid.
+            inward, outward = _swing(relief, job, pattern, cell)
             job = dataclasses.replace(job, swing_in_mm=inward, swing_out_mm=outward)
         try:
             plan = relief_tiles.plan_wall(relief, job)
+            if cell is not None and plan.lay != cell.lay:
+                # The steps moved with the depth: nudged and measured again on
+                # the wall as it is.
+                laid = _laid_wall(plan, sent)
+                pattern = laid.pattern
+                inward, outward = _swing(relief, job, pattern, plan)
+                job = dataclasses.replace(job, swing_in_mm=inward, swing_out_mm=outward)
+                plan = relief_tiles.plan_wall(relief, job)
+            if pattern is not None and job.stand_out_mm is not None:
+                plan, pattern = _pressed_wall(relief, plan, pattern)
+            if tile_by_tile:
+                plan = _with_laying(plan, sent)
         except ValueError as exc:
-            return relief, None, [str(exc)], pattern
+            return relief, None, [str(exc)], pattern, None
         problems = list(plan.problems)
         if not problems and _row_points(plan) > MOST_ROW_POINTS:
             problems.append(_WALL_TOO_LARGE)
-        return relief, plan, problems, pattern
+        return relief, plan, problems, pattern, laid
 
     def _wall(self, payload: dict[str, Any]) -> tuple[relief_tiles.WallPlan, Any | None]:
         """A wall with nothing in its way and its pattern, for a tile or a save."""
@@ -1103,7 +1857,7 @@ class Tessellations:
             self._asked += 1
             asked = self._asked
         payload = _object(payload)
-        relief, plan, problems, pattern = self._planned(payload)
+        relief, plan, problems, pattern, laid = self._planned_laid(payload)
         answer: dict[str, Any] = {
             "schema": "clayline.ui.tessellations-plan.v1",
             "ok": not problems,
@@ -1150,21 +1904,54 @@ class Tessellations:
             # every tile holds; None when the tiles were not measured: a plan
             # with problems, or one overtaken.
             "sag": None,
+            # How far the wall stands out from the wall it hangs on, fired,
+            # and what makes that up: relief_tiles.stand_off (requested
+            # 2026-12-08).  None with no wall.
+            "depth": None,
+            # With Stands out at most typed and Weaves or Images on: the share
+            # of their Amplitudes kept to fit it, and the number typed, fired.
+            # None otherwise.
+            "pressed": None,
         }
-        # Mesh Mode's settings the clay count takes, as the page sends them.
+        # Mesh Mode's settings the clay count takes, as the page sends them,
+        # with the wall's own inside and bottom, as its print files have them
+        # (requested 2026-12-08).
         clay_settings = wall_clay.ClaySettings.from_sent(payload.get("print"))
         if plan is not None:
             job = plan.job
+            clay_settings = dataclasses.replace(
+                clay_settings,
+                interior=job.interior,
+                bottom_layers=job.bottom_layers if job.interior == "hollow" else 0,
+            )
             answer["stem"] = _stem(plan)
             answer["warnings"] = list(plan.warnings)
             answer["warning_kinds"] = ["wall"] * len(plan.warnings)
             answer["facts"] = relief_tiles.wall_facts(plan)
+            answer["depth"] = relief_tiles.stand_off(plan)
+            if pattern is not None and job.stand_out_mm is not None:
+                answer["pressed"] = {
+                    "share": float(job.pressed),
+                    "stand_out_fired": float(job.stand_out_mm),
+                }
             answer["bed_mm"] = _bed(job.profile)
-            sized = pattern if pattern is not None else _pattern_as_sent(payload.get("pattern"))
+            # Pressed to Stands out at most, the sliders still hold the
+            # Amplitudes as set, so their far ends are read from those.
+            sized = (
+                pattern
+                if pattern is not None and job.pressed == 1.0
+                else _pattern_as_sent(payload.get("pattern"))
+            )
+            if sized is not None and plan.lay is not None and sized is not pattern:
+                # The same on every tile (requested 2026-12-08), each as chosen
+                # (2026-12-09): read as laid.
+                sized = same_pattern.nudge(
+                    sized, plan.lay, job.layer_mm, job.weave_lays, job.image_lays
+                ).pattern
             if sized is not None:
-                from clayline.wall_pattern import amplitude_most
-
-                answer["most_amplitude"] = amplitude_most(sized, *relief_tiles.pattern_room(plan))
+                answer["most_amplitude"] = _most_amplitude(
+                    plan, sized, relief_tiles.face_has_curves(relief, job)
+                )
             tiles = _tiles_fired(plan)
             # Each row's names from the left: a row of bricks may hold a part
             # brick more than the next.
@@ -1186,6 +1973,43 @@ class Tessellations:
                         [float(plan.fired(u)), float(plan.fired(v))] for u, v in plan.outline
                     ],
                 }
+                if plan.outline_parts:
+                    # Every part of an outline of shapes that don't touch,
+                    # the first being points_mm (requested 2026-12-08).
+                    answer["outline"]["parts_mm"] = [
+                        [[float(plan.fired(u)), float(plan.fired(v))] for u, v in ring]
+                        for ring in plan.outline_parts
+                    ]
+            if plan.holes:
+                # The openings as they cut the wall, joined where they
+                # overlap, fired, counter-clockwise, each with the numbers of
+                # the openings in it, so the page draws the same holes
+                # (requested 2026-12-08).  A wall without openings has none.
+                answer["holes"] = [
+                    {
+                        "points_mm": [
+                            [float(plan.fired(u)), float(plan.fired(v))] for u, v in ring
+                        ],
+                        "numbers": list(numbers),
+                    }
+                    for ring, numbers in plan.holes
+                ]
+            if plan.opening_says:
+                # What is said beside each opening, by its number from 1.
+                answer["opening_says"] = {str(number): words for number, words in plan.opening_says}
+            if job.gaps:
+                # The tiles the potter left out, drawn dashed and still picked
+                # (requested 2026-12-08), as the tiles are listed; and the gap
+                # points no tile holds any more, by their place in the job.
+                answer["gaps"] = _tiles_fired(plan, plan.gap_tiles)
+                for listed, number, held in zip(
+                    answer["gaps"], plan.gap_numbers, plan.gap_held, strict=True
+                ):
+                    # Its place in the job's list of gaps, and every point it
+                    # holds: Put it back takes them all away.
+                    listed["gap"] = number
+                    listed["held"] = list(held)
+                answer["gaps_gone"] = list(plan.gaps_gone)
             if pattern is not None:
                 answer["pattern"] = {
                     "inward_fired": float(plan.fired(job.swing_in_mm)),
@@ -1197,7 +2021,7 @@ class Tessellations:
                     answer["facts"]["warnings"].append(_SKIP_LAYERS_MIXED)
             # How far a coil may sit from the coil below, as Mesh Mode's own
             # check reads the Weaves and Images sent, laid or not.
-            limit = tile_sag.sag_limit(job.coil_mm, sized)
+            limit = tile_sag.sag_limit(job.coil_mm, pattern if pattern is not None else sized)
             drawn: dict[str, Any] = {}
             if payload.get("picture") and not problems:
                 drawn = self._picture(plan, asked, pattern, clay_settings, limit)
@@ -1243,6 +2067,11 @@ class Tessellations:
                         answer["warnings"].append(sentence)
                         answer["warning_kinds"].append(kind)
                         answer["facts"]["warnings"].append(sentence)
+            if relief_tiles.alternates(job):
+                answer["alternate"] = _alternate_lines(plan, answer, pattern)
+            lay = _choice_words(plan, laid)
+            if lay is not None:
+                answer["lay"] = lay
         return answer
 
     @staticmethod
@@ -1264,12 +2093,28 @@ class Tessellations:
         # another edge the potter does not choose.
         own = {(tile.row, tile.column): tile.edge for tile in plan.tiles}
         chosen = plan.job.shape == "rectangle" and not relief_tiles.is_smooth(plan.job)
+        # With Alternate on (requested 2026-12-08), no one edge turns every
+        # tile the potter's way: a tile on the turned edge comes back to the
+        # chosen one with Alternate off, and nothing else is named.
+        alternating = relief_tiles.alternates(plan.job)
+        turned_edge = relief_tiles.TURNED_EDGE[plan.job.stand_on]
 
         def edge(key: tuple[int, int]) -> str:
             return own.get(key, plan.job.stand_on)
 
         def turns(key: tuple[int, int]) -> bool:
+            if alternating:
+                return edge(key) == turned_edge and plan.job.stand_on in ("left", "right")
             return chosen and edge(key) == plan.job.stand_on
+
+        def back(words: str, keys: list[tuple[int, int]]) -> str:
+            # On a wall that alternates, standing the turned tiles on their
+            # left or right edge is Alternate off.
+            if alternating and keys and all(turns(key) for key in keys):
+                for them in ("it", "them"):
+                    long = f"standing {them} on the Left or Right edge"
+                    words = words.replace(long, "Alternate off")
+            return words
 
         answer["sag"] = [
             {
@@ -1282,12 +2127,31 @@ class Tessellations:
                 # wall view says it over the tile and the tile's card when picked.
                 "says": tile_sag.tile_sentence(sag, limit)
                 + " "
-                + tile_sag.what_brings_it_back(
-                    pattern, True, (edge((row, column)),), turns((row, column))
+                + back(
+                    tile_sag.what_brings_it_back(
+                        pattern, True, (edge((row, column)),), turns((row, column))
+                    ),
+                    [(row, column)],
                 ),
             }
             for (row, column), sag in risky
         ]
+        if alternating:
+            # The edge each stands on, and what brings them all back, for the
+            # line under Alternate (requested 2026-12-08).
+            keys = [key for key, _sag in risky]
+            together = back(
+                tile_sag.what_brings_it_back(
+                    pattern,
+                    len(keys) == 1,
+                    {edge(key) for key in keys},
+                    bool(keys) and all(turns(key) for key in keys),
+                ),
+                keys,
+            )
+            for item, key in zip(answer["sag"], keys, strict=True):
+                item["edge"] = edge(key)
+                item["brings_back"] = together
         if risky:
             worst = max(sag.worst for _key, sag in risky)
             edges = {edge(key) for key, _sag in risky}
@@ -1295,11 +2159,93 @@ class Tessellations:
             line = tile_sag.wall_sentence(
                 len(risky), len(measured), worst, limit, pattern, edges, turnable
             )
+            line = back(line, [key for key, _sag in risky])
             answer["warnings"].append(line)
             answer["warning_kinds"].append("sag")
             # The wall's facts carry its warnings too, as they carry a one-line
             # tile's lean and breaks.
             answer["facts"]["warnings"].append(line)
+
+    def _part(
+        self,
+        plan: relief_tiles.WallPlan,
+        pattern: Any | None,
+        part: dict[str, Any],
+        asked: int,
+        answer: dict[str, Any],
+    ) -> dict[str, Any]:
+        """A part of the wall for a view zoomed in close, one sample to each
+        printed layer (relief_tiles.wall_part, requested 2026-12-09): its
+        heights for the 3D view, or for the flat view a picture of it lit as
+        the wall's picture is.  Answered under ``part``, every length fired;
+        a newer part overtakes it."""
+
+        grow = plan.grow
+        left, bottom, wide, tall = part["box"]
+        box = (left * grow, bottom * grow, (left + wide) * grow, (bottom + tall) * grow)
+        focus = part["focus"]
+        if focus is not None:
+            focus = (focus[0] * grow, focus[1] * grow)
+        picture = part["picture"]
+
+        def draw() -> tuple[dict[str, Any], bytes | None]:
+            try:
+                drawn = relief_tiles.wall_part(
+                    plan,
+                    box,
+                    max_cells=PICTURE_CELLS if picture else SURFACE_CELLS,
+                    pattern=pattern,
+                    focus=focus,
+                )
+                png = None
+                if picture:
+                    step_u, step_v = drawn["step"]
+                    png = relief_tiles.png_bytes(
+                        relief_tiles.shaded(drawn["heights"], (step_v, step_u))
+                    )
+                return drawn, png
+            except Exception as exc:
+                raise UiRequestError(_CANT_DRAW_WALL, status_code=422, code=SURFACE_FAILED) from exc
+
+        made = self._in_turn(lambda: self._part_overtaken(asked), draw)
+        if made is None:
+            answer["overtaken"] = True
+            return answer
+        drawn, png = made
+        rows, columns = drawn["heights"].shape
+        step_u, step_v = drawn["step"]
+        x, y = drawn["origin"]
+        answer["part"] = {
+            # Sample (row r, column c) sits at the middle of its cell:
+            # x_mm + (c + 0.5) * cell_mm[0] across from the wall's left edge
+            # and y_mm + (r + 0.5) * cell_mm[1] up from its bottom edge.
+            "x_mm": float(plan.fired(x)),
+            "y_mm": float(plan.fired(y)),
+            "columns": int(columns),
+            "rows": int(rows),
+            "cell_mm": [float(plan.fired(step_u)), float(plan.fired(step_v))],
+            "width_mm": float(plan.fired(columns * step_u)),
+            "height_mm": float(plan.fired(rows * step_v)),
+            "layer_mm": float(plan.fired(plan.job.layer_mm)),
+            # The tiles the part holds whole, as the wall's tiles list them.
+            "inside": [int(index) for index in drawn["inside"]],
+            # As the whole wall's: little-endian float32 heights, fired, and
+            # one byte a sample, 1 in a gap; or the picture, its top row first.
+            "heights": None,
+            "joint": None,
+            "picture": None,
+            "picture_size": None,
+        }
+        if png is None:
+            heights = drawn["heights"] / grow
+            answer["part"]["heights"] = b64encode(heights.astype("<f4").tobytes()).decode("ascii")
+            answer["part"]["joint"] = b64encode(drawn["joint"].astype("u1").tobytes()).decode(
+                "ascii"
+            )
+        else:
+            answer["part"]["picture"] = "data:image/png;base64," + b64encode(png).decode("ascii")
+            answer["part"]["picture_size"] = [int(columns), int(rows)]
+        return answer
 
     def _overtaken(self, asked: int) -> bool:
         with self._lock:
@@ -1308,6 +2254,10 @@ class Tessellations:
     def _surface_overtaken(self, asked: int) -> bool:
         with self._lock:
             return asked != self._surface_asked
+
+    def _part_overtaken(self, asked: int) -> bool:
+        with self._lock:
+            return asked != self._part_asked
 
     def _in_turn(self, overtaken: Callable[[], bool], draw: Callable[[], _Drawn]) -> _Drawn | None:
         """What ``draw`` makes, drawn in its turn, or None once ``overtaken`` says so.
@@ -1389,10 +2339,15 @@ class Tessellations:
         answers ``overtaken`` with no grid.
         """
 
-        with self._lock:
-            self._surface_asked += 1
-            asked = self._surface_asked
         payload = _object(payload)
+        part = _part_asked(payload.get("part"))
+        with self._lock:
+            if part is None:
+                self._surface_asked += 1
+                asked = self._surface_asked
+            else:
+                self._part_asked += 1
+                asked = self._part_asked
         _relief, plan, problems, pattern = self._planned(payload)
         answer: dict[str, Any] = {
             "schema": "clayline.ui.tessellations-surface.v1",
@@ -1436,6 +2391,8 @@ class Tessellations:
         }
         if plan is None or problems:
             return answer
+        if part is not None:
+            return self._part(plan, pattern, part, asked, answer)
 
         def draw() -> dict[str, Any]:
             try:
@@ -1476,6 +2433,7 @@ class Tessellations:
                 job.shape in HANGER_SHAPES
                 or relief_tiles.is_smooth(job)
                 or job.outline != "rectangle"
+                or bool(plan.holes)
             ):
                 # A wall cut by an outline too: a cut piece keeps its whole
                 # tile's groove only where it holds it (requested 2026-12-07).
@@ -1545,12 +2503,134 @@ class Tessellations:
                 }
                 for piece in rail["pieces"]
             ]
+        elif answer["rail"] is not None and rail is not None and rail.get("runs_fired"):
+            # On a wall cut by an outline each row's rail stops short of it
+            # (requested 2026-12-08): each stretch at its row's top edge.
+            answer["rail"]["pieces"] = [
+                {"left_mm": float(left), "width_mm": float(length), "top_mm": float(top)}
+                for top, spans in zip(rail["top_edges_fired"], rail["runs_fired"], strict=True)
+                if top is not None and spans
+                for left, length in spans
+            ]
         return answer
 
     # --------------------------------------------------------------- one tile
 
+    def test_bar(self, payload: Any) -> tuple[bytes, str, tuple[float, float]]:
+        """The shrinkage test bar's print file (requested 2026-12-08).
+
+        A plain closed loop like a flat tile, two coils deep, 120 mm long and
+        about 50 mm tall as printed, standing on its long edge: no relief, no
+        Weaves or Images, no bottom and no supports, built at shrinkage 0
+        whatever the wall's is.  ``payload["printer"]`` is the printer, coil
+        and layer the wall is drawn for, ``payload["print_files"]`` what Mesh
+        Mode's page asks for a wall tile with its pattern off; the bar is
+        sliced as Save all tiles slices a tile, and nothing in Mesh Mode
+        changes.  Returns the print file, the header that names its download,
+        and the bar's size as printed: its length and its height, a whole
+        number of layers.
+        """
+
+        from clayline.profiles import available_profiles, load_profile
+
+        payload = _object(payload)
+        printer = _object(payload.get("printer"))
+        profile = printer.get("profile")
+        if not isinstance(profile, str) or profile not in available_profiles():
+            raise UiRequestError(_PROFILE_UNKNOWN, status_code=400, code=PROFILE_UNKNOWN)
+        numbers = {}
+        for key in ("coil_mm", "layer_mm"):
+            said = _BOXES[key].problem(printer.get(key))
+            if said is not None:
+                raise UiRequestError(said, status_code=400, code=JOB_UNREADABLE)
+            numbers[key] = float(printer[key])
+        asked = payload.get("print_files")
+        if not (self._print_file is not None and _print_settings(asked)):
+            raise UiRequestError(
+                _TEST_BAR_NO_SETTINGS, status_code=400, code=PRINT_SETTINGS_UNREADABLE
+            )
+        coil, layer = numbers["coil_mm"], numbers["layer_mm"]
+        length, tall = TEST_BAR_MM
+        rise = math.floor(tall / layer + 1e-9) * layer
+        deep = 2.0 * coil
+        # The bar's own bed check, in its own words: the wall's would ask for
+        # more rows.
+        bounds = load_profile(profile).work_bounds
+        bed_x = bounds.max_x - bounds.min_x
+        bed_y = bounds.max_y - bounds.min_y
+        margin = relief_tiles.BED_MARGIN_MM
+        if length > bed_x - margin + 1e-6 or deep > bed_y - margin + 1e-6:
+            raise UiRequestError(
+                f"The test bar is {relief_tiles._length(length)} long and needs an inch "
+                f"(25.4 mm) to spare on the bed, and this printer's bed is "
+                f"{relief_tiles._length(bed_x)} by {relief_tiles._length(bed_y)}. Choose a "
+                "printer with a bigger bed under Printer.",
+                status_code=400,
+                code=TEST_BAR_TOO_BIG,
+            )
+        if rise > bounds.max_z + 1e-6:
+            raise UiRequestError(
+                f"The test bar stands {relief_tiles._length(rise)} tall, more than this "
+                f"printer's {relief_tiles._length(bounds.max_z)}. Choose a printer that prints "
+                "taller under Printer.",
+                status_code=400,
+                code=TEST_BAR_TOO_BIG,
+            )
+        # Every other choice as the page starts: one plain tile, the bar.
+        values = job_defaults()
+        values.update(
+            wall_width_mm=length,
+            columns=1,
+            rows=1,
+            design="flat",
+            shape="rectangle",
+            shrinkage_percent=0.0,
+            relief_depth_mm=0.0,
+            body_depth_mm=deep,
+            stand_on="bottom",
+            profile=profile,
+            coil_mm=coil,
+            layer_mm=layer,
+        )
+        job = relief_tiles.TileJob(**values)
+        relief = relief_tiles.blank_relief(rise / length, name="shrinkage test bar")
+        try:
+            plan = relief_tiles.plan_wall(relief, job)
+            if plan.problems:
+                raise ValueError("the test bar did not plan")
+            tile = relief_tiles.build_tile(plan, 0, 0)
+            content = relief_tiles.obj_text(tile, title="shrinkage test bar").encode("utf-8")
+            # Mesh Mode's own request for a wall tile, with the pattern off and
+            # Bottom, Infill, Supports and Vase mode off: a plain loop.
+            sliced = _one_line_request(_print_request(asked, None))
+            made, _warnings = self._print_file(
+                content,
+                f"{TEST_BAR_NAME}.obj",
+                profile=profile,
+                coil_mm=coil,
+                layer_mm=layer,
+                asked=sliced,
+            )
+        except UiRequestError:
+            raise
+        except Exception as exc:
+            sentence = _refusal_sentence(exc)
+            raise UiRequestError(
+                sentence or _TEST_BAR_FAILED, status_code=422, code=TEST_BAR_FAILED
+            ) from exc
+        return made, _attachment(f"{TEST_BAR_NAME}.gcode"), (length, rise)
+
     def tile(self, payload: Any) -> tuple[bytes, str, str]:
         """One tile's file: its bytes, their kind, and the header that names the download."""
+
+        content, kind, disposition, _handed = self.tile_handed(payload)
+        return content, kind, disposition
+
+    def tile_handed(self, payload: Any) -> tuple[bytes, str, str, dict[str, Any] | None]:
+        """:meth:`tile`, and what Mesh Mode is handed with it on a wall whose
+        every Weave and Image is laid across the wall and no tile has
+        settings of its own (requested 2026-12-09), or None: any other wall's
+        plan hands it over already."""
 
         payload = _object(payload)
         plan, _pattern_laid = self._wall(payload)
@@ -1580,7 +2660,15 @@ class Tessellations:
                 status_code=422,
                 code=TILE_FAILED,
             ) from exc
-        return content, kind, _attachment(f"{_stem(plan)}-{name}.{file_type}")
+        handed = None
+        if payload.get("pattern") is not None:
+            box = next(
+                tile.box
+                for tile in relief_tiles.wall_tiles(plan)
+                if tile.row == row and tile.column == column
+            )
+            handed = same_pattern.across_lay_request(plan, payload.get("pattern"), box[0], box[1])
+        return content, kind, _attachment(f"{_stem(plan)}-{name}.{file_type}"), handed
 
     # ----------------------------------------------------------- every tile
 
@@ -1598,21 +2686,42 @@ class Tessellations:
             raise UiRequestError(
                 _NO_PRINT_SETTINGS, status_code=400, code=PRINT_SETTINGS_UNREADABLE
             )
+        ask_for = None
         if asked is not None:
+            sent_asked = asked
+
+            def ask_for(
+                printed: dict[str, Any] | None, wall_lay: dict[str, Any] | None = None
+            ) -> dict[str, Any]:
+                request = _print_request(sent_asked, printed, wall_lay)
+                # The wall's own Bottom, Interior, Supports and Vase mode, never
+                # a pot's (requested 2026-12-08).
+                request = _inside_request(request, plan.job)
+                if plan.one_line:
+                    # One open line a layer: what needs a closed loop is turned
+                    # off for it here, so it never stops the save.
+                    request = _one_line_request(request)
+                return request
+
             # Every tile's print file carries the pattern the wall was planned
-            # with, and no other.  A wall whose pattern Mesh Mode cannot print
-            # as it is set is stopped here, once, and not tile by tile.
-            asked = _print_request(asked, None if pattern is None else payload["pattern"])
-            if plan.one_line:
-                # One open line a layer: what needs a closed loop is turned off
-                # for it here, so it never stops the save.
-                asked = _one_line_request(asked)
+            # with, and no other: a wall laid tile by tile, each group's own
+            # (requested 2026-12-09).  A wall whose pattern Mesh Mode cannot
+            # print as it is set is stopped here, once, and not tile by tile.
+            asked = ask_for(_printed_pattern(plan, pattern, payload.get("pattern")))
             stopped = (
                 None if pattern is None or plan.one_line else _pattern_not_printed(asked, pattern)
             )
             if stopped is not None:
                 raise UiRequestError(stopped, status_code=400, code=PATTERN_NOT_PRINTED)
+        # Mesh Mode's settings the clay count takes, as the page sends them
+        # with the plan: the save counts each tile whether or not it makes
+        # print files, for the sheet's list of tiles (requested 2026-12-08).
+        clay_settings = wall_clay.ClaySettings.from_sent(payload.get("print"))
         save = _Save(total=len(relief_tiles.wall_tiles(plan)), print_files=asked is not None)
+        # The page keeps the wall in a file beside its tiles (requested
+        # 2026-12-08), named as the tiles are, and sends it once the folder is made.
+        if payload.get("wall_file") is True:
+            save.wall_file = f"{relief_tiles.file_stem(plan)}.clayline"
         export_id = f"export_{secrets.token_urlsafe(18)}"
         with self._lock:
             if any(other.state == "running" for other in self._saves.values()):
@@ -1625,7 +2734,7 @@ class Tessellations:
             save.folder = str(_new_folder(chosen, _folder_name(plan)))
             threading.Thread(
                 target=self._write,
-                args=(save, plan, file_type, asked, pattern),
+                args=(save, plan, file_type, asked, pattern, clay_settings, ask_for),
                 name="clayline-tessellations-save",
                 daemon=True,
             ).start()
@@ -1649,18 +2758,37 @@ class Tessellations:
         file_type: str,
         asked: dict[str, Any] | None = None,
         pattern: Any | None = None,
+        clay_settings: wall_clay.ClaySettings | None = None,
+        ask_for: Any | None = None,
     ) -> None:
-        """Write the tiles, in a thread of its own, and leave the save saying how it ended."""
+        """Write the tiles, in a thread of its own, and leave the save saying how it ended.
+
+        ``ask_for`` makes Mesh Mode's request for a print file from the
+        Weaves and Images it carries and what Mesh Mode is handed with its
+        tile, for a wall laid tile by tile (requested 2026-12-09).
+        """
 
         drawing = False
         job = plan.job
 
         def print_file(
-            tile: relief_tiles.TileMesh, name: str, content: bytes
+            tile: relief_tiles.TileMesh,
+            name: str,
+            content: bytes,
+            tiles: list[str] | None = None,
+            pattern: dict[str, Any] | None = None,
+            wall_lay: dict[str, Any] | None = None,
         ) -> tuple[bytes, int] | None:
             # One tile with no print file never costs the rest: its own file is
-            # already in the folder, and the save names it when it ends.
+            # already in the folder, and the save names it when it ends.  Tiles
+            # that are the same share one print file (requested 2026-12-08):
+            # ``tiles`` names them, and each counts.  Laid tile by tile, each
+            # carries its own Weaves and Images (requested 2026-12-09).
             assert self._print_file is not None
+            names = [tile.name] if tiles is None else list(tiles)
+            request = asked
+            if wall_lay is not None and ask_for is not None:
+                request = ask_for(pattern, wall_lay)
             try:
                 made, warnings = self._print_file(
                     content,
@@ -1668,25 +2796,26 @@ class Tessellations:
                     profile=job.profile,
                     coil_mm=job.coil_mm,
                     layer_mm=job.layer_mm,
-                    asked=asked,
+                    asked=request,
                 )
             except Exception as exc:
                 # Mesh Mode's refusal is kept when it is said for the potter,
                 # so the save can say why (requested 2026-12-07).
                 sentence = _refusal_sentence(exc)
                 with self._lock:
-                    save.unprinted.append(tile.name)
+                    save.unprinted.extend(names)
                     if sentence is not None:
-                        save.reasons.setdefault(sentence, []).append(tile.name)
+                        save.reasons.setdefault(sentence, []).extend(names)
                 return None
             # Its clay and printing time, when its header gives them.
             stats = relief_tiles.print_stats(made)
             with self._lock:
-                save.printed += 1
+                save.printed += len(names)
                 if warnings:
-                    save.warned.append(tile.name)
+                    save.warned.extend(names)
                 if stats is not None:
-                    save.figures[tile.name] = stats
+                    for each in names:
+                        save.figures[each] = stats
             return made, warnings
 
         def wrote(done: int, total: int) -> None:
@@ -1697,11 +2826,18 @@ class Tessellations:
                 if save.stop.is_set():
                     raise _Stopped
             elif not drawing:
+                # The sheet names the wall file only once it is in the folder.
+                if save.wall_file is not None:
+                    save.wall_file_landed.wait(WALL_FILE_WAIT_S)
                 # The last tile is down, so the picture and the sheet follow even
                 # if a stop was asked for.  That picture waits its turn with the
                 # page's own: two at once would take twice the room.
                 self._drawing.acquire()
                 drawing = True
+
+        def wall_file() -> str | None:
+            with self._lock:
+                return save.wall_file if save.wall_file_written else None
 
         state: str = "failed"
         message: str | None = _FAILED
@@ -1714,17 +2850,30 @@ class Tessellations:
                 progress=wrote,
                 print_file=print_file if asked is not None else None,
                 pattern=pattern,
+                counter=wall_clay.ClayCounter(
+                    plan, pattern, clay_settings or wall_clay.ClaySettings()
+                ),
+                wall_file=wall_file if save.wall_file is not None else None,
             )
             state, message = "finished", None
             sheet, picture = str(written["sheet"]), str(written["picture"])
+            if written.get("groups") is not None:
+                with self._lock:
+                    save.groups = written["groups"]
         except _Stopped:
             state, message = "stopped", None
         except OSError:
             message = _CANT_WRITE
-        except Exception:
+        except Exception as exc:
             # Never the failure's own words: they name files and the tile maker's parts.
-            if save.done >= save.total:
+            if isinstance(exc, same_pattern.TileNotDrawn):
+                # Laid the same on every tile, every tile is drawn first.
+                message = f"Clayline couldn't draw tile {exc.tile}."
+            elif save.done >= save.total:
                 message = _NO_SHEET
+            elif plan.laying is not None:
+                # Its files are written a group at a time, not in the wall's order.
+                message = _FAILED
             else:
                 # Tiles are written a row at a time from the bottom, each row left to right.
                 tile = relief_tiles.wall_tiles(plan)[save.done].name
@@ -1736,6 +2885,43 @@ class Tessellations:
             with self._lock:
                 save.state, save.message = state, message
                 save.sheet, save.picture = sheet, picture
+
+    def write_wall_file(self, export_id: Any, content: bytes) -> dict[str, Any]:
+        """Write the page's wall file into a save's folder (requested 2026-12-08).
+
+        Only a save that asked for one takes it, once, under the name the save
+        gave it, beside its tiles.  Refused once the save is gone.
+        """
+
+        with self._lock:
+            save = self._save(export_id)
+            if save.wall_file is None or save.wall_file_written or save.wall_file_landed.is_set():
+                raise UiRequestError(_SAVE_GONE, status_code=404, code=EXPORT_EXPIRED)
+            path = Path(save.folder) / save.wall_file
+        made = False
+        try:
+            # A new name in a new folder: nothing there is written over, and
+            # only a file this made is taken away again if it can't be finished.
+            with path.open("xb") as handle:
+                made = True
+                handle.write(content)
+        except OSError as exc:
+            if made:
+                path.unlink(missing_ok=True)
+            self.let_wall_file_go(export_id)
+            raise UiRequestError(_CANT_WRITE, status_code=500, code=FOLDER_UNWRITABLE) from exc
+        with self._lock:
+            save.wall_file_written = True
+            save.wall_file_landed.set()
+        return {"schema": "clayline.ui.tessellations-wall-file.v1", "written": path.name}
+
+    def let_wall_file_go(self, export_id: Any) -> None:
+        """The page's wall file isn't coming: the sheet goes on without it."""
+
+        with self._lock:
+            save = self._saves.get(export_id) if isinstance(export_id, str) else None
+            if save is not None:
+                save.wall_file_landed.set()
 
     def _save(self, export_id: Any) -> _Save:
         save = self._saves.get(export_id) if isinstance(export_id, str) else None

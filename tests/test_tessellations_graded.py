@@ -68,10 +68,10 @@ def test_the_page_job_with_all_the_same_carries_no_point() -> None:
     )
     assert problems == [] and job is not None
     assert job.grow_point is None and job.sizes is None
-    # Only rectangles come in steps for now: another shape is all the same.
+    # Every shape comes in steps (requested 2026-12-08).
     job, problems = tw._job({"shape": "hexagon", "tile_sizes": "steps", "grow_point": [0.5] * 3})
     assert problems == [] and job is not None
-    assert job.tile_sizes == "same" and job.grow_point is None
+    assert job.tile_sizes == "steps" and job.grow_point == (0.5, 0.5, 0.5)
 
 
 # ---------------------------------------------------- 2: the worked case
@@ -431,7 +431,7 @@ def test_a_plan_in_steps_lists_every_tile_and_each_size(client: TestClient) -> N
     # A ring of no size is a problem; a broken point is refused.
     job["grow_point"] = [0.5, 0.5, 0]
     answer = client.post(PLAN, json={"relief_id": relief["relief_id"], "job": job}).json()
-    assert answer["problems"] == ["Drag the ring out from the point."]
+    assert answer["problems"] == ["Give the dot a Reach of more than zero."]
     job["grow_point"] = [0.5, "middle"]
     refused = client.post(PLAN, json={"relief_id": relief["relief_id"], "job": job})
     assert refused.status_code == 400
@@ -720,10 +720,11 @@ def test_the_page_places_the_point_and_drags_the_ring() -> None:
     assert picked["selected"]["name"].startswith("r02c04")
     assert picked["place"].startswith("row 2 of 2 · ")
     assert out["same"]["tile_sizes"] == "same" and out["same"]["grow_point"] is None
+    # Hexagons change size smoothly and come in steps (requested 2026-12-08).
     assert out["hexagon"] == [
         ["same", True, False],
-        ["steps", False, True],
-        ["smooth", False, True],
+        ["steps", False, False],
+        ["smooth", False, False],
     ]
 
 
@@ -971,9 +972,14 @@ def test_each_turn_is_a_quarter_turn_of_today_and_never_a_mirror() -> None:
 def test_the_worked_case_doubled_gives_77_tiles_from_95_down_to_55_mm() -> None:
     # Section 9.3: x2 with a 150 mm ring, 77 tiles, 95 mm at the point down to
     # 55 mm (1.7:1), every tile printing with no warning.  Sizes are a tile
-    # and its gap, averaged both ways, whole tiles only.
+    # and its gap, averaged both ways, whole tiles only.  Since 2026-12-08 the
+    # sloping tops are printed level, and the wall says what that does to the
+    # gaps (docs/plan-size-fields-and-outline-shapes.md, section 5).
     plan = worked_smooth(2.0, 150.0)
-    assert plan.problems == () and plan.warnings == ()
+    assert plan.problems == ()
+    assert [warning.split(" so ")[0] for warning in plan.warnings] == [
+        "Smoothly leaves the layers a sloping top would cut out,"
+    ]
     assert len(plan.tiles) == 77
     sizes = []
     for tile in plan.tiles:
@@ -988,8 +994,10 @@ def test_the_worked_case_doubled_gives_77_tiles_from_95_down_to_55_mm() -> None:
 def test_two_and_a_half_times_prints_with_four_corners_short() -> None:
     # Section 9.3 estimated 77 tiles from 112 down to 56 mm (2:1), all
     # printing.  Run, the wall has 73 tiles from 112 down to 58 mm; four part
-    # tiles that the wall's straight edge cuts at a slant are 2 mm short at a
-    # corner, and the wall says so.
+    # tiles that the wall's straight edge cuts at a slant are short at a
+    # corner, and the wall says so.  Since 2026-12-08 every sloping top is
+    # printed level, so they are 6.3 mm short, not 2.0, and the wall says how
+    # much wider the gaps get.
     plan = worked_smooth(2.5, 131.0)
     assert plan.problems == ()
     assert len(plan.tiles) == 73
@@ -998,8 +1006,10 @@ def test_two_and_a_half_times_prints_with_four_corners_short() -> None:
     assert min(sizes) == pytest.approx(58.0, abs=1.0)
     assert plan.warnings == (
         "The wall's straight edge cuts 4 part tiles at a slant their layers can't follow, so "
-        "the last layers, shorter than four coils, are left out: each is up to 2.0 mm short "
-        "at one corner. Moving the point keeps them whole.",
+        "their tops are left level: each is up to 6.3 mm short at one corner. Moving the "
+        "point keeps them whole.",
+        "Smoothly leaves the layers a sloping top would cut out, so the gap above 52 tiles "
+        "is up to 6.3 mm wider at one corner.",
     )
 
 
@@ -1008,7 +1018,7 @@ def test_three_times_the_size_near_the_point_changes_too_quickly() -> None:
     plan = worked_smooth(3.0, 200.0)
     assert plan.tiles == ()
     assert plan.problems == (
-        "These tiles change size too quickly near the point. Drag the ring further out, "
+        "These tiles change size too quickly near the point. Make the Reach longer, "
         "or make the smallest tile bigger.",
     )
 
@@ -1070,9 +1080,14 @@ def test_every_smooth_wall_keeps_every_rule(edge: str, point) -> None:
         on_bed = np.flatnonzero(printed[:, 1] < 1e-6)
         assert len(on_bed) == 2
         assert np.ptp(printed[on_bed, 0]) >= 4.0 * coil - 1e-9
-        # What is left out at a whole tile's top is no taller than half a gap.
+        # A whole tile's top slopes no further than the top rule allows:
+        # what its layers shorter than four coils would leave out is no
+        # taller than half a gap.  Every layer the sloping top cuts is left
+        # out, so it prints to its top's lower end (requested 2026-12-08).
         if not tile.part:
-            assert float(printed[:, 1].max()) - standing.rise <= room + 1e-9
+            assert float(printed[:, 1].max()) - sm.top_cut(printed, 4.0 * coil) <= room + 1e-9
+        assert standing.rise == pytest.approx(sm.level_top(printed, 4.0 * coil))
+        assert standing.rise == pytest.approx(st.printed_rise(plan, tile))
         assert standing.rise >= 4.0 * layer - 1e-9
         # Every tile stays inside the printer's bed, less an inch.
         assert standing.length <= 381.0 - 25.4
@@ -1111,11 +1126,13 @@ def test_a_smooth_wall_whose_bottom_row_all_joins_upward_is_named_from_row_one()
     assert min(tile.box[1] for tile in plan.tiles if tile.row == 0) == pytest.approx(low)
 
 
-def test_the_smooth_planner_lays_level_bricks_but_the_page_does_not_offer_them_yet() -> None:
+def test_the_smooth_planner_lays_level_bricks_and_one_failing_brick_never_stops_them() -> None:
     # Level bricks changing size smoothly (requested 2026-12-07): the planner
-    # lays them as pairs of half-brick cells and says them as bricks, but on
-    # the starting wall as 2:1 bricks only a ring dragged well out plans, so
-    # the page keeps Smoothly to rectangles (plan, section 9.3).
+    # lays them as pairs of half-brick cells and says them as bricks.  Until
+    # 2026-12-08 one failing brick stopped the wall, so on the starting wall
+    # as 2:1 bricks only a ring dragged well out planned and the page kept
+    # Smoothly to rectangles; now such a brick is built as its halves or its
+    # thin course laid brick under brick (plan-size-fields, section 5).
     def planned(ring: float) -> st.ShapedPlan:
         job = rt.TileJob(
             wall_width_mm=600.0,
@@ -1137,12 +1154,8 @@ def test_the_smooth_planner_lays_level_bricks_but_the_page_does_not_offer_them_y
     names = [tile.name for tile in out.tiles]
     assert len(set(names)) == len(names) and any(name.startswith("r01c") for name in names)
     assert sum(1 for tile in out.tiles if tile.part) < len(out.tiles)
-    refused = planned(200.0)
-    assert refused.tiles == ()
-    assert refused.problems == (
-        "These bricks change size too quickly near the point. Drag the ring further out, "
-        "or make the smallest brick bigger.",
-    )
+    for ring in (150.0, 240.0, 300.0, 360.0, 420.0):
+        assert planned(ring).problems == (), ring
     job = rt.TileJob(
         wall_width_mm=600.0,
         columns=6,
@@ -1152,8 +1165,9 @@ def test_the_smooth_planner_lays_level_bricks_but_the_page_does_not_offer_them_y
         tile_sizes="smooth",
         grow_point=(0.5, 0.5, 0.3),
     )
-    assert not rt.is_smooth(job)
-    assert "brick" not in rt.SMOOTH_SHAPES
+    assert rt.is_smooth(job) and "brick" in rt.SMOOTH_SHAPES
+    # Leaning bricks change size smoothly too (requested 2026-12-08).
+    assert rt.is_smooth(rt.replace(job, brick_kind="leaning"))
 
 
 def test_a_note_for_a_tile_at_its_own_angle_reads_back_and_turns_as_the_edges_do() -> None:
@@ -1339,11 +1353,12 @@ def test_a_smooth_wall_saves_a_print_file_for_every_tile_within_its_clay(
     assert status["state"] == "finished", status
     made = status["print_files"]
     assert made["made"] == 8 and made["without"] == []
-    # Mesh Mode's final check warns on three tiles here, and rightly: their
-    # last layers end well inside the layer below, so the end coil crosses
-    # the tile's hollow middle over nothing.  This awaits a ruling
-    # (docs/plan-shaped-tiles.md, section 9.3, as built).
-    assert made["warned"] == ["r01c04", "r02c03", "r03c04"]
+    # Mesh Mode's final check warned on three tiles here until 2026-12-08:
+    # their last layers ended well inside the layer below, so the end coil
+    # crossed the tile's hollow middle over nothing.  Sloping tops are now
+    # printed level, so none does (docs/plan-size-fields-and-outline-shapes.md,
+    # section 5).
+    assert made["warned"] == []
     folder = Path(status["folder"])
     assert folder.name == "wall-rectangles-8-cleat"
     assert len(list(folder.glob("*.gcode"))) == 8 and len(list(folder.glob("*.obj"))) == 8
@@ -1737,7 +1752,7 @@ def test_the_page_offers_smoothly_and_says_its_tiles_while_the_ring_moves() -> N
     assert out["followed"] is None
     scales = out["scales"]
     assert scales["greyed"] is True
-    assert scales["title"].endswith("Choose rectangles to use Smoothly.")
+    assert scales["title"].endswith("Choose any other shape to use Smoothly.")
     assert scales["job"]["tile_sizes"] == "same" and scales["job"]["grow_point"] is None
 
 
@@ -2220,10 +2235,11 @@ def test_level_bricks_in_steps_on_the_starting_wall_come_in_two_sizes() -> None:
     same = starting_wall(rows=6, shape="brick")
     unplaced = starting_wall(rows=6, shape="brick", tile_sizes="steps", grow_point=None)
     assert unplaced.tiles == same.tiles
-    # Leaning bricks stay one size.
-    leaning = bricks_in_steps(brick_kind="leaning")
-    assert not rt.is_graded(leaning.job)
-    assert leaning.tiles == starting_wall(rows=6, shape="brick", brick_kind="leaning").tiles
+    # Leaning bricks come in steps too, cut to fit where sizes meet
+    # (requested 2026-12-08; tests/test_tessellations_steps_shapes.py).
+    leaning = bricks_in_steps(brick_kind="leaning", stand_on="bottom")
+    assert rt.is_graded(leaning.job) and leaning.ok, leaning.problems
+    assert {0, 1} <= {tile.size for tile in leaning.tiles}
 
 
 BRICK_POINTS = [(0.5, 0.5), (0.0, 0.0), (1.0, 0.3), (0.13, 0.91)]
@@ -2326,14 +2342,15 @@ def test_a_brick_across_an_old_joint_takes_its_left_bricks_name() -> None:
     assert [tile.part for tile in top_course] == [True] + [False] * 11 + [True]
 
 
-def test_the_page_job_reads_in_steps_for_level_bricks_only() -> None:
+def test_the_page_job_reads_in_steps_for_level_and_leaning_bricks() -> None:
     sent = {"shape": "brick", "tile_sizes": "steps", "grow_point": [0.5, 0.5, 0.3], "sizes": 2}
     level, problems = tw._job(sent)
     assert problems == [] and level is not None
     assert (level.tile_sizes, level.sizes) == ("steps", 2)
+    # Leaning bricks come in steps too (requested 2026-12-08).
     leaning, _ = tw._job({**sent, "brick_kind": "leaning"})
     assert leaning is not None
-    assert (leaning.tile_sizes, leaning.sizes, leaning.grow_point) == ("same", None, None)
+    assert (leaning.tile_sizes, leaning.sizes) == ("steps", 2)
 
 
 def test_a_brick_wall_in_steps_saves_every_brick_with_its_sizes_on_the_sheet(
@@ -2432,14 +2449,18 @@ def test_the_page_offers_in_steps_for_level_bricks_and_says_what_each_brick_is()
   };
   click('input[name="tessDesign"][value="flat"]');
   await settle(3000);
-  // Leaning bricks grey In steps, with the reason, and let go of the point.
+  // Leaning bricks keep In steps and the point (requested 2026-12-08).
   click('input[name="tessBrickKind"][value="leaning"]');
   await settle(1000);
   const steps = $('input[name="tessTileSizes"][value="steps"]');
   out.leaning = { choices: choices(), title: steps.closest("label").title, job: jobs().at(-1) };
 """
     )
-    assert out["level"] == [["same", True, False], ["steps", False, False], ["smooth", False, True]]
+    assert out["level"] == [
+        ["same", True, False],
+        ["steps", False, False],
+        ["smooth", False, False],
+    ]
     placed = out["placed"]
     facts = placed["facts"]
     assert facts["tile_sizes"] == "steps" and facts["shape"] == "brick"
@@ -2472,11 +2493,12 @@ def test_the_page_offers_in_steps_for_level_bricks_and_says_what_each_brick_is()
         start = f"{each['halves']} half bricks {wide} \u00d7 "
         assert any(line.startswith(start) for line in cleat["rails"]), cleat["rails"]
     leaning = out["leaning"]
+    # Leaning bricks come in steps too, cut to fit where sizes meet, and
+    # keep the point (requested 2026-12-08).
     assert leaning["choices"] == [
-        ["same", True, False],
-        ["steps", False, True],
-        ["smooth", False, True],
+        ["same", False, False],
+        ["steps", True, False],
+        ["smooth", False, False],
     ]
-    assert leaning["title"].startswith("Leaning bricks stay one size")
-    assert leaning["title"].endswith("Choose rectangles or level bricks to use In steps.")
-    assert leaning["job"]["tile_sizes"] == "same" and leaning["job"]["grow_point"] is None
+    assert leaning["title"] == ""
+    assert leaning["job"]["tile_sizes"] == "steps" and leaning["job"]["grow_point"] is not None

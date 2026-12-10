@@ -8,8 +8,13 @@
 // Inside the file:
 //
 //   project.json
-//   sources/<mesh file name>              Weave only
+//   sources/<mesh file name>              Weave, and Tessellations' relief
 //   references/<image id>.png|.jpg        Draw only
+//
+// Pots and drawings are clayline.project.v1. A Tessellations wall (requested
+// 2026-12-08) is clayline.project.v2: every Clayline published before it
+// calls a project mode it does not know damaged but a newer project schema
+// newer, so v2 is what makes them say the right thing about a wall.
 //
 // project.json carries the mode's settings snapshot verbatim, so
 // applyDrawSettings() / applyWeaveSettings() open it with no translation.
@@ -28,10 +33,18 @@
   if (root) root.ClaylineProjectFile = api;
 })(typeof window !== "undefined" ? window : globalThis, () => {
   const PROJECT_SCHEMA = "clayline.project.v1";
+  // The project schema each mode is written as and read as.
+  const PROJECT_SCHEMAS = Object.freeze({
+    draw: PROJECT_SCHEMA,
+    weave: PROJECT_SCHEMA,
+    tessellations: "clayline.project.v2",
+  });
+  const MODES = Object.freeze(Object.keys(PROJECT_SCHEMAS));
   const PROJECT_MEDIA_TYPE = "application/vnd.clayline.project+zip";
   const SETTINGS_SCHEMA = Object.freeze({
     draw: "clayline.draw-settings.v2",
     weave: "clayline.weave-settings.v1",
+    tessellations: "clayline.wall-settings.v1",
   });
   // Every settings version each mode opens, oldest first; the last is the
   // newest this release knows. Support settings require v3 so older studios
@@ -43,6 +56,7 @@
       "clayline.weave-settings.v2",
       "clayline.weave-settings.v3",
     ]),
+    tessellations: Object.freeze(["clayline.wall-settings.v1"]),
   });
   const MANIFEST_NAME = "project.json";
   const SOURCE_FOLDER = "sources";
@@ -64,6 +78,10 @@
   const MAX_ARCHIVE_BYTES = 1024 * 1024 * 1024;
   // Three portable Images may each carry a 17 MiB original as base64.
   const MAX_MANIFEST_BYTES = 72 * 1024 * 1024;
+  // A wall's project.json carries Mesh Mode's whole snapshot, Images and all,
+  // and the wall's own settings beside it; its relief is held to the same
+  // bound a mesh is. So any wall the save can write opens again.
+  const MAX_WALL_MANIFEST_BYTES = MAX_MANIFEST_BYTES + 8 * 1024 * 1024;
   const MAX_REFERENCE_BYTES = 64 * 1024 * 1024;
 
   const MESSAGES = Object.freeze({
@@ -473,7 +491,7 @@
     savedWith = null,
     savedAt = null,
   } = {}) {
-    if (mode !== "draw" && mode !== "weave") {
+    if (!MODES.includes(mode)) {
       throw new Error(`Clayline project: unknown mode ${JSON.stringify(mode)}`);
     }
     if (!settings || typeof settings !== "object" || Array.isArray(settings)) {
@@ -526,7 +544,7 @@
     }
 
     const manifest = {
-      schema: PROJECT_SCHEMA,
+      schema: PROJECT_SCHEMAS[mode],
       mode,
       saved_at: isoStamp(savedAt),
       state: { sliced: Boolean(state?.sliced) },
@@ -541,16 +559,32 @@
     return new Blob([archive], { type: PROJECT_MEDIA_TYPE });
   }
 
+  // The project schema found, against the one its mode is read as: a later
+  // project schema than any this release reads is newer, whatever its mode.
+  function checkProjectSchema(found, mode) {
+    const newest = Math.max(...MODES.map((one) => schemaParts(PROJECT_SCHEMAS[one]).version));
+    const parts = schemaParts(found);
+    const base = schemaParts(PROJECT_SCHEMA).base;
+    if (parts && parts.base === base && parts.version > newest) {
+      throw tooNew(`project schema ${found} is newer than any this release reads`);
+    }
+    if (!MODES.includes(mode)) throw refuse(`unknown mode ${JSON.stringify(mode)}`);
+    checkSchema(found, PROJECT_SCHEMAS[mode], "project schema");
+  }
+
   async function read(input, { maxBytes = MAX_ARCHIVE_BYTES } = {}) {
     const bytes = await asBytes(input);
-    if (bytes.length > maxBytes) {
-      throw tooLarge(`${bytes.length} bytes is over the ${maxBytes} byte bound`);
+    // A wall may be its relief and a whole project.json together; a pot or a
+    // drawing is held to the bound alone once its mode is known (below).
+    const wallBound = maxBytes + MAX_WALL_MANIFEST_BYTES;
+    if (bytes.length > wallBound) {
+      throw tooLarge(`${bytes.length} bytes is over the ${wallBound} byte bound`);
     }
 
     const archive = await zipRead(bytes);
     const manifestInfo = archive.info(MANIFEST_NAME);
     if (!manifestInfo) throw refuse("no project.json inside");
-    if (manifestInfo.size > MAX_MANIFEST_BYTES) {
+    if (manifestInfo.size > MAX_WALL_MANIFEST_BYTES) {
       throw tooLarge(`project.json is ${manifestInfo.size} bytes`);
     }
 
@@ -565,10 +599,15 @@
       throw refuse("project.json is not a record");
     }
 
-    checkSchema(manifest.schema, PROJECT_SCHEMA, "project schema");
     const mode = manifest.mode;
-    if (mode !== "draw" && mode !== "weave") {
-      throw refuse(`unknown mode ${JSON.stringify(mode)}`);
+    checkProjectSchema(manifest.schema, mode);
+    if (mode !== "tessellations") {
+      if (bytes.length > maxBytes) {
+        throw tooLarge(`${bytes.length} bytes is over the ${maxBytes} byte bound`);
+      }
+      if (manifestInfo.size > MAX_MANIFEST_BYTES) {
+        throw tooLarge(`project.json is ${manifestInfo.size} bytes`);
+      }
     }
     const settings = manifest.settings;
     if (!settings || typeof settings !== "object" || Array.isArray(settings)) {
@@ -660,11 +699,13 @@
 
   return Object.freeze({
     PROJECT_SCHEMA,
+    PROJECT_SCHEMAS,
     PROJECT_MEDIA_TYPE,
     SETTINGS_SCHEMA,
     MESSAGES,
     MAX_ARCHIVE_BYTES,
     MAX_MANIFEST_BYTES,
+    MAX_WALL_MANIFEST_BYTES,
     MAX_REFERENCE_BYTES,
     ProjectFileError,
     write,

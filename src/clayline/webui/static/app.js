@@ -3929,13 +3929,20 @@ function restoreDrawSettings() {
   const storage = studio?.settingsStorage(window);
   const display = studio?.loadMode(storage, "weave_display", (row) =>
     row?.schema === "clayline.weave-display.v1" && typeof row.show_span_warnings === "boolean");
+  // A Tessellations test bar's figures and the shrinkage they set belong to
+  // the clay, not to a job, so they are kept over a quit too (requested
+  // 2026-12-08). The wall reads and checks them itself.
+  const clay = studio?.loadMode(storage, "tessellations_clay", (row) =>
+    row?.schema === "clayline.tessellations-clay.v1");
   storage?.removeItem?.(studio?.STORAGE_KEY ?? "clayline-ui-state.v1");
   if (display) studio.saveMode(storage, "weave_display", display);
+  if (clay) studio.saveMode(storage, "tessellations_clay", clay);
   return false;
 }
 
-// Tessellations keeps no history of its own. Its number boxes get the plain
-// text undo any text box has, and the header's two buttons stand down.
+// Tessellations keeps its own history of everything done on the wall
+// (requested 2026-12-09). Its boxes are settings like any other: Command-Z in
+// one commits it and steps the wall, as in the other modes.
 const WALL_MODE = "tessellations";
 
 function wallModeShowing() {
@@ -3944,8 +3951,8 @@ function wallModeShowing() {
 
 function syncHistoryButtons() {
   if (wallModeShowing()) {
-    // Tessellations steps through its outline's changes while its Outline
-    // view shows (requested 2026-12-07), and has nothing to step otherwise.
+    // Tessellations steps through everything done on the wall (requested
+    // 2026-12-09).
     const wallState = window.claylineTessellations?.historyState?.();
     $("#undoButton").disabled = !wallState?.canUndo;
     $("#redoButton").disabled = !wallState?.canRedo;
@@ -4032,9 +4039,11 @@ function activeHistoryAction(direction) {
 
 // Only free text keeps the browser's own undo. A number box or a dropdown is
 // a setting like any other: Command-Z there commits it and steps the studio.
+// A box marked data-text-undo holds free text that is no setting, such as the
+// folder Tessellations saves into: it keeps its own too.
 function nativeEditingTarget(target) {
   if (!(target instanceof Element)) return false;
-  return Boolean(target.closest("textarea, [contenteditable]:not([contenteditable='false'])"));
+  return Boolean(target.closest("textarea, [contenteditable]:not([contenteditable='false']), [data-text-undo]"));
 }
 
 const COMMITTABLE_FIELD = "select, input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='button']):not([type='submit']):not([type='file'])";
@@ -4063,9 +4072,6 @@ function commitFieldBeforePress(event) {
 // the Mac app's Edit menu. "native" hands it back to the shell for free text.
 function historyCommand(direction) {
   if (nativeEditingTarget(document.activeElement)) return "native";
-  // In Tessellations a step is the outline's; with none to take, a box
-  // being typed in keeps its own text undo, as it always has there.
-  if (wallModeShowing()) return activeHistoryAction(direction) ? "done" : "native";
   commitFocusedField();
   return activeHistoryAction(direction) ? "done" : "none";
 }
@@ -4088,11 +4094,6 @@ function handleHistoryKeydown(event) {
   // menu and the page answers the key itself. Either way exactly one of the
   // two runs, whichever order the shell offers the key in.
   if (window.claylineNativeHistoryMenu === true) return;
-  if (wallModeShowing()) {
-    // Tessellations' outline steps; a box being typed in keeps the key.
-    if (activeHistoryAction(event.shiftKey ? "redo" : "undo")) event.preventDefault();
-    return;
-  }
   const committed = commitFocusedField();
   const changed = activeHistoryAction(event.shiftKey ? "redo" : "undo");
   if (changed || committed) event.preventDefault();
@@ -5330,9 +5331,9 @@ function setProjectStatus(message) {
     return;
   }
   // While the wall shows, the other two lines are out of sight: what happened
-  // to a project file is said under the wall's own Save button. A call that
-  // only clears the line has nothing to say there, and leaves a save's outcome be.
-  if (wallModeShowing() && message && window.claylineTessellations?.explain(message)) return;
+  // to a project file is said on the wall's own project line, under Open
+  // project and Save project, never under Save all tiles (requested 2026-12-08).
+  if (wallModeShowing() && window.claylineTessellations?.projectStatus?.(message)) return;
   const line = $("#projectStatus");
   if (!line) return;
   line.textContent = message || "";
@@ -5543,6 +5544,14 @@ async function openProjectFile(source, name) {
         // refusal left to give is the codec's own.
         setProjectStatus(codec.MESSAGES["not-a-project"]);
       }
+    } else if (project.mode === "tessellations") {
+      // A wall file opens into Tessellations from any mode (requested
+      // 2026-12-08). The wall checks everything before it changes anything,
+      // and refuses in the codec's own words; false is a newer open that
+      // took its place, which says nothing.
+      const openWall = window.claylineTessellations?.openProject;
+      if (typeof openWall !== "function") setProjectStatus(codec.MESSAGES["not-a-project"]);
+      else opened = Boolean(await openWall(project, name));
     } else {
       window.claylineWeaveMode?.activateTiles();
       opened = Boolean(await applyDrawProject(project, name));
@@ -5550,8 +5559,12 @@ async function openProjectFile(source, name) {
   } catch (error) {
     // The promise above is kept here too: a project that breaks while it is
     // going onto the bed gets the same sentence, not a button that did
-    // nothing and said nothing.
-    setProjectStatus(codec.MESSAGES["not-a-project"]);
+    // nothing and said nothing. A wall refused before anything changed
+    // gives the codec's own sentence for why; pots and drawings say what
+    // they always said.
+    const wallRefusal = project.mode === "tessellations" && error && error.name === "ProjectFileError"
+      && Object.values(codec.MESSAGES).includes(error.message);
+    setProjectStatus(wallRefusal ? error.message : codec.MESSAGES["not-a-project"]);
     opened = false;
   }
   reportProjectOpened(name, opened);
@@ -5958,8 +5971,9 @@ window.claylineDesktop = Object.freeze({
   undo: () => historyCommand("undo"),
   redo: () => historyCommand("redo"),
   // In Tessellations the same menu items act on the wall: Open asks for a
-  // relief, Export Mesh saves every piece, and the two that have nothing to
-  // act on there say so on the page instead of doing something else.
+  // relief, Export Mesh saves every piece, Save Project saves the wall, and
+  // Export G-code, which has nothing to act on there, says so on the page
+  // instead of doing something else.
   open: () => {
     if (wallModeShowing()) window.claylineTessellations?.open();
     else if (document.body.dataset.claylineMode === "weave") window.claylineWeaveMode?.open();
@@ -5992,7 +6006,7 @@ window.claylineDesktop = Object.freeze({
     return window.claylineWeaveMode?.importPrintFile?.(payload) || false;
   },
   saveProject: () => {
-    if (wallModeShowing()) return Boolean(window.claylineTessellations?.explainProject());
+    if (wallModeShowing()) return Boolean(window.claylineTessellations?.saveProject());
     if (document.body.dataset.claylineMode === "weave") {
       return Boolean(window.claylineWeaveMode?.saveProject?.());
     }
@@ -6004,6 +6018,9 @@ window.claylineDesktop = Object.freeze({
   folderChosen: (payload) => window.claylineTessellations?.folderChosen(payload),
   importProject: (payload) => desktopImportProject(payload),
   projectSaveResult: (payload) => {
+    if (wallModeShowing() && typeof window.claylineTessellations?.projectSaveResult === "function") {
+      return window.claylineTessellations.projectSaveResult(payload);
+    }
     if (document.body.dataset.claylineMode === "weave"
       && typeof window.claylineWeaveMode?.projectSaveResult === "function") {
       return window.claylineWeaveMode.projectSaveResult(payload);

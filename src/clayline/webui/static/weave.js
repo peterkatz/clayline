@@ -242,6 +242,37 @@
     // and layer it is drawn for and the line said about it. Null once that
     // line is over. Never saved and never an Undo step.
     wallTile: null,
+    // Whose Inside, Supports and Vase mode the controls show (requested
+    // 2026-12-08): "pot" for Mesh Mode's own, "wall" while they sit on a
+    // Tessellations wall's rail, "tile" while a wall tile opened from it is
+    // on the table. While they show another's, the pot's own are held in
+    // potInside, and only the pot's are ever saved. tileModels names each
+    // model loaded as a wall tile, by its token, with the tile's name.
+    insideOwner: "pot",
+    potInside: null,
+    tileModels: new Map(),
+    // A wall tile from a wall pressed to Stands out at most: the share of
+    // its Weaves' and Images' Amplitudes its print file keeps, by model
+    // (requested 2026-12-08).
+    tilePress: new Map(),
+    // A wall tile from a wall whose Weaves and Images are the same on every
+    // tile: the wall's two steps, by model, so they are nudged as its print
+    // files are (requested 2026-12-08).
+    tileLay: new Map(),
+    // A wall tile from Tessellations with the wall's Weaves and Images
+    // (requested 2026-12-09): the models opened so, by token; while one is on
+    // the table here, the wall's Weaves and Images as Mesh Mode held them when
+    // it came, held aside while the tile's own are in the panels, with each
+    // Weave's and Image's choice for it (tileHeld); and the numbers each
+    // prints with on it, from the engine's last answer (wallLaid). Never
+    // saved and never an Undo step.
+    tilePatterned: new Set(),
+    tileHeld: null,
+    wallLaid: null,
+    // The wall's own of each Weave or Image taken off while a tile's own
+    // were in the panels, newest last, so Undo brings it back to the wall as
+    // the wall had it (requested 2026-12-09). Never saved.
+    tileTermsTaken: [],
     // Which weave the Pattern controls show, counted from 0 (Weave 1). Never
     // saved and never an Undo step.
     selectedWeave: 0,
@@ -406,7 +437,10 @@
     const value = Number(control?.value);
     if (!Number.isFinite(value)) return fallback;
     // data-unit inputs display the artist's unit; payload math is always mm.
-    return control?.dataset.unit === "mm" ? window.claylineUnits.toMm(value) : value;
+    if (control?.dataset.unit !== "mm") return value;
+    // A box shown to three places in inches gives the exact length it was
+    // given until a different number is typed in it.
+    return window.claylineUnits.exactMm?.(control, value) ?? window.claylineUnits.toMm(value);
   }
 
   // Optional boxes whose blank state means "follow the printer profile".
@@ -462,9 +496,12 @@
       return;
     }
     const units = window.claylineUnits;
-    control.value = control.dataset.unit === "mm" && Number.isFinite(Number(value))
+    const length = control.dataset.unit === "mm" && Number.isFinite(Number(value));
+    const short = length ? units.shortInches?.(control, Number(value)) ?? null : null;
+    if (short === null) delete control.dataset.exactMm;
+    control.value = short ?? (length
       ? String(units.roundDisplay(units.fromMm(Number(value))))
-      : String(value);
+      : String(value));
   }
 
   function setDependencyDisabled(selector, disabled, reason, hintSelector) {
@@ -644,10 +681,15 @@
     cancelLayFlat();
     cancelSupportPick();
     const cameFrom = S.activeMode;
+    // A wall tile's own Weaves and Images go back to its wall before the wall
+    // is seen again (requested 2026-12-09).
+    if (cameFrom === "weave" && mode !== "weave") giveTileBack();
     S.activeMode = mode;
     // Tessellations borrows the Pattern and Images panels while it is showing,
     // and hands them back before Mesh Mode is seen again.
     window.claylineTessellations?.shown?.(mode === "tessellations");
+    // A wall tile still on the table shows its own again.
+    if (mode === "weave" && cameFrom !== "weave" && !S.openingTile) holdTileAgain();
     if (mode === "tessellations" && cameFrom !== "tessellations") {
       // What the form's rings fitted an Image to says nothing about a wall.
       S.formImageFits = S.imageFits;
@@ -691,6 +733,10 @@
     else attachWeaveScrubber();
     window.claylineHistoryControls?.sync();
   }
+
+  // The Weaves and Images the studio's defaults start Mesh Mode with, kept as
+  // the page comes up, for the wall's Reset (requested 2026-12-09).
+  let startWeaves = "";
 
   function applyWeaveDefaults(root) {
     if (!root || typeof root !== "object") return;
@@ -769,6 +815,8 @@
     try {
       const payload = await jsonResponse(await fetch(API.defaults));
       applyWeaveDefaults(payload.defaults?.weave);
+      // Kept once, as the page comes up and before anything is changed.
+      if (S.defaults) startWeaves = JSON.stringify(patternObject());
     } catch (error) {
       console.error(error);
       $("#weaveSettleFootnote").textContent = "Couldn't read the starting settings, so the ones shown are standard values. Close and reopen Clayline if something looks off.";
@@ -932,6 +980,7 @@
       // How a bottom is laid was a switch from 0.13.1 to 0.13.4; it is how
       // every bottom is laid now, so a restored file's old key is not kept.
       delete pattern.settings.bottom_outward;
+      overlayHeldInside(pattern.settings, S.exactPattern ? "exact" : "texture");
       applyLayerRhythmSettings(pattern.settings);
       applyInteriorSettings(pattern.settings);
       applyStackSettings(pattern.settings);
@@ -1026,6 +1075,21 @@
       support_settings: supportSettings(S.supports),
     };
     if (S.islandStopDeclined) request.island_stop = false;
+    // A tile from a wall pressed to Stands out at most prints its Weaves and
+    // Images pressed as the wall's own print file does (requested 2026-12-08).
+    const press = modelIsWallTile() ? S.tilePress.get(S.modelToken) : undefined;
+    if (Number.isFinite(press)) request.wall_press = press;
+    const lay = modelIsWallTile() ? S.tileLay.get(S.modelToken) : undefined;
+    if (lay) {
+      request.wall_lay = { ...lay };
+      // Each Weave's and Image's choice as set for this tile here
+      // (requested 2026-12-09).
+      const held = heldTile();
+      if (held && held.lays) {
+        request.wall_lay.weaves = [...held.lays.weaves];
+        request.wall_lay.images = [...held.lays.images];
+      }
+    }
     if (quality === "settle" && S.supportedRestore?.id) {
       request.restore_id = S.supportedRestore.id;
       request.verify_supported_restore = true;
@@ -1372,7 +1436,7 @@
   // One undo step: the settings snapshot (what a project file and the stored
   // settings hold) plus two things only the session knows: which model file it
   // was made on and which texture chip was lit. Neither ever reaches storage.
-  function weaveHistoryEntry(snapshot = weaveSettingsSnapshot()) {
+  function weaveHistoryEntry(snapshot = historyWeaveSnapshot()) {
     return {
       ...snapshot,
       slice: withParkedRange(snapshot.slice),
@@ -1610,6 +1674,7 @@
       : "";
     setLeadIn(exportSettings.lead_in);
     $("#weaveKeepFlowing").checked = exportSettings.keep_clay_flowing !== false;
+    insideLanded();
     syncControls();
     syncProfileFacts();
     if (settle && land) {
@@ -1735,6 +1800,10 @@
     bumpFormGeneration();
     weaveStateWriter?.suspend(() => {
       switchWeaveModel(null);
+      // A wall tile taken off gives the pot's own Inside back (requested
+      // 2026-12-08).
+      releaseInside();
+      syncWallTileBanner();
       // Rotation, nudge and stretch belong to the model that left: the next
       // one must not arrive tilted by its angles. Written straight to the
       // boxes, because their input events would ask for a placement of nothing.
@@ -1813,6 +1882,19 @@
     window.clearTimeout(S.timers.modulate);
     window.clearTimeout(S.timers.settle);
     const modelChanged = (entry.model || null) !== (S.modelToken || null);
+    // The wall's own Weaves and Images as they stand before a step on
+    // another model lands, so a wall tile the step brings back is held
+    // against them (requested 2026-12-09).
+    const wallBefore = modelChanged ? wallPattern().pattern : null;
+    // Which Weaves and Images are on screen before the step lands, so one
+    // the step takes off or brings back takes its wall choices and every
+    // tile's own settings with it (requested 2026-12-09). Read on one model.
+    const termsBefore = modelChanged ? null : termKeys(patternObject());
+    // A step on a wall tile holds the tile's Inside: the pot's own are held
+    // aside while it shows, and a step on any other model has them back.
+    const toTile = Boolean(entry.model) && S.tileModels.has(entry.model);
+    if (toTile) holdThePot();
+    const potHeld = S.potInside;
     if (modelChanged) switchWeaveModel(entry.model);
     // A step from before any model was loaded leaves the table empty.
     const land = S.file ? historyLanding(entry) : (modelChanged ? () => {} : null);
@@ -1821,11 +1903,28 @@
     if (land && !land.keepsSlice && S.slice && !modelChanged) S.slice = null;
     S.landingFromHistory = true;
     try {
-      weaveStateWriter?.suspend(() => applyWeaveSettings(snapshot, { settle: true, modelChanged, land }));
+      weaveStateWriter?.suspend(() => {
+        applyWeaveSettings(snapshot, { settle: true, modelChanged, land });
+        if (modelChanged) holdLandedTile(wallBefore);
+      });
     } finally {
       S.landingFromHistory = false;
       S.landingWeave = null;
     }
+    if (termsBefore) {
+      const shifts = termShifts(termsBefore, termKeys(patternObject()));
+      shifts.forEach(({ kind, index, removed, term }) => {
+        if (removed) tileTermRemoved(kind, index, term);
+        else tileTermRestored(kind, index, term);
+      });
+      // The tile's choice row shows the choices as they now stand.
+      if (shifts.length) syncTileLay();
+    }
+    if (toTile) {
+      S.potInside = potHeld;
+      S.insideOwner = "tile";
+    }
+    syncWallTileBanner();
     restoreTextureChip(entry.texture, snapshot.pattern_json);
     restoreWeaveTextureChips(entry.weave_textures);
     // A step recorded before its slice could say vase mode is on for a form
@@ -1841,7 +1940,10 @@
     window.ClaylineStudioState?.saveMode(
       window.ClaylineStudioState.settingsStorage(window),
       "weave",
-      snapshot,
+      // A step on a wall tile holds the tile's Inside: what is saved is the
+      // pot's own (requested 2026-12-08), and the wall's Weaves and Images
+      // while a tile's own are in the panels (requested 2026-12-09).
+      S.potInside || heldTile() ? storedWeaveSnapshot() : snapshot,
     );
     // What the controls now say is this step, word for word, so the next
     // click that changes nothing finds nothing to record and Redo stays.
@@ -2843,11 +2945,12 @@
     if (interiorOwnsBase && Math.trunc(numberValue("#weaveBottomLayers", 0)) !== 0) {
       setControlValue("#weaveBottomLayers", 0);
     }
+    const onWall = insideOnWall();
     const reason = interiorOwnsBase
       ? `${interiorOwnsBase} ${DISABLED_REASONS.bottomCleared}`
-      : S.bottomHint
+      : S.bottomHint && !onWall
         ? S.bottomHint
-        : (rangePayload() || [1])[0] > 1
+        : !onWall && (rangePayload() || [1])[0] > 1
           ? "Bottom is available only when the print range starts at source layer 1."
           : "";
     setDependencyDisabled(
@@ -3632,6 +3735,9 @@
       ));
     }
     S.scope = payload.pattern || S.scope;
+    // A wall tile's Weaves and Images as they print on it (requested 2026-12-09).
+    S.wallLaid = payload.wall_laid || null;
+    syncTileNotes();
     renderPatternVisuals(S.scope);
     // This final path's answer on vase mode belongs to the step it was built
     // for. While a print range the potter is still typing differs from that
@@ -4410,6 +4516,7 @@
     add.title = full ? ADD_WEAVE_FULL_TIP : ADD_WEAVE_TIP;
     $("#weaveRemoveWeave").hidden = S.selectedWeave === 0;
     syncFormFromPrintHint(switches);
+    syncTileLay();
   }
 
   // The texture chip lights on the weave that holds the texture.
@@ -4567,7 +4674,11 @@
   function removeWeave() {
     const index = S.selectedWeave;
     if (index < 1 || index > S.extraWeaves.length) return;
+    const term = termKeys(patternObject()).weaves[index];
     S.extraWeaves.splice(index - 1, 1);
+    // A wall's choices and its tiles' own settings follow the Weaves that
+    // stay (requested 2026-12-09).
+    tileTermRemoved("weaves", index, term);
     // The last answer's views shift with the weaves, so Weave 3's stays Weave 3's.
     if (Array.isArray(S.scope?.weaves)) S.scope.weaves.splice(index, 1);
     const target = Math.min(index, S.extraWeaves.length);
@@ -6094,7 +6205,7 @@
     // neither is ever flipped behind their back. Say which one it is, in that
     // order, and leave Hollow reachable as the way out of both.
     const vaseLocksInterior = $("#weaveZBlend").checked && !fills;
-    const interiorReason = S.interiorHint
+    const interiorReason = S.interiorHint && !insideOnWall()
       ? S.interiorHint
       : vaseLocksInterior
         ? DISABLED_REASONS.interiorNeedsLayers
@@ -6230,11 +6341,21 @@
       DISABLED_REASONS.bottomOverlap,
       "#weaveBottomOverlapHint",
     );
-    const bottomAlternateHint = noBottom
-      ? $("#weaveBottomAlternate").checked
-        ? "On — takes effect when Bottom layers is above 0. Crossing passes bond the base stronger."
-        : "Off — takes effect only when Bottom layers is above 0."
-      : "Crossing passes bond the base stronger.";
+    const alternateOn = $("#weaveBottomAlternate").checked;
+    // Lent to a wall, the switch closes a tile's edge, not a pot's base
+    // (found on review, 2026-12-09).
+    const bottomAlternateHint = S.insideOwner === "wall"
+      ? noBottom
+        ? alternateOn
+          ? "On — takes effect when Close the edge it stands on is above 0. Each closing layer "
+            + "crosses the one below, which bonds the edge stronger."
+          : "Off — takes effect only when Close the edge it stands on is above 0."
+        : "Each closing layer crosses the one below, which bonds the edge stronger."
+      : noBottom
+        ? alternateOn
+          ? "On — takes effect when Bottom layers is above 0. Crossing passes bond the base stronger."
+          : "Off — takes effect only when Bottom layers is above 0."
+        : "Crossing passes bond the base stronger.";
     setDependencyDisabled(
       "#weaveBottomAlternate",
       noBottom,
@@ -6247,17 +6368,21 @@
     // Two independent blockers, one checkbox: the sliced mesh/range, and the
     // artist's own filled interior. Whichever is true, say which one it is.
     zBlend.disabled = S.zBlendUnavailable || interiorFills;
+    // On a wall's rail, what the pot's own slice found says nothing about a
+    // wall tile (requested 2026-12-08).
+    const zBlendUnavailable = S.zBlendUnavailable && !insideOnWall();
+    if (!zBlendUnavailable) zBlend.disabled = interiorFills;
     // A filled interior takes vase mode away, so the switch is cleared as well
     // as grayed — the same rule as Bottom layers. A checked-but-dead switch
     // still rode into the request through the exact-bytes branch of a texture
     // or restored pattern, and the engine refused a job whose only escape was
     // a switch the artist could no longer reach.
     if (interiorFills && zBlend.checked) zBlend.checked = false;
-    $("#weaveZBlendHint").textContent = S.zBlendUnavailable
+    $("#weaveZBlendHint").textContent = zBlendUnavailable
       ? (S.zBlendHint || "Vase mode isn't available for this form.")
       : interiorFills
         ? DISABLED_REASONS.vaseModeNeedsHollow
-        : S.islandEmergence
+        : S.islandEmergence && !insideOnWall()
           ? "One continuous wall below; the coil rises and falls to follow the split top."
           : "The wall climbs in one continuous coil — no layer seams.";
     const levelRimDisabled = zBlend.disabled || !zBlend.checked;
@@ -6489,6 +6614,9 @@
   }
 
   function syncAutomaticIslandRangeForPattern() {
+    // On a wall's rail Vase mode and Supports are the wall's: the pot's
+    // print range is not worked out from them (requested 2026-12-08).
+    if (insideOnWall()) return;
     const emergence = S.islandEmergence;
     if (!S.rangeAutoIslandStop || !emergence || !Number.isInteger(S.rangeTotal)) return;
     const crown = $("#weaveZBlend").checked && $("#weaveFollowTop").checked && !$("#weaveLevelRim").checked;
@@ -8026,13 +8154,17 @@
   // range and switched-off weaves are already written, and it is either
   // folded into the restore's own step or recorded as the next one.
   function setMeshFile(file, {
-    fromPrint = null, wallTile = false, patterned = false, oneLine = false,
+    fromPrint = null, wallTile = false, patterned = false, oneLine = false, inside = null,
+    tileName = "", pressed = 1, lay = null,
   } = {}) {
     if (!file) return;
     if (!/\.(stl|obj|ply|3mf|gcode)$/i.test(file.name)) {
       showWeaveState("error", "Choose one STL, OBJ, PLY, or 3MF mesh, or a print file.", 400);
       return;
     }
+    // A wall tile's own Weaves and Images go back to it before any other
+    // model lands (requested 2026-12-09).
+    giveTileBack();
     // Any other model takes the last wall tile's line down with it.
     if (!wallTile) forgetWallTile();
     bumpFormGeneration();
@@ -8042,6 +8174,9 @@
       window.claylineHistoryControls?.commitField?.();
       commitPendingWeaveEdit();
     }
+    // Any model that is not a wall tile has the pot's own Inside, Supports
+    // and Vase mode back (requested 2026-12-08).
+    if (!wallTile && !insideOnWall()) releaseInside();
     // Any model loaded over a form made from a print file is the model the
     // file was sliced from: it goes where the file printed it. Another
     // slicer's print file is a form of its own, already at the size it
@@ -8050,9 +8185,17 @@
     const swapped = fromPrint || wallTile || /\.gcode$/i.test(file.name)
       ? null
       : swapFormFromPrint(file);
-    if (wallTile) standWallTile(patterned, oneLine);
+    if (wallTile) standWallTile(patterned, oneLine, inside);
     S.file = file;
     adoptWeaveModel(file);
+    if (wallTile && S.modelToken) {
+      S.tileModels.set(S.modelToken, tileName || file.name);
+      if (Number.isFinite(pressed) && pressed >= 0 && pressed < 1) S.tilePress.set(S.modelToken, pressed);
+      if (lay && ["across", "shift", "up"].every((key) => Number.isFinite(lay[key]))) {
+        S.tileLay.set(S.modelToken, cloneJson(lay));
+      }
+    }
+    syncWallTileBanner();
     if (fromPrint) S.fromPrint.set(S.modelToken, fromPrint.record);
     if (swapped) S.fromPrint.set(S.modelToken, swapped);
     // A form made from a print is at the size it printed, which no inch can
@@ -8112,11 +8255,20 @@
   // layers goes to 0, Interior to Hollow, and Supports and Vase mode off, as
   // they are for its print files (requested 2026-12-07). The same one Undo
   // brings them back.
-  function standWallTile(patterned = false, oneLine = false) {
+  //
+  // A tile comes with its wall's own Inside, Supports and Vase mode
+  // (`inside`, requested 2026-12-08), as its print files have them: the
+  // pot's own are held aside while it is on the table, never saved over, and
+  // come back with the next model that is not a wall tile.
+  function standWallTile(patterned = false, oneLine = false, inside = null) {
     S.supportedRestore = null;
     const weavesNow = patterned ? weaveSwitchesOf(patternObject()) : [];
     weaveStateWriter?.suspend(() => {
-      if (oneLine) {
+      if (inside) {
+        holdThePot();
+        S.insideOwner = "tile";
+        writeInside(inside);
+      } else if (oneLine) {
         setControlValue("#weaveBottomLayers", 0);
         const hollow = $('input[name="weaveInterior"][value="hollow"]');
         if (hollow) hollow.checked = true;
@@ -8178,7 +8330,7 @@
     ["mesh_id", "restore_id", "top_layer", "island_stop"].forEach((key) => delete slice[key]);
     slice.layer_range = null;
     const path = modulationPayload("settle");
-    ["slice_id", "restore_id", "verify_supported_restore", "island_stop"]
+    ["slice_id", "restore_id", "verify_supported_restore", "island_stop", "wall_press", "wall_lay"]
       .forEach((key) => delete path[key]);
     path.layer_range = null;
     path.island_range_auto = false;
@@ -8195,10 +8347,263 @@
   // print with. Nothing on the page changes.
   function wallPattern() {
     return {
-      pattern: patternObject(),
+      // While a wall tile's own Weaves and Images are in the panels, the
+      // wall's are the wall's (requested 2026-12-09).
+      pattern: heldTile() ? wallAgain(patternObject(), JSON.parse(S.tileHeld.wall)) : patternObject(),
       vase: Boolean($("#weaveZBlend")?.checked),
       supports: Boolean(S.supports?.enabled),
     };
+  }
+
+  // ------------------------------------------------- the wall's own Inside
+  // A Tessellations wall keeps its own Bottom, Interior, Supports and Vase
+  // mode, and a pot keeps its own (requested 2026-12-08). Mesh Mode's own
+  // controls show them, so nothing is copied: while they sit on the wall's
+  // rail they hold the wall's values, and while a wall tile opened from it is
+  // on the table they hold the tile's. The pot's own are held aside meanwhile
+  // and come back with the next model that is not a wall tile. Only the
+  // pot's are ever saved, and only the pot's go into a pot's undo steps.
+  const INSIDE_BOXES = Object.freeze([
+    "#weaveBottomLayers", "#weaveBottomOverlap", "#weaveInfillSpacing", "#weaveInfillAngle",
+    "#weaveInfillBaseLayers", "#weaveInfillCapLayers", "#weaveInfillRampLayers",
+  ]);
+  const INSIDE_RADIOS = Object.freeze([
+    "weaveInterior", "weaveSolidPattern", "weaveInfillPattern", "weaveSeam",
+  ]);
+  const INSIDE_SWITCHES = Object.freeze(["#weaveBottomAlternate", "#weaveZBlend"]);
+  // What a restored or fitted pattern holds in place of the boxes.
+  const INSIDE_HELD_KEYS = Object.freeze(["bottom_layers", "z_blend", "seam", "overlap_fraction"]);
+  // Set while the controls are read as the pot's own.
+  let readingThePot = false;
+
+  const insideOnWall = () => S.insideOwner === "wall";
+  const modelIsWallTile = () => Boolean(S.modelToken) && S.tileModels.has(S.modelToken);
+
+  function heldInside(pattern) {
+    const settings = pattern?.settings;
+    if (!settings || typeof settings !== "object") return null;
+    return Object.fromEntries(INSIDE_HELD_KEYS.map((key) => [key, key in settings
+      ? cloneJson(settings[key]) : undefined]));
+  }
+
+  function writeHeldInside(settings, held) {
+    if (!settings || typeof settings !== "object" || !held) return;
+    INSIDE_HELD_KEYS.forEach((key) => {
+      if (held[key] === undefined) delete settings[key];
+      else settings[key] = cloneJson(held[key]);
+    });
+  }
+
+  // The same four as the boxes hold them, read the way patternObject reads them.
+  function heldFromControls() {
+    return {
+      bottom_layers: Math.max(0, Math.trunc(numberValue("#weaveBottomLayers", 0))),
+      z_blend: $("#weaveZBlend").checked,
+      seam: checkedValue("weaveSeam"),
+      overlap_fraction: numberValue("#weaveBottomOverlap", 0.2),
+    };
+  }
+
+  // A restored or fitted pattern is read with its own bottom, vase mode, seam
+  // and overlap only while the controls are the pot's: read as the pot's
+  // while another's show, it takes the pot's held aside; while the wall's or
+  // a tile's show, it takes theirs from the controls (requested 2026-12-08).
+  function overlayHeldInside(settings, kind) {
+    if (readingThePot && S.potInside) {
+      writeHeldInside(settings, S.potInside.held?.[kind] || S.potInside.held?.controls);
+    } else if (S.insideOwner !== "pot") {
+      writeHeldInside(settings, heldFromControls());
+    }
+  }
+
+  // Everything the Inside panel, the Supports panel and the Vase mode switch
+  // hold, exactly as they hold it.
+  function insideRecord() {
+    return {
+      boxes: Object.fromEntries(INSIDE_BOXES.map((selector) => [selector, $(selector).value])),
+      radios: Object.fromEntries(INSIDE_RADIOS.map((name) => [name, checkedValue(name, "")])),
+      switches: Object.fromEntries(INSIDE_SWITCHES.map((selector) => [selector, $(selector).checked])),
+      previousSeam: S.previousSeam,
+      supports: supportSettings(S.supports),
+      held: {
+        exact: heldInside(S.exactPattern),
+        texture: heldInside(S.texturePattern),
+        controls: heldFromControls(),
+      },
+    };
+  }
+
+  // Puts a record into the controls as they are, sending no events, so
+  // nothing here is a change of anyone's: syncing them is the caller's.
+  function writeInsideRaw(record) {
+    Object.entries(record.boxes || {}).forEach(([selector, value]) => {
+      const box = $(selector);
+      if (box) box.value = value;
+    });
+    Object.entries(record.radios || {}).forEach(([name, value]) => {
+      const input = value ? $(`input[name="${name}"][value="${value}"]`) : null;
+      if (input) input.checked = true;
+    });
+    Object.entries(record.switches || {}).forEach(([selector, on]) => {
+      const control = $(selector);
+      if (control) control.checked = Boolean(on);
+    });
+    S.previousSeam = record.previousSeam || S.previousSeam;
+    S.supports = supportSettings(record.supports);
+  }
+
+  function writeInside(record) {
+    cancelSupportPick();
+    writeInsideRaw(record);
+    S.supportPlacementId = "";
+    syncSupportSettings({ force: true });
+    syncControls();
+  }
+
+  // What the controls hold, read as the pot's own while another's show.
+  function asThePot(read) {
+    const pot = S.potInside;
+    if (!pot) return read();
+    const shown = insideRecord();
+    writeInsideRaw(pot);
+    readingThePot = true;
+    try {
+      return read();
+    } finally {
+      readingThePot = false;
+      writeInsideRaw(shown);
+    }
+  }
+
+  // What is saved: always the pot's own, and the wall's Weaves and Images
+  // while a wall tile's own are in the panels (requested 2026-12-09).
+  function storedWeaveSnapshot() {
+    return asTheWall(asThePot(() => weaveSettingsSnapshot()));
+  }
+
+  // What an undo step holds: the model's own. On the wall's rail that is the
+  // pot's, unless the model on the table is a wall tile, which takes the wall's.
+  function historyWeaveSnapshot() {
+    return insideOnWall() && !modelIsWallTile()
+      ? asThePot(() => weaveSettingsSnapshot())
+      : weaveSettingsSnapshot();
+  }
+
+  // The pot's own are held aside the first time another's go in.
+  function holdThePot() {
+    if (S.insideOwner === "pot") S.potInside = insideRecord();
+  }
+
+  // The pot's own come back, if they were held aside.
+  function releaseInside() {
+    const pot = S.potInside;
+    S.potInside = null;
+    S.insideOwner = "pot";
+    if (!pot) return;
+    // A restored or fitted pattern on screen now, even one an Undo brought
+    // back from a tile, holds the pot's own again.
+    writeHeldInside(S.exactPattern?.settings, pot.held?.exact || pot.held?.controls);
+    writeHeldInside(S.texturePattern?.settings, pot.held?.texture || pot.held?.controls);
+    writeInside(pot);
+  }
+
+  // A whole snapshot has landed: what it holds is a pot's, and nothing is
+  // held aside any more. On the wall's rail nothing lands.
+  function insideLanded() {
+    if (insideOnWall()) return;
+    S.potInside = null;
+    S.insideOwner = "pot";
+  }
+
+  // The five settings a wall's job carries, in its own words, from the
+  // controls as they stand: the Bottom layers box closes the edge a hollow
+  // tile stands on, and under ribs the base and roof layers close its two
+  // edges. Clay all through closes both itself, and only a hollow tile can
+  // climb in one line.
+  function insideNow() {
+    const interior = interiorValues();
+    const whole = (selector) => Math.max(0, Math.trunc(numberValue(selector, 0)));
+    const job = {
+      bottom_layers: interior.interior === "hollow"
+        ? whole("#weaveBottomLayers")
+        : interior.interior === "infill" ? interior.baseLayers : 0,
+      interior: interior.interior,
+      roof_layers: interior.interior === "infill" ? interior.capLayers : 0,
+      supports: Boolean(S.supports?.enabled),
+      vase: interior.interior === "hollow" && $("#weaveZBlend").checked,
+    };
+    return { job, record: insideRecord() };
+  }
+
+  // A record holding a wall's five settings, from the one it had, or from
+  // the controls as they stand. Supports turned on with nothing to build
+  // start with the base, as turning the base on in Mesh Mode does.
+  function insideFor(job, record = null) {
+    const next = cloneJson(record || insideRecord());
+    const interior = ["hollow", "infill", "solid"].includes(job.interior) ? job.interior : "hollow";
+    const whole = (value) => String(Math.max(0, Math.trunc(Number(value) || 0)));
+    next.radios.weaveInterior = interior;
+    next.boxes["#weaveBottomLayers"] = interior === "hollow" ? whole(job.bottom_layers) : "0";
+    if (interior === "infill") {
+      next.boxes["#weaveInfillBaseLayers"] = whole(job.bottom_layers);
+      next.boxes["#weaveInfillCapLayers"] = whole(job.roof_layers);
+    }
+    const vase = interior === "hollow" && Boolean(job.vase);
+    if (vase && next.radios.weaveSeam !== "chained") {
+      if (next.radios.weaveSeam) next.previousSeam = next.radios.weaveSeam;
+      next.radios.weaveSeam = "chained";
+    } else if (!vase && next.switches["#weaveZBlend"]
+      && ["scatter", "pinned"].includes(next.previousSeam)) {
+      next.radios.weaveSeam = next.previousSeam;
+    }
+    next.switches["#weaveZBlend"] = vase;
+    const supports = supportSettings(next.supports);
+    if (job.supports && !supports.enabled) {
+      supports.enabled = true;
+      if (!supports.foot.enabled && !supports.repeated_curtains.enabled
+        && !supports.placements.some((row) => row.enabled)) supports.foot.enabled = true;
+    } else if (!job.supports) {
+      supports.enabled = false;
+    }
+    next.supports = supports;
+    return next;
+  }
+
+  // The controls go to the wall's rail with the wall's record in them.
+  function lendInside(record) {
+    // The pot's own are held aside as the controls first go to the wall, and
+    // the wall's step reads the pot's: that lets its kept read go. Lent again,
+    // the pot's stay as they were held.
+    if (S.insideOwner !== "wall") wallMoved();
+    holdThePot();
+    S.insideOwner = "wall";
+    writeInside(record);
+  }
+
+  // The controls come home. A wall tile on the table keeps the wall's
+  // record, which is the tile's; any other model has the pot's back.
+  function returnInside() {
+    wallMoved();
+    if (!insideOnWall()) return;
+    if (modelIsWallTile()) {
+      S.insideOwner = "tile";
+      syncControls();
+      return;
+    }
+    releaseInside();
+  }
+
+  // The line at the top of the rail while a wall tile is on the table, with
+  // the way back to its wall.
+  function syncWallTileBanner() {
+    const banner = $("#weaveWallTileBanner");
+    if (!banner) return;
+    const name = modelIsWallTile() ? S.tileModels.get(S.modelToken) : null;
+    banner.hidden = !name;
+    if (name) {
+      $("#weaveWallTileBannerText").textContent = `Tile ${name} from your wall, with the wall's settings. `
+        + "Changes here are for this tile only.";
+    }
   }
 
   // While Tessellations is showing, the Pattern and Images panels sit on its
@@ -8231,17 +8636,281 @@
   // wall in Tessellations: the boxes as slicePayload sends them, and what the
   // engine would take from the nozzle for a box left empty.
   function printerSettings() {
-    const nozzle = selectedNozzle();
-    const coil = numberValue("#weaveBeadWidth");
-    const layer = numberValue("#weaveLayerHeight");
-    return {
+    return printerOf({
       profile: $("#weaveProfile").value,
+      nozzle: selectedNozzle(),
+      bead_width: numberValue("#weaveBeadWidth"),
+      layer_height: numberValue("#weaveLayerHeight"),
+    });
+  }
+
+  // The same three from a snapshot's slice, read the same way, so a wall
+  // file's job is checked for the printer it brings before anything changes
+  // (requested 2026-12-08).
+  function printerOf(slice) {
+    const nozzle = Number.isFinite(slice?.nozzle) ? slice.nozzle : 5;
+    const coil = Number(slice?.bead_width);
+    const layer = Number(slice?.layer_height);
+    return {
+      profile: slice?.profile,
       coil_mm: coil > 0 ? coil : nozzle,
       layer_mm: layer > 0 ? layer : derivedLayerHeight(nozzle),
     };
   }
 
-  // The six settings a Tessellations wall's clay and printing time are worked
+  // ------------------------------------------------ a wall file's Mesh Mode
+  // What opening a wall file puts back in Mesh Mode (requested 2026-12-08):
+  // only what its tiles are drawn for, so a cracked tile can be made again.
+  // The printer, nozzle, coil width, layer height, first layer height and
+  // sample spacing, set as a project sets them, and the Weaves and Images,
+  // through the path Load pattern takes. Never applyWeaveSettings, which also
+  // moves the pot's placement and range. Flow, start charge, Start, Keep clay
+  // flowing and Ignore hollows stay as they are, as do the pot's placement,
+  // range, Supports and Inside: the Inside panels hold whatever they held
+  // before, the wall's while they are lent to it. One Mesh Mode Undo step.
+  function takeWallSettings(snapshot) {
+    const slice = snapshot.slice;
+    commitPendingWeaveEdit();
+    weaveStateWriter?.suspend(() => {
+      ensureRestoreProfileOption(slice.profile);
+      setControlValue("#weaveProfile", slice.profile);
+      S.firstLayerFollows = slice.first_layer_follows !== false;
+      S.sampleSpacingAuto = slice.sample_spacing_auto !== false;
+      S.layerHeightFollows = slice.layer_height_follows_nozzle !== false;
+      S.beadWidthFollows = slice.bead_width_follows_nozzle !== false;
+      rebuildNozzleOptions();
+      setControlValue("#weaveNozzle", slice.nozzle);
+      setControlValue("#weaveLayerHeight", slice.layer_height);
+      setControlValue("#weaveFirstLayer", slice.first_layer_height);
+      setControlValue("#weaveSampleSpacing", slice.sample_spacing);
+      setControlValue("#weaveBeadWidth", slice.bead_width);
+      const inside = insideRecord();
+      applyCanonicalPattern(snapshot.pattern_json);
+      armFlowColorForCurrentPattern();
+      // As a project's: the snapshot's word on the wavelength is the last.
+      S.wavelengthFollows = slice.wavelength_follows_nozzle !== false;
+      // The pattern carries a bottom, an interior and a seam of its own; the
+      // panels keep the ones they held.
+      writeInsideRaw(inside);
+      syncSupportSettings({ force: true });
+      syncControls();
+      syncProfileFacts();
+      // The form on Mesh Mode's own table is placed and checked for them when
+      // Mesh Mode is seen again, as after any change made on the wall: a wall
+      // file opens on the wall.
+      S.printerChangedOnWall = true;
+      S.patternChangedOnWall = true;
+    });
+    weaveStateWriter?.flush();
+  }
+
+  // ------------------------------------------- the wall's Undo, Redo and Reset
+  // Undo and Redo on the wall step its Weaves and Images and the Printer
+  // panel while they sit on its rail (requested 2026-12-09). A step holds the
+  // Weaves and Images as a pot is saved with them, read with the pot's own
+  // Inside, so the wall's Inside in the lent panels is never a change to them.
+  // An uploaded picture is held in a step by a short name, each picture kept
+  // once here, so no step copies a picture of up to 17 MB and no click on
+  // the wall copies one to read a step. A name never leaves the page: a
+  // step's Weaves take their pictures back before Mesh Mode is given them.
+  const wallWeaves = () => picturesNamed(() => asThePot(() => JSON.stringify(patternObject())));
+  const WALL_PICTURE = "wall-picture:";
+  const wallPictures = new Map();
+  const wallPictureNames = new Map();
+  let wallPictureCount = 0;
+  let wallStepReading = false;
+  // The wall reads its step from Mesh Mode at most once per change
+  // (requested 2026-12-09): the read is kept until something may have
+  // changed what it holds, and the wall asks afresh where it cannot be sure.
+  let wallStepRead = null;
+  const wallMoved = () => {
+    wallStepRead = null;
+  };
+
+  // Every change to Mesh Mode's settings passes its settled writer: a change
+  // schedules a save, a commit point saves at once, and the wall's own writes
+  // are made with saving suspended. Each lets the wall's kept read go. A save
+  // of a change already scheduled has nothing more in it.
+  function wallStepWriter(writer) {
+    if (!writer) return writer;
+    return Object.freeze({
+      ...writer,
+      schedule: () => {
+        wallMoved();
+        writer.schedule();
+      },
+      flush: () => {
+        if (!writer.pending()) wallMoved();
+        return writer.flush();
+      },
+      suspend: (callback) => {
+        try {
+          return writer.suspend(callback);
+        } finally {
+          wallMoved();
+        }
+      },
+    });
+  }
+
+  // A control of Mesh Mode's touched, on its own rail or lent to the wall's,
+  // lets the kept read go too, whatever its handler does.
+  function wallStepWatch() {
+    $$("[data-weave-section]").forEach((section) => {
+      ["input", "change", "click", "pointerup", "keyup"].forEach((kind) => section.addEventListener(kind, wallMoved));
+    });
+  }
+
+  function wallPictureName(picture) {
+    let name = wallPictureNames.get(picture);
+    if (!name) {
+      wallPictureCount += 1;
+      name = `${WALL_PICTURE}${wallPictureCount}`;
+      wallPictureNames.set(picture, name);
+      wallPictures.set(name, picture);
+    }
+    return name;
+  }
+
+  // `read`, with each Image's picture as its name. A texture or an exact
+  // pattern is read without its own Images, which the Images list replaces.
+  function picturesNamed(read) {
+    const { images, exactPattern, texturePattern } = S;
+    const lighter = (pattern) => {
+      if (!pattern?.images) return pattern;
+      const { images: _images, ...rest } = pattern;
+      return rest;
+    };
+    const named = images.map((image) => (typeof image?.data_base64 === "string" && image.data_base64
+      ? { ...image, data_base64: wallPictureName(image.data_base64) }
+      : image));
+    S.images = named;
+    S.exactPattern = lighter(exactPattern);
+    S.texturePattern = lighter(texturePattern);
+    try {
+      return read();
+    } finally {
+      S.images = images;
+      S.exactPattern = exactPattern;
+      S.texturePattern = texturePattern;
+    }
+  }
+
+  // A step's Weaves and Images with their pictures back, or null when one is
+  // no longer kept: then they are not put back at all.
+  function picturesBack(json) {
+    const pattern = JSON.parse(json);
+    const images = Array.isArray(pattern?.images) ? pattern.images : [];
+    for (const image of images) {
+      const name = image?.data_base64;
+      if (typeof name !== "string" || !name.startsWith(WALL_PICTURE)) continue;
+      if (!wallPictures.has(name)) return null;
+      image.data_base64 = wallPictures.get(name);
+    }
+    return pattern;
+  }
+
+  // The wall reads a step through here: Mesh Mode's snapshot is read once,
+  // its Weaves and Images as the pot has them and its pictures named, and is
+  // the one the wall is given until something changes it, or `fresh` asks.
+  function readWallStep(read, fresh = false) {
+    if (fresh || !wallStepRead) wallStepRead = picturesNamed(() => asThePot(() => weaveSettingsSnapshot()));
+    wallStepReading = true;
+    try {
+      return read();
+    } finally {
+      wallStepReading = false;
+    }
+  }
+
+  // Only the pictures the wall's steps still name stay kept.
+  function keepWallPictures(steps) {
+    const named = new Set();
+    steps.forEach((json) => {
+      if (typeof json !== "string") return;
+      (json.match(new RegExp(`"${WALL_PICTURE}\\d+"`, "g")) || []).forEach((name) => named.add(name.slice(1, -1)));
+    });
+    wallPictures.forEach((picture, name) => {
+      if (named.has(name)) return;
+      wallPictures.delete(name);
+      wallPictureNames.delete(picture);
+    });
+  }
+
+  // A step put back: its Weaves and Images, its printer, coil and layer
+  // settings, and the rest of the Printer panel (Clay flow, start charge,
+  // Start and Keep clay flowing), each only when given. As a wall file opens,
+  // never through applyWeaveSettings, and the Inside panels keep what they
+  // hold: the wall's own while they are lent to it, the pot's held aside.
+  // One Mesh Mode Undo step.
+  function takeWallStep({ pattern_json: json = null, slice = null, export: kept = null } = {}) {
+    const pattern = json ? picturesBack(json) : null;
+    commitPendingWeaveEdit();
+    weaveStateWriter?.suspend(() => {
+      if (slice) {
+        ensureRestoreProfileOption(slice.profile);
+        setControlValue("#weaveProfile", slice.profile);
+        S.firstLayerFollows = slice.first_layer_follows !== false;
+        S.sampleSpacingAuto = slice.sample_spacing_auto !== false;
+        S.layerHeightFollows = slice.layer_height_follows_nozzle !== false;
+        S.beadWidthFollows = slice.bead_width_follows_nozzle !== false;
+        rebuildNozzleOptions();
+        setControlValue("#weaveNozzle", slice.nozzle);
+        setControlValue("#weaveLayerHeight", slice.layer_height);
+        setControlValue("#weaveFirstLayer", slice.first_layer_height);
+        setControlValue("#weaveSampleSpacing", slice.sample_spacing);
+        setControlValue("#weaveBeadWidth", slice.bead_width);
+      }
+      const inside = insideRecord();
+      if (pattern) {
+        applyCanonicalPattern(pattern);
+        armFlowColorForCurrentPattern();
+      }
+      if (slice) S.wavelengthFollows = slice.wavelength_follows_nozzle !== false;
+      if (kept) {
+        setControlValue("#weaveFlow", kept.flow_multiplier);
+        $("#weaveStartCharge").value = Number.isFinite(kept.start_charge_e) ? String(kept.start_charge_e) : "";
+        setLeadIn(kept.lead_in);
+        $("#weaveKeepFlowing").checked = kept.keep_clay_flowing !== false;
+      }
+      writeInsideRaw(inside);
+      syncSupportSettings({ force: true });
+      syncControls();
+      syncProfileFacts();
+      // Mesh Mode's own table catches up when it is seen again.
+      if (slice || kept) S.printerChangedOnWall = true;
+      if (pattern) S.patternChangedOnWall = true;
+    });
+    weaveStateWriter?.flush();
+  }
+
+  // The wall's Reset (requested 2026-12-09): the Weaves and Images back to
+  // where Mesh Mode starts them, the studio's defaults' own. They are shared,
+  // so Mesh Mode's go back too. Only they: the printer, Clay flow and the
+  // pot's placement and range stay, the Inside panels keep what they hold,
+  // and a Weave that follows the coil takes the spacing of the coil the
+  // printer has. With no defaults read they stay, as Mesh Mode's own Reset
+  // leaves them. One Mesh Mode Undo step.
+  function takeWallStart() {
+    if (!startWeaves) return false;
+    commitPendingWeaveEdit();
+    weaveStateWriter?.suspend(() => {
+      const inside = insideRecord();
+      applyCanonicalPattern(startWeaves);
+      armFlowColorForCurrentPattern();
+      if (S.wavelengthFollows) {
+        setWeaveOneControl("#weaveWavelength", derivedWavelength(numberValue("#weaveBeadWidth", selectedNozzle())));
+      }
+      writeInsideRaw(inside);
+      syncSupportSettings({ force: true });
+      syncControls();
+      S.patternChangedOnWall = true;
+    });
+    weaveStateWriter?.flush();
+    return true;
+  }
+
+  // The settings a Tessellations wall's clay and printing time are worked
   // out from (requested 2026-12-07), read straight from their controls.
   // patternObject() is not called: it copies every Image, and this is read on
   // every change in the Printer panel.
@@ -8254,6 +8923,12 @@
       bottom_layers: Math.max(0, Math.trunc(numberValue("#weaveBottomLayers", 0))),
       overlap_fraction: numberValue("#weaveBottomOverlap", 0.2),
       infill_spacing_beads: inside.spacingBeads,
+      // Under Ribs a tile's closed edges count as solid layers, and a tile
+      // card says when Supports are on, which the count leaves out
+      // (requested 2026-12-08).
+      infill_base_layers: inside.baseLayers,
+      infill_cap_layers: inside.capLayers,
+      supports: Boolean(S.supports?.enabled),
     };
   }
 
@@ -8261,16 +8936,31 @@
   // to others, the line under the model says so; the potter's printer settings
   // are never changed for them.
   function openWallTile(file, {
-    name = "", coilMm = null, layerMm = null, patterned = false, oneLine = false,
+    name = "", coilMm = null, layerMm = null, patterned = false, oneLine = false, inside = null,
+    pressed = 1, lay = null, own = null,
   } = {}) {
     if (!file || !MESH_SUFFIXES.test(file.name || "")) return false;
-    activateMode("weave");
+    S.openingTile = true;
+    try {
+      activateMode("weave");
+    } finally {
+      S.openingTile = false;
+    }
     forgetWallTile();
-    setMeshFile(file, { wallTile: true, patterned, oneLine });
+    setMeshFile(file, {
+      wallTile: true, patterned, oneLine, inside, pressed, lay,
+      tileName: name || file.name.replace(MESH_SUFFIXES, ""),
+    });
     // The line under the model is said once the tile has landed there.
     S.wallTile = {
       name: name || file.name.replace(MESH_SUFFIXES, ""), coilMm, layerMm, patterned, said: "",
     };
+    // The tile's own Weaves and Images are in the panels while it is here,
+    // and a change to them is for this tile alone (requested 2026-12-09).
+    if (patterned && S.modelToken) {
+      S.tilePatterned.add(S.modelToken);
+      holdTile(S.wallTile.name, own, lay);
+    }
     return true;
   }
 
@@ -8337,6 +9027,394 @@
     }
     tile.said = wallTileLine(tile.name, tile.coilMm, tile.layerMm, tile.patterned);
     setWeaveProjectStatus(tile.said);
+  }
+
+  // ------------------------------------------- a wall tile's own Weaves and Images
+  // While a wall tile with its wall's Weaves and Images is on the table, the
+  // wall's are held aside, as the pot's Inside is, and the tile's own are in
+  // the panels. When Mesh Mode is left, or another model comes, whatever
+  // differs from the wall's goes back to the tile on its wall, and the wall's
+  // come back here. Neither swap is an Undo step (requested 2026-12-09).
+  const heldTile = () => (S.tileHeld && S.tileHeld.token === S.modelToken ? S.tileHeld : null);
+  // A Weave's own settings that a tile may make its own (the engine's
+  // clayline.same_pattern.weave_setting_keys).
+  const TILE_OWN_KEYS = [
+    "amplitude", "wavelength", "twist", "extrusion_phase_offset", "follow_lobes", "follow_coves",
+    "layer_skip_enabled", "layer_skip_start", "layer_skip_on", "layer_skip_off", "layer_skip_end",
+    "fade_in_layers", "fade_out_layers", "flow_lobes", "flow_coves", "wavelength_follows_nozzle",
+    "wave_on", "hold_wave_count", "rotate_deg",
+  ];
+
+  // The swap is written into the step on screen, never a step of its own, so
+  // an Undo after a change made to the tile lands on the tile's own again.
+  function quietly(change) {
+    const swap = () => amendStudioChange(change);
+    if (weaveStateWriter) weaveStateWriter.suspend(swap);
+    else swap();
+  }
+
+  // The wall's pattern with a tile's own changes made, as Tessellations
+  // keeps them (clayline.same_pattern.apply_own), or null for none.
+  function ownPattern(wall, own) {
+    if (!own || typeof own !== "object") return null;
+    const parts = ["wave", "extrusion", "name", "seed"];
+    const pattern = cloneJson(wall);
+    const extras = Array.isArray(pattern.extra_weaves) ? pattern.extra_weaves : [];
+    let changed = false;
+    (Array.isArray(own.weaves) ? own.weaves : []).forEach((change, index) => {
+      const top = index === 0 ? pattern : extras[index - 1];
+      if (!change || !top) return;
+      top.settings = top.settings || {};
+      Object.entries(change).forEach(([key, value]) => {
+        if (parts.includes(key)) top[key] = cloneJson(value);
+        else if (TILE_OWN_KEYS.includes(key)) top.settings[key] = cloneJson(value);
+        else return;
+        changed = true;
+      });
+    });
+    const images = Array.isArray(pattern.images) ? pattern.images : [];
+    (Array.isArray(own.images) ? own.images : []).forEach((change, index) => {
+      if (!change || !images[index]) return;
+      Object.entries(change).forEach(([key, value]) => {
+        if (key === "lay") return;
+        images[index][key] = cloneJson(value);
+        changed = true;
+      });
+    });
+    return changed ? pattern : null;
+  }
+
+  // The Weaves and Images in the panels with the wall's own put back in each
+  // Weave and Image a tile can make its own. Anything else changed here is
+  // the wall's, as it always was: a setting every tile shares, or a Weave or
+  // Image added (requested 2026-12-09).
+  function wallAgain(now, wall) {
+    const parts = ["wave", "extrusion", "name", "seed"];
+    const own = new Set(TILE_OWN_KEYS);
+    const pattern = cloneJson(now);
+    const nowExtras = Array.isArray(pattern.extra_weaves) ? pattern.extra_weaves : [];
+    const wallExtras = Array.isArray(wall.extra_weaves) ? wall.extra_weaves : [];
+    [pattern, ...nowExtras].forEach((top, index) => {
+      const was = index === 0 ? wall : wallExtras[index - 1];
+      if (!top || !was) return;
+      parts.forEach((key) => {
+        if (key in was) top[key] = cloneJson(was[key]);
+        else delete top[key];
+      });
+      top.settings = top.settings || {};
+      own.forEach((key) => {
+        if (was.settings && key in was.settings) top.settings[key] = cloneJson(was.settings[key]);
+        else delete top.settings[key];
+      });
+    });
+    const wallImages = Array.isArray(wall.images) ? wall.images : [];
+    if (Array.isArray(pattern.images)) {
+      pattern.images = pattern.images.map((image, index) => (
+        wallImages[index] ? cloneJson(wallImages[index]) : image
+      ));
+    }
+    return pattern;
+  }
+
+  // A snapshot with the wall's Weaves and Images in it, while a tile's own
+  // are in the panels.
+  function asTheWall(snapshot) {
+    const held = heldTile();
+    if (!held || !snapshot || typeof snapshot.pattern_json !== "string") return snapshot;
+    try {
+      const pattern = wallAgain(JSON.parse(snapshot.pattern_json), JSON.parse(held.wall));
+      return { ...snapshot, pattern_json: JSON.stringify(pattern) };
+    } catch {
+      return snapshot;
+    }
+  }
+
+  // A Weave or an Image taken off while a tile's own are in the panels goes
+  // from the wall too, and from the tile's choices. The wall's own of it is
+  // kept, newest last, so Undo brings it back as the wall had it
+  // (requested 2026-12-09). ``term`` tells it apart.
+  function tileTermRemoved(kind, index, term = null) {
+    const held = heldTile();
+    if (held) {
+      const wall = JSON.parse(held.wall);
+      let mine = null;
+      if (kind === "weaves" && index >= 1 && Array.isArray(wall.extra_weaves)) {
+        mine = wall.extra_weaves.splice(index - 1, 1)[0] ?? null;
+      }
+      if (kind === "images" && Array.isArray(wall.images)) mine = wall.images.splice(index, 1)[0] ?? null;
+      held.wall = JSON.stringify(wall);
+      let lay = null;
+      if (held.lays && Array.isArray(held.lays[kind])) lay = held.lays[kind].splice(index, 1)[0] ?? null;
+      S.tileTermsTaken.push({ kind, index, term, wall: mine, lay });
+    }
+    window.claylineTessellations?.termRemoved?.(kind, index, term);
+  }
+
+  // A Weave or an Image brought back by Undo or Redo at ``index``: while a
+  // tile's own are in the panels, the wall's own of it comes back to the
+  // wall, as kept when it went, or else as the panels have it, and the
+  // tile's choice for it too (requested 2026-12-09).
+  function tileTermRestored(kind, index, term = null) {
+    const held = heldTile();
+    if (held) {
+      const taken = S.tileTermsTaken;
+      let at = -1;
+      for (let look = taken.length - 1; look >= 0 && at < 0; look -= 1) {
+        if (taken[look].kind === kind && taken[look].index === index && taken[look].term === term) at = look;
+      }
+      if (at < 0 && taken.length && taken.at(-1).kind === kind && taken.at(-1).index === index) {
+        at = taken.length - 1;
+      }
+      const back = at >= 0 ? taken.splice(at, 1)[0] : null;
+      const now = patternObject();
+      const shown = kind === "weaves"
+        ? (Array.isArray(now.extra_weaves) ? now.extra_weaves[index - 1] : null)
+        : (Array.isArray(now.images) ? now.images[index] : null);
+      const mine = back && back.wall ? back.wall : (shown ? cloneJson(shown) : null);
+      const wall = JSON.parse(held.wall);
+      const list = kind === "weaves" ? "extra_weaves" : "images";
+      const place = kind === "weaves" ? index - 1 : index;
+      if (mine && place >= 0) {
+        wall[list] = Array.isArray(wall[list]) ? wall[list] : [];
+        wall[list].splice(Math.min(place, wall[list].length), 0, mine);
+        held.wall = JSON.stringify(wall);
+      }
+      if (held.lays && Array.isArray(held.lays[kind])) {
+        const lays = held.lays[kind];
+        while (lays.length < index) lays.push("across");
+        lays.splice(index, 0, back && back.lay === "same" ? "same" : "across");
+      }
+    }
+    window.claylineTessellations?.termRestored?.(kind, index, term);
+  }
+
+  // Each Weave's and Image's own JSON, Weave 1 first, whatever order its
+  // keys came in: what tells one apart when Undo or Redo takes one off or
+  // brings one back. Weave 1 is never taken off.
+  function termKeys(pattern) {
+    return {
+      weaves: [null, ...(Array.isArray(pattern?.extra_weaves) ? pattern.extra_weaves : []).map(sortedJson)],
+      images: (Array.isArray(pattern?.images) ? pattern.images : []).map(sortedJson),
+    };
+  }
+
+  // Where one Weave or Image was taken off or brought back between two
+  // lists of them: { kind, index, removed, term } for each kind where
+  // exactly that happened and nothing else moved. Anything more is left to
+  // the wall, which keeps the choices of those at the front.
+  function termShifts(before, after) {
+    const found = [];
+    ["weaves", "images"].forEach((kind) => {
+      const was = before[kind];
+      const now = after[kind];
+      if (Math.abs(was.length - now.length) !== 1) return;
+      const removed = was.length > now.length;
+      const longer = removed ? was : now;
+      const shorter = removed ? now : was;
+      let at = kind === "weaves" ? 1 : 0;
+      while (at < shorter.length && shorter[at] === longer[at]) at += 1;
+      for (let index = at; index < shorter.length; index += 1) {
+        if (shorter[index] !== longer[index + 1]) return;
+      }
+      found.push({ kind, index: at, removed, term: longer[at] });
+    });
+    return found;
+  }
+
+  function holdTile(name, own, lay) {
+    if (!S.modelToken) return;
+    const wall = patternObject();
+    S.tileHeld = {
+      token: S.modelToken,
+      name,
+      wall: JSON.stringify(wall),
+      lays: lay && Array.isArray(lay.weaves)
+        ? { weaves: [...lay.weaves], images: Array.isArray(lay.images) ? [...lay.images] : [] }
+        : null,
+    };
+    S.wallLaid = null;
+    const tile = ownPattern(wall, own);
+    if (tile) quietly(() => applyCanonicalPattern(tile));
+    syncTileLay();
+  }
+
+  function holdTileAgain() {
+    if (S.tileHeld || !modelIsWallTile() || !S.tilePatterned.has(S.modelToken)) return;
+    const name = S.tileModels.get(S.modelToken);
+    let back = null;
+    try {
+      back = window.claylineTessellations?.tileOwn?.(name) || null;
+    } catch {
+      back = null;
+    }
+    if (back) holdTile(name, back.own, back.lay);
+  }
+
+  // An Undo or a Redo that lands on a step of another model. The tile it
+  // takes off the table gets nothing back. A wall tile it brings back is
+  // held again, as when Mesh Mode is shown again: against the wall's own
+  // Weaves and Images as they stood before the step, in the step's shape,
+  // and shown with the tile's own settings as the wall keeps them now. A
+  // step on a tile may have held that tile's own settings when it was
+  // made; they are never the wall's, and a change made here is for this
+  // tile alone (requested 2026-12-09).
+  function holdLandedTile(wallBefore) {
+    if (S.tileHeld && S.tileHeld.token !== S.modelToken) {
+      S.tileHeld = null;
+      S.wallLaid = null;
+    }
+    if (!S.tileHeld && wallBefore && S.activeMode === "weave" && modelIsWallTile()
+      && S.tilePatterned.has(S.modelToken)) {
+      const name = S.tileModels.get(S.modelToken);
+      let back = null;
+      try {
+        back = window.claylineTessellations?.tileOwn?.(name) || null;
+      } catch {
+        back = null;
+      }
+      if (back) {
+        const wall = wallAgain(patternObject(), wallBefore);
+        const lay = back.lay;
+        S.tileHeld = {
+          token: S.modelToken,
+          name,
+          wall: JSON.stringify(wall),
+          lays: lay && Array.isArray(lay.weaves)
+            ? { weaves: [...lay.weaves], images: Array.isArray(lay.images) ? [...lay.images] : [] }
+            : null,
+        };
+        S.wallLaid = null;
+        const shown = ownPattern(wall, back.own) || wall;
+        if (JSON.stringify(shown) !== JSON.stringify(patternObject())) applyCanonicalPattern(shown);
+      }
+    }
+    syncTileLay();
+  }
+
+  function giveTileBack() {
+    const held = S.tileHeld;
+    if (!held) return;
+    S.tileHeld = null;
+    S.wallLaid = null;
+    // An Undo took the tile off the table: what the panels show is that
+    // step's own, and nothing goes back to the tile.
+    if (held.token !== S.modelToken) {
+      syncTileLay();
+      return;
+    }
+    const now = patternObject();
+    try {
+      window.claylineTessellations?.tileBack?.(held.name, JSON.parse(held.wall), now, held.lays);
+    } catch {
+      // The wall is not there to take it: nothing is lost here but the change.
+    }
+    const wall = wallAgain(now, JSON.parse(held.wall));
+    if (JSON.stringify(now) !== JSON.stringify(wall)) quietly(() => applyCanonicalPattern(wall));
+    syncTileLay();
+  }
+
+  // Mesh Mode's Reset on a wall tile held here puts that tile back to its
+  // wall's Weaves and Images: its own settings and its own choices go, and
+  // the rest of the wall stays exactly as it is, every other tile's own
+  // included (requested 2026-12-09: a change made here is for this tile
+  // alone, never the rest of the wall). ``wall`` is the wall as it stands
+  // now, read before Reset touched the panels: a Weave or Image added here,
+  // or a setting every tile shares changed here, is the wall's and stays
+  // (wallAgain). It runs inside the Reset's own step, so Mesh Mode's Undo
+  // shows the tile's own settings again.
+  function tileBackToItsWall(held, wall) {
+    applyCanonicalPattern(wall);
+    S.wallLaid = null;
+    try {
+      const tessellations = window.claylineTessellations;
+      tessellations?.tileBack?.(held.name, JSON.parse(held.wall), wall, null);
+      const lay = tessellations?.tileOwn?.(held.name)?.lay || null;
+      held.lays = lay && Array.isArray(lay.weaves)
+        ? { weaves: [...lay.weaves], images: Array.isArray(lay.images) ? [...lay.images] : [] }
+        : null;
+    } catch {
+      // The wall is not there to take it: the tile's choices stay as they were.
+    }
+  }
+
+  // Under the Weave and the Image shown, how it lies on its wall, for this
+  // tile alone, in Mesh Mode's own words: on any wall that has steps, laid
+  // across it or tile by tile (requested 2026-12-09).
+  function syncTileLay() {
+    const held = heldTile();
+    const showing = S.activeMode === "weave" && Boolean(held && held.lays)
+      && S.tileLay.has(S.modelToken);
+    [
+      ["#weaveTileLay", "weaveTileLay", "weaves", S.selectedWeave],
+      ["#weaveTileImageLay", "weaveTileImageLay", "images", S.selectedImage],
+    ].forEach(([box, name, kind, index]) => {
+      const row = $(box);
+      if (!row) return;
+      const exists = kind === "weaves" || index < S.images.length;
+      row.hidden = !(showing && exists);
+      if (row.hidden) return;
+      const value = held.lays[kind][index] === "same" ? "same" : "across";
+      $$('input[name="' + name + '"]').forEach((radio) => {
+        radio.checked = radio.value === value;
+      });
+    });
+    syncTileNotes();
+  }
+
+  function bindTileLay() {
+    [["weaveTileLay", "weaves"], ["weaveTileImageLay", "images"]].forEach(([name, kind]) => {
+      $$('input[name="' + name + '"]').forEach((radio) => radio.addEventListener("change", () => {
+        const held = heldTile();
+        if (!radio.checked || !held || !held.lays) return;
+        const index = kind === "weaves" ? S.selectedWeave : S.selectedImage;
+        const lays = held.lays[kind];
+        while (lays.length <= index) lays.push("across");
+        lays[index] = radio.value;
+        S.wallLaid = null;
+        syncTileNotes();
+        if (S.slice) scheduleModulation("settle");
+      }));
+    });
+  }
+
+  // Beside a box whose number is nudged on this tile, what it prints at and
+  // why (requested 2026-12-09): the box keeps the number typed.
+  function syncTileNotes() {
+    const held = heldTile();
+    const laid = held && S.activeMode === "weave" ? S.wallLaid : null;
+    const weave = laid && Array.isArray(laid.weaves) ? laid.weaves[S.selectedWeave] : null;
+    const moved = (index, tolerance) => Boolean(weave && weave.same && weave.lays && weave.moved)
+      && Math.abs(weave.now[index] - weave.was[index]) > tolerance;
+    const mm = (value) => (window.claylineUnits ? window.claylineUnits.fmt(value, 1) : `${Number(value).toFixed(1)} mm`);
+    const meets = "on this tile, fitted so the waves meet the next tile's.";
+    tileNote($("#weaveWavelengthField"), moved(0, 0.005) ? `Prints at ${mm(weave.now[0])} ${meets}` : "");
+    tileNote($("#weaveWaveRotateField"), moved(1, 0.05)
+      ? `Prints at ${Number(weave.now[1].toFixed(1))}° ${meets}` : "");
+    tileNote($("#weaveTwistField"), moved(2, 0.0005)
+      ? `Prints at ${Number(weave.now[2].toFixed(3))} cycles ${meets}` : "");
+    const image = laid && Array.isArray(laid.images) ? laid.images[S.selectedImage] : null;
+    const copies = image && image.same && image.lays && image.kind === "repeat"
+      && Array.isArray(image.copies) && Array.isArray(image.size_mm) ? image : null;
+    const sizeLabel = $('[data-image-key="pattern_size_mm"]')?.closest("label") || null;
+    tileNote(sizeLabel, copies
+      ? `Prints ${copies.copies[0]} across and ${copies.copies[1]} up this tile, each copy `
+        + `${mm(copies.size_mm[0])} wide, fitted so they meet the next tile's.`
+      : "");
+  }
+
+  function tileNote(field, words) {
+    if (!field) return;
+    let note = field.querySelector(".weave-on-this-tile");
+    if (!words) {
+      if (note) note.remove();
+      return;
+    }
+    if (!note) {
+      note = document.createElement("small");
+      note.className = "weave-on-this-tile";
+      field.append(note);
+    }
+    if (note.textContent !== words) note.textContent = words;
   }
 
   // Another model is on the table, or the tile never arrived: its line goes,
@@ -8409,6 +9487,7 @@
   function bindMeshControls() {
     $("#weaveFileInput").addEventListener("change", (event) => setDroppedFile(event.target.files?.[0]));
     $("#weaveRemoveModel").addEventListener("click", removeWeaveModel);
+    $("#weaveBackToWall")?.addEventListener("click", () => activateMode("tessellations"));
     $("#weaveLayFlat").addEventListener("click", toggleLayFlat);
     $("#weaveFlattenBase").addEventListener("click", flattenBase);
     $("#weaveOpenProjectButton").addEventListener("click", () => window.claylineProjectFiles?.chooser());
@@ -8482,7 +9561,7 @@
       releaseOldTopRule();
       S.layerHeightFollows = false;
       syncFollowChips();
-      if (S.firstLayerFollows) setControlValue("#weaveFirstLayer", $("#weaveLayerHeight").value);
+      if (S.firstLayerFollows) setControlValue("#weaveFirstLayer", numberValue("#weaveLayerHeight"));
       invalidateSlice();
     });
     $("#weaveLayerHeightFollow").addEventListener("click", (event) => {
@@ -8647,7 +9726,10 @@
       if (selector === "#weaveExtrusionPhase" && !extrusionIsFlat()) {
         armAutomaticFlowColor();
       }
-      touchPatternControl(selector); beginMetric(); syncControls(); scheduleModulation("settle");
+      // On a wall's rail the bottom is the wall's own: the pot's fitted
+      // pattern stays as it is (requested 2026-12-08).
+      if (!(insideOnWall() && INSIDE_BOXES.includes(selector))) touchPatternControl(selector);
+      beginMetric(); syncControls(); scheduleModulation("settle");
     }));
     $("#weaveFollowTop").addEventListener("change", () => {
       // Z-blend (ride the wavy top) and a flat level rim are opposite top
@@ -8665,7 +9747,8 @@
       syncControls(); scheduleModulation("settle");
     });
     $("#weaveBottomAlternate").addEventListener("change", () => {
-      setActiveTexture(null); beginMetric(); syncControls(); scheduleModulation("settle");
+      if (!insideOnWall()) setActiveTexture(null);
+      beginMetric(); syncControls(); scheduleModulation("settle");
     });
     // Printer side, like the start charge: the rings stay as they are and only
     // the final path is rebuilt.
@@ -8718,8 +9801,11 @@
       });
     });
     $("#weaveZBlend").addEventListener("change", () => {
-      armFlowColorForCurrentPattern();
-      setActiveTexture(null); beginMetric(); handleZBlendChange();
+      if (!insideOnWall()) {
+        armFlowColorForCurrentPattern();
+        setActiveTexture(null);
+      }
+      beginMetric(); handleZBlendChange();
     });
     // The interior rides on top of any wave, exactly as the layer rhythm does
     // — applyInteriorSettings writes it into both patternObject branches — so
@@ -8738,6 +9824,7 @@
           S.texturePreset
           && $("#weaveZBlend").checked
           && interiorValues().interior !== "hollow"
+          && !insideOnWall()
         ) {
           const label = S.textures.get(S.texturePreset)?.label || S.texturePreset;
           setActiveTexture(null);
@@ -8754,6 +9841,7 @@
     bindCurveEditor("#weaveWaveCanvas", "wave");
     bindCurveEditor("#weaveExtrusionCanvas", "extrusion");
     bindWeaveStrip();
+    bindTileLay();
   }
 
   function bindActions() {
@@ -8834,6 +9922,10 @@
       // edit still waiting to be recorded is its own step first.
       bumpFormGeneration();
       commitPendingWeaveEdit();
+      // A wall tile held here goes back to its wall's Weaves and Images, and
+      // the rest of the wall stays as it is (tileBackToItsWall).
+      const held = heldTile();
+      const wallNow = held ? wallAgain(patternObject(), JSON.parse(held.wall)) : null;
       weaveStateWriter?.suspend(() => {
         S.pendingRange = null;
         S.rangeTotal = null;
@@ -8852,13 +9944,19 @@
         S.supportedRestore = null;
         S.supportPlacementId = "";
         S.supportPickMessage = "";
+        // Reset is every setting back to its start, the pot's own included:
+        // nothing held aside comes back over it (requested 2026-12-08).
+        S.potInside = null;
+        if (!insideOnWall()) S.insideOwner = modelIsWallTile() ? "tile" : "pot";
         syncSupportSettings({ force: true });
         $("#weaveRangeEnabled").checked = false;
         $("#weaveRangeEnabled").disabled = true;
         if (S.defaults) applyWeaveDefaults(S.defaults);
+        if (held) tileBackToItsWall(held, wallNow);
       });
       weaveStateWriter?.clear();
       commitWeaveStep();
+      if (held) syncTileLay();
       syncWeaveEmptyState();
       window.claylineHistoryControls?.sync();
       if (S.file) { beginMetric(); uploadMesh(); }
@@ -8949,7 +10047,9 @@
     try {
       blob = await codec.write({
         mode: "weave",
-        settings: weaveSettingsSnapshot(),
+        // A wall tile's own Weaves and Images stay the tile's: the project
+        // holds the wall's (requested 2026-12-09).
+        settings: asTheWall(weaveSettingsSnapshot()),
         state: { sliced: Boolean(S.slice) },
         sources: [{ name: S.file.name, bytes: S.file }],
         savedWith: window.claylineProjectFiles?.appVersion(),
@@ -9012,8 +10112,14 @@
     S.fromPrint.clear();
     // An edit still waiting to be recorded is its own step before the open.
     commitPendingWeaveEdit();
+    // A wall tile's own Weaves and Images go back to it before the project's
+    // model lands, as before any other model (requested 2026-12-09).
+    giveTileBack();
     S.file = new File([source.bytes], source.name, { type: "application/octet-stream" });
     adoptWeaveModel(S.file);
+    // A project opened over a wall tile is not a wall tile: the line about
+    // the tile goes (requested 2026-12-08).
+    syncWallTileBanner();
     // The project brings its own model and its own job, so a print file still
     // waiting for its model is not waiting any more.
     S.restoreAwaitingMesh = false;
@@ -9694,6 +10800,7 @@
     $("#weaveImageControls").hidden = !image;
     $("#weaveImagesEmpty").hidden = Boolean(image);
     syncImageSourceSummary();
+    syncTileLay();
     if (!image) return;
     // Keys an Image leaves out when they hold their starting value, as the
     // engine writes them: older sizing reads as manual, no skew is upright,
@@ -9938,7 +11045,9 @@
   // A new Image from a picture file, placed once and switched on, for a
   // picture brought to a Tessellations wall (requested 2026-12-06). One step
   // to undo. Answers with where it went and the picture's size in pixels.
-  async function addPictureImage(file) {
+  // `beforeAdding` is called once the picture is in, just before its Image
+  // goes on: the wall reads where the picture's step starts from there.
+  async function addPictureImage(file, { beforeAdding = null } = {}) {
     if (S.images.length >= 3) throw new Error(IMAGE_LIMIT_REACHED);
     if (!file) throw new Error("Choose a picture to add.");
     const result = await uploadImagePicture(file);
@@ -9960,6 +11069,7 @@
     // It keeps the picture's proportions, as every new Image does.
     rememberImagePicture(image.data_base64, result?.info);
     followPictureHeight(image);
+    beforeAdding?.();
     S.images.push(image);
     const index = S.images.length - 1;
     S.selectedImage = index;
@@ -9998,7 +11108,13 @@
       commitWeaveStep();
     });
     $("#weaveRemoveImage").addEventListener("click", () => {
-      S.images.splice(S.selectedImage, 1);
+      const removed = S.selectedImage;
+      const had = S.images.length;
+      const term = termKeys(patternObject()).images[removed];
+      S.images.splice(removed, 1);
+      // A wall's choices and its tiles' own settings follow the Images that
+      // stay (requested 2026-12-09).
+      if (removed < had) tileTermRemoved("images", removed, term);
       S.selectedImage = Math.max(0, Math.min(S.selectedImage, S.images.length - 1));
       syncImages(); refreshImagePreview(); imageChanged();
     });
@@ -10261,6 +11377,12 @@
       const control = $(selector);
       if (control) control.dataset.unit = "mm";
     });
+    // Layer heights read to three places in inches, as the wall's boxes do
+    // (requested 2026-12-08).
+    ["#weaveLayerHeight", "#weaveFirstLayer"].forEach((selector) => {
+      const control = $(selector);
+      if (control) control.dataset.inchPlaces = "3";
+    });
     $("#weaveHeightEdit").addEventListener("change", () => {
       const mm = numberValue("#weaveHeightEdit");
       if (mm === null || mm <= 0) return;
@@ -10300,11 +11422,25 @@
     weaveStateWriter = window.ClaylineStudioState?.createSettledWriter({
       storage: window.ClaylineStudioState.settingsStorage(window),
       mode: "weave",
-      capture: weaveSettingsSnapshot,
+      // Only a pot's own Inside, Supports and Vase mode are saved, and only
+      // they go into its undo steps (requested 2026-12-08).
+      capture: storedWeaveSnapshot,
+      // The snapshot saved is the pot's, with the wall's Weaves and Images;
+      // the step is the model's own, with a wall tile's own on screen.
       onSettled: (snapshot) => {
-        if (!weaveHistoryGestureActive) weaveHistory?.push(weaveHistoryEntry(snapshot));
+        if (!weaveHistoryGestureActive) {
+          weaveHistory?.push(weaveHistoryEntry(
+            S.potInside || heldTile() ? historyWeaveSnapshot() : snapshot,
+          ));
+          // A change settled in a panel lent to the wall is a step of the
+          // wall's own too, a wall-Inside one included (requested 2026-12-09).
+          if (S.activeMode === "tessellations") window.claylineTessellations?.meshSettled?.();
+        }
       },
     });
+    // The wall's step is read again only after a change (requested 2026-12-09).
+    weaveStateWriter = wallStepWriter(weaveStateWriter);
+    wallStepWatch();
     bindMeshControls();
     bindSliceControls();
     bindPatternControls();
@@ -10326,6 +11462,9 @@
       drawAllEditors();
       weaveHistory?.seed(weaveHistoryEntry(weaveSettingsSnapshot()));
       window.claylineHistoryControls?.sync();
+      // The wall's Undo starts from Mesh Mode as it has now come up
+      // (requested 2026-12-09), never from the controls before it did.
+      window.claylineTessellations?.meshReady?.();
     });
   }
 
@@ -10343,10 +11482,48 @@
     // Which Weave and which Image their panels show now, for the wall's
     // Amplitude sliders (requested 2026-12-07).
     wallSelection: () => ({ weaves: S.selectedWeave, images: S.selectedImage }),
+    // The wall tile whose own Weaves and Images are in the panels, and each
+    // one's choice for it (requested 2026-12-09), or null.
+    tileHeld: () => (heldTile()
+      ? { name: S.tileHeld.name, lays: S.tileHeld.lays ? cloneJson(S.tileHeld.lays) : null }
+      : null),
     // The printer a Tessellations wall is drawn for (requested 2026-12-06).
     printerSettings,
     // What its clay and printing time are worked out from (requested 2026-12-07).
     wallClaySettings,
+    // The wall's own Inside, Supports and Vase mode in Mesh Mode's controls
+    // (requested 2026-12-08).
+    insideNow,
+    insideFor,
+    lendInside,
+    returnInside,
+    // A wall file (requested 2026-12-08): Mesh Mode's whole snapshot as the
+    // wall is saved with it, checked as a project's is, the printer a
+    // snapshot asks for, and what opening the file puts back. Opening shows
+    // the wall first.
+    wallSnapshot: () => (wallStepReading ? wallStepRead : weaveSettingsSnapshot()),
+    validSettings: (snapshot) => validWeaveSettings(snapshot),
+    printerOf,
+    takeWallSettings,
+    // The wall's Undo, Redo and Reset (requested 2026-12-09).
+    wallWeaves,
+    readWallStep,
+    keepWallPictures,
+    takeWallStep,
+    takeWallStart,
+    activateWall: () => activateMode("tessellations"),
+    // A wall tile's own Weaves and Images go back to its own wall before a
+    // wall file puts another wall in its place (requested 2026-12-09).
+    giveTileBack: () => giveTileBack(),
+    // How far the weave on screen's wave reaches in and out, as shares of its
+    // Amplitude, for the wall's line beside Amplitude (requested 2026-12-08).
+    // The wave never passes its own points between them.
+    waveReach: () => {
+      const values = S.wave.map((point) => Number(point.value)).filter(Number.isFinite);
+      return values.length
+        ? { low: Math.min(0, ...values), high: Math.max(0, ...values) }
+        : { low: 0, high: 0 };
+    },
     importPrintFile: desktopImportPrintFile,
     saveProject: saveWeaveProject,
     openProject: openWeaveProject,

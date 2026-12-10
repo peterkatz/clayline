@@ -83,23 +83,37 @@ def tile_digests(edge: str, design: str) -> dict[str, str]:
     }
 
 
+# Re-taken 2026-12-08 for every tile but the one-line ones: a tile left to
+# follow is as deep as the least that prints (two coils flat, the groove and
+# two coils with a hanger) where it was a coil or two deeper (requested
+# 2026-12-08: the shallowest wall covering possible).  Typed at the depth the
+# old auto gave, every tile, fact, picture, sheet and surface here gave its
+# old bytes; the same goes for the woven wall and the saved files below.
+# The cleats' and ledges' facts re-taken once more where that met Up the tile
+# and the tallest rail (claude/tess-merge, 2026-12-08, notes below): their
+# facts with the shallower depth; their tile files are depth's.
 TILE_PINS: dict[str, dict[str, str]] = {
     "left-cleat": {
-        "obj": "adac38be7f87d61cb08e",
-        "stl": "23f881d6efe6f11e81f2",
-        "facts": "4a9fe6b0675f432a448e",
+        "obj": "6c57fe91203fde716590",
+        "stl": "0282796eb53811d40b93",
+        "facts": "7650f551ecfb950e3049",
     },
     # The ledges' facts re-taken at 0c65b12 (Clayline 0.23.1), which names
     # the thinnest rail a ledge bears on; its tile files are unchanged.
+    # Every cleat's and ledge's facts re-taken 2026-12-08: they say how far
+    # up the tile the rail's top edge sits (rail.up_fired, for Up the tile);
+    # the tile files are unchanged.  Re-taken again 2026-12-08 for the
+    # tallest rail every tile keeps its hook on (rail.tallest, section 12,
+    # part 3); the tile files are unchanged.
     "left-ledge": {
-        "obj": "578ab1c0f3fb647987b6",
-        "stl": "3a8c9f43ee63929aaa25",
-        "facts": "1d750098506b665c569c",
+        "obj": "0052c9fd6bbdd28612eb",
+        "stl": "0f880d4048c3e6aa6648",
+        "facts": "888380bdfdc59ce570cb",
     },
     "left-flat": {
-        "obj": "8018a45069a86e7c64d6",
-        "stl": "4e2e57f3a2cec81a0652",
-        "facts": "a1bf563f246d24f6b8e5",
+        "obj": "e9c0dd31550bc2cde5bb",
+        "stl": "c1842e9c3432b3b4a70e",
+        "facts": "1018c2527abc047a3d73",
     },
     "left-line": {
         "obj": "21a404096964041281d6",
@@ -107,9 +121,9 @@ TILE_PINS: dict[str, dict[str, str]] = {
         "facts": "6a60bd3e3aa23d82a03f",
     },
     "bottom-flat": {
-        "obj": "3ca9203dd03661813374",
-        "stl": "ee805d92364562617f02",
-        "facts": "37eddff71a6ba267310c",
+        "obj": "f7b628fadfdb87f2619c",
+        "stl": "08b2ccb1ada6c1631b49",
+        "facts": "695caeea5640e1a71e9e",
     },
     "bottom-line": {
         "obj": "3b4d778ec31b4d4fbec2",
@@ -117,19 +131,19 @@ TILE_PINS: dict[str, dict[str, str]] = {
         "facts": "3a92a484fffa67ca07a2",
     },
     "right-cleat": {
-        "obj": "cb10e3bdcb439af11aab",
-        "stl": "8d6d47893e0bf4afe6d3",
-        "facts": "8763fbb286ad15482857",
+        "obj": "09752938b17fca20f7d7",
+        "stl": "2095dc1a14ff4ed2ac3b",
+        "facts": "9b9f2376b4d3a3f59b63",
     },
     "right-ledge": {
-        "obj": "1197c49ed23e9a7e1cc2",
-        "stl": "081eecbf7aaa02e567ea",
-        "facts": "9db6f0e349304cf852b0",
+        "obj": "0a41d7da8573283234f8",
+        "stl": "3986cdb5f2c36eeacd60",
+        "facts": "e79297e1d2f7794e69a7",
     },
     "right-flat": {
-        "obj": "7b7a7e067c22d0aec4ca",
-        "stl": "f5e50fadc925a38db3a7",
-        "facts": "34d5b636e52595e17ed1",
+        "obj": "db1968702bdb42d4d05b",
+        "stl": "eb072861cad32d7c9c85",
+        "facts": "29d8d69e8520afc9a6d2",
     },
     "right-line": {
         "obj": "c8ee3f05917919b7b040",
@@ -137,9 +151,9 @@ TILE_PINS: dict[str, dict[str, str]] = {
         "facts": "1cb3d76a751459a45200",
     },
     "top-flat": {
-        "obj": "dfb2be6034dadf5632bc",
-        "stl": "8f671d8f9044a773cd8b",
-        "facts": "0a90018f1ae257bef92b",
+        "obj": "d52ca407d1addb74b986",
+        "stl": "4f5a99e8c47929b5f201",
+        "facts": "9c7b357343cdcba15515",
     },
     "top-line": {
         "obj": "d0b8cfb4851909e4b823",
@@ -148,32 +162,45 @@ TILE_PINS: dict[str, dict[str, str]] = {
     },
 }
 
+# The left cleat and bottom flat sheets re-taken 2026-12-08: the sheet says
+# each tile's inside as the wall has it, in place of "choose Infill, then
+# Lines" (requested 2026-12-08). With the old line put back they give their
+# old bytes; the one-line sheet has no such line and is unmoved.
+# The three sheets re-taken 2026-12-08: each sheet's list of tiles is one
+# table with each tile's size and a box to tick (section 13.4); every other
+# byte of the sheet is as pinned before.
+# Re-taken once more where Depth and the tile table met (claude/tess-merge,
+# 2026-12-09): both changes, every other byte as pinned before.
 LOOK_PINS: dict[str, str] = {
-    "left-cleat-picture": "2fe9db75f24dac3342f3",
-    "left-cleat-sheet": "15b4d39dbea8808cf2cf",
-    "left-cleat-surface": "16ccc38b12d3086b0551",
-    "bottom-flat-picture": "f38388280a6bc4592525",
-    "bottom-flat-sheet": "c5d2d2bd252ab0147870",
-    "bottom-flat-surface": "cbbdb0c6eb844cb7b604",
+    "left-cleat-picture": "465284b571d8a966e264",
+    "left-cleat-sheet": "f4e28c2b262f0dace610",
+    "left-cleat-surface": "14e8a03f349d27d4159e",
+    "bottom-flat-picture": "8e800954e2d8f74dac85",
+    "bottom-flat-sheet": "8c68c1e1f8953f08cfa7",
+    "bottom-flat-surface": "fc335a155f8db6aaa94d",
     "top-line-picture": "37cda4657b16b21d4c78",
-    "top-line-sheet": "99a1335298d949d72f64",
+    "top-line-sheet": "3856ad54fcb636f5d477",
     "top-line-surface": "abc07bb2979d05ee0785",
 }
 
 API_PINS: dict[str, str] = {
-    "woven-facts": "6f0df76eb1684a99492c",
+    "woven-facts": "b47c9b361f52a51e3e4c",
     "woven-names": "510cf09b3d401809562e",
-    "woven-picture": "eb709a4b14b69ee67082",
-    "woven-surface": "da19d56c2b3664660e8e",
+    "woven-picture": "55cf28761a3e70d3b328",
+    "woven-surface": "16619145b9bf1b35b8bb",
     "save-folder": "6a2bebeef6705e1c68f0",
     # Back to its old bytes at 5302e47: a plain tile that stays on its own
     # bounds is not moved on the bed.
-    "save-bump-r01c01.gcode": "ee611e38ad32644f7121",
-    "save-bump-r01c01.obj": "8388973d79301059e9b2",
+    "save-bump-r01c01.gcode": "440d7d601e8b8212dc7a",
+    "save-bump-r01c01.obj": "daf48737a9ff6d9b9388",
     # Re-taken 2026-12-07 when the clay branch met this one: the only change
     # is the sheet's new "Clay and printing time" table (asked for the same
-    # day); every other byte of the sheet is as pinned before.
-    "save-bump-tile-sheet.html": "b5ac1401daa64ac60f2b",
+    # day); every other byte of the sheet is as pinned before. Re-taken again
+    # 2026-12-08 for the sheet's inside line, as the look sheets above, and
+    # for the sheet's one table of tiles, which holds each tile's printing
+    # time and wet clay read from its print file (section 13.4); re-taken
+    # once more where the two met (claude/tess-merge, 2026-12-09).
+    "save-bump-tile-sheet.html": "a16c6f43f72c5d24ce1b",
     "save-bump-wall.png": "cdc3f2bcfe87006fe406",
 }
 

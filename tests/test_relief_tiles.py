@@ -757,9 +757,10 @@ def test_the_ledge_notch_is_square_and_each_layer_one_closed_outline() -> None:
     rail = rt.wall_facts(plan)["rail"]
     assert rail["top_edges_fired"][0] == pytest.approx(plan.fired(notch_top))
     assert rail["lift_fired"] == 0.0
-    # The same depth of tile as the cleat's: the groove and three coils.
+    # The same depth of tile as the cleat's: the groove and two coils, the
+    # least that prints (requested 2026-12-08: the shallowest wall covering).
     cleat = rt.plan_wall(_relief(np.eye(20)), _job(design="cleat", shrinkage_percent=20.0))
-    assert plan.body == pytest.approx(groove + 3.0 * COIL)
+    assert plan.body == pytest.approx(groove + 2.0 * COIL)
     assert cleat.body == pytest.approx(plan.body)
 
 
@@ -1261,9 +1262,10 @@ def test_wall_facts_give_the_sizes_and_where_each_rail_goes() -> None:
     assert facts["tile_fired"] == pytest.approx([98.5, 98.0])
     assert facts["tile_printed"] == pytest.approx([123.125, 122.5])
     assert facts["relief_depth_fired"] == pytest.approx(10.0)
-    # The cleat tile's body is its groove (19 + 2 fired) and three coils
-    # (15 mm printed, 12 fired): 33 mm, and the relief stands 10 mm on it.
-    assert facts["tile_depth_fired"] == pytest.approx([33.0, 43.0])
+    # The cleat tile's body is its groove (19 + 2 fired) and two coils (10 mm
+    # printed, 8 fired), the least that prints (requested 2026-12-08): 29 mm,
+    # and the relief stands 10 mm on it.
+    assert facts["tile_depth_fired"] == pytest.approx([29.0, 39.0])
     assert facts["layers"] == round(123.125 / LAYER)
     edges = facts["rail"]["top_edges_fired"]
     assert len(edges) == 3

@@ -72,7 +72,7 @@ def _number(
 
 @dataclass(frozen=True)
 class ClaySettings:
-    """The six of Mesh Mode's settings the clay count takes."""
+    """The eight of Mesh Mode's settings the clay count takes."""
 
     flow: float = 1.0
     # (laps, clearance in mm), or None for the pile.
@@ -81,6 +81,10 @@ class ClaySettings:
     bottom_layers: int = 0
     overlap: float = 0.2
     infill_spacing_beads: float = 3.0
+    # Under Ribs, the dense layers over the bed and at the top edge
+    # (requested 2026-12-08).
+    infill_base_layers: int = 0
+    infill_cap_layers: int = 0
 
     @classmethod
     def from_sent(cls, sent: Any) -> ClaySettings:
@@ -110,6 +114,12 @@ class ClaySettings:
             overlap=_number(sent.get("overlap_fraction"), 0.2, low=0.0, high=0.95),
             infill_spacing_beads=_number(
                 sent.get("infill_spacing_beads"), 3.0, above=1.0, high=1000.0
+            ),
+            infill_base_layers=int(
+                _number(sent.get("infill_base_layers"), 0.0, low=0.0, high=100_000.0)
+            ),
+            infill_cap_layers=int(
+                _number(sent.get("infill_cap_layers"), 0.0, low=0.0, high=100_000.0)
             ),
         )
 
@@ -180,6 +190,39 @@ def _on_chord(
     upper = np.minimum(lower + 1, len(along) - 1)
     part = at - lower
     return xs, [value[:, lower] * (1.0 - part) + value[:, upper] * part for value in values]
+
+
+def _fill(
+    settings: ClaySettings, loop_area: np.ndarray, path: np.ndarray, coil: float, across: float
+) -> np.ndarray:
+    """The fill laid inside one tile's loop on every layer, as a length of
+    coil: a solid inside's close lines, Ribs' lines at their spacing, or a
+    hollow tile's bottom layers.  ``loop_area`` and ``path`` are the loop's
+    area and length on each layer."""
+
+    layers = len(path)
+    inner_area = np.maximum(loop_area - path * coil / 2.0, 0.0)
+    inner_perimeter = np.maximum(path - 4.0 * coil, 0.0)
+    if settings.interior == "solid":
+        return inner_area / (0.8 * coil) + 0.5 * inner_perimeter
+    if settings.interior == "infill":
+        ribs = inner_area / (settings.infill_spacing_beads * coil) + 0.5 * inner_perimeter
+        # Under Ribs a tile's edges close: Base layers over the bed and Roof
+        # layers at its top edge are laid dense, so they count as a solid
+        # inside does (requested 2026-12-08). The ramp of closer ribs under
+        # the roof is not counted.
+        dense = np.zeros(layers, dtype=bool)
+        dense[: min(settings.infill_base_layers, layers)] = True
+        if settings.infill_cap_layers:
+            dense[max(0, layers - settings.infill_cap_layers) :] = True
+        if not dense.any():
+            return ribs
+        return np.where(dense, inner_area / (0.8 * coil) + 0.5 * inner_perimeter, ribs)
+    fill = np.zeros(layers)
+    if settings.bottom_layers:
+        floors = min(settings.bottom_layers, layers)
+        fill[:floors] = loop_area[:floors] / across
+    return fill
 
 
 def _shoelace(xs: np.ndarray, ys: np.ndarray) -> np.ndarray:
@@ -290,6 +333,20 @@ class ClayCounter:
             if plan.job.stand_on != "left":
                 where, upward = relief_tiles._hung_places(plan, band, len(lefts), up, levels)
                 places = (where[some], upward[some])
+            # Laid tile by tile (requested 2026-12-09): each tile's own
+            # pattern, and its pattern cell where the wall repeats.
+            cells: dict[str, Any] = {}
+            if places is None:
+                names = [plan.tile_name(band, column) for column in range(len(lefts))]
+                if relief_tiles.repeats_tile_by_tile(plan):
+                    cells["cell_lefts"], cells["cell_bottoms"] = relief_tiles.row_cells(plan, band)
+            else:
+                names = relief_tiles.hung_names(plan, band, len(lefts))
+                if relief_tiles.repeats_tile_by_tile(plan):
+                    where, upward = relief_tiles._hung_places(
+                        plan, band, len(lefts), up, levels, cell=True
+                    )
+                    cells["cell_places"] = (where[some], upward[some])
             moved, flow_some = wall_field(
                 self.pattern,
                 up=up,
@@ -303,6 +360,7 @@ class ClayCounter:
                 places=places,
                 flow=True,
                 layer_index=some,
+                **relief_tiles.laid_row(plan, names, self.pattern, cells),
             )
             sampled = len(some) < layers
             if sampled:
@@ -352,17 +410,7 @@ class ClayCounter:
                 loop_area = 0.5 * np.abs(
                     (xs * np.roll(ys, -1, axis=1) - np.roll(xs, -1, axis=1) * ys).sum(axis=1)
                 )
-                inner_area = np.maximum(loop_area - path * coil / 2.0, 0.0)
-                inner_perimeter = np.maximum(path - 4.0 * coil, 0.0)
-                if settings.interior == "solid":
-                    fill = inner_area / (0.8 * coil) + 0.5 * inner_perimeter
-                elif settings.interior == "infill":
-                    fill = (
-                        inner_area / (settings.infill_spacing_beads * coil) + 0.5 * inner_perimeter
-                    )
-                elif settings.bottom_layers:
-                    count = min(settings.bottom_layers, layers)
-                    fill[:count] = loop_area[:count] / across
+                fill = _fill(settings, loop_area, path, coil, across)
             self._keep(self._hung_index(band, tile), path, clay_len, fill, first, ring_on, weights)
 
     def _ring_on(self) -> bool:
@@ -501,6 +549,8 @@ class ClayCounter:
                 on_wall[:, index], upward[:, index] = tile_wall_places(
                     tile, along[None, :], levels[some][:, None]
                 )
+            from clayline.shaped_tiles import laid_pieces
+
             moved, flow_some = wall_field(
                 self.pattern,
                 up=along,
@@ -514,6 +564,7 @@ class ClayCounter:
                 places=(on_wall, upward),
                 flow=True,
                 layer_index=some,
+                **laid_pieces(plan, tiles, self.pattern, on_wall, upward),
             )
             sampled = len(some) < layers
             if sampled:
@@ -596,17 +647,7 @@ class ClayCounter:
                 path = face_len[:, index] + back_len + ends
                 clay_len = face_clay[:, index] + back_len + ends
                 first = np.vstack((back_first, first[::-1]))
-                inner_area = np.maximum(loop_area[:, index] - path * coil / 2.0, 0.0)
-                inner_perimeter = np.maximum(path - 4.0 * coil, 0.0)
-                if settings.interior == "solid":
-                    fill = inner_area / (0.8 * coil) + 0.5 * inner_perimeter
-                elif settings.interior == "infill":
-                    fill = (
-                        inner_area / (settings.infill_spacing_beads * coil) + 0.5 * inner_perimeter
-                    )
-                elif settings.bottom_layers:
-                    floors = min(settings.bottom_layers, layers)
-                    fill[:floors] = loop_area[:floors, index] / across
+                fill = _fill(settings, loop_area[:, index], path, coil, across)
             self._keep((tile.row, tile.column), path, clay_len, fill, first, ring_on, weights)
 
     def _hung_index(self, band: int, tile: int) -> tuple[int, int]:
@@ -636,21 +677,13 @@ class ClayCounter:
         from clayline.emit import DEFAULT_WET_DENSITY_G_CM3
 
         plan = self.plan
-        job = plan.job
-        # Each row's tiles from the left: a row of bricks may hold a part
-        # brick more than the next, so a brick wall's rows are of two lengths.
-        if plan.tiles:
-            keys = [
-                [(tile.row, tile.column) for tile in plan.tiles if tile.row == row]
-                for row in range(relief_tiles.tile_rows(plan))
-            ]
-        else:
-            keys = [[(row, column) for column in range(job.columns)] for row in range(job.rows)]
-        count = sum(len(line) for line in keys)
+        # Every tile in the order its files are written: the bottom row first,
+        # each row from the left (relief_tiles.wall_tiles).
+        keys = [(tile.row, tile.column, tile.name) for tile in relief_tiles.wall_tiles(plan)]
         if (
             self._failed
-            or len(self._tiles) != count
-            or any(key not in self._tiles for line in keys for key in line)
+            or len(self._tiles) != len(keys)
+            or any((row, column) not in self._tiles for row, column, _name in keys)
         ):
             return None
 
@@ -663,18 +696,20 @@ class ClayCounter:
                 "print_seconds": float(tile["print_seconds"]),
             }
 
-        per_tile = [[figures(row, column) for row, column in line] for line in keys]
+        # Each tile's figures by its name, the one way the tile card, the clay
+        # line and the sheet find them (requested 2026-12-08): a row and
+        # column can name another tile once an outline has cut the wall.
+        per_tile = {name: figures(row, column) for row, column, name in keys}
         heaviest: dict[str, Any] | None = None
-        for line, figures_line in zip(keys, per_tile, strict=True):
-            for (row, column), here in zip(line, figures_line, strict=True):
-                # The first of two equally heavy tiles is kept.
-                if heaviest is None or here["wet_weight_g"] > heaviest["wet_weight_g"]:
-                    heaviest = {"name": self.plan.tile_name(row, column), **here}
+        for name, here in per_tile.items():
+            # The first of two equally heavy tiles is kept.
+            if heaviest is None or here["wet_weight_g"] > heaviest["wet_weight_g"]:
+                heaviest = {"name": name, **here}
         return {
-            "tiles": count,
-            "volume_mm3": sum(t["volume_mm3"] for line in per_tile for t in line),
-            "wet_weight_g": sum(t["wet_weight_g"] for line in per_tile for t in line),
-            "print_seconds": sum(t["print_seconds"] for line in per_tile for t in line),
+            "tiles": len(per_tile),
+            "volume_mm3": sum(t["volume_mm3"] for t in per_tile.values()),
+            "wet_weight_g": sum(t["wet_weight_g"] for t in per_tile.values()),
+            "print_seconds": sum(t["print_seconds"] for t in per_tile.values()),
             "solid_inside": self.settings.interior == "solid",
             "heaviest": heaviest,
             "per_tile": per_tile,

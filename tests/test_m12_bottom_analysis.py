@@ -179,9 +179,12 @@ def test_cone_overhang_groups_contiguous_span_and_retains_worst_spot() -> None:
     warning = warnings[0]
     assert warning.code is cl.FormWarningCode.OVERHANG
     assert warning.layer_span == cl.LayerSpan(0, len(sliced.layers) - 1)
-    assert warning.ring == cl.RingProvenance(1, 0)
+    # Measured from the nearest clay of the ring below (2026-12-08), not the
+    # same sample: the Twist slides the wave along the cone, and the worst
+    # step is 4.752 mm at layer 7 rather than 4.799 mm at layer 1.
+    assert warning.ring == cl.RingProvenance(7, 0)
     assert warning.point is not None
-    assert "worst local offset 4.799 mm exceeds 4.000 mm" in warning.message
+    assert "worst local offset 4.752 mm exceeds 4.000 mm" in warning.message
 
 
 def test_neutral_cylinder_is_clean_and_stage_a_facts_are_not_duplicated() -> None:

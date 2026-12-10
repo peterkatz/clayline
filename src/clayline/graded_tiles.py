@@ -40,12 +40,14 @@ Every length here is printed, in wall millimetres from the wall's bottom left.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from typing import Any
 
 import numpy as np
 
 from clayline import relief_tiles as rt
 from clayline import shaped_tiles as st
+from clayline import size_fields
 
 # How many sizes a wall may have, the biggest included.
 MOST_SIZES = 4
@@ -84,6 +86,12 @@ def most_sizes(job: rt.TileJob, pitch_u: float, pitch_v: float, joint: float) ->
     Level bricks split into courses with half bricks in them, so their half
     bricks, half as long, must print too."""
 
+    from clayline import graded_shapes
+
+    if graded_shapes.own_path(job):
+        # Every other shape (requested 2026-12-08): the deepest step whose
+        # smallest whole tiles lay and stand.
+        return graded_shapes.sizes_most(job, pitch_u, pitch_v, joint)
     sizes = 1
     for depth in range(1, MOST_SIZES):
         width, height = _sizes_at(job, pitch_u, pitch_v, joint, depth)
@@ -145,6 +153,16 @@ def split_depths(
     ``2**(sizes-1-k)`` cells each way, all holding ``k``.
     """
 
+    if size_fields.many(job):
+        return _split_by_places(
+            job,
+            sizes=sizes,
+            wall_w=wall_w,
+            wall_h=wall_h,
+            pitch_u=pitch_u,
+            pitch_v=pitch_v,
+            joint=joint,
+        )
     assert job.grow_point is not None
     deepest = sizes - 1
     fine = 2**deepest
@@ -178,6 +196,55 @@ def split_depths(
         depth[_blocks(split, block)] = level + 1
     _balance(depth, cap, deepest)
     return depth, (point_row, point_column)
+
+
+def _split_by_places(
+    job: rt.TileJob,
+    *,
+    sizes: int,
+    wall_w: float,
+    wall_h: float,
+    pitch_u: float,
+    pitch_v: float,
+    joint: float,
+) -> tuple[np.ndarray, tuple[int, int] | None]:
+    """:func:`split_depths` for any number of places of any kind (requested
+    2026-12-08; docs/plan-size-fields-and-outline-shapes.md, section 2): the
+    step asked at a cell's middle is the smallest any place asks, and the tile
+    each dot is on and every tile whose middle is inside a place stay whole.
+    The point's tile given back is the first dot's, or None with no dot."""
+
+    sizer = size_fields.Sizer.of(job, wall_w, wall_h)
+    deepest = sizes - 1
+    fine = 2**deepest
+    depth = np.zeros((job.rows * fine, job.columns * fine), dtype=np.int16)
+    cap = np.full_like(depth, deepest)
+    first = None
+    for px, py in sizer.dots():
+        row, column = _point_tile(job, px, py, pitch_u, pitch_v, joint)
+        first = first or (row, column)
+        cap[row * fine : (row + 1) * fine, column * fine : (column + 1) * fine] = 0
+    middle_u = np.arange(job.columns)[None, :] * pitch_u + (pitch_u - joint) / 2.0
+    middle_v = np.arange(job.rows)[:, None] * pitch_v + (pitch_v - joint) / 2.0
+    held = sizer.inside(middle_u, middle_v)
+    cap[_blocks(held, fine)] = 0
+    if deepest == 0:
+        return depth, first
+    for level in range(deepest):
+        block = 2 ** (deepest - level)
+        across = pitch_u / 2**level
+        up = pitch_v / 2**level
+        rows, columns = depth.shape[0] // block, depth.shape[1] // block
+        here = depth[::block, ::block] == level
+        gx = np.arange(columns)[None, :]
+        gy = np.arange(rows)[:, None]
+        middle_u = gx * across + (across - joint) / 2.0
+        middle_v = gy * up + (up - joint) / 2.0
+        asked = sizer.asked(middle_u, middle_v, deepest)
+        split = here & (asked > level) & (cap[::block, ::block] > level)
+        depth[_blocks(split, block)] = level + 1
+    _balance(depth, cap, deepest)
+    return depth, first
 
 
 def _balance(depth: np.ndarray, cap: np.ndarray, deepest: int) -> None:
@@ -246,6 +313,33 @@ def _suffix(i: int, j: int, level: int) -> str:
     return "".join(marks)
 
 
+def big_middles(job: rt.TileJob, pitch_u: float, pitch_v: float, joint: float) -> np.ndarray:
+    """The middle of every big tile of a wall in steps, before any is split, as
+    (across, up) pairs in printed wall millimetres: the tiles a place keeps at
+    the biggest size when it holds their middles (requested 2026-12-08)."""
+
+    if _bricks(job):
+        across, up = pitch_u / 2.0, pitch_v
+        rows, columns = _brick_raster(job, 0)
+        found = _bricks_at(np.zeros((rows, columns), dtype=np.int16), 0, 0)
+        return np.array(
+            [
+                (
+                    (leaf.start + leaf.end) * across / 2.0 - joint / 2.0,
+                    (2 * leaf.course + 1) * up / 2.0 - joint / 2.0,
+                )
+                for leaf in found
+            ]
+        ).reshape(-1, 2)
+    gu, gv = np.meshgrid(np.arange(job.columns), np.arange(job.rows))
+    return np.column_stack(
+        (
+            (gu * pitch_u + (pitch_u - joint) / 2.0).ravel(),
+            (gv * pitch_v + (pitch_v - joint) / 2.0).ravel(),
+        )
+    )
+
+
 def leaves(depth: np.ndarray, deepest: int) -> list[tuple[int, int, int]]:
     """Every tile as (level, gx, gy): its splits, and its place counted in tiles
     of its own size from the wall's bottom left."""
@@ -267,20 +361,43 @@ def plan_graded(
     pitch_v: float,
     joint: float,
     grow: float,
+    outline: Any = None,
 ) -> st.ShapedPlan:
-    """The tiles of a wall in steps, with what stops them."""
+    """The tiles of a wall in steps, with what stops them.  ``outline``, the
+    region of the wall's outline, is read by the shapes cut to fit where
+    sizes meet, which cut to it as they are laid (sizes inside outlines,
+    requested 2026-12-08); rectangles and level bricks are cut after."""
 
-    point = job.grow_point
-    if point is None or len(point) != 3 or not all(math.isfinite(float(v)) for v in point):
-        raise ValueError("A wall in steps needs its point and its ring.")
-    if not (0.0 <= point[0] <= 1.0 and 0.0 <= point[1] <= 1.0):
-        raise ValueError("The point must be on the wall.")
-    if not point[2] > 0.0:
-        raise ValueError("The ring must reach out from the point.")
+    if size_fields.many(job):
+        size_fields.check(job, wall_w, wall_h)
+    else:
+        point = job.grow_point
+        if point is None or len(point) != 3 or not all(math.isfinite(float(v)) for v in point):
+            raise ValueError("A wall in steps needs its point and its Reach.")
+        if not (0.0 <= point[0] <= 1.0 and 0.0 <= point[1] <= 1.0):
+            raise ValueError("The point must be on the wall.")
+        if not point[2] > 0.0:
+            raise ValueError("The point's Reach must be more than zero.")
     if job.sizes is not None and not (
         float(job.sizes).is_integer() and 1 <= int(job.sizes) <= MOST_SIZES
     ):
         raise ValueError(f"Sizes must be a whole number from 1 to {MOST_SIZES}.")
+    from clayline import graded_shapes
+
+    if graded_shapes.own_path(job):
+        # Hexagons, triangles, diamonds, fish scales and leaning bricks
+        # (requested 2026-12-08): laid at the biggest size, each smaller size
+        # cut to its own part of the wall.
+        return graded_shapes.plan(
+            job,
+            wall_w=wall_w,
+            wall_h=wall_h,
+            pitch_u=pitch_u,
+            pitch_v=pitch_v,
+            joint=joint,
+            grow=grow,
+            outline=outline,
+        )
     problems: list[str] = []
     coil = job.coil_mm
     upright = job.stand_on in ("bottom", "top")
@@ -339,7 +456,7 @@ def plan_graded(
         )
     tiles: tuple[rt.Tile, ...] = ()
     if not problems:
-        tiles = _tiles(job, found, pitch_u, pitch_v, joint)
+        tiles = _tiles(job, found, pitch_u, pitch_v, joint, deepest)
     return st.ShapedPlan(
         tiles=tiles,
         problems=tuple(problems),
@@ -357,12 +474,15 @@ def _tiles(
     pitch_u: float,
     pitch_v: float,
     joint: float,
+    deepest: int,
 ) -> tuple[rt.Tile, ...]:
     """Every tile with its outline and name: each row of the big grid from the
-    left, a small tile beside the tile it was cut from."""
+    left, a small tile beside the tile it was cut from.  Each stands on the
+    edge its lower-left cell on the finest grid gives it (rt.place_edge,
+    requested 2026-12-08)."""
 
     digits = max(2, len(str(max(job.rows, job.columns))))
-    rows: list[list[tuple[str, tuple, int]]] = [[] for _ in range(job.rows)]
+    rows: list[list[tuple[str, tuple, int, str]]] = [[] for _ in range(job.rows)]
     for level, gx, gy in found:
         share = 2**level
         across, up = pitch_u / share, pitch_v / share
@@ -373,12 +493,14 @@ def _tiles(
             gx & (share - 1), gy & (share - 1), level
         )
         outline = ((left, bottom), (right, bottom), (right, top), (left, top))
-        rows[row].append((name, outline, level))
+        finer = deepest - level
+        edge = rt.place_edge(job, gy << finer, gx << finer)
+        rows[row].append((name, outline, level, edge))
     tiles = []
     for row, pieces in enumerate(rows):
         pieces.sort(key=lambda piece: piece[0])
-        for column, (name, outline, level) in enumerate(pieces):
-            tiles.append(rt.Tile(name, row, column, outline, job.stand_on, False, level))
+        for column, (name, outline, level, edge) in enumerate(pieces):
+            tiles.append(rt.Tile(name, row, column, outline, edge, False, level))
     return tuple(tiles)
 
 
@@ -486,28 +608,54 @@ def brick_depths(
     steps is split: rows of courses at the smallest size, columns of half a
     brick there, row 0 at the bottom."""
 
-    assert job.grow_point is not None
     deepest = sizes - 1
-    x_share, y_share, reach_share = (float(value) for value in job.grow_point)
-    px, py = x_share * wall_w, y_share * wall_h
-    reach = reach_share * wall_w
     rows, columns = _brick_raster(job, deepest)
     depth = np.zeros((rows, columns), dtype=np.int16)
     cap = np.full_like(depth, deepest)
     across = pitch_u / 2 ** (deepest + 1)
     up = pitch_v / 2**deepest
-    # The brick the point is on never splits: in a gap the nearest, the lower
-    # one on a tie, then the left.
-    best: tuple[float, BrickLeaf] | None = None
-    for leaf in _bricks_at(depth, 0, deepest):
-        _long, tall = _course(0, deepest)
-        left, right = leaf.start * across, leaf.end * across - joint
-        bottom, top = leaf.course * tall * up, (leaf.course + 1) * tall * up - joint
-        far = math.hypot(max(left - px, 0.0, px - right), max(bottom - py, 0.0, py - top))
-        if best is None or far < best[0] - 1e-9:
-            best = (far, leaf)
-    assert best is not None
-    _set(cap, best[1], deepest, 0, False)
+    if size_fields.many(job):
+        # Any number of places of any kind (requested 2026-12-08): the step
+        # asked is the smallest any place asks; the brick each dot is on and
+        # every brick whose middle is inside a place stay whole.
+        sizer = size_fields.Sizer.of(job, wall_w, wall_h)
+        dots = sizer.dots()
+
+        def ask(u: float, v: float) -> int:
+            return int(sizer.asked(np.array(u), np.array(v), deepest))
+
+    else:
+        assert job.grow_point is not None
+        x_share, y_share, reach_share = (float(value) for value in job.grow_point)
+        reach = reach_share * wall_w
+        sizer = None
+        dots = [(x_share * wall_w, y_share * wall_h)]
+
+        def ask(u: float, v: float) -> int:
+            px, py = dots[0]
+            far = math.hypot(u - px, v - py)
+            return min(deepest, math.floor(far * deepest / reach + _ON_A_RING))
+
+    whole = _bricks_at(depth, 0, deepest)
+    _long, tall = _course(0, deepest)
+    for px, py in dots:
+        # The brick a dot is on never splits: in a gap the nearest, the lower
+        # one on a tie, then the left.
+        best: tuple[float, BrickLeaf] | None = None
+        for leaf in whole:
+            left, right = leaf.start * across, leaf.end * across - joint
+            bottom, top = leaf.course * tall * up, (leaf.course + 1) * tall * up - joint
+            far = math.hypot(max(left - px, 0.0, px - right), max(bottom - py, 0.0, py - top))
+            if best is None or far < best[0] - 1e-9:
+                best = (far, leaf)
+        assert best is not None
+        _set(cap, best[1], deepest, 0, False)
+    if sizer is not None:
+        for leaf in whole:
+            middle_u = (leaf.start + leaf.end) * across / 2.0 - joint / 2.0
+            middle_v = (2 * leaf.course + 1) * tall * up / 2.0 - joint / 2.0
+            if sizer.inside(np.array(middle_u), np.array(middle_v)):
+                _set(cap, leaf, deepest, 0, False)
     for level in range(deepest):
         for leaf in _bricks_at(depth, level, deepest):
             _long, tall = _course(level, deepest)
@@ -515,9 +663,7 @@ def brick_depths(
                 continue
             middle_u = (leaf.start + leaf.end) * across / 2.0 - joint / 2.0
             middle_v = (2 * leaf.course + 1) * tall * up / 2.0 - joint / 2.0
-            far = math.hypot(middle_u - px, middle_v - py)
-            asked = min(deepest, math.floor(far * deepest / reach + _ON_A_RING))
-            if asked > level:
+            if ask(middle_u, middle_v) > level:
                 _set(depth, leaf, deepest, level + 1, False)
     _balance_bricks(depth, cap, deepest)
     return depth
@@ -609,6 +755,24 @@ def _brick_names(job: rt.TileJob, depth: np.ndarray, deepest: int) -> dict[tuple
     return names
 
 
+def _brick_edge(
+    job: rt.TileJob, leaf: BrickLeaf, tall: int, size: tuple[float, float], part: bool
+) -> str:
+    """The edge a brick in steps stands on: its place's on the finest grid of
+    bricks (rt.place_edge, requested 2026-12-08), the course its bottom is in
+    and the finest brick along that course its left end is in.  On a wall of
+    one size that is its course and its brick along it, part bricks counted as
+    the brick they were cut from.  A half brick that does not fit on its
+    place's edge stands on the other edge of the pair if it fits there."""
+
+    course = leaf.course * tall
+    edge = rt.place_edge(job, course, (leaf.start + course % 2) // 2)
+    if not part or not rt.alternates(job) or all(_floors(replace(job, stand_on=edge), *size)):
+        return edge
+    other = rt.TURNED_EDGE[edge]
+    return other if all(_floors(replace(job, stand_on=other), *size)) else edge
+
+
 def _plan_bricks(
     job: rt.TileJob,
     *,
@@ -677,19 +841,21 @@ def _plan_bricks(
     tiles: tuple[rt.Tile, ...] = ()
     if not problems:
         names = _brick_names(job, depth, deepest)
-        rows: list[list[tuple[str, tuple, int, bool]]] = [[] for _ in range(job.rows)]
+        rows: list[list[tuple[str, tuple, int, bool, str]]] = [[] for _ in range(job.rows)]
         for width, height, leaf in sized:
             long, tall = _course(leaf.level, deepest)
             left, bottom = leaf.start * across, leaf.course * tall * up
             outline = st._rectangle(left, bottom, left + width, bottom + height)
             row = leaf.course >> leaf.level
             name = names[(leaf.level, leaf.course, leaf.start)]
-            rows[row].append((name, outline, leaf.level, leaf.end - leaf.start < long))
+            part = leaf.end - leaf.start < long
+            edge = _brick_edge(job, leaf, tall, (width, height), part)
+            rows[row].append((name, outline, leaf.level, part, edge))
         listed = []
         for row, pieces in enumerate(rows):
             pieces.sort(key=lambda piece: piece[0])
-            for column, (name, outline, level, part) in enumerate(pieces):
-                listed.append(rt.Tile(name, row, column, outline, job.stand_on, part, level))
+            for column, (name, outline, level, part, edge) in enumerate(pieces):
+                listed.append(rt.Tile(name, row, column, outline, edge, part, level))
         tiles = tuple(listed)
     return st.ShapedPlan(
         tiles=tiles,
@@ -706,6 +872,7 @@ __all__ = [
     "MOST_SIZES",
     "MOST_TILES",
     "BrickLeaf",
+    "big_middles",
     "brick_depths",
     "brick_leaves",
     "leaves",

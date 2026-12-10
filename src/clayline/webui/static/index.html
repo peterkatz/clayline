@@ -447,6 +447,11 @@
         </div>
 
         <div class="rail-scroll">
+          <!-- While a wall tile from Tessellations is on the table (requested 2026-12-08). -->
+          <div class="wall-tile-banner" id="weaveWallTileBanner" role="status" hidden>
+            <p class="field-hint" id="weaveWallTileBannerText"></p>
+            <button class="secondary-button compact-button" id="weaveBackToWall" type="button" title="Go back to the wall this tile came from. The wall keeps its own settings.">Back to the wall</button>
+          </div>
           <section class="rail-section weave-section" data-weave-section="printer">
             <div class="section-index">01</div>
             <div class="section-body">
@@ -592,6 +597,14 @@
                 <button type="button" data-weave-tab="0" class="is-active" aria-pressed="true" title="Weave 1 carries the wall's own settings. It can't be removed, but it can be switched off.">Weave 1</button>
                 <button type="button" id="weaveAddWeave" aria-disabled="false" title="Add another weave on the same wall, at a clearly different size.">Add weave</button>
               </div>
+              <!-- A wall tile on the table (requested 2026-12-09): how the Weave
+                   shown lies on its wall, for this tile alone. -->
+              <div class="weave-tile-lay" id="weaveTileLay" hidden>
+                <fieldset class="segmented" id="weaveTileLayControl" aria-label="How this Weave lies on its wall" title="This tile comes from a wall. Across its wall, this Weave runs over the whole wall and the tile carries its part of it. The same on every tile, it repeats every tile and the gap beside it, so the waves meet the next tile's. A change here is for this tile only, and goes back to it on the wall.">
+                  <label><input type="radio" name="weaveTileLay" value="across"><span>Across its wall</span></label>
+                  <label><input type="radio" name="weaveTileLay" value="same"><span>The same on every tile</span></label>
+                </fieldset>
+              </div>
               <div class="weave-use-row" id="weaveUseRow">
                 <label class="switch-row" id="weaveUseWeaveRow" title="Off leaves this weave out of the print. Its settings stay, and you can still tune it.">
                   <span><strong>Use this weave</strong></span>
@@ -732,6 +745,14 @@
                 <p class="field-hint" id="weaveImagesIntro">Wrap a repeating depth map around the form, or lay a single image against the clay. Images and Weaves add together.</p>
                 <div class="preset-row weave-strip" id="weaveImageStrip" role="group" aria-label="Images">
                   <button type="button" id="weaveAddImage">Add image</button>
+                </div>
+                <!-- A wall tile on the table (requested 2026-12-09): how the Image
+                     shown lies on its wall, for this tile alone. -->
+                <div class="weave-tile-lay" id="weaveTileImageLay" hidden>
+                  <fieldset class="segmented" id="weaveTileImageLayControl" aria-label="How this Image lies on its wall" title="This tile comes from a wall. Across its wall, this Image lies over the whole wall and the tile carries its part of it. The same on every tile, it is fitted to every tile and the gap beside it. A change here is for this tile only, and goes back to it on the wall.">
+                    <label><input type="radio" name="weaveTileImageLay" value="across"><span>Across its wall</span></label>
+                    <label><input type="radio" name="weaveTileImageLay" value="same"><span>The same on every tile</span></label>
+                  </fieldset>
                 </div>
                 <p class="field-hint" id="weaveImagesEmpty">Add up to three Images. Middle gray keeps the wall, light pushes out and dark pulls in.</p>
                 <div id="weaveImageControls" hidden>
@@ -1170,7 +1191,7 @@
             <p class="eyebrow">Wall workflow</p>
             <h1>From sculpture to wall</h1>
           </div>
-          <button class="icon-button" id="tessResetButton" type="button" title="Put the wall, the tiles and the tile design back to where they started. The relief stays loaded, and so do the File type, Print files and Save into choices. Printer settings are shared with Mesh Mode and stay as they are." aria-label="Reset Tessellations settings">
+          <button class="icon-button" id="tessResetButton" type="button" title="Put the wall, the tiles and the tile design back to where they started, and the Weaves and Images back to where Mesh Mode starts them. They are shared with Mesh Mode, so its Weaves and Images go back too. Undo brings it all back. The relief stays loaded, and so do the File type, Print files and Save into choices. Printer settings stay as they are. Clay shrinkage set from a test bar stays too: it belongs to your clay." aria-label="Reset Tessellations settings">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8v-4m0 0h4M4 4l3.2 3.2a7 7 0 1 1-1.5 7.6"/></svg>
           </button>
         </div>
@@ -1183,12 +1204,18 @@
             <div class="section-body">
               <h2>Relief</h2>
               <p class="section-copy">Load the sculpture that will cover the wall, or start from a blank one.</p>
-              <label class="drop-zone" id="tessDropZone" for="tessFileInput" title="A 3D model with a sculpted face and a flat back (STL, OBJ, PLY or 3MF) becomes the relief. A picture goes on a blank wall of its proportions as an Image, ready to size under Images.">
+              <label class="drop-zone" id="tessDropZone" for="tessFileInput" title="A 3D model with a sculpted face and a flat back (STL, OBJ, PLY or 3MF) becomes the relief. A picture goes on a blank wall of its proportions as an Image, ready to size under Images. A wall saved with Save project opens as it was saved.">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5M5 14v4.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V14"/></svg>
-                <span><strong>Drop a relief here</strong><small>a 3D model · or a picture, as an Image</small></span>
-                <input id="tessFileInput" type="file" accept=".stl,.obj,.ply,.3mf,.png,.jpg,.jpeg,.tif,.tiff,.webp,.bmp,.heic,.heif,model/stl,model/obj,model/3mf,image/png,image/jpeg,image/tiff,image/webp,image/bmp,image/heic,image/heif">
+                <span><strong>Drop a relief here</strong><small>a 3D model · a picture, as an Image · or a saved wall</small></span>
+                <input id="tessFileInput" type="file" accept=".stl,.obj,.ply,.3mf,.clayline,.png,.jpg,.jpeg,.tif,.tiff,.webp,.bmp,.heic,.heif,model/stl,model/obj,model/3mf,image/png,image/jpeg,image/tiff,image/webp,image/bmp,image/heic,image/heif">
               </label>
               <button class="secondary-button compact-button tess-blank-button" id="tessBlankButton" type="button" title="Start a wall with no sculpture on it: a flat face at the size and number of tiles you choose, ready for Weaves and Images.">New blank relief</button>
+              <!-- The wall kept in a file (requested 2026-12-08). -->
+              <div class="draw-project-row tess-project-row">
+                <button class="secondary-button compact-button" id="tessOpenProjectButton" type="button" title="Open a project file saved by Clayline. A saved wall comes back with its relief, its settings, and the printer, Weaves and Images its tiles were made with.">Open project…</button>
+                <button class="secondary-button compact-button" id="tessSaveProjectButton" type="button" title="Load a relief or start a blank one first." disabled>Save project…</button>
+              </div>
+              <p class="field-hint project-status" id="tessProjectStatus" role="status" aria-live="polite" hidden></p>
               <div class="model-name-row">
                 <div class="file-summary" id="tessFileSummary" aria-live="polite">No relief loaded</div>
               </div>
@@ -1209,11 +1236,18 @@
                 <label class="field" title="How wide the finished piece is on the wall, after firing, from the outer edge of the first tile to the outer edge of the last. A loaded relief keeps its proportions, so its height follows. A blank relief takes any width."><span>Width (mm)</span><input id="tessWallWidth" type="number" value="600" min="20" step="1" data-unit="mm"></label>
                 <label class="field" title="How tall the finished piece is on the wall, after firing, from the bottom edge of the bottom row to the top edge of the top row. A loaded relief keeps its proportions, so its width follows. A blank relief takes any height."><span>Height (mm)</span><input id="tessWallHeight" type="number" min="20" step="1" data-unit="mm"></label>
                 <label class="field" id="tessReliefDepthField" for="tessReliefDepth" title="How far the highest point of the relief stands above its lowest, after firing. It starts in proportion to the sculpture. A shallower relief keeps more of its steep edges."><span>Relief depth (mm) <button type="button" class="follow-chip" id="tessReliefDepthFollow" aria-pressed="true" title="Clayline's starting depth, in proportion to the sculpture. Type a depth to take over; click to follow again.">auto</button></span><input id="tessReliefDepth" type="number" min="0" step="0.5" data-unit="mm"></label>
-                <label class="field" title="How much your clay shrinks from wet to fired, as a percentage. Every tile is printed that much larger, so the fired wall comes out at the size above."><span>Clay shrinkage (%)</span><input id="tessShrinkage" type="number" value="0" min="0" max="30" step="0.5"></label>
+                <label class="field" title="How much your clay shrinks from wet to fired, as a percentage. Every tile is printed that much larger, so the fired wall comes out at the size above."><span>Clay shrinkage (%)</span><input id="tessShrinkage" type="number" value="0" min="0" max="49.9" step="0.1"></label>
               </div>
               <p class="field-hint" id="tessShrinkageHint">Clay shrinks as it dries and fires. Enter your clay's total shrinkage and every tile is printed that much larger.</p>
+              <!-- The shrinkage test bar (requested 2026-12-08). -->
+              <div class="tess-test-bar" id="tessTestBar">
+                <button class="secondary-button compact-button" id="tessTestBarButton" type="button" title="A bar to print and fire with your tiles' clay. Measure it before and after firing, and Clay shrinkage is set from it.">Save test bar…</button>
+                <div class="tess-bar-row" title="The bar's length end to end and its height top to bottom, measured with the outside jaws of a caliper when it comes off the printer. They start at the size it is printed."><span>Bar just printed:</span><input id="tessBarPrintedLength" type="number" min="0" step="0.1" data-unit="mm" aria-label="Bar just printed, length"><span aria-hidden="true">×</span><input id="tessBarPrintedHeight" type="number" min="0" step="0.1" data-unit="mm" aria-label="Bar just printed, height"><span class="tess-bar-unit">mm</span></div>
+                <div class="tess-bar-row" title="The same bar measured the same way after its last firing. Clay shrinkage takes the smaller of the two ways it shrank, so no tile fires bigger than its place."><span>After its last firing:</span><input id="tessBarFiredLength" type="number" min="0" step="0.1" data-unit="mm" aria-label="After its last firing, length"><span aria-hidden="true">×</span><input id="tessBarFiredHeight" type="number" min="0" step="0.1" data-unit="mm" aria-label="After its last firing, height"><span class="tess-bar-unit">mm</span></div>
+                <p class="field-hint" id="tessBarHint" aria-live="polite">Measure it when it comes off the printer, and again after its last firing.</p>
+              </div>
               <p class="control-label tess-outline-label" id="tessOutlineLabel">Outline</p>
-              <fieldset class="segmented tess-outline-control" id="tessOutlineControl" aria-labelledby="tessOutlineLabel" aria-describedby="tessOutlineHint" title="The shape of the whole piece on the wall. Rectangle fills the width and height. Oval fills them too, and is a circle when they are equal. Follow the relief takes the outline of a 3D model whose back is not a rectangle. Drawn is a line you shape yourself in the Outline view. The tiles are laid as always, then cut by the outline: the tiles it cuts print as part tiles.">
+              <fieldset class="segmented tess-outline-control" id="tessOutlineControl" aria-labelledby="tessOutlineLabel" aria-describedby="tessOutlineHint" title="The shape of the whole piece on the wall. Rectangle fills the width and height. Oval fills them too, and is a circle when they are equal. Follow the relief takes the outline of a 3D model whose back is not a rectangle. Drawn is a line and shapes you make yourself in the Outline view. The tiles are laid as always, then cut by the outline: the tiles it cuts print as part tiles.">
                 <label><input type="radio" name="tessOutline" value="rectangle" checked><span>Rectangle</span></label>
                 <label><input type="radio" name="tessOutline" value="oval"><span>Oval</span></label>
                 <label><input type="radio" name="tessOutline" value="relief"><span>Follow the relief</span></label>
@@ -1261,23 +1295,6 @@
               <div class="control-grid" id="tessPointFlatGroup" hidden>
                 <label class="field" id="tessPointFlatField" for="tessPointFlat" title="How wide each triangle's tips, or each diamond's two points, are cut, after firing, so every tile has a flat to stand on and a flat to finish on. A wider flat makes the tiles smaller. A wide diamond's cleat or ledge runs along this flat, so with one chosen the flat starts long enough for its rail."><span>Flat at the points (mm) <button type="button" class="follow-chip" id="tessPointFlatFollow" aria-pressed="true" title="The narrowest flat that prints: four coil widths, or on wide diamonds with a cleat or a ledge, the narrowest that holds its groove. Type a width to take over; click to follow again.">auto</button></span><input id="tessPointFlat" type="number" min="1" step="0.5" data-unit="mm"></label>
               </div>
-              <!-- Tile sizes: all the same, in steps or smoothly around a point on the wall (requested 2026-12-07). -->
-              <p class="control-label tess-sizes-label" id="tessTileSizesLabel">Tile sizes</p>
-              <fieldset class="segmented tess-sizes-control" id="tessTileSizesControl" aria-labelledby="tessTileSizesLabel" title="All the same cuts the wall into tiles of one size. In steps keeps the tiles near a point you place on the wall whole, and splits the tiles further out into four smaller tiles, then four again. Smoothly makes the tiles biggest at the point and smaller little by little further out, each standing on one of its own edges at its own angle. Across and Up set the biggest tiles.">
-                <label><input type="radio" name="tessTileSizes" value="same" checked><span>All the same</span></label>
-                <label><input type="radio" name="tessTileSizes" value="steps"><span>In steps</span></label>
-                <label><input type="radio" name="tessTileSizes" value="smooth"><span>Smoothly</span></label>
-              </fieldset>
-              <div class="tess-steps" id="tessStepsGroup" hidden>
-                <p class="field-hint" id="tessStepsHint" aria-live="polite">Click the wall where the biggest tiles go. Tiles further out split into smaller ones.</p>
-                <div class="control-grid two-up">
-                  <label class="field" id="tessPointAcrossField" for="tessPointAcross" title="Where the biggest tiles go: how far the point is from the wall's left edge, after firing. Drag the dot on the wall, or type a distance."><span>Point across (mm)</span><input id="tessPointAcross" type="number" min="0" step="1" data-unit="mm"></label>
-                  <label class="field" id="tessPointUpField" for="tessPointUp" title="Where the biggest tiles go: how far the point is up from the wall's bottom edge, after firing. Drag the dot on the wall, or type a distance."><span>Point up (mm)</span><input id="tessPointUp" type="number" min="0" step="1" data-unit="mm"></label>
-                  <label class="field" id="tessRingField" for="tessRing" title="How far the ring reaches from the point, after firing: where the smallest tiles start in steps, or where tiles are small again when they change size smoothly. Drag the ring on the wall, or type a distance. It may reach past the wall."><span>Ring (mm)</span><input id="tessRing" type="number" min="1" step="1" data-unit="mm"></label>
-                  <label class="field" id="tessSizesField" for="tessSizes" title="How many sizes of tile the wall has, the biggest included. Each size is a quarter of the one before: half as wide and half as tall."><span>Sizes <button type="button" class="follow-chip" id="tessSizesFollow" aria-pressed="true" title="The most sizes whose smallest tiles still print, up to 4. Type a number to take over; click to follow again.">auto</button></span><input id="tessSizes" type="number" min="1" max="4" step="1"></label>
-                  <label class="field" id="tessSmallestField" for="tessSmallest" title="The width of the smallest tiles, after firing: the size tiles come back to beyond the ring. Across and Up set the biggest tiles, at the point." hidden><span>Smallest tile (mm) <button type="button" class="follow-chip" id="tessSmallestFollow" aria-pressed="true" title="Half as wide as the biggest tiles. Type a width to take over; click to follow again.">auto</button></span><input id="tessSmallest" type="number" min="1" step="1" data-unit="mm"></label>
-                </div>
-              </div>
               <div class="control-grid two-up">
                 <label class="field" title="How many tiles sit side by side along the wall."><span>Across</span><input id="tessColumns" type="number" value="6" min="1" max="200" step="1"></label>
                 <label class="field" title="How many rows of tiles the wall has, bottom to top."><span>Up</span><input id="tessRows" type="number" value="3" min="1" max="200" step="1"></label>
@@ -1290,8 +1307,38 @@
             </div>
           </section>
 
-          <section class="rail-section tess-section" data-section="hanging">
+          <!-- Tile sizes, split out of Tiles (requested 2026-12-08,
+               docs/plan-size-fields-and-outline-shapes.md, section 11):
+               all the same, or in steps or smoothly around places on the wall. -->
+          <section class="rail-section tess-section" data-section="sizes">
             <div class="section-index">05</div>
+            <div class="section-body">
+              <h2>Tile sizes</h2>
+              <p class="section-copy">Where the tiles are biggest, and how they get smaller.</p>
+              <!-- The folded heading's line, kept by tessellations.js and read by studio-controls.js. -->
+              <span id="tessSizesSummary" hidden></span>
+              <fieldset class="segmented tess-sizes-control" id="tessTileSizesControl" aria-label="Tile sizes" title="All the same cuts the wall into tiles of one size. In steps keeps the tiles in the places you put on the wall whole, and splits the tiles further out into four smaller tiles, then four again. Smoothly makes the tiles biggest in the places and smaller little by little further out, each standing on one of its own edges at its own angle. Across and Up under Tiles set the biggest tiles.">
+                <label><input type="radio" name="tessTileSizes" value="same" checked><span>All the same</span></label>
+                <label><input type="radio" name="tessTileSizes" value="steps"><span>In steps</span></label>
+                <label><input type="radio" name="tessTileSizes" value="smooth"><span>Smoothly</span></label>
+              </fieldset>
+              <div class="tess-steps" id="tessStepsGroup" hidden>
+                <p class="field-hint" id="tessStepsHint" aria-live="polite">Click the wall where the biggest tiles go. Tiles further out split into smaller ones.</p>
+                <!-- Place 1 | Place 2 | Add place, kept by tessellations.js. -->
+                <div class="preset-row tess-place-chips" id="tessPlaceChips" role="group" aria-label="Places" hidden></div>
+                <div class="control-grid two-up">
+                  <label class="field" id="tessPointAcrossField" for="tessPointAcross" title="Where the biggest tiles go: how far the point is from the wall's left edge, after firing. Drag the dot on the wall, or type a distance."><span>Point across (mm)</span><input id="tessPointAcross" type="number" min="0" step="1" data-unit="mm"></label>
+                  <label class="field" id="tessPointUpField" for="tessPointUp" title="Where the biggest tiles go: how far the point is up from the wall's bottom edge, after firing. Drag the dot on the wall, or type a distance."><span>Point up (mm)</span><input id="tessPointUp" type="number" min="0" step="1" data-unit="mm"></label>
+                  <label class="field" id="tessRingField" for="tessRing" title="How far out from the chosen place the tiles go from the biggest to the smallest, after firing: where the smallest tiles start in steps, or where tiles are small again when they change size smoothly. Drag the dashed circle round a dot, or the dashed line round a place, on the wall, or type a distance. It may reach past the wall."><span>Reach (mm)</span><input id="tessRing" type="number" min="1" step="1" data-unit="mm"></label>
+                  <label class="field" id="tessSizesField" for="tessSizes" title="How many sizes of tile the wall has, the biggest included. Each size is a quarter of the one before: half as wide and half as tall."><span>Sizes <button type="button" class="follow-chip" id="tessSizesFollow" aria-pressed="true" title="The most sizes whose smallest tiles still print, up to 4. Type a number to take over; click to follow again.">auto</button></span><input id="tessSizes" type="number" min="1" max="4" step="1"></label>
+                  <label class="field" id="tessSmallestField" for="tessSmallest" title="The width of the smallest tiles, after firing: the size tiles come back to beyond the Reach. Across and Up under Tiles set the biggest tiles, in the places." hidden><span>Smallest tile (mm) <button type="button" class="follow-chip" id="tessSmallestFollow" aria-pressed="true" title="Half as wide as the biggest tiles. Type a width to take over; click to follow again.">auto</button></span><input id="tessSmallest" type="number" min="1" step="1" data-unit="mm"></label>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <section class="rail-section tess-section" data-section="hanging">
+            <div class="section-index">06</div>
             <div class="section-body">
               <h2>Tile design</h2>
               <p class="section-copy">How each tile hangs on the wall.</p>
@@ -1302,6 +1349,8 @@
                 <label title="An experiment: each layer is one coil laid along the tile's face, back and forth in one unbroken line. Nothing checks whether it stands while it prints."><input type="radio" name="tessDesign" value="line"><span>One-line tile <small class="experimental-mark tess-experimental">experimental</small></span></label>
               </fieldset>
               <p class="field-hint" id="tessDesignHint">A groove along the back hooks over a wooden rail whose top edge is cut at 45°. One rail carries a whole row.</p>
+              <!-- What the design adds to how far the wall stands out (requested 2026-12-08). -->
+              <p class="field-hint" id="tessDesignStandOff" aria-live="polite" hidden></p>
               <!-- The folded heading's line, kept by tessellations.js and read by studio-controls.js. -->
               <span id="tessDesignSummary" hidden></span>
               <p class="field-hint tess-caution" id="tessDesignMadeFlat" role="status" hidden>These tiles are flat for now.</p>
@@ -1330,20 +1379,26 @@
                   <label class="field" title="How far the rail stands out from the wall. A 1 × 2 board screwed flat to the wall stands 19 mm out. The rail is not fired, so this is its real size."><span>Out from the wall (mm)</span><input id="tessRailThickness" type="number" value="19" step="0.5" data-unit="mm"></label>
                   <label class="field" title="How tall the rail is, from its bottom edge to its top edge. A 1 × 2 board screwed flat to the wall is 38 mm tall."><span>Up the wall (mm)</span><input id="tessRailHeight" type="number" value="38" step="0.5" data-unit="mm"></label>
                 </div>
-                <div class="control-grid">
+                <div class="control-grid two-up">
                   <label class="field" id="tessRailClearanceField" title="Room left around the rail inside the tile's groove after firing, so a tile still slides on when the clay has warped a little."><span>Room around it (mm)</span><input id="tessRailClearance" type="number" value="2" step="0.5" data-unit="mm"></label>
+                  <!-- Where the groove sits up each tile (requested 2026-12-08). -->
+                  <label class="field" id="tessRailUpField" for="tessRailUp" title="How far up each tile, from its bottom edge, the top edge of its rail sits, after firing. On auto, each row's rail sits where the most of its tiles and part tiles keep a groove: lower in a row the outline trims from above. Type a height to put every row's rail there."><span>Up the tile (mm) <button type="button" class="follow-chip" id="tessRailUpFollow" aria-pressed="true" title="Each row's rail where the most of its tiles keep a groove. Type a height to take over; click to follow again.">auto</button></span><input id="tessRailUp" type="number" min="0" step="0.5" data-unit="mm"></label>
                 </div>
-                <p class="field-hint" id="tessHangerNeeds" aria-live="polite" title="What this hanger needs, worked out from the rail, the room around it and the coil width: the least tile size after firing. A cleat's sloped hook needs a rail two and a half coils thick; on a thinner rail the hook's top is square and rests on the rail's top edge. When the tiles don't fit it, the tiles are made flat, and Warnings says why." hidden></p>
+                <p class="field-hint tess-caution" id="tessRailUpNote" role="status" hidden></p>
+                <p class="field-hint" id="tessHangerNeeds" aria-live="polite" title="What this hanger needs, worked out from the rail, the room around it and the coil width: the least tile size after firing. A cleat's sloped hook needs a rail two and a half coils thick; on a thinner rail the hook's top is square and rests on the rail's top edge. A taller rail needs a taller groove, and the tiles' height pays for it: the line names the tallest rail every tile that hangs keeps its hook on. When the tiles don't fit it, the tiles are made flat, and Warnings says why." hidden></p>
               </div>
               <!-- A one-line tile's brackets (requested 2026-12-07). -->
               <div class="tess-brackets" id="tessBracketsGroup" hidden>
                 <label class="tess-bracket-check" id="tessBracketsRow" title="Two short upright walls, one at each end of the tile, laid in the same line as its face. They help the tile stand while it prints. Once the tile is firm, wire them off."><input id="tessBrackets" type="checkbox" checked><span>Brackets to wire off</span></label>
                 <label class="field" id="tessBracketLengthField" title="How far each bracket runs straight back from the face, after firing. Longer brackets stand steadier and take more clay to wire off."><span>Bracket length (mm)</span><input id="tessBracketLength" type="number" value="30" min="5" max="150" step="1" data-unit="mm"></label>
               </div>
-              <p class="field-hint tess-caution" id="tessShrinkageCaution" role="status" hidden>With shrinkage at 0 the hook on the back fires too small for the rail. Enter your clay's shrinkage under Wall before you print.</p>
+              <p class="field-hint tess-caution" id="tessShrinkageCaution" role="status" hidden>With shrinkage at 0 the hook on the back fires too small for the rail. Save a test bar beside Clay shrinkage under Wall, or type your clay's shrinkage.</p>
               <div class="control-grid">
-                <label class="field" id="tessBodyDepthField" for="tessBodyDepth" title="How far the lowest part of a tile's face stands off the wall, after firing. The relief is added on top of it. It starts at the depth this tile design is drawn for."><span>Tile depth (mm) <button type="button" class="follow-chip" id="tessBodyDepthFollow" aria-pressed="true" title="The depth this tile design is drawn for. Type a depth to take over; click to follow again.">auto</button></span><input id="tessBodyDepth" type="number" min="1" step="0.5" data-unit="mm"></label>
+                <label class="field" id="tessBodyDepthField" for="tessBodyDepth" title="How far the plain face stands off the wall, after firing. The relief stands above it; Weaves and Images move it in and out. It starts at the least that prints: the face's coil beside the back's; a coil further out on a flat tile with its edge closed or something inside, so there is room for it; and two on a flat wall cut to an outline, so the narrow tips of its cut tiles have room for a ring of clay."><span>Tile depth (mm) <button type="button" class="follow-chip" id="tessBodyDepthFollow" aria-pressed="true" title="The least that prints. Type a depth to take over; click to follow again.">auto</button></span><input id="tessBodyDepth" type="number" min="1" step="0.5" data-unit="mm"></label>
+                <label class="field" id="tessStandOutField" for="tessStandOut" title="The most the wall may stand out from the wall it hangs on, after firing, at the furthest point of any tile's face. Left blank, it stands out as far as its Weaves and Images ask. Typed, the wall's Weaves and Images are pressed in proportion, on this wall only, so the furthest point fits; their Amplitudes keep the numbers you set, and Mesh Mode's are not changed."><span>Stands out at most (mm)</span><input id="tessStandOut" type="number" min="0" step="0.5" data-unit="mm" placeholder="as set"></label>
               </div>
+              <!-- What holds the wall at its depth (requested 2026-12-08). -->
+              <p class="field-hint" id="tessDepthLeast" aria-live="polite" hidden></p>
               <!-- Which edge a tile stands on while it prints (requested 2026-12-07). -->
               <p class="control-label tess-edge-label" id="tessStandOnLabel">Prints standing on</p>
               <fieldset class="segmented tess-edge-control" id="tessStandOnControl" aria-labelledby="tessStandOnLabel" title="The edge of the tile that stands on the printer. It decides which way the relief leans while the tile prints, and which way the coil lines run on the wall: on the bottom or top edge they run across the wall.">
@@ -1352,6 +1407,15 @@
                 <label><input type="radio" name="tessStandOn" value="right"><span>Right edge</span></label>
                 <label><input type="radio" name="tessStandOn" value="top"><span>Top edge</span></label>
               </fieldset>
+              <!-- Every other tile or row on the edge a quarter turn from the chosen one (requested 2026-12-08). -->
+              <p class="control-label tess-edge-label" id="tessAlternateLabel">Alternate the edge it stands on</p>
+              <fieldset class="segmented tess-alternate-control" id="tessAlternateControl" aria-labelledby="tessAlternateLabel" title="Every other tile, or every other row, stands on the edge a quarter turn from the one chosen above, so its coil lines run the other way on the wall: texture from the coil itself, with nothing added to the wall's depth. Each tile is built and checked on its own edge.">
+                <label><input type="radio" name="tessAlternate" value="off" checked><span>Off</span></label>
+                <label><input type="radio" name="tessAlternate" value="tiles"><span>Every other tile</span></label>
+                <label><input type="radio" name="tessAlternate" value="rows"><span>Every other row</span></label>
+              </fieldset>
+              <p class="field-hint" id="tessAlternateHint" hidden>Part tiles stand on a straight side of their own.</p>
+              <div class="tess-alternate-lines" id="tessAlternateLines" role="status" hidden></div>
               <details class="advanced-controls" id="tessRailAdvanced">
                 <summary>Advanced</summary>
                 <div class="control-grid">
@@ -1361,18 +1425,55 @@
             </div>
           </section>
 
+          <!-- Mesh Mode's own Inside, Vase mode and Supports, holding this wall's own values (requested 2026-12-08). -->
+          <section class="rail-section tess-section" data-section="inside">
+            <div class="section-index">07</div>
+            <div class="section-body">
+              <h2>Inside each tile</h2>
+              <p class="section-copy">What each tile's print file lays inside it. These are this wall's own, apart from any pot's in Mesh Mode.</p>
+              <!-- The folded heading's line, kept by tessellations.js and read by studio-controls.js. -->
+              <span id="tessInsideSummary" hidden>Hollow · open edges</span>
+              <p class="field-hint" id="tessInsideOneLine" hidden>A one-line tile is one open line on every layer: it has nothing to close or fill, and nothing for supports or one unbroken line to hold. Choose another tile design to set these.</p>
+              <div class="tess-inside-host" id="tessInsideHost"></div>
+              <label class="switch-row" id="tessSupportsRow" title="Extra clay laid round each tile as it prints, under the parts that lean out. Turned on, Mesh Mode's Supports controls open below, holding this wall's own settings."><span><strong id="tessSupportsWord">Supports · off</strong><small id="tessSupportsHint">Most tiles stand without them.</small></span><input id="tessSupports" type="checkbox" role="switch" aria-describedby="tessSupportsHint"></label>
+              <div class="tess-supports-host" id="tessSupportsHost" hidden></div>
+            </div>
+          </section>
+
           <section class="rail-section tess-section" data-section="weaves">
-            <div class="section-index">06</div>
+            <div class="section-index">08</div>
             <div class="section-body">
               <h2>Weaves and Images</h2>
               <p class="section-copy">Lay Mesh Mode's Weaves and Images on the wall's face. They run on from tile to tile.</p>
               <label class="switch-row" id="tessPatternRow" title="Lays the Weaves and Images below on the face of every tile, as one pattern over the whole wall. Waves run up each tile, and Twist steps them across it layer by layer: at Twist 0 the ridges run level along the wall. An Image hangs upright, and its Position starts from the middle of the wall. Skip layers and the fades count each tile's own layers. The same Weaves and Images are Mesh Mode's: a change here shows there too."><span><strong>Weaves and Images</strong><small id="tessPatternHint">Off: the wall prints as the relief alone.</small></span><input id="tessPattern" type="checkbox" role="switch"></label>
+              <!-- Each Weave's and each Image's own choice (requested 2026-12-09):
+                   across the wall, or the same on every tile. Each sits under
+                   its picker in the lent Pattern and Images panels while the
+                   wall shows them, and waits here otherwise. -->
+              <div class="tess-term-lay-home" id="tessTermLayHome" hidden>
+                <div class="tess-lay" id="tessWeaveLay" hidden>
+                  <fieldset class="segmented tess-lay-control" id="tessWeaveLayControl" aria-label="How this Weave is laid on the wall" title="Across the wall lays this Weave over the whole wall, so it is different on every tile. The same on every tile nudges it a little, so it repeats every tile and the gap beside it: whole tiles of one size come out the same and share one print file, and it still meets at the joints. The boxes keep your numbers.">
+                    <label><input type="radio" name="tessWeaveLay" value="across" checked><span>Across the wall</span></label>
+                    <label><input type="radio" name="tessWeaveLay" value="same"><span>The same on every tile</span></label>
+                  </fieldset>
+                  <p class="field-hint" id="tessWeaveLayHint" role="status" hidden></p>
+                  <p class="field-hint" id="tessWeaveLayFiles" hidden></p>
+                </div>
+                <div class="tess-lay" id="tessImageLay" hidden>
+                  <fieldset class="segmented tess-lay-control" id="tessImageLayControl" aria-label="How this Image is laid on the wall" title="Across the wall lays this Image over the whole wall, so it is different on every tile. The same on every tile fits it to every tile and the gap beside it: whole tiles of one size come out the same and share one print file, and a repeated Image still meets at the joints. The boxes keep your numbers.">
+                    <label><input type="radio" name="tessImageLay" value="across" checked><span>Across the wall</span></label>
+                    <label><input type="radio" name="tessImageLay" value="same"><span>The same on every tile</span></label>
+                  </fieldset>
+                  <p class="field-hint" id="tessImageLayHint" role="status" hidden></p>
+                  <p class="field-hint" id="tessImageLayFiles" hidden></p>
+                </div>
+              </div>
             </div>
           </section>
           <div class="tess-pattern-host" id="tessPatternHost" hidden></div>
 
           <section class="rail-section tess-section" data-section="files">
-            <div class="section-index">07</div>
+            <div class="section-index">09</div>
             <div class="section-body">
               <h2>Files</h2>
               <p class="section-copy">One file for each tile, named for its place on the wall.</p>
@@ -1381,7 +1482,7 @@
                 <label><input type="radio" name="tessFileType" value="stl"><span>STL</span></label>
               </fieldset>
               <p class="field-hint" id="tessFileTypeHint">Both kinds hold the tile in millimetres, at the size it prints.</p>
-              <label class="switch-row" id="tessPrintFilesRow" title="Saves a print file beside every tile, ready for the printer. Each one is what Mesh Mode would make if you opened that tile and sliced it as it stands: your clay flow, your start, the interior and the rest come from Mesh Mode as it is set now. Weaves and Images are laid only when they are switched on for this wall."><span><strong>Print files</strong><small id="tessPrintFilesHint">One beside each tile, sliced the way Mesh Mode is set now.</small></span><input id="tessPrintFiles" type="checkbox" role="switch" checked></label>
+              <label class="switch-row" id="tessPrintFilesRow" title="Saves a print file beside every tile, ready for the printer. Each one is what Mesh Mode would make if you opened that tile and sliced it as it stands, with your printer, clay flow and start as Mesh Mode has them now. The wall keeps its own bottom, inside, supports and vase mode under Inside each tile, apart from any pot's, and they start hollow, with no bottom and no supports. Weaves and Images are laid only when they are switched on for this wall."><span><strong>Print files</strong><small id="tessPrintFilesHint">One beside each tile, inside as Inside each tile is set, with Mesh Mode's printer and start.</small></span><input id="tessPrintFiles" type="checkbox" role="switch" checked></label>
               <p class="field-hint tess-caution" id="tessPrintFilesCaution" role="status" hidden></p>
             </div>
           </section>
@@ -1390,7 +1491,7 @@
         <div class="slice-dock tess-slice-dock">
           <p class="tess-clay-readout" id="tessClayReadout" aria-live="polite" hidden></p>
           <div class="tess-save-into">
-            <label class="field" title="The folder the tiles are saved into. Clayline makes a new folder inside it for each wall, so two sets of tiles never mix."><span>Save into</span><input id="tessFolder" type="text" spellcheck="false" autocomplete="off" autocapitalize="off"></label>
+            <label class="field" title="The folder the tiles are saved into. Clayline makes a new folder inside it for each wall, so two sets of tiles never mix."><span>Save into</span><input id="tessFolder" type="text" spellcheck="false" autocomplete="off" autocapitalize="off" data-text-undo></label>
             <button class="secondary-button compact-button" id="tessChooseFolder" type="button" title="Pick the folder the tiles are saved into." hidden>Choose…</button>
           </div>
           <button class="primary-button" id="tessSaveAllButton" type="button" disabled title="Writes every tile's file into a new folder, and its print file beside it when Print files is on, with a picture of the wall and a sheet that maps the tiles.">
@@ -1409,9 +1510,9 @@
             <strong id="tessPreviewTitle">No relief loaded</strong>
           </div>
           <div class="tabs tess-view-tabs" id="tessViewTabs" role="tablist" aria-label="Wall preview">
-            <button id="tessWallTab" class="tab is-active" type="button" role="tab" aria-selected="true" aria-controls="tessWallState" tabindex="0" data-tess-look="wall" title="The wall as a flat picture, with each tile and its name. Click a tile to pick it.">Wall</button>
-            <button id="tess3dTab" class="tab" type="button" role="tab" aria-selected="false" aria-controls="tess3dState" tabindex="-1" data-tess-look="3d" title="The whole wall in the round. Drag to turn it, scroll to zoom, right-drag or shift-drag to slide it. Double-click returns it to the view it opened with.">3D</button>
-            <button id="tessOutlineTab" class="tab" type="button" role="tab" aria-selected="false" aria-controls="tessOutlineState" tabindex="-1" data-tess-look="outline" title="The wall's outline as a line of points you can shape: click the line to add a point, drag a point to move it, and double-click a point or press Delete to take it away.">Outline</button>
+            <button id="tessWallTab" class="tab is-active" type="button" role="tab" aria-selected="true" aria-controls="tessWallState" tabindex="0" data-tess-look="wall" title="The wall as a flat picture, with each tile and its name. Click a tile to pick it. Scroll or pinch to zoom in, drag to slide it, and double-click to see it whole.">Wall</button>
+            <button id="tess3dTab" class="tab" type="button" role="tab" aria-selected="false" aria-controls="tess3dState" tabindex="-1" data-tess-look="3d" title="The whole wall in the round. Drag to turn it, scroll to zoom, right-drag or shift-drag to slide it. Double-click returns it to the view it opened with. Zoomed in close, each layer shows as it prints.">3D</button>
+            <button id="tessOutlineTab" class="tab" type="button" role="tab" aria-selected="false" aria-controls="tessOutlineState" tabindex="-1" data-tess-look="outline" title="The wall's outline: a line of points you can shape, and rings, boxes and polygons that join it where they overlap.">Outline</button>
           </div>
           <div class="preview-actions">
             <span class="nominal-chip tess-status-chip" id="tessResponseState">Empty</span>
@@ -1425,6 +1526,7 @@
             <div class="empty-actions">
               <button class="secondary-button" id="tessEmptyChooseButton" type="button" title="Choose a 3D model to be the relief, or a picture to lay on a blank wall as an Image.">Choose a relief…</button>
               <button class="secondary-button" id="tessEmptyBlankButton" type="button" title="Start a wall with no sculpture on it: a flat face at the size and number of tiles you choose, ready for Weaves and Images.">New blank relief</button>
+              <button class="secondary-button" id="tessEmptyOpenProjectButton" type="button" title="Open a wall saved with Save project, as it was saved.">Open project…</button>
             </div>
           </div>
           <div class="weave-loading-state tess-loading-state" id="tessLoadingState" role="status" aria-live="polite" hidden>
@@ -1439,11 +1541,21 @@
             <ul class="tess-problem-list" id="tessProblemList"></ul>
           </div>
           <div class="tess-wall-state" id="tessWallState" role="tabpanel" aria-labelledby="tessWallTab" hidden>
+            <div class="tess-outline-tools tess-wall-tools" id="tessWallTools" role="group" aria-label="Places for the biggest tiles" hidden>
+              <!-- Tiles | Dot | Ring | Box | Polygon | Shape and their tray, built by tess-shapes.js. -->
+              <div class="tess-shape-strip" id="tessWallShapes"></div>
+            </div>
             <div class="tess-wall" id="tessWall">
+              <!-- The view shows the sheet, enlarged and slid while zoomed in (requested 2026-12-09). -->
+              <div class="tess-wall-view" id="tessWallView"><div class="tess-wall-sheet" id="tessWallSheet">
               <img id="tessWallPicture" alt="The wall as it will print">
+              <img class="tess-wall-part" id="tessWallPart" alt="" hidden>
               <div class="tess-wall-grid" id="tessWallGrid" role="group" aria-label="Tiles on the wall" tabindex="0"></div>
+              <div class="tess-place-notes" id="tessPlaceNotes" aria-live="polite" hidden></div>
+              </div></div>
               <p class="tess-turn-caption" id="tessTurnCaption" hidden></p>
             </div>
+            <p class="tess-outline-hint tess-wall-says" id="tessWallSays" role="status" aria-live="polite" hidden></p>
             <div class="transient-stamp" id="tessWorking" role="status" aria-live="polite" hidden><span>Working…</span></div>
           </div>
           <div class="tess-3d-state" id="tess3dState" role="tabpanel" aria-labelledby="tess3dTab" hidden>
@@ -1458,9 +1570,21 @@
           </div>
           <div class="tess-outline-state" id="tessOutlineState" role="tabpanel" aria-labelledby="tessOutlineTab" hidden>
             <div class="tess-outline-tools" id="tessOutlineTools" role="group" aria-label="Shape the outline">
-              <button class="secondary-button compact-button" id="tessOutlineOval" type="button" title="Start the outline again as an oval through a few points, smoothly curved, filling the wall's width and height.">Start from an oval</button>
-              <button class="secondary-button compact-button" id="tessOutlineCurrent" type="button" title="Start the drawn outline from the outline the wall has now: its rectangle's corners, its oval, or the sculpture's own outline.">Start from this outline</button>
-              <button class="secondary-button compact-button" id="tessOutlineSvgButton" type="button" title="Use a shape from an SVG file as the outline: its largest closed shape, scaled to fit the wall and centred on it.">Load an SVG shape…</button>
+              <!-- Points | Ring | Box | Polygon and their tray, built by tess-shapes.js. -->
+              <div class="tess-shape-strip" id="tessOutlineShapes"></div>
+              <!-- What a shape made here does (requested 2026-12-08): joins the outline, or cuts an opening that never stretches. -->
+              <fieldset class="segmented tess-outline-cut" id="tessOutlineCut" aria-label="What a shape does" title="Adds to the wall joins a shape to a drawn outline. Cuts an opening makes a hole in the wall, such as for a switch, a socket or a window: it keeps its size in millimetres when the wall is retyped.">
+                <label><input type="radio" name="tessOutlineCut" value="adds" checked><span>Adds to the wall</span></label>
+                <label><input type="radio" name="tessOutlineCut" value="cuts"><span>Cuts an opening</span></label>
+              </fieldset>
+              <div class="tess-shape-menu-wrap tess-outline-start">
+                <button class="secondary-button compact-button" id="tessOutlineStart" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="tessOutlineStartMenu" title="Start the outline again, its shapes too: as an oval, from the outline the wall has now, or from a shape in an SVG file.">Start from<span class="draw-tray-caret" aria-hidden="true">▾</span></button>
+                <div class="tess-shape-menu" id="tessOutlineStartMenu" role="menu" hidden>
+                  <button id="tessOutlineOval" type="button" role="menuitem" title="Start the outline again as an oval through a few points, smoothly curved, filling the wall's width and height.">An oval</button>
+                  <button id="tessOutlineCurrent" type="button" role="menuitem" title="Start the drawn outline from the outline the wall has now: its rectangle's corners, its oval, or the sculpture's own outline.">This outline</button>
+                  <button id="tessOutlineSvgButton" type="button" role="menuitem" title="Use a shape from an SVG file as the outline: its largest closed shape, scaled to fit the wall and centred on it.">An SVG shape…</button>
+                </div>
+              </div>
               <input id="tessOutlineSvgInput" type="file" accept=".svg,image/svg+xml" hidden>
               <label class="tess-outline-smooth" title="Smooth curves the line through every point. Off, the points are joined by straight lines."><input id="tessOutlineSmooth" type="checkbox" role="switch"><span>Smooth</span></label>
             </div>
@@ -1496,17 +1620,29 @@
           <div class="metric"><span>One tile, fired</span><strong id="tessStatTileFired">—</strong></div>
           <div class="metric"><span>One tile, printed</span><strong id="tessStatTilePrinted">—</strong></div>
           <div class="metric"><span>Relief depth, fired</span><strong id="tessStatRelief">—</strong></div>
-          <div class="metric"><span>Tile depth, fired</span><strong id="tessStatDepth">—</strong></div>
+          <!-- The wall to the furthest point of the face (requested 2026-12-08). -->
+          <div class="metric tess-stand-off" title="How far the wall stands out from the wall it hangs on, after firing, at the furthest point of any tile's face: the back, then the Weaves' and Images' deepest press and highest push, then the relief."><span>Stands out from the wall, fired</span><strong id="tessStatDepth">—</strong><small id="tessStatBack"></small></div>
         </section>
         <section class="tess-tile-card" id="tessTileCard" aria-labelledby="tessTileName" hidden>
           <div class="subheading"><h3 id="tessTileName">Pick a tile</h3><span id="tessTilePlace"></span></div>
           <p class="field-hint" id="tessTileHint">Click a tile on the wall to print it or save its file.</p>
           <p class="field-hint" id="tessTileEdge" aria-live="polite"></p>
+          <p class="field-hint" id="tessTileClay" aria-live="polite" hidden title="This tile's wet clay, at 1.8 g per cm³, and how long it prints. The clay pushed out before it starts is not counted."></p>
           <p class="field-hint tess-tile-sag-note" id="tessTileSag" aria-live="polite" hidden></p>
+          <p class="field-hint" id="tessTileGroup" aria-live="polite" hidden title="Tiles that are the same share one print file, marked with its letter on the wall and the sheet. Print it once for each of them."></p>
+          <!-- Each of the wall's Weaves and Images, on or off for this tile
+               alone (requested 2026-12-09). -->
+          <div class="tess-tile-terms" id="tessTileTerms" hidden>
+            <div class="tess-tile-term-list" id="tessTileTermList" role="group" aria-label="This tile's Weaves and Images" title="Switch a Weave or an Image off or on for this tile alone. Every other tile keeps the wall's."></div>
+            <p class="field-hint" id="tessTileOwn" hidden>This tile has settings of its own.</p>
+            <button class="secondary-button compact-button" id="tessTileWallSettings" type="button" hidden title="Gives this tile the wall's Weaves and Images again, as every other tile has them.">Use the wall's settings</button>
+          </div>
           <div class="tess-tile-actions">
             <button class="secondary-button compact-button" id="tessOpenTileButton" type="button" disabled title="Opens this tile in Mesh Mode at its true size, ready to slice and print.">Open in Mesh Mode</button>
             <button class="secondary-button compact-button" id="tessSaveTileButton" type="button" disabled title="Saves the file for this one tile.">Save this tile…</button>
           </div>
+          <!-- A tile left out leaves a gap: no file, no clay (requested 2026-12-08). -->
+          <button class="secondary-button compact-button tess-leave-tile" id="tessLeaveTileButton" type="button" disabled title="Leaves a gap where this tile is: it gets no file and no clay, and keeps its name. Delete does the same.">Leave this tile out</button>
           <p class="field-hint" id="tessTileStatus" role="status" aria-live="polite"></p>
         </section>
         <section class="warning-section" id="tessWarningSection" hidden>
@@ -1544,7 +1680,7 @@
         </header>
         <p class="field-hint" id="weaveImageGalleryDescription">Middle gray keeps the wall. Light pushes out; dark pulls in.</p>
         <div class="image-gallery-tools">
-          <label class="field image-gallery-search"><span>Search images</span><input id="weaveImageGallerySearch" type="search" placeholder="Name or number" autocomplete="off" spellcheck="false" aria-controls="weaveImageGalleryGrid"></label>
+          <label class="field image-gallery-search"><span>Search images</span><input id="weaveImageGallerySearch" type="search" placeholder="Name or number" autocomplete="off" spellcheck="false" aria-controls="weaveImageGalleryGrid" data-text-undo></label>
           <div class="preset-row image-gallery-filters" role="group" aria-label="Image family">
             <button type="button" class="is-active" data-image-gallery-filter="all" aria-pressed="true">All images</button>
             <button type="button" data-image-gallery-filter="paisley" aria-pressed="false">Paisleys</button>
@@ -1587,6 +1723,7 @@
     <script src="/static/viewport3d.js" defer></script>
     <script src="/static/weave.js" defer></script>
     <script src="/static/tess-view3d.js" defer></script>
+    <script src="/static/tess-shapes.js" defer></script>
     <script src="/static/tessellations.js" defer></script>
     <script src="/static/studio-controls.js" defer></script>
   </body>

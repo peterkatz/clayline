@@ -169,10 +169,22 @@ def test_the_page_starts_from_the_tile_makers_own_defaults(
     body = answer.json()
     assert body["schema"] == "clayline.ui.tessellations-defaults.v1"
 
-    # Every number of a job but the two its Weaves and Images work out.
-    fields = [f for f in dataclasses.fields(rt.TileJob) if not f.name.startswith("swing_")]
+    # Every number of a job but the two its Weaves and Images work out, and
+    # the share Stands out at most presses them to (worked out, 2026-12-08).
+    fields = [
+        f
+        for f in dataclasses.fields(rt.TileJob)
+        if not f.name.startswith("swing_") and f.name != "pressed"
+    ]
     job = {"wall_width_mm": 600, "columns": 6, "rows": 3}
-    job.update({f.name: f.default for f in fields if f.default is not dataclasses.MISSING})
+    # A tuple, such as each Weave's choice, comes as a list.
+    job.update(
+        {
+            f.name: list(f.default) if isinstance(f.default, tuple) else f.default
+            for f in fields
+            if f.default is not dataclasses.MISSING
+        }
+    )
     assert body["job"] == job
     assert list(body["job"]) == [f.name for f in fields]
 
@@ -409,8 +421,17 @@ def test_a_plan_draws_the_wall_with_its_top_row_first(client: TestClient) -> Non
         pytest.param(
             {"joint_mm": -1}, ["Gap between tiles must be between 0 and 50 mm."], id="gap-below-0"
         ),
+        # The box takes the planner's range: anything under 50% (requested
+        # 2026-12-08).
         pytest.param(
-            {"shrinkage_percent": 31}, ["Clay shrinkage must be between 0 and 30%."], id="shrinkage"
+            {"shrinkage_percent": 50},
+            ["Clay shrinkage must be from 0 to under 50%."],
+            id="shrinkage",
+        ),
+        pytest.param(
+            {"shrinkage_percent": -0.5},
+            ["Clay shrinkage must be from 0 to under 50%."],
+            id="shrinkage-below-0",
         ),
         pytest.param(
             {"relief_depth_mm": 1001},
@@ -1882,8 +1903,10 @@ def test_the_plan_says_about_how_much_clay_the_wall_takes_and_how_long_it_prints
         "per_tile",
     }
     assert clay["tiles"] == plain["facts"]["tiles"] == 4 and clay["solid_inside"] is False
-    assert [len(row) for row in clay["per_tile"]] == [len(row) for row in plain["names"]]
-    every = [tile for row in clay["per_tile"] for tile in row]
+    # Each tile's figures by its name, in the order its files are written
+    # (requested 2026-12-08).
+    assert list(clay["per_tile"]) == [name for row in plain["names"] for name in row]
+    every = list(clay["per_tile"].values())
     assert clay["volume_mm3"] == pytest.approx(sum(tile["volume_mm3"] for tile in every))
     assert clay["print_seconds"] == pytest.approx(sum(tile["print_seconds"] for tile in every))
     assert clay["wet_weight_g"] == pytest.approx(clay["volume_mm3"] / 1000 * 1.8)
@@ -1944,10 +1967,23 @@ def test_a_save_adds_up_the_clay_and_printing_time_its_print_files_say(
             "wet_weight_g": 0.54,
             "print_seconds": 30.0,
         },
+        # A finished save gives each print file's own figures by its tile's
+        # name, for the tile's card (requested 2026-12-08).
+        "per_tile": {
+            name: {
+                "volume_mm3": volume,
+                "wet_weight_g": pytest.approx(volume * 0.0018),
+                "print_seconds": seconds,
+            }
+            for name, (volume, seconds) in figures.items()
+        },
     }
     sheet = (Path(started["folder"]) / status["sheet"]).read_text(encoding="utf-8")
     assert "<h2>Clay and printing time</h2>" in sheet
     assert "Wet clay, the 3 tiles that have a print file" in sheet
+    # The sheet's list of every tile gives each print file's own time and clay.
+    each = sheet.split("<h2>Each tile</h2>", 1)[1].split("</table>", 1)[0]
+    assert "<tr><th>r01c02</th>" in each and "<td>less than a minute</td>" in each
 
 
 @pytest.mark.parametrize(

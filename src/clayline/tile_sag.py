@@ -4,29 +4,39 @@ A tile prints standing on an edge, layer by layer.  Where its face, the
 relief with the wall's Weaves and Images laid on it, sets a coil further from
 the coil below it than the clay can hold, the coil is laid partly over
 nothing and may sag or droop.  Mesh Mode's own check says so of a print file
-(clayline.weave_analysis.analyze_overhang): it compares each point of a layer
-with the same point of the layer below, and warns where they are further
-apart than the coil less the overlap the pattern asks of it.
+(clayline.weave_analysis.analyze_overhang): it measures each point of a layer
+from the nearest clay of the layer below, and warns where that is further
+than the coil less the overlap the pattern asks of it.
 
-This module measures the same on the wall as it is planned, tile by tile and
-layer by layer, from the coil's middle the wall's picture is drawn from, so a
-tile is named here when its print file would carry that warning.  It is read
-at the same places along each layer as the picture, a millimetre or so apart,
-and at the same point of each layer, so it is the same measure the print file
-takes wherever the layers keep their length.
+This module measures the wall as it is planned, tile by tile and layer by
+layer, from the coil's middle the wall's picture is drawn from, read at the
+same places along each layer as the picture, a millimetre or so apart.  Each
+place of a layer is measured from the nearest clay of the layer below, along
+the layer and out from the wall together (requested 2026-12-08: a steep relief
+showed tiles red whose every coil lies on clay).  Where the face climbs
+steeply along a layer, the same place of the layer below can be many
+millimetres off while the coil below runs right beside it, so comparing the
+same place, as both checks did before, overstated the step there.  What is
+red is clay that really hangs over nothing: read off the print files
+(tests/test_tessellations_risk.py), the tiles named are those with a coil
+further from the nearest clay of the layer below than a coil holds.
+
+The clay of the layer below is all of it, as the print file lays it: the
+face, the tile's own back and the coil's turns between them at the tile's
+edges (found 2026-12-09: where a face presses in towards the back by more
+than half the room between them, the back's coil below is nearer than the
+face's, and the wall said the face stepped 8 mm where its print file, at the
+same least depth, measured the coil 5 mm from the back's coil).  The back
+never comes within a coil of the face, so it never saves a coil from sagging;
+it only makes the number said the one the print file says.  The turns can: a
+coil near a tile's end that lies on the turn below is not said to hang, as
+its print file does not say it.
 
 Read a millimetre or so apart, a step that peaks between two places is read a
 hair short, so within about 2% of the limit a print file can warn where the
 wall shows no red (measured 2026-12-08: a Skip layers Weave of Amplitude 4.03
 to 4.08 mm on a 5 mm coil, which the print file reads at its Amplitude and the
-wall a hair under the 4 mm limit).  Where a shaped piece's layers change
-length the print file's check also counts how far its samples slide along
-the layer, and the wall does not: it reads the step at the same place along
-the layer.  Kept so on purpose (decided 2026-12-08): on the hexagon wall in
-tests/test_tessellations_risk.py the pieces red are exactly those whose print
-files lay a coil further from the nearest clay of the layer below than a
-coil holds, and the one piece Mesh Mode's check also warns about lays every
-coil within 3.4 mm of the clay below.
+wall a hair under the 4 mm limit).
 """
 
 from __future__ import annotations
@@ -47,9 +57,9 @@ _OVERLAP = 0.2
 
 
 def sag_limit(coil_mm: float, pattern: Any | None) -> float:
-    """How far, printed, a coil may sit from the same point of the coil below
-    before Mesh Mode's own check says it loses the coil under it: the coil less
-    the overlap the pattern asks of it."""
+    """How far, printed, a coil may sit from the nearest clay of the coil below
+    before it loses the coil under it: the coil less the overlap the pattern
+    asks of it."""
 
     overlap = _OVERLAP if pattern is None else float(pattern.settings.overlap_fraction)
     return float(coil_mm) * (1.0 - overlap)
@@ -82,18 +92,64 @@ class SagMeter:
     def __init__(self, limit: float) -> None:
         self.limit = float(limit)
         self._tiles: dict[tuple[int, int], Sag] = {}
+        # The back of the tile :meth:`loop` is measuring, else None.
+        self._back: Any | None = None
 
-    def tile(self, key: tuple[int, int], face: FloatArray, inside: Any | None = None) -> None:
+    def loop(
+        self,
+        key: tuple[int, int],
+        face: FloatArray,
+        back: Any | None,
+        inside: Any | None = None,
+        spacing: float | None = None,
+    ) -> None:
+        """Measure one tile as :meth:`tile` does, from all the clay of the layer
+        below: ``back`` is the rest of each layer's loop of clay, the tile's
+        back as a line of (along, out) points, its coil's middle, along counted
+        from the first place and the same on every layer, or a number, a flat
+        back that far out along each layer's own clay.  The coil turns from
+        the back's ends to the face's at the ends of each layer's clay.  None
+        for a tile with no back, a one-line tile.  Taken only with
+        ``spacing``, which measures from the nearest clay."""
+
+        self._back = back
+        try:
+            self.tile(key, face, inside, spacing=spacing)
+        finally:
+            self._back = None
+
+    def tile(
+        self,
+        key: tuple[int, int],
+        face: FloatArray,
+        inside: Any | None = None,
+        spacing: float | None = None,
+    ) -> None:
         """Measure one tile: ``face`` is its coil's middle as it prints, [layer,
         place], out from the wall; ``inside``, if given, says which places
         each layer lays clay at, [layer, place].  A place is compared only
-        where both layers lay clay."""
+        where both layers lay clay.
+
+        ``spacing``, the places' distance apart along the layer in mm, makes
+        the measure the distance from each place of a layer to the nearest
+        clay of the layer below, along the layer and out from the wall
+        together (requested 2026-12-08: tiles of a steep relief were shown
+        red though every coil lies on clay).  Where the face climbs steeply
+        along a layer, the same place of the layer below can be far off while
+        the coil below runs right beside it; only clay further than the limit
+        from all of the layer below hangs over nothing.  Without it the same
+        place is compared."""
 
         face = np.asarray(face, dtype=np.float64)
         if face.shape[0] < 2:
             self._tiles[key] = Sag(0.0, 0, 0, 0)
             return
-        step = np.abs(np.diff(face, axis=0))
+        if spacing is not None and spacing > 0.0 and face.shape[1] > 1:
+            step = _nearest_below(face, inside, float(spacing), self.limit)
+            if self._back is not None:
+                step = np.minimum(step, _from_the_back(face, inside, float(spacing), self._back))
+        else:
+            step = np.abs(np.diff(face, axis=0))
         if inside is not None:
             both = np.asarray(inside[1:], dtype=bool) & np.asarray(inside[:-1], dtype=bool)
             step = np.where(both, step, 0.0)
@@ -110,6 +166,120 @@ class SagMeter:
         """Every tile measured, by (row, column) on the wall as it hangs."""
 
         return dict(self._tiles)
+
+
+def _nearest_below(
+    face: FloatArray, inside: Any | None, spacing: float, limit: float
+) -> FloatArray:
+    """For each place of each layer from the second, [layer - 1, place], how far
+    its coil's middle sits from the nearest point of the layer below's line,
+    along the layer and out from the wall: the layer below is a line through
+    its places, joined only where both ends lay clay.
+
+    Only clay within ``limit`` along the layer can be nearer than the limit,
+    so the line's pieces are looked at that far each way; past them the same
+    place's distance stands (it is never nearer than the truth)."""
+
+    count = face.shape[1]
+    lays = np.ones(face.shape, dtype=bool) if inside is None else np.asarray(inside, dtype=bool)
+    along = np.arange(count, dtype=np.float64) * spacing
+    above = face[1:]
+    below = face[:-1]
+    nearest = np.abs(above - below)
+    # Each piece of the layer below's line, from place j to place j + 1.
+    starts_out = below[:, :-1]
+    runs_out = below[:, 1:] - starts_out
+    joined = lays[:-1, :-1] & lays[:-1, 1:]
+    reach = int(np.ceil(limit / spacing)) + 1
+    for shift in range(-reach, reach):
+        # The piece starting ``shift`` places from each place of the layer above.
+        first = np.arange(count) + shift
+        usable = (first >= 0) & (first < count - 1)
+        if not usable.any():
+            continue
+        index = np.clip(first, 0, count - 2)
+        start_along = along[index]
+        start_out = starts_out[:, index]
+        run_out = runs_out[:, index]
+        here_along = along[None, :] - start_along[None, :]
+        here_out = above - start_out
+        # Where along the piece is nearest, clipped to its two ends.
+        length2 = spacing * spacing + run_out * run_out
+        t = np.clip((here_along * spacing + here_out * run_out) / length2, 0.0, 1.0)
+        gap = np.hypot(here_along - t * spacing, here_out - t * run_out)
+        ok = joined[:, index] & usable[None, :]
+        nearest = np.where(ok, np.minimum(nearest, gap), nearest)
+    return nearest
+
+
+def _from_segments(
+    point_along: FloatArray,
+    point_out: FloatArray,
+    start: tuple[Any, Any],
+    end: tuple[Any, Any],
+) -> FloatArray:
+    """How far each point is from a straight run of clay from ``start`` to
+    ``end`` (each an (along, out) pair of numbers or of arrays that broadcast
+    against the points)."""
+
+    run_along = end[0] - start[0]
+    run_out = end[1] - start[1]
+    here_along = point_along - start[0]
+    here_out = point_out - start[1]
+    length2 = run_along * run_along + run_out * run_out
+    t = np.clip(
+        (here_along * run_along + here_out * run_out) / np.maximum(length2, 1e-12), 0.0, 1.0
+    )
+    return np.hypot(here_along - t * run_along, here_out - t * run_out)
+
+
+def _from_the_back(face: FloatArray, inside: Any | None, spacing: float, back: Any) -> FloatArray:
+    """For each place of each layer from the second, [layer - 1, place], how far
+    its coil's middle sits from the layer below's back and the coil's turns
+    between that back and the face, along the layer and out from the wall
+    (``back`` as :meth:`SagMeter.loop` takes it)."""
+
+    count = face.shape[1]
+    lays = np.ones(face.shape, dtype=bool) if inside is None else np.asarray(inside, dtype=bool)
+    along = np.arange(count, dtype=np.float64) * spacing
+    above = face[1:]
+    below = face[:-1]
+    point_along = np.broadcast_to(along[None, :], above.shape)
+    nearest = np.full(above.shape, np.inf)
+    laid = lays[:-1]
+    anything = laid.any(axis=1)
+    # The first and last places each layer below lays clay at: the face's
+    # ends, where the coil turns to the back.
+    first = np.argmax(laid, axis=1)
+    last = count - 1 - np.argmax(laid[:, ::-1], axis=1)
+    rows = np.arange(len(below))
+    first_end = (along[first][:, None], below[rows, first][:, None])
+    last_end = (along[last][:, None], below[rows, last][:, None])
+    if np.ndim(back) == 0:
+        out = float(back)
+        back_first = (first_end[0], np.full_like(first_end[1], out))
+        back_last = (last_end[0], np.full_like(last_end[1], out))
+        pieces = [(back_first, back_last)]
+    else:
+        line = np.asarray(back, dtype=np.float64)
+        if len(line) == 0:
+            return nearest
+        back_first = (
+            np.full_like(first_end[0], line[0, 0]),
+            np.full_like(first_end[1], line[0, 1]),
+        )
+        back_last = (
+            np.full_like(last_end[0], line[-1, 0]),
+            np.full_like(last_end[1], line[-1, 1]),
+        )
+        pieces = [
+            ((line[j, 0], line[j, 1]), (line[j + 1, 0], line[j + 1, 1]))
+            for j in range(len(line) - 1)
+        ]
+    pieces += [(first_end, back_first), (back_last, last_end)]
+    for start, end in pieces:
+        nearest = np.minimum(nearest, _from_segments(point_along, above, start, end))
+    return np.where(anything[:, None], nearest, np.inf)
 
 
 def _plain(mm: float) -> str:

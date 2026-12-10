@@ -242,8 +242,12 @@ def test_leaning_brick_ends_land_on_their_outline_when_sliced() -> None:
 
 def test_leaning_bricks_warn_past_the_free_lean_and_are_refused_past_the_most() -> None:
     assert leaning(lean=38.0).warnings == ()
+    # Past the free lean the slanted ends hold the relief near them back only
+    # where it rises steeply there: the pins' gentle relief is not held back,
+    # so nothing is said (requested 2026-12-09: no false warnings; the line on
+    # a steep relief is tested in tests/test_tessellations_in_outlines.py).
     warned = leaning(lean=-44.0)
-    assert warned.ok and "softened" in warned.warnings[0]
+    assert warned.ok and not any("softened" in said for said in warned.warnings)
     # Leaning left: the top edge sits to the left of the bottom edge.
     (x0, _), _, _, (x3, _) = next(tile for tile in warned.tiles if not tile.part).outline
     assert x3 < x0

@@ -17,6 +17,7 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import dataclass, replace
+from functools import lru_cache
 from typing import Any
 
 import numpy as np
@@ -396,14 +397,17 @@ def _placed_face(
         push = share[:, np.newaxis] * np.array((0.0, 1.0))
     else:
         weight = np.where(out >= frame.floor - half, 1.0, 0.0)
+        turning = np.zeros(len(along), dtype=bool)
         for edge in (float(along.min()), float(along.max())):
             here = np.abs(along - edge) <= tolerance
+            turning |= here
             reach = float(out[here].max()) - half
             if reach > tolerance:
                 weight[here] = np.clip((out[here] - half) / reach, 0.0, 1.0)
             else:
                 weight[here] = 0.0
-        on_face = weight >= 1.0
+        # Read along the face alone, as _face reads it.
+        on_face = (weight >= 1.0) & ~turning
         room = float(out[on_face].min()) - frame.floor if on_face.any() else 0.0
         push = weight[:, np.newaxis] * np.array((0.0, 1.0))
     rise = float(ring.z) - low_z
@@ -452,16 +456,22 @@ def _face(
     # from the back to the face.  A sample there moves by its share of the way
     # out, so the edge stays straight as the face's end moves.
     tolerance = 1e-6
+    turning = np.zeros(len(up), dtype=bool)
     for edge in (float(up.min()), float(up.max())):
         here = np.abs(up - edge) <= tolerance
+        turning |= here
         reach = float(out[here].max()) - half
         if reach > tolerance:
             weight[here] = np.clip((out[here] - half) / reach, 0.0, 1.0)
         else:
             weight[here] = 0.0
     # The back's coil never comes nearer the face than the floor less a coil,
-    # so a face may come in as far as the floor and still lie beside it.
-    on_face = weight >= 1.0
+    # so a face may come in as far as the floor and still lie beside it.  The
+    # room is read along the face alone: the coil's turn down each edge runs
+    # back to the wall by its nature, and the slicer's sample nearest a corner
+    # may sit on the edge up to a sample's spacing short of the face, which
+    # would read as that much less room than the tile has.
+    on_face = (weight >= 1.0) & ~turning
     room = float(out[on_face].min()) - frame.floor if on_face.any() else 0.0
     return WallFace(
         along_mm=frame.bottom + up,
@@ -530,12 +540,545 @@ def pattern_swing(pattern: Pattern) -> tuple[float, float]:
     return inward, outward
 
 
+def pressed(pattern: Pattern, share: float) -> Pattern:
+    """``pattern`` with every Weave's and Image's Amplitude times ``share``.
+
+    How a wall's Weaves and Images are pressed to stand out no further than
+    the potter typed (requested 2026-12-08: Stands out at most).  The face
+    moves in and out in proportion to the Amplitudes, so the deepest press
+    and highest push are ``share`` of what they were.  A share of 1 is the
+    pattern itself.
+    """
+
+    if share == 1.0:
+        return pattern
+    share = max(0.0, float(share))
+    return replace(
+        pattern,
+        settings=replace(pattern.settings, amplitude=pattern.settings.amplitude * share),
+        extra_weaves=tuple(
+            replace(extra, amplitude=extra.amplitude * share) for extra in pattern.extra_weaves
+        ),
+        images=tuple(replace(image, amplitude=image.amplitude * share) for image in pattern.images),
+    )
+
+
 def _most(settings: Any) -> float:
     return max(1.0, float(settings.follow_lobes), float(settings.follow_coves))
 
 
+# How near the measure of a wall's swing (wall_swing) comes to the real
+# deepest press and highest push, in printed millimetres: never short of
+# them, and never more than this over beyond the allowances wall_swing lists
+# (Skip layers, fades, Wave depth on the relief's curves and the rise to the
+# rim at their fullest, an Image at its darkest and lightest in its box).
+# Those allowances can read well over.  A face with no curves, such as a
+# blank wall's, takes Wave depth on curves at 1, as it is laid there.
+SWING_TOLERANCE_MM = 0.02
+# How far across past the wall, or a tile's own samples, the measure reads, in
+# layers.  A layer's Weaves count it a few tenths of a layer from where its
+# Images read it, and Vase mode's climb carries it up to one layer further.
+_SWING_MARGIN_LAYERS = 3.0
+# The most pieces of the wall the measure starts from, and the most it ever
+# holds at once: past that it stops splitting and answers what it has, which
+# is never short of the real depth.
+_SWING_START_CELLS = 20_000
+_SWING_MOST_CELLS = 400_000
+_SWING_MOST_ROUNDS = 48
+
+
+@dataclass(frozen=True)
+class _SwingTerm:
+    """One Weave or one Image as the measure reads it.
+
+    ``factor`` is the least and the most one unit of its Amplitude is scaled
+    by anywhere on the wall: Skip layers and fades (0 to 1), Wave depth on the
+    relief's curves, and a weave's rise to the rim.  A weave's phase is
+    ``alpha * up + beta * across + gamma`` (``across`` counted as layers times
+    the layer height); an Image moves the face by between ``share[0]`` and
+    ``share[1]`` of its Amplitude inside ``box`` (across from, across to, up
+    from, up to: None for all of the wall) and not at all outside it.
+    """
+
+    kind: str
+    on: bool
+    amplitude: float
+    factor: tuple[float, float]
+    curve: tuple[Any, ...] = ()
+    nodes: Any = None
+    values: Any = None
+    alpha: float = 0.0
+    beta: float = 0.0
+    gamma: float = 0.0
+    share: tuple[float, float] = (0.0, 0.0)
+    box: tuple[float, float, float, float] | None = None
+
+
+@dataclass(frozen=True)
+class _SwingMeasure:
+    """A wall's measured swing, with the pieces it was measured on.
+
+    ``low`` holds, for each term and each piece of the wall, the least one unit
+    of the term's Amplitude moves the face there; ``high`` the most.  Each is
+    one partition of the measured region, so with any Amplitudes the least of
+    ``amplitudes @ low`` is never above the real deepest press, nor the most
+    of ``amplitudes @ high`` below the real highest push.
+    """
+
+    inward: float
+    outward: float
+    terms: tuple[_SwingTerm, ...]
+    low: Any
+    high: Any
+
+
+def _times(a: tuple[float, float], b: tuple[float, float]) -> tuple[float, float]:
+    products = (a[0] * b[0], a[0] * b[1], a[1] * b[0], a[1] * b[1])
+    return min(products), max(products)
+
+
+def _depth_on_curves(settings: Any, curves: bool = True) -> tuple[float, float]:
+    """The least and the most Wave depth on the relief's curves scales a weave by.
+
+    A face with no curves lays every Weave and Image at 1, whatever Wave
+    depth on curves is set to (clayline.wave.wall_face_has_curves).
+    """
+
+    if not curves:
+        return 1.0, 1.0
+    lobes, coves = float(settings.follow_lobes), float(settings.follow_coves)
+    return min(1.0, lobes, coves), max(1.0, lobes, coves)
+
+
+def _swing_terms(
+    pattern: Pattern, wall_w: float, wall_h: float, layer_mm: float, curves: bool = True
+) -> tuple[_SwingTerm, ...]:
+    """Every Weave (Weave 1 first, then each extra weave in its place) and
+    every Image, as :func:`clayline.wave.modulate_ring` moves a wall's face
+    with them.  ``curves`` is whether the face has curves for Wave depth on
+    curves to follow."""
+
+    from clayline.image_relief import image_relief_range, single_image_height_mm
+
+    settings = pattern.settings
+    rise = (0.0, float(settings.profile_top_accent)) if settings.profile_blend else (1.0, 1.0)
+    middle_up, middle_across = 0.5 * wall_h, 0.5 * wall_w
+    terms: list[_SwingTerm] = []
+    for view in pattern.weave_views():
+        own = view.settings
+        # A weave switched off prints nothing: its Amplitude counts as none
+        # (_amplitudes), and its own wave gives its slider's far end.
+        curve = view.wave
+        faded = bool(own.fade_in_layers or own.fade_out_layers)
+        sometimes = own.layer_skip_enabled or faded
+        factor = _times(
+            _times(rise, (0.0 if sometimes else 1.0, 1.0)), _depth_on_curves(own, curves)
+        )
+        turn = math.radians(own.rotate_deg)
+        wavelength = float(own.wavelength)
+        if own.rotate_deg == 0.0:
+            alpha, beta, gamma = 1.0 / wavelength, own.twist / layer_mm, 0.0
+        else:
+            alpha = math.cos(turn) / wavelength
+            beta = -math.sin(turn) / wavelength + own.twist / layer_mm
+            gamma = (
+                middle_up * (1.0 - math.cos(turn)) + middle_across * math.sin(turn)
+            ) / wavelength
+        terms.append(
+            _SwingTerm(
+                kind="weaves",
+                on=bool(own.wave_on),
+                amplitude=float(own.amplitude),
+                factor=factor,
+                curve=tuple(curve),
+                nodes=np.array([point.u for point in curve], dtype=np.float64),
+                values=np.array([point.value for point in curve], dtype=np.float64),
+                alpha=alpha,
+                beta=beta,
+                gamma=gamma,
+            )
+        )
+    for image in pattern.images:
+        low, high = image_relief_range(image)
+        own = image.settings
+        sometimes = own.layer_skip_enabled or bool(own.fade_in_layers or own.fade_out_layers)
+        factor = _times((0.0 if sometimes else 1.0, 1.0), _depth_on_curves(own, curves))
+        box = None
+        if image.placement != "repeat" and (image.source_id or image.data_base64):
+            # The Image's own box on the wall, as clayline.image_relief.
+            # evaluate_image places it, as the least rectangle holding it.
+            height = single_image_height_mm(image)
+            c, s = (
+                math.cos(math.radians(image.rotation_deg)),
+                math.sin(math.radians(image.rotation_deg)),
+            )
+            lean = math.tan(math.radians(image.skew_deg)) if image.skew_deg else 0.0
+            across, up = [], []
+            for u, v in ((0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)):
+                a, b = (u - 0.5) * image.width_mm, (v - 0.5) * height
+                x, vertical = c * a - s * b, s * a + c * b
+                x -= lean * vertical
+                across.append(x + (image.offset_around_deg / 360.0 + 0.5) * wall_w)
+                up.append(vertical + image.offset_height_mm + middle_up)
+            # A layer's Image is read a little across from where its Weaves
+            # count it, so the box is taken that much larger.
+            margin = _SWING_MARGIN_LAYERS * layer_mm
+            box = (min(across) - margin, max(across) + margin, min(up), max(up))
+        terms.append(
+            _SwingTerm(
+                kind="images",
+                on=bool(image.enabled) and image.amplitude > 0.0,
+                amplitude=float(image.amplitude),
+                factor=factor,
+                share=(min(0.0, low), max(0.0, high)),
+                box=box,
+            )
+        )
+    return tuple(terms)
+
+
+def _curve_span(term: _SwingTerm, start: FloatArray, end: FloatArray) -> tuple[Any, Any]:
+    """The least and the most a weave's wave is between two phases.
+
+    The wave is a shape-keeping cubic through its points, so between two of
+    them it never goes past either: the least and the most are at the two
+    ends or at a point between them.
+    """
+
+    ends = np.asarray(evaluate_curve(term.curve, np.concatenate((start, end))))
+    low = np.minimum(ends[: len(start)], ends[len(start) :])
+    high = np.maximum(ends[: len(start)], ends[len(start) :])
+    for node, value in zip(term.nodes, term.values, strict=True):
+        inside = node + np.ceil(start - node) <= end
+        low = np.where(inside & (value < low), value, low)
+        high = np.where(inside & (value > high), value, high)
+    whole = end - start >= 1.0
+    if whole.any():
+        low[whole] = float(term.values.min())
+        high[whole] = float(term.values.max())
+    return low, high
+
+
+def _unit_bounds(factor: tuple[float, float], low: Any, high: Any, *, most: bool) -> Any:
+    """The least (or the most) one unit of Amplitude gives, the factor anywhere in its span."""
+
+    products = (factor[0] * low, factor[0] * high, factor[1] * low, factor[1] * high)
+    return np.maximum.reduce(products) if most else np.minimum.reduce(products)
+
+
+def _piece_units(
+    terms: tuple[_SwingTerm, ...],
+    left: FloatArray,
+    bottom: FloatArray,
+    width: float,
+    height: float,
+    *,
+    most: bool,
+) -> FloatArray:
+    """For each term, the least (or most) one unit of it moves the face on each piece.
+
+    Pieces span ``width`` across and ``height`` up from their ``left`` and
+    ``bottom``.
+    """
+
+    units = np.zeros((len(terms), len(left)), dtype=np.float64)
+    for row, term in enumerate(terms):
+        if term.kind == "weaves":
+            middle = term.alpha * (bottom + 0.5 * height) + term.beta * (left + 0.5 * width)
+            middle = middle + term.gamma
+            reach = 0.5 * (abs(term.alpha) * height + abs(term.beta) * width)
+            low, high = _curve_span(term, middle - reach, middle + reach)
+            units[row] = _unit_bounds(term.factor, low, high, most=most)
+        else:
+            value = _times(term.factor, term.share)[1 if most else 0]
+            if term.box is None:
+                units[row] = value
+            else:
+                a0, a1, u0, u1 = term.box
+                inside = (left <= a1) & (left + width >= a0) & (bottom <= u1)
+                inside &= bottom + height >= u0
+                units[row] = np.where(inside, value, 0.0)
+    return units
+
+
+def _point_units(
+    terms: tuple[_SwingTerm, ...], across: FloatArray, up: FloatArray, *, most: bool
+) -> FloatArray:
+    """The same at single points: what the measure's bound is there."""
+
+    units = np.zeros((len(terms), len(across)), dtype=np.float64)
+    for row, term in enumerate(terms):
+        if term.kind == "weaves":
+            phase = term.alpha * up + term.beta * across + term.gamma
+            wave = np.asarray(evaluate_curve(term.curve, phase), dtype=np.float64)
+            units[row] = _unit_bounds(term.factor, wave, wave, most=most)
+        else:
+            value = _times(term.factor, term.share)[1 if most else 0]
+            if term.box is None:
+                units[row] = value
+            else:
+                a0, a1, u0, u1 = term.box
+                inside = (across >= a0) & (across <= a1) & (up >= u0) & (up <= u1)
+                units[row] = np.where(inside, value, 0.0)
+    return units
+
+
+def _extreme(
+    terms: tuple[_SwingTerm, ...],
+    amplitudes: FloatArray,
+    region: tuple[float, float, float, float],
+    *,
+    most: bool,
+) -> tuple[float, FloatArray]:
+    """The least (or the most) the pattern's bound reaches on ``region``, and its pieces.
+
+    Splits the region into pieces, bounds each from its span of every wave's
+    phase, and keeps splitting only the pieces that could still hold the
+    answer, until the answer is known to within SWING_TOLERANCE_MM.  The
+    answer is never short of the bound's own extreme.  The pieces answered
+    are given back, each term's unit bounds on each.
+    """
+
+    sign = 1.0 if most else -1.0
+    a0, a1, u0, u1 = region
+    span_across, span_up = max(a1 - a0, 1e-9), max(u1 - u0, 1e-9)
+    steep_up = max((abs(t.alpha) for t in terms if t.kind == "weaves"), default=0.0)
+    steep_across = max((abs(t.beta) for t in terms if t.kind == "weaves"), default=0.0)
+    # Start from pieces a quarter of a wave long each way, or fewer, larger
+    # ones on a large wall.
+    width = min(span_across, 0.25 / steep_across) if steep_across > 0.0 else span_across
+    height = min(span_up, 0.25 / steep_up) if steep_up > 0.0 else span_up
+    grow = math.sqrt(max(1.0, (span_across / width) * (span_up / height) / _SWING_START_CELLS))
+    columns = max(1, math.ceil(span_across / (width * grow)))
+    rows = max(1, math.ceil(span_up / (height * grow)))
+    width, height = span_across / columns, span_up / rows
+    left, bottom = np.meshgrid(
+        a0 + width * np.arange(columns, dtype=np.float64),
+        u0 + height * np.arange(rows, dtype=np.float64),
+    )
+    left, bottom = left.ravel(), bottom.ravel()
+    # How much of each term's span one unit of size across, and up, spreads.
+    spread_across = sum(
+        abs(a) * max(abs(t.factor[0]), abs(t.factor[1])) * abs(t.beta)
+        for a, t in zip(amplitudes, terms, strict=True)
+        if t.kind == "weaves"
+    )
+    spread_up = sum(
+        abs(a) * max(abs(t.factor[0]), abs(t.factor[1])) * abs(t.alpha)
+        for a, t in zip(amplitudes, terms, strict=True)
+        if t.kind == "weaves"
+    )
+    best = -math.inf
+    answered: list[FloatArray] = []
+    for round_ in range(_SWING_MOST_ROUNDS):
+        units = _piece_units(terms, left, bottom, width, height, most=most)
+        bound = sign * (amplitudes @ units)
+        seen = sign * (
+            amplitudes @ _point_units(terms, left + 0.5 * width, bottom + 0.5 * height, most=most)
+        )
+        best = max(best, float(seen.max()))
+        settled = bound <= best + SWING_TOLERANCE_MM
+        answered.append(units[:, settled])
+        left, bottom = left[~settled], bottom[~settled]
+        if not len(left):
+            break
+        if round_ == _SWING_MOST_ROUNDS - 1 or 2 * len(left) > _SWING_MOST_CELLS:
+            answered.append(units[:, ~settled])
+            break
+        # Split each piece left in two, the way its waves change the most.
+        if spread_across * width >= spread_up * height:
+            width *= 0.5
+            left, bottom = np.concatenate((left, left + width)), np.concatenate((bottom, bottom))
+        else:
+            height *= 0.5
+            left, bottom = np.concatenate((left, left)), np.concatenate((bottom, bottom + height))
+    pieces = np.concatenate(answered, axis=1)
+    return float(sign * (sign * (amplitudes @ pieces)).max()), pieces
+
+
+def _swing_region(
+    wall_w: float,
+    wall_h: float,
+    layer_mm: float,
+    region: tuple[float, float, float, float] | None,
+    reach: bool = False,
+) -> tuple[float, float, float, float]:
+    margin = _SWING_MARGIN_LAYERS * layer_mm
+    # The whole wall.  A tile standing on its bottom or top edge is sliced in
+    # whole layers, and its last layer goes on when half a layer or more is
+    # left (clayline.slice_form), so it may sit up to half a layer past the
+    # wall's edge, and its face is read there (tried 2026-12-08: a tile
+    # 42.77 mm tall in the top row of tiles that change size smoothly laid its
+    # face 0.73 mm above the wall).  So the wall is read half a layer past its
+    # top and bottom too.
+    edge = 0.5 * layer_mm
+    whole = (-margin, wall_w + margin, -edge, wall_h + edge)
+    if region is None:
+        return whole
+    # A tile's own samples: up the wall each is read where it is, and across
+    # as far past them as the wall itself is read.  Never further than the
+    # wall is read: a tile standing on its right edge counts a layer past the
+    # wall's left edge, and its own margin would read past the wall's, where
+    # no tile lays anything, and find a depth the wall was never planned for.
+    a0, a1, u0, u1 = region
+    if reach:
+        # Tiles read in a frame smaller than themselves, one cell of a wall
+        # whose pattern is the same on every tile (requested 2026-12-08):
+        # read wherever they are, as far past them as the wall is read.
+        return (a0 - margin, a1 + margin, u0 - edge, u1 + edge)
+    return (
+        max(a0 - margin, whole[0]),
+        min(a1 + margin, whole[1]),
+        max(u0, whole[2]),
+        min(u1, whole[3]),
+    )
+
+
+def _amplitudes(terms: tuple[_SwingTerm, ...]) -> FloatArray:
+    return np.array([t.amplitude if t.on else 0.0 for t in terms], dtype=np.float64)
+
+
+@lru_cache(maxsize=8)
+def _measure(
+    pattern: Pattern,
+    wall_w: float,
+    wall_h: float,
+    layer_mm: float,
+    region: tuple[float, float, float, float] | None,
+    curves: bool = True,
+    reach: bool = False,
+) -> _SwingMeasure:
+    terms = _swing_terms(pattern, wall_w, wall_h, layer_mm, curves)
+    amplitudes = _amplitudes(terms)
+    read = _swing_region(wall_w, wall_h, layer_mm, region, reach)
+    lowest, low = _extreme(terms, amplitudes, read, most=False)
+    highest, high = _extreme(terms, amplitudes, read, most=True)
+    return _SwingMeasure(
+        inward=max(0.0, -lowest),
+        outward=max(0.0, highest),
+        terms=terms,
+        low=low,
+        high=high,
+    )
+
+
+def wall_swing(
+    pattern: Pattern,
+    *,
+    wall_w: float,
+    wall_h: float,
+    layer_mm: float,
+    region: tuple[float, float, float, float] | None = None,
+    curves: bool = True,
+    reach: bool = False,
+) -> tuple[float, float]:
+    """How far a pattern really moves a wall's face in towards the wall, and out from it.
+
+    Measured over the whole wall, or ``region`` of it (across from, across
+    to, up from, up to, printed millimetres from the wall's bottom left), on
+    the face as :func:`clayline.wave.modulate_ring` lays it on every tile and
+    layer there: each weave's Rotate, Twist and wavelength, read at its place
+    on the wall, so two weaves' troughs add up only where they meet on this
+    wall (requested 2026-12-08: the shallowest wall covering possible).
+    Skip layers, fades, Wave depth on the relief's curves and the rise to the
+    rim are each taken at their fullest where that presses further, and an
+    Image at its darkest and lightest anywhere inside its own box.  With
+    ``curves`` False, for a face with no curves such as a blank wall's, Wave
+    depth on curves is taken at 1, as the face is laid (requested 2026-12-08:
+    the shallowest wall covering possible).  The answer is never short of the
+    real deepest press and highest push, and over by at most
+    SWING_TOLERANCE_MM beyond those allowances; it is no more than
+    :func:`pattern_swing`, which adds the extremes as if all fell on one spot.
+    Both in printed millimetres.  ``reach`` reads ``region`` wherever it is,
+    even past the wall: the tiles of a wall whose pattern is the same on every
+    tile are each read in one cell of it (requested 2026-12-08).
+    """
+
+    found = _measure(
+        pattern, float(wall_w), float(wall_h), float(layer_mm), region, bool(curves), bool(reach)
+    )
+    return found.inward, found.outward
+
+
+def tile_swing(pattern: Pattern, sliced: SlicedForm) -> tuple[float, float]:
+    """:func:`wall_swing` over the part of its wall one seated tile covers.
+
+    The answer is never more than the whole wall's by over SWING_TOLERANCE_MM,
+    so a tile planned for its wall's swing is never refused for its own.  A
+    tile whose face has no curves on any layer, as on a blank wall, takes Wave
+    depth on curves at 1, as its face is laid and as its wall was planned.
+    The Weaves and Images laid the same on every tile (marked ``wall_cell``)
+    are measured over the tile's place in its pattern cell, the others over
+    its place on the wall, the two added (requested 2026-12-09).
+    """
+
+    from clayline.same_pattern import marks_any, split_laid
+
+    if not marks_any(pattern):
+        return _face_swing(pattern, sliced, cell=False)
+    across, same = split_laid(pattern)
+    inward, outward = _face_swing(same, sliced, cell=True)
+    if lays_anything(across):
+        more_in, more_out = _face_swing(across, sliced, cell=False)
+        inward, outward = inward + more_in, outward + more_out
+    return inward, outward
+
+
+def _face_swing(pattern: Pattern, sliced: SlicedForm, cell: bool) -> tuple[float, float]:
+    """:func:`tile_swing` read on each ring's face, or with ``cell`` on its
+    face in its pattern cell where it has one.  Wave depth on curves is read
+    off the tile's own face either way."""
+
+    from clayline.wave import wall_face_has_curves
+
+    across: list[float] = []
+    up: list[float] = []
+    sizes = None
+    curves = False
+    for layer in sliced.layers:
+        for ring in layer.rings:
+            wall = ring.wall
+            if wall is None:
+                continue
+            curves = curves or wall_face_has_curves(ring)
+            if cell and wall.cell is not None:
+                wall = wall.cell
+            sizes = (wall.wall_w, wall.wall_h, wall.layer_mm or sliced.layer_height)
+            offsets = np.atleast_1d(
+                wall.layer_offset if wall.layer_offset_each is None else wall.layer_offset_each
+            )
+            counted = (offsets + float(ring.provenance.layer_index)) * sizes[2]
+            places = np.atleast_1d(
+                wall.across_mm if wall.across_each_mm is None else wall.across_each_mm
+            )
+            across.extend((float(counted.min()), float(counted.max())))
+            across.extend((float(places.min()), float(places.max())))
+            up.extend((float(np.min(wall.along_mm)), float(np.max(wall.along_mm))))
+    if sizes is None:
+        return 0.0, 0.0
+    region = (min(across), max(across), min(up), max(up))
+    return wall_swing(
+        pattern,
+        wall_w=sizes[0],
+        wall_h=sizes[1],
+        layer_mm=sizes[2],
+        region=region,
+        curves=curves,
+    )
+
+
 def amplitude_most(
-    pattern: Pattern, inward: float | None, outward: float | None, both: float | None
+    pattern: Pattern,
+    inward: float | None,
+    outward: float | None,
+    both: float | None,
+    *,
+    wall_w: float,
+    wall_h: float,
+    layer_mm: float,
+    curves: bool = True,
+    region: tuple[float, float, float, float] | None = None,
+    reach: bool = False,
 ) -> dict[str, list[float | None]]:
     """How far each Weave's and each Image's Amplitude can go on a wall, printed.
 
@@ -544,58 +1087,68 @@ def amplitude_most(
     wall's tile leaves room for (None where nothing limits it).  Every other
     Weave and Image keeps its own Amplitude, so the answer for one is what the
     rest leave it: the far end of its slider fills the tile (requested
-    2026-12-07).  Worked out from the same sums as :func:`pattern_swing`, so
-    the far end is never a depth the plan turns down.  None for a Weave or an
-    Image that moves the face nowhere.  Weaves come Weave 1 first, then each
-    extra weave in its place; Images in their place.
+    2026-12-07).  Worked out on the pieces :func:`wall_swing` measured this
+    wall on, less the measure's own tolerance, so the far end is never a depth
+    the plan turns down.  ``curves`` is as the plan measured the wall with.
+    None for a Weave or an Image that moves the face nowhere.  Weaves come
+    Weave 1 first, then each extra weave in its place; Images in their place.
+    ``region`` and ``reach`` are :func:`wall_swing`'s.
     """
 
-    from clayline.image_relief import image_relief_range
-
-    lift = pattern.settings.profile_top_accent if pattern.settings.profile_blend else 1.0
-    phases = np.linspace(0.0, 1.0, 1441)
-    reaches: list[tuple[str, float, float, float, bool]] = []
-    for view in pattern.weave_views():
-        values = np.asarray(evaluate_curve(view.wave, phases), dtype=np.float64)
-        per = lift * _most(view.settings)
-        reaches.append(
-            (
-                "weaves",
-                float(view.settings.amplitude),
-                per * max(0.0, -float(values.min())),
-                per * max(0.0, float(values.max())),
-                bool(view.settings.wave_on),
-            )
-        )
-    for image in pattern.images:
-        low, high = image_relief_range(image)
-        per = _most(image.settings)
-        reaches.append(
-            (
-                "images",
-                float(image.amplitude),
-                per * max(0.0, -low),
-                per * max(0.0, high),
-                bool(image.enabled) and image.amplitude > 0.0,
-            )
-        )
-    total_in = sum(amp * down for _kind, amp, down, _up, on in reaches if on)
-    total_out = sum(amp * up for _kind, amp, _down, up, on in reaches if on)
+    found = _measure(
+        pattern, float(wall_w), float(wall_h), float(layer_mm), region, bool(curves), bool(reach)
+    )
+    amplitudes = _amplitudes(found.terms)
+    low, high = found.low, found.high
+    total_low, total_high = amplitudes @ low, amplitudes @ high
     most: dict[str, list[float | None]] = {"weaves": [], "images": []}
-    for kind, amp, down, up, on in reaches:
-        rest_in = total_in - (amp * down if on else 0.0)
-        rest_out = total_out - (amp * up if on else 0.0)
+    for row, term in enumerate(found.terms):
+        own_low, own_high = low[row], high[row]
+        rest_low = total_low - amplitudes[row] * own_low
+        rest_high = total_high - amplitudes[row] * own_high
+        down, up = own_low < 0.0, own_high > 0.0
         limits = []
-        if inward is not None and down > 0.0:
-            limits.append((inward - rest_in) / down)
-        if outward is not None and up > 0.0:
-            limits.append((outward - rest_out) / up)
-        if both is not None and down + up > 0.0:
-            limits.append((both - rest_in - rest_out) / (down + up))
+        if inward is not None and down.any():
+            room = inward - SWING_TOLERANCE_MM
+            limits.append(float(np.min((room + rest_low[down]) / -own_low[down])))
+        if outward is not None and up.any():
+            room = outward - SWING_TOLERANCE_MM
+            limits.append(float(np.min((room - rest_high[up]) / own_high[up])))
+        if both is not None and (down.any() or up.any()):
+            limits.append(
+                _most_together(
+                    both - 2.0 * SWING_TOLERANCE_MM, own_low, rest_low, own_high, rest_high
+                )
+            )
         # Rounded down to the slider's tenth, so its far end always fits.
         tenths = math.floor(max(0.0, min(limits)) * 10.0 + 1e-9) if limits else None
-        most[kind].append(None if tenths is None else tenths / 10.0)
+        most[term.kind].append(None if tenths is None else tenths / 10.0)
     return most
+
+
+def _most_together(
+    room: float, own_low: Any, rest_low: Any, own_high: Any, rest_high: Any
+) -> float:
+    """The largest Amplitude at which the deepest press and the highest push
+    together fit ``room``.  Both grow with the Amplitude past where they fit,
+    so the answer is found by halving."""
+
+    def needs(amplitude: float) -> float:
+        deepest = max(0.0, float(np.max(-(rest_low + amplitude * own_low))))
+        highest = max(0.0, float(np.max(rest_high + amplitude * own_high)))
+        return deepest + highest
+
+    if needs(0.0) > room:
+        return 0.0
+    fits, too_far = 0.0, 1.0
+    while needs(too_far) <= room:
+        fits, too_far = too_far, 2.0 * too_far
+        if too_far > 1e6:
+            return fits
+    for _ in range(60):
+        middle = 0.5 * (fits + too_far)
+        fits, too_far = (middle, too_far) if needs(middle) <= room else (fits, middle)
+    return fits
 
 
 def lays_anything(pattern: Pattern) -> bool:
@@ -633,6 +1186,11 @@ def wall_field(
     places: tuple[FloatArray, FloatArray] | None = None,
     flow: bool = False,
     layer_index: Any = None,
+    patterns: Any = None,
+    cell_size: tuple[float, float] | None = None,
+    cell_lefts: Any = None,
+    cell_bottoms: Any = None,
+    cell_places: tuple[FloatArray, FloatArray] | None = None,
 ) -> Any:
     """How far a pattern moves the face of one row of tiles out from the wall.
 
@@ -655,6 +1213,13 @@ def wall_field(
     ``layer_index`` lays only those layers, each as the layer it is:
     ``surface`` (and ``places``) then hold just those layers, in that order,
     while ``levels`` holds every layer of the tile.
+
+    A wall whose Weaves and Images are laid tile by tile (requested
+    2026-12-09, clayline.same_pattern) hands ``patterns``, each tile's own,
+    and with ``cell_size`` each tile's place in its pattern cell: its left
+    edge and bottom (``cell_lefts``, ``cell_bottoms``), or with ``places`` its
+    samples' places there (``cell_places``).  A Weave or Image laid the same on
+    every tile reads the cell, the others the wall.
     """
 
     count_here, count_tiles, count_up = surface.shape
@@ -662,9 +1227,16 @@ def wall_field(
     index = range(count_here) if layer_index is None else [int(i) for i in layer_index]
     moved = np.zeros_like(surface)
     multiplier = np.ones_like(surface) if flow else None
-    if count_up < 2 or not lays_anything(pattern):
+    own = None if patterns is None else list(patterns)
+    if count_up < 2 or (
+        not lays_anything(pattern)
+        if own is None
+        else not any(lays_anything(each) for each in {id(p): p for p in own}.values())
+    ):
         return (moved, multiplier) if flow else moved
     _weave_one, extras = printed_weaves(pattern)
+    # Each pattern's rhythm, extra weaves and profile, worked out once a layer.
+    kinds = {id(pattern): pattern} if own is None else {id(each): each for each in own}
     along = float(bottom) + up
     span = float(up[-1] - up[0])
     u = (up - up[0]) / span
@@ -672,13 +1244,48 @@ def wall_field(
     straight_out = np.tile(np.array((0.0, 1.0)), (count_up, 1))
     whole = np.ones(count_up)
     for here, layer in enumerate(index):
-        scale = _rhythm(pattern, layer, count_layers)
-        extra_scales = tuple(_rhythm(extra, layer, count_layers) for extra in extras)
-        profile = profile_amplitude_scale(
-            float(levels[layer]), float(levels[0]), float(levels[-1]), pattern.settings
-        )
+        each_kind = {}
+        for key, kind in kinds.items():
+            kind_extras = extras if kind is pattern else printed_weaves(kind)[1]
+            each_kind[key] = (
+                _rhythm(kind, layer, count_layers),
+                tuple(_rhythm(extra, layer, count_layers) for extra in kind_extras),
+                profile_amplitude_scale(
+                    float(levels[layer]), float(levels[0]), float(levels[-1]), kind.settings
+                ),
+            )
         for tile in range(count_tiles):
+            laid = pattern if own is None else own[tile]
+            scale, extra_scales, profile = each_kind[id(laid)]
             before = surface[here, tile]
+            cell = None
+            if cell_size is not None and cell_places is None:
+                cell_left = float(cell_lefts[tile])
+                cell = WallFace(
+                    along_mm=float(cell_bottoms[tile]) + up,
+                    push=straight_out,
+                    weight=whole,
+                    across_mm=float(cell_left + levels[layer]),
+                    layer_offset=cell_left / layer_mm,
+                    wall_w=cell_size[0],
+                    wall_h=cell_size[1],
+                    layer_mm=layer_mm,
+                )
+            elif cell_size is not None and cell_places is not None:
+                cell_across = cell_places[0][here, tile]
+                cell_offsets = (cell_across - float(levels[layer])) / layer_mm
+                cell = WallFace(
+                    along_mm=cell_places[1][here, tile],
+                    push=straight_out,
+                    weight=whole,
+                    across_mm=float(cell_across.mean()),
+                    layer_offset=float(cell_offsets.mean()),
+                    wall_w=cell_size[0],
+                    wall_h=cell_size[1],
+                    across_each_mm=cell_across,
+                    layer_offset_each=cell_offsets,
+                    layer_mm=layer_mm,
+                )
             if places is None:
                 face = WallFace(
                     along_mm=along,
@@ -689,6 +1296,7 @@ def wall_field(
                     wall_w=wall_w,
                     wall_h=wall_h,
                     layer_mm=layer_mm,
+                    cell=cell,
                 )
             else:
                 across_here = places[0][here, tile]
@@ -704,6 +1312,7 @@ def wall_field(
                     across_each_mm=across_here,
                     layer_offset_each=offsets,
                     layer_mm=layer_mm,
+                    cell=cell,
                 )
             ring = Ring(
                 provenance=RingProvenance(layer, 0),
@@ -721,7 +1330,7 @@ def wall_field(
             )
             after = modulate_ring(
                 ring,
-                pattern,
+                laid,
                 layer_coordinate=float(layer),
                 pattern_scale=scale,
                 profile_scale=profile,

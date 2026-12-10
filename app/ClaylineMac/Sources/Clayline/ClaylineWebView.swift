@@ -206,7 +206,7 @@ struct ClaylineWebView: NSViewRepresentable {
                 guard response == .OK, let url = panel.url else { return }
                 self?.actions.reportChosenFolder(url)
             }
-            if let window = NSApp.keyWindow ?? NSApp.mainWindow {
+            if let window = actions.studioWindow ?? NSApp.mainWindow {
                 panel.beginSheetModal(for: window, completionHandler: finish)
             } else {
                 panel.begin(completionHandler: finish)
@@ -577,7 +577,9 @@ struct ClaylineWebView: NSViewRepresentable {
         /// the folder the next save panel starts in.
         private func rememberProject(_ url: URL) {
             settingsStore.rememberProjectURL(url)
-            guard let window = NSApp.keyWindow ?? NSApp.mainWindow else { return }
+            // The studio's window, even when the project was chosen in the
+            // Recent Files window.
+            guard let window = actions.studioWindow ?? NSApp.mainWindow else { return }
             window.representedURL = url
             window.title = url.deletingPathExtension().lastPathComponent
         }
@@ -626,7 +628,7 @@ struct ClaylineWebView: NSViewRepresentable {
                 panel.directoryURL = rescue
             }
 
-            if let window = NSApp.keyWindow ?? NSApp.mainWindow {
+            if let window = actions.studioWindow ?? NSApp.mainWindow {
                 panel.beginSheetModal(for: window) { [weak self] result in
                     completionHandler(
                         self?.stage(

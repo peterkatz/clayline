@@ -1347,7 +1347,19 @@ def test_a_fitted_texture_is_a_wave_and_never_rewrites_the_interior() -> None:
     # truth — a saved studio snapshot, a pattern file, a restore capsule, or a
     # backend canonicalization of patternObject() — so none of them may carry
     # the artist's live interior over it.
-    assert WEAVE.count("applyCanonicalPattern(") == 6
+    # The seventh, the wall file's pattern-only applier (requested
+    # 2026-12-08), puts back the Inside the panels held, which is the opened
+    # wall's own, lent to them before it runs: never the pot's.
+    # Five more since 2026-12-09, each keeping the pot's Inside: a wall's
+    # step and its start put back (takeWallStep, takeWallStart write the
+    # Inside back), and a wall tile held, landed or given back in Mesh Mode,
+    # only while the pot's Inside is held aside for the tile. The thirteenth,
+    # Mesh Mode's Reset on a wall tile held there (tileBackToItsWall), runs
+    # while it is held too.
+    assert WEAVE.count("applyCanonicalPattern(") == 13
+    wall = _function("takeWallSettings", "function wallClaySettings")
+    assert wall.index("const inside = insideRecord();") < wall.index("applyCanonicalPattern(")
+    assert wall.index("applyCanonicalPattern(") < wall.index("writeInsideRaw(inside);")
     for caller, following in (
         ("applyWeaveSettings", "function restoreWeaveSettings"),
         ("requestNoisePreset", "async function savePattern"),
@@ -1533,7 +1545,8 @@ def test_a_saved_weave_project_is_the_mode_snapshot_the_mesh_and_whether_it_was_
     save = _function("saveWeaveProject", "// The shell's answer to a save")
     assert 'mode: "weave",' in save
     # Verbatim snapshot, no translation, so applyWeaveSettings opens it.
-    assert "settings: weaveSettingsSnapshot()," in save
+    # A wall tile's own Weaves and Images stay the tile's (2026-12-09).
+    assert "settings: asTheWall(weaveSettingsSnapshot())," in save
     assert "state: { sliced: Boolean(S.slice) }," in save
     assert "sources: [{ name: S.file.name, bytes: S.file }]," in save
     assert "savedWith: window.claylineProjectFiles?.appVersion()," in save

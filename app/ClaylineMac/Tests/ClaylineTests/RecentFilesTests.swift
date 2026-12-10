@@ -88,16 +88,74 @@ final class RecentFilesTests: XCTestCase {
         )
     }
 
-    func testTheListKeepsTheTenNewest() throws {
-        let recents = store(try isolatedDefaults())
-        for index in 1 ... 12 {
+    func testTheListKeepsEveryFileAndTheMenuShowsTheTenNewest() throws {
+        let defaults = try isolatedDefaults()
+        let recents = store(defaults)
+        for index in 1 ... 10 {
+            recents.note(file("/Users/potter/Forms/form-\(index).obj"))
+        }
+        // Ten fit the menu: nothing more to show.
+        XCTAssertEqual(RecentFilesStore.menuCount, 10)
+        XCTAssertEqual(recents.entries.count, 10)
+        XCTAssertFalse(recents.hasMoreThanTheMenuShows)
+
+        for index in 11 ... 25 {
             recents.note(file("/Users/potter/Forms/form-\(index).obj"))
         }
 
-        XCTAssertEqual(RecentFilesStore.maximumCount, 10)
-        XCTAssertEqual(recents.urls.count, 10)
-        XCTAssertEqual(recents.urls.first?.lastPathComponent, "form-12.obj")
-        XCTAssertEqual(recents.urls.last?.lastPathComponent, "form-3.obj")
+        // Nothing is forgotten, here or after a relaunch.
+        XCTAssertEqual(recents.urls.count, 25)
+        XCTAssertEqual(recents.urls.first?.lastPathComponent, "form-25.obj")
+        XCTAssertEqual(recents.urls.last?.lastPathComponent, "form-1.obj")
+        XCTAssertEqual(defaults.stringArray(forKey: RecentFilesStore.defaultsKey)?.count, 25)
+        XCTAssertEqual(store(defaults).urls, recents.urls)
+        // The menu keeps to the newest ten and offers the rest.
+        XCTAssertEqual(
+            recents.entries.map(\.title),
+            (16 ... 25).reversed().map { "form-\($0).obj" }
+        )
+        XCTAssertTrue(recents.hasMoreThanTheMenuShows)
+
+        // An old file opened again moves to the top, never on twice.
+        recents.note(file("/Users/potter/Forms/form-1.obj"))
+        XCTAssertEqual(recents.urls.count, 25)
+        XCTAssertEqual(recents.entries.first?.title, "form-1.obj")
+    }
+
+    func testTheMenuTellsSharedNamesApartOnlyAmongTheTenItShows() throws {
+        let recents = store(try isolatedDefaults())
+        recents.note(file("/Users/potter/Old jobs/vase.stl"))
+        for index in 1 ... 9 {
+            recents.note(file("/Users/potter/Forms/form-\(index).obj"))
+        }
+        recents.note(file("/Users/potter/Jobs/vase.stl"))
+
+        // The older vase is eleventh, off the menu, so the newer one needs no
+        // folder to tell it apart.
+        XCTAssertEqual(recents.urls.count, 11)
+        XCTAssertEqual(recents.entries.first?.title, "vase.stl")
+
+        recents.note(file("/Users/potter/Old jobs/vase.stl"))
+        XCTAssertEqual(recents.entries.first?.title, "vase.stl — Old jobs")
+        XCTAssertEqual(recents.entries[1].title, "vase.stl — Jobs")
+    }
+
+    func testAListOfTenSavedByAnOlderClaylineIsStillRead() throws {
+        let defaults = try isolatedDefaults()
+        let saved = (1 ... 10).map { "/Users/potter/Jobs/job-\($0).clayline" }
+        defaults.set(saved, forKey: "clayline.recent-files.v1")
+
+        let recents = store(defaults)
+
+        XCTAssertEqual(recents.urls.map(\.path), saved)
+        XCTAssertEqual(recents.entries.map(\.title), saved.map { URL(fileURLWithPath: $0).lastPathComponent })
+        XCTAssertFalse(recents.hasMoreThanTheMenuShows)
+
+        // The next file opened is the eleventh, and the ten stay.
+        recents.note(file("/Users/potter/Forms/new.stl"))
+        XCTAssertEqual(recents.urls.count, 11)
+        XCTAssertEqual(Array(recents.urls.dropFirst().map(\.path)), saved)
+        XCTAssertTrue(recents.hasMoreThanTheMenuShows)
     }
 
     func testClearMenuEmptiesClaylinesListAndTheDocks() throws {
@@ -128,8 +186,8 @@ final class RecentFilesTests: XCTestCase {
         XCTAssertEqual(store(defaults).urls, first.urls)
 
         // A list written by hand, or by a later Clayline, is read with care:
-        // no relative paths, nothing the menu would refuse, no repeats, ten
-        // at most.
+        // no relative paths, nothing the menu would refuse, no repeats, and
+        // every other file kept, however many.
         let tidy = (1 ... 11).map { "/Users/potter/Forms/form-\($0).ply" }
         defaults.set(
             [
@@ -141,7 +199,7 @@ final class RecentFilesTests: XCTestCase {
             ] + tidy.dropFirst(),
             forKey: RecentFilesStore.defaultsKey
         )
-        XCTAssertEqual(store(defaults).urls.map(\.path), Array(tidy.prefix(10)))
+        XCTAssertEqual(store(defaults).urls.map(\.path), tidy)
     }
 
     func testOnlyProjectsModelsDrawingsAndPrintFilesOutsideAnAppGoOn() throws {
@@ -252,11 +310,274 @@ final class RecentFilesTests: XCTestCase {
         let actions = WebActions(recentFiles: recents)
         var reported: [URL] = []
         actions.reportMissingRecentFile = { reported.append($0) }
-        actions.openRecent(gone)
+        XCTAssertFalse(actions.openRecent(gone))
 
         XCTAssertEqual(reported, [gone])
         XCTAssertEqual(recents.urls, [])
         XCTAssertFalse(actions.hasPendingImports)
+    }
+
+    func testAFileGoneWhenChosenInTheRecentFilesWindowLeavesItsList() throws {
+        let folder = try scratchFolder()
+        let kept = folder.appendingPathComponent("kept.stl")
+        let gone = folder.appendingPathComponent("gone.stl")
+        try Data("solid kept\nendsolid kept\n".utf8).write(to: kept)
+        try Data("solid gone\nendsolid gone\n".utf8).write(to: gone)
+        let recents = store(try isolatedDefaults())
+        recents.note(kept)
+        recents.note(gone)
+        for index in 1 ... 10 {
+            recents.note(file("/Users/potter/Forms/form-\(index).obj"))
+        }
+        try FileManager.default.removeItem(at: gone)
+
+        // The window dims it before it is chosen.
+        let paths = recents.index.rows.map(\.id)
+        XCTAssertEqual(
+            RecentFilesIndex.missingPaths(paths).intersection([kept.path, gone.path]),
+            [gone.standardizedFileURL.path]
+        )
+
+        // Chosen there, it goes the menu's way: said so, off the list, and
+        // gone from the window too.
+        let row = try XCTUnwrap(recents.index.matching("gone").first)
+        let actions = WebActions(recentFiles: recents)
+        var reported: [URL] = []
+        actions.reportMissingRecentFile = { reported.append($0) }
+        XCTAssertFalse(actions.openRecent(row.url))
+
+        XCTAssertEqual(reported.map(\.lastPathComponent), ["gone.stl"])
+        XCTAssertEqual(recents.index.matching("gone"), [])
+        XCTAssertEqual(recents.index.rows.count, 11)
+        XCTAssertTrue(recents.index.rows.contains { $0.name == "kept.stl" })
+        XCTAssertFalse(actions.hasPendingImports)
+    }
+
+    // MARK: - Show All Recent Files…
+
+    private let home = "/Users/potter"
+
+    private func rows(_ paths: [String]) -> RecentFilesIndex {
+        RecentFilesIndex(urls: paths.map { file($0) }, home: home)
+    }
+
+    func testTheWindowShowsEachFileByNameAndFolderNewestFirst() {
+        let index = rows([
+            "/Users/potter/Jobs/lantern.clayline",
+            "/Users/potter/Old jobs/lantern.clayline",
+            "/Users/potter/Forms/vase.stl",
+            "/Volumes/Stick/bowl.gcode",
+            "/Users/potter/knot.svg",
+        ])
+
+        XCTAssertEqual(
+            index.rows.map(\.name),
+            ["lantern.clayline", "lantern.clayline", "vase.stl", "bowl.gcode", "knot.svg"]
+        )
+        XCTAssertEqual(
+            index.rows.map(\.folder),
+            ["Home › Jobs", "Home › Old jobs", "Home › Forms", "Stick", "Home"]
+        )
+        XCTAssertEqual(index.rows.map(\.id), index.rows.map(\.url.path))
+        // A home folder that merely starts the same is not home.
+        XCTAssertEqual(RecentFilesIndex.shown("/Users/potterly/Jobs", home: home), "Users › potterly › Jobs")
+        XCTAssertEqual(RecentFilesIndex.shown("/Users/potter/Jobs", home: "/Users/potter/"), "Home › Jobs")
+    }
+
+    func testTheSearchFindsFilesByNameIgnoringCase() {
+        let index = rows([
+            "/Users/potter/Jobs/Lantern tall.clayline",
+            "/Users/potter/Forms/vase.stl",
+            "/Users/potter/Forms/lantern.stl",
+            "/Users/potter/Drawings/knot.svg",
+        ])
+
+        XCTAssertEqual(index.matching("lantern").map(\.name), ["Lantern tall.clayline", "lantern.stl"])
+        XCTAssertEqual(index.matching("LANTERN").map(\.name), ["Lantern tall.clayline", "lantern.stl"])
+        XCTAssertEqual(index.matching(".STL").map(\.name), ["vase.stl", "lantern.stl"])
+        XCTAssertEqual(index.matching("teapot"), [])
+        // Nothing typed, or only spaces: every file, newest first.
+        XCTAssertEqual(index.matching(""), index.rows)
+        XCTAssertEqual(index.matching("   "), index.rows)
+    }
+
+    func testTheSearchFindsFilesByFolderAndEveryWordMustBeFound() {
+        let index = rows([
+            "/Users/potter/2026/Jobs/vase.stl",
+            "/Users/potter/2025/Jobs/vase.stl",
+            "/Users/potter/Old jobs/bowl.clayline",
+            "/Volumes/Stick/Céramique/tile.svg",
+            "/Users/potter/Forms/cup.obj",
+        ])
+
+        XCTAssertEqual(index.matching("old JOBS").map(\.name), ["bowl.clayline"])
+        XCTAssertEqual(index.matching("2025").map(\.folder), ["Home › 2025 › Jobs"])
+        XCTAssertEqual(index.matching("jobs").count, 3)
+        // Every word, each in the name or the folder.
+        XCTAssertEqual(index.matching("vase 2026").map(\.folder), ["Home › 2026 › Jobs"])
+        XCTAssertEqual(index.matching("2026 bowl"), [])
+        // The folder as shown and as it really is.
+        XCTAssertEqual(index.matching("home forms").map(\.name), ["cup.obj"])
+        XCTAssertEqual(index.matching("/users/potter/forms").map(\.name), ["cup.obj"])
+        XCTAssertEqual(index.matching("stick").map(\.name), ["tile.svg"])
+        // Accents aside, however the name was written to the disk.
+        XCTAssertEqual(index.matching("ceramique").map(\.name), ["tile.svg"])
+        XCTAssertEqual(index.matching("Ce\u{301}ramique").map(\.name), ["tile.svg"])
+        XCTAssertEqual(index.matching("CÉRAMIQUE").map(\.name), ["tile.svg"])
+    }
+
+    func testTheChosenRowFollowsTheSearchAndTheArrows() {
+        let index = rows([
+            "/Users/potter/Jobs/a.stl",
+            "/Users/potter/Jobs/b.stl",
+            "/Users/potter/Jobs/c.stl",
+        ])
+        let all = index.rows
+        let ids = all.map(\.id)
+
+        // A chosen row still shown stays chosen; otherwise the top match is.
+        XCTAssertEqual(RecentFilesIndex.selection(keeping: ids[1], in: all), ids[1])
+        XCTAssertEqual(RecentFilesIndex.selection(keeping: ids[1], in: index.matching("c.stl")), ids[2])
+        XCTAssertEqual(RecentFilesIndex.selection(keeping: nil, in: all), ids[0])
+        XCTAssertNil(RecentFilesIndex.selection(keeping: ids[0], in: []))
+
+        XCTAssertEqual(RecentFilesIndex.selection(moving: ids[0], by: 1, in: all), ids[1])
+        XCTAssertEqual(RecentFilesIndex.selection(moving: ids[2], by: 1, in: all), ids[2])
+        XCTAssertEqual(RecentFilesIndex.selection(moving: ids[0], by: -1, in: all), ids[0])
+        XCTAssertEqual(RecentFilesIndex.selection(moving: nil, by: 1, in: all), ids[0])
+        XCTAssertNil(RecentFilesIndex.selection(moving: ids[0], by: 1, in: []))
+    }
+
+    func testTakingAFileOffLeavesTheChoiceWhereItWas() {
+        let before = rows((1 ... 6).map { "/Users/potter/Jobs/form-\($0).stl" }).rows
+        let ids = before.map(\.id)
+        func without(_ gone: Int...) -> [RecentFileRow] {
+            before.enumerated().filter { !gone.contains($0.offset) }.map(\.element)
+        }
+
+        // The chosen file taken off far down the list: the one after it is
+        // chosen, not the top of the list.
+        XCTAssertEqual(RecentFilesIndex.selection(keeping: ids[3], wasShown: before, in: without(3)), ids[4])
+        // The last one taken off: the one before it.
+        XCTAssertEqual(RecentFilesIndex.selection(keeping: ids[5], wasShown: before, in: without(5)), ids[4])
+        // Its neighbour gone at the same time: the next one still there.
+        XCTAssertEqual(RecentFilesIndex.selection(keeping: ids[2], wasShown: before, in: without(2, 3)), ids[4])
+        // Another file taken off, or one opened elsewhere moving to the top:
+        // the choice stays put.
+        XCTAssertEqual(RecentFilesIndex.selection(keeping: ids[2], wasShown: before, in: without(4)), ids[2])
+        let reordered = [before[4]] + without(4)
+        XCTAssertEqual(RecentFilesIndex.selection(keeping: ids[2], wasShown: before, in: reordered), ids[2])
+        // Nothing chosen, or everything gone.
+        XCTAssertEqual(RecentFilesIndex.selection(keeping: nil, wasShown: before, in: before), ids[0])
+        XCTAssertNil(RecentFilesIndex.selection(keeping: ids[2], wasShown: before, in: []))
+    }
+
+    func testFilesNoLongerThereAreFoundForTheWindowToDim() {
+        let paths = ["/Users/potter/Jobs/kept.stl", "/Users/potter/Jobs/gone.stl"]
+        XCTAssertEqual(
+            RecentFilesIndex.missingPaths(paths, fileExists: { $0.hasSuffix("kept.stl") }),
+            ["/Users/potter/Jobs/gone.stl"]
+        )
+        XCTAssertEqual(RecentFilesIndex.missingPaths(paths, fileExists: { _ in true }), [])
+    }
+
+    func testTheWindowsListFollowsTheStoreRemoveFromListAndClearMenu() throws {
+        let defaults = try isolatedDefaults()
+        let recorder = SystemRecorder()
+        let recents = store(defaults, recorder)
+        for index in 1 ... 14 {
+            recents.note(file("/Users/potter/Forms/form-\(index).obj"))
+        }
+        XCTAssertEqual(recents.index.rows.map(\.url), recents.urls)
+        let before = recents.revision
+
+        // Remove from List takes one file off, here, in the menu and after a
+        // relaunch; the file and the Dock's list are left alone.
+        recents.remove(file("/Users/potter/Forms/./form-14.obj"))
+        XCTAssertEqual(recents.urls.count, 13)
+        XCTAssertEqual(recents.index.rows.count, 13)
+        XCTAssertFalse(recents.index.rows.contains { $0.name == "form-14.obj" })
+        XCTAssertEqual(recents.entries.first?.title, "form-13.obj")
+        XCTAssertGreaterThan(recents.revision, before)
+        XCTAssertEqual(store(defaults).urls, recents.urls)
+        XCTAssertEqual(recorder.clears, 0)
+
+        // A file not on the list changes nothing.
+        let unchanged = recents.revision
+        recents.remove(file("/Users/potter/Forms/never.obj"))
+        XCTAssertEqual(recents.revision, unchanged)
+
+        // Clear Menu empties the window's list too, and the Dock's.
+        recents.clear()
+        XCTAssertEqual(recents.index.rows, [])
+        XCTAssertEqual(recents.entries, [])
+        XCTAssertFalse(recents.hasMoreThanTheMenuShows)
+        XCTAssertEqual(recorder.clears, 1)
+        XCTAssertEqual(store(defaults).urls, [])
+    }
+
+    func testFiveThousandFilesStayQuick() throws {
+        // Two lists of 5,000 saved files read back at launch: every name
+        // different, and the hardest case, every file the same name.
+        let differentNames = (0 ..< 5_000).map {
+            "/Users/potter/Clay/\(2_000 + $0 % 30)/Jobs \($0 % 97)/form-\($0).stl"
+        }
+        let sameName = (0 ..< 5_000).map { "/Users/potter/Clay/Batch \($0)/vase.stl" }
+        var timings: [String] = []
+
+        for saved in [differentNames, sameName] {
+            let defaults = try isolatedDefaults()
+            defaults.set(saved, forKey: RecentFilesStore.defaultsKey)
+
+            let start = Date()
+            let recents = store(defaults)
+            XCTAssertEqual(recents.urls.count, 5_000)
+            let menu = recents.entries
+            XCTAssertEqual(menu.count, 10)
+            XCTAssertTrue(recents.hasMoreThanTheMenuShows)
+            let index = recents.index
+            XCTAssertEqual(index.rows.count, 5_000)
+            let loaded = Date()
+
+            // Typing a search one key at a time, then taking it back.
+            var found = 0
+            let typed = "jobs 4 form-12"
+            for length in 0 ... typed.count {
+                found = index.matching(String(typed.prefix(length))).count
+            }
+            for length in stride(from: typed.count, through: 0, by: -1) {
+                _ = index.matching(String(typed.prefix(length)))
+            }
+            let batch = index.matching("batch 49").count
+            let searched = Date()
+
+            // Opening a file once the list is long, and taking one off.
+            recents.note(file("/Users/potter/Forms/new.stl"))
+            recents.remove(file(saved[2_500]))
+            XCTAssertEqual(recents.urls.count, 5_000)
+            XCTAssertEqual(recents.index.rows.count, 5_000)
+            let changed = Date()
+
+            let isSameName = saved == sameName
+            XCTAssertEqual(found > 0, !isSameName)
+            XCTAssertEqual(batch > 0, isSameName)
+            timings.append(String(
+                format: "read and listed %.3f s, %d searches %.3f s, note and remove %.3f s",
+                loaded.timeIntervalSince(start),
+                typed.count * 2 + 3,
+                searched.timeIntervalSince(loaded),
+                changed.timeIntervalSince(searched)
+            ))
+            // Loose bounds, so a busy machine does not fail it. Debug runs
+            // took 0.1 to 0.3 s to read and list, 0.1 to 1 s for all 31
+            // searches together (5 to 33 ms a key, the slower with the
+            // machine busy) and under 0.2 s to note and remove; a list that
+            // grew slow with its length would take many times that.
+            XCTAssertLessThan(loaded.timeIntervalSince(start), 10)
+            XCTAssertLessThan(searched.timeIntervalSince(loaded), 10)
+            XCTAssertLessThan(changed.timeIntervalSince(searched), 10)
+        }
+        print("Five thousand recent files: " + timings.joined(separator: "; "))
     }
 
     // MARK: - Which files reach Weave, and which panels add to the list
@@ -455,7 +776,8 @@ final class RecentFilesTests: XCTestCase {
         let webView = makeWebView(actions)
         defer { actions.detach(webView) }
 
-        actions.openRecent(printFile)
+        // The Recent Files window reads this to know the file opened.
+        XCTAssertTrue(actions.openRecent(printFile))
         settle { recents.urls.first == printFile.standardizedFileURL }
 
         XCTAssertEqual(try evaluate("window.printFiles.length", in: webView) as? Int, 1)

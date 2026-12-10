@@ -181,9 +181,13 @@ def test_shared_bottom_warning_provenance_keeps_print_and_source_layers_aligned(
     warning = next(item for item in result.warnings if item.code.value == "overhang")
 
     assert warning.provenance is not None
-    assert warning.provenance.element_id.startswith("layer=1;island=0;span=0-14;z=4;source_layer=1")
-    assert "print layer=2" in warning.message
-    assert "source layer=2" in warning.message
+    # The worst step is at layer 7 since overhang is measured from the
+    # nearest clay below (2026-12-08).
+    assert warning.provenance.element_id.startswith(
+        "layer=7;island=0;span=0-14;z=16;source_layer=7"
+    )
+    assert "print layer=8" in warning.message
+    assert "source layer=8" in warning.message
 
 
 def test_overhang_considers_the_last_unique_closed_ring_sample() -> None:

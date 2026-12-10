@@ -114,7 +114,7 @@ def _groove(job: rt.TileJob, tile: rt.Tile, grow: float) -> rt._Back | None:
     if tile.angle is not None and tile.angle not in _UPRIGHT:
         return None
     if tile.cut_from is not None:
-        from clayline.wall_outlines import holds
+        from clayline.wall_outlines import hook_layers
 
         whole = _whole(job, tile)
         back = _groove(job, whole, grow)
@@ -122,7 +122,8 @@ def _groove(job: rt.TileJob, tile: rt.Tile, grow: float) -> rt._Back | None:
             return None
         groove = back.points[1:-1].copy()
         groove[:, 0] += band(whole)[0]
-        return back if holds(job, tile, groove, job.stand_on) else None
+        # Its layers lay as much of the groove as they reach (requested 2026-12-08).
+        return back if hook_layers(job, tile.outline, tile.edge, groove) > 0 else None
     low, high = band(tile)
     back, _why = rt._hanger(job, high - low, grow)
     return back
@@ -169,8 +170,15 @@ def piece_back(plan: rt.WallPlan, tile: rt.Tile) -> FloatArray | None:
         from clayline.wall_outlines import piece_groove
 
         groove = piece_groove(plan, tile)
-    else:
+    elif grooves_in_band(job):
         groove = groove_on_wall(job, tile, plan.grow)
+    else:
+        # A whole rectangle or level brick on a wall cut by an outline has the
+        # back its file is built with: its row's, where that row's rail sits
+        # lower, or the one Up the tile placed (requested 2026-12-08).
+        from clayline.wall_outlines import whole_groove
+
+        groove = whole_groove(job, tile, rt.back_for(plan, tile), plan.grow)
     if groove is None:
         return None
     half = job.coil_mm / 2.0
@@ -210,10 +218,28 @@ def level_backs(plan: rt.WallPlan, tile: rt.Tile, low: FloatArray, high: FloatAr
     if tile.edge == "right":
         # Standing on its right edge a tile is built from its top edge down.
         inner = np.column_stack((bottom + height - groove[::-1, 0], groove[::-1, 1]))
+        on_wall = (bottom + height - high, bottom + height - low)
     elif tile.edge == "left":
         inner = np.column_stack((groove[:, 0] - bottom, groove[:, 1]))
+        on_wall = (bottom + low, bottom + high)
     else:
         raise ValueError(f"Tile {tile.name} has its groove across its layers.")
+    if tile.cut_from is not None:
+        from clayline.wall_outlines import clipped_backs
+
+        fold = rt._FOLD_MM
+        start, end = on_wall
+        if (start > groove[0, 0] - fold).any() or (end < groove[:, 0].max() + fold).any():
+            # A piece the outline cut lays the groove on each layer only as far
+            # as that layer reaches, and closes its ends there, so the groove
+            # runs out through the cut side (requested 2026-12-08).
+            laid = clipped_backs(groove, start, end, half)
+            if tile.edge == "right":
+                laid = laid[:, ::-1].copy()
+                laid[:, :, 0] = bottom + height - laid[:, :, 0]
+            else:
+                laid[:, :, 0] -= bottom
+            return laid
     # The groove's lip and the band above it stay at least a coil of clay on
     # every layer, as the planner's band holds them (relief_tiles._hanger: a
     # coil each at the least), and this says so if it ever did not.  Read at
@@ -226,6 +252,36 @@ def level_backs(plan: rt.WallPlan, tile: rt.Tile, low: FloatArray, high: FloatAr
     back[:, 1:-1] = inner
     back[:, -1, 0], back[:, -1, 1] = high, half
     return back
+
+
+def groove_breaks(
+    plan: rt.WallPlan, tile: rt.Tile, low: FloatArray, high: FloatArray
+) -> np.ndarray:
+    """The layers of a piece the wall's outline cut after which the next layer
+    stops laying its groove's lip or hook whole (requested 2026-12-08), as
+    indices into ``low`` and ``high`` (:func:`level_backs`); empty for every
+    other tile.  The tile maker steps the piece there within a hair, so no
+    layer is printed half way between the two."""
+
+    none = np.zeros(0, dtype=np.int64)
+    if plan.job.design not in rt.HANGERS or tile.cut_from is None or len(low) < 2:
+        return none
+    from clayline.wall_outlines import piece_groove
+
+    groove = piece_groove(plan, tile)
+    if groove is None:
+        return none
+    _left, bottom, _width, height = tile.box
+    if tile.edge == "right":
+        start, end = bottom + height - high, bottom + height - low
+    elif tile.edge == "left":
+        start, end = bottom + low, bottom + high
+    else:
+        return none
+    fold = rt._FOLD_MM
+    lipped = start <= groove[0, 0] - fold
+    hooked = end >= groove[:, 0].max() + fold
+    return np.flatnonzero((lipped[1:] != lipped[:-1]) | (hooked[1:] != hooked[:-1]))
 
 
 def shaped_hanger(
@@ -385,6 +441,18 @@ def smooth_hanger(
         # The wall has a problem of its own; the hanger is worked for a tile it fits.
         return back, why, ()
     need = rt._least(hook.need / grow)
+    # What keeps the hanger on every tile: In steps only on a shape that splits
+    # into four of itself (rectangles and level bricks).  Hexagons in steps
+    # hang only the tiles whose band holds the groove, and triangles and
+    # leaning bricks have flat backs (requested 2026-12-08), so for them In
+    # steps does not keep it on every tile.
+    from clayline.graded_shapes import own_path
+
+    keeps = (
+        "All the same or In steps keeps"
+        if rt.grades(job) and not own_path(job)
+        else "All the same keeps"
+    )
     upright = [tile for tile in tiles if tile.angle in _UPRIGHT]
     hung = [tile.name for tile in upright if _groove(job, tile, grow) is not None]
     if not upright:
@@ -393,7 +461,7 @@ def smooth_hanger(
             f"Tiles that change size smoothly each lean their own way on the wall, and a "
             f"{design}'s groove, laid alike in every layer, would not run level behind them: "
             "these tiles are flat for now, "
-            f"with no {design} on the back. All the same or In steps keeps the {design}.",
+            f"with no {design} on the back. {keeps} the {design}.",
             (),
         )
     if not hung:
@@ -413,7 +481,7 @@ def smooth_hanger(
                 else f"It has {rt._short(tallest / grow)} mm"
             )
             + f", so these tiles are flat for now. Bigger tiles or a shorter rail brings the "
-            f"{design} back, and All the same or In steps keeps it on every tile.",
+            f"{design} back, and {keeps} it on every tile.",
             (),
         )
     leaning = len(tiles) - len(upright)
@@ -461,7 +529,7 @@ def smooth_hanger(
         ) + f", which needs at least {need} mm of height all the way across"
     note = (
         f"{first} {said}: {'they are' if flat > 1 else 'it is'} flat for now, for magnets or "
-        f"adhesive. All the same or In steps keeps the {design} on every tile."
+        f"adhesive. {keeps} the {design} on every tile."
     )
     return back, why, (note,)
 

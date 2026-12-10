@@ -342,13 +342,18 @@ def test_the_recent_list_is_its_own_ten_paths_mirrored_to_the_dock() -> None:
     actions = _source("WebActions.swift")
 
     assert 'static let defaultsKey = "clayline.recent-files.v1"' in recents
-    assert "static let maximumCount = 10" in recents
     assert "@Published private(set) var urls: [URL]" in recents
     assert "ObservableObject" in recents
-    # One entry per standardized path, newest first, ten at most.
+    # One entry per standardized path, newest first. Since 0.25.0 every file
+    # is kept (requested 2026-12-09): the menu shows the newest ten and
+    # Show All Recent Files... lists the rest.
     assert "url.standardizedFileURL" in recents
     assert "next.insert(file, at: 0)" in recents
-    assert "next.prefix(Self.maximumCount)" in recents
+    assert "static let menuCount = 10" in recents
+    assert "urls.prefix(Self.menuCount)" in recents
+    assert "maximumCount" not in recents
+    note = recents[recents.index("func note(") :][:400]
+    assert "prefix(" not in note
     # The Dock's list follows, and Clear Menu clears both.
     assert "NSDocumentController.shared.noteNewRecentDocumentURL($0)" in recents
     assert "NSDocumentController.shared.clearRecentDocuments(nil)" in recents
@@ -460,7 +465,8 @@ def test_the_page_takes_a_print_file_the_way_the_model_box_does() -> None:
     assert "window.claylineWeaveMode?.activate();" in entry
     assert "return window.claylineWeaveMode?.importPrintFile?.(payload) || false;" in entry
 
-    exposed = weave[weave.index("window.claylineWeaveMode = Object.freeze({") :][:900]
+    mode_start = weave.index("window.claylineWeaveMode = Object.freeze({")
+    exposed = weave[mode_start : weave.index("\n  });", mode_start)]
     assert "importPrintFile: desktopImportPrintFile," in exposed
     assert "importMesh: desktopImportMesh," in exposed
     method = weave[weave.index("function desktopImportPrintFile(payload)") :]
@@ -482,9 +488,13 @@ def test_the_guide_and_changelog_say_only_a_project_goes_on_when_saved() -> None
         "**File → Open Recent.** The last ten projects you opened or saved, and models, "
         "drawings and print files you opened, newest first"
     ) in changelog
+    # Since 0.25.0 the menu shows the ten newest and Show All Recent Files...
+    # lists every file Clayline remembers (requested 2026-12-09).
     sentence = (
-        "**File → Open Recent** lists the last ten projects you opened or saved, and models, "
-        "drawings and print files you opened, newest first; choose one to open it again."
+        "**File → Open Recent** lists the ten newest projects you opened or saved, and models, "
+        "drawings and print files you opened; choose one to open it again. Once there are more "
+        "than ten, **Show All Recent Files…**, just above Clear Menu, lists every file Clayline "
+        "remembers, with a search."
     )
     for page, sliced in (
         ("tiles.md", "If the job was sliced when you saved it"),

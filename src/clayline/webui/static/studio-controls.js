@@ -180,7 +180,8 @@
       const fileType = (document.querySelector('input[name="tessFileType"]:checked')?.value || "")
         .toUpperCase();
       return ({ relief: text("#tessFileSummary"), size: text("#tessWallReadout"),
-        grid: text("#tessGridReadout"), hanging: text("#tessDesignSummary"),
+        grid: text("#tessGridReadout"), sizes: text("#tessSizesSummary"),
+        hanging: text("#tessDesignSummary"), inside: text("#tessInsideSummary"),
         weaves: document.querySelector("#tessPattern")?.checked ? "On" : "Off",
         files: fileType ? `${fileType} files${document.querySelector("#tessPrintFiles")?.checked
           ? " · print files" : ""}` : "" })[key] || "";
@@ -199,6 +200,11 @@
         ? text("#weaveImageSourceName")
         : `${text("#weaveImageSourceName")} · ${text("#weaveImageFit")}`;
     }
+    // On a wall's rail these two hold the wall's own settings, and say them
+    // as the wall does (requested 2026-12-08).
+    const onWall = (name) => document.querySelector(`#tessInsideHost section[data-weave-section="${name}"], #tessSupportsHost section[data-weave-section="${name}"]`);
+    if (key === "inside" && onWall("inside")) return text("#tessInsideSummary");
+    if (key === "supports" && onWall("supports")) return text("#tessSupportsWord");
     if (key === "inside") return `${document.querySelector('input[name="weaveInterior"]:checked')?.value || "Hollow"} · ${value("#weaveBottomLayers")} bottom layers`;
     if (key === "supports") return text("#weaveSupportStatus");
     if (key === "print") return text("#weaveRangeReadout");
@@ -233,10 +239,11 @@
       heading.replaceChildren(button);
       body.append(heading, content);
       // A mode opens on the panel that takes its file; Tessellations also shows
-      // the wall and its grid, the two a first wall always needs, and the
-      // switch that lays Weaves and Images on it.
+      // the wall and its grid, the two a first wall always needs, the Tile
+      // sizes that stood under the grid until they had a panel of their own
+      // (requested 2026-12-08), and the switch that lays Weaves and Images on it.
       let open = key === "form" || key === "design"
-        || (mode === "tessellations" && ["relief", "size", "grid", "weaves"].includes(key));
+        || (mode === "tessellations" && ["relief", "size", "grid", "sizes", "weaves"].includes(key));
       try {
         const saved = localStorage.getItem(storageKey);
         if (saved !== null) open = saved === "open";

@@ -136,7 +136,9 @@ def test_the_running_figure_comes_within_3_percent_of_the_print_files(
     assert clay["solid_inside"] is False
     for key in ("volume_mm3", "wet_weight_g", "print_seconds"):
         assert clay[key] == pytest.approx(exact[key], rel=0.03), key
-    assert clay["per_tile"][0][0]["volume_mm3"] == pytest.approx(clay["volume_mm3"])
+    assert clay["per_tile"][planned["names"][0][0]]["volume_mm3"] == pytest.approx(
+        clay["volume_mm3"]
+    )
     assert clay["heaviest"]["name"] == planned["names"][0][0] == exact["heaviest"]["name"]
     assert clay["wet_weight_g"] == pytest.approx(clay["volume_mm3"] / 1000.0 * 1.8)
 
@@ -258,23 +260,13 @@ def test_a_faster_printer_prints_the_same_clay_sooner() -> None:
 
 
 def test_a_solid_inside_is_said_and_a_one_line_tile_never_has_one() -> None:
+    # The wall's own Inside is in its job (requested 2026-12-08); Mesh Mode's
+    # never reaches the wall.
     studio = tw.Tessellations()
-    solid = {"interior": "solid"}
-    flat = studio.plan(
-        {
-            **wall_payload({"wall_width_mm": 120, "columns": 2, "rows": 1, "design": "flat"}),
-            "print": solid,
-        }
-    )
-    hollow = studio.plan(
-        wall_payload({"wall_width_mm": 120, "columns": 2, "rows": 1, "design": "flat"})
-    )
-    line = studio.plan(
-        {
-            **wall_payload({"wall_width_mm": 120, "columns": 2, "rows": 1, "design": "line"}),
-            "print": solid,
-        }
-    )
+    wall = {"wall_width_mm": 120, "columns": 2, "rows": 1}
+    flat = studio.plan(wall_payload({**wall, "design": "flat", "interior": "solid"}))
+    hollow = studio.plan(wall_payload({**wall, "design": "flat"}))
+    line = studio.plan(wall_payload({**wall, "design": "line", "interior": "solid"}))
     assert flat["clay"]["solid_inside"] is True
     assert flat["clay"]["volume_mm3"] > hollow["clay"]["volume_mm3"]
     assert hollow["clay"]["solid_inside"] is False

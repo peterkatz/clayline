@@ -47,6 +47,18 @@
  * as they print (requested 2026-12-07); an empty list takes it away. A grid
  * shown later keeps the tiles tinted until the next tint.
  *
+ * Up close (requested 2026-12-09: Skip layers showed nothing on a wall four
+ * feet wide, whose whole grid is coarser than a layer), open(host, {
+ * looked }) also tells looked(look) where the view looks, each time it
+ * moves: { facing, box, focus, mmPerPx }, as sight() works it out. The page
+ * asks for the part of the wall in view at one row to each printed layer
+ * and hands it to showPart(part): a grid as show() takes, of that part
+ * alone, with the tiles it holds whole placed from its own bottom left, and
+ * x_mm and y_mm, where that corner is on the wall, and inside, which of the
+ * whole wall's tiles those are, as the whole grid lists them. Those tiles
+ * are drawn from the part in place of the whole grid's, until showPart(null)
+ * or the next show().
+ *
  * The wall lies in x (across, from its left edge) and y (up, from its bottom
  * edge), in fired millimetres, and the clay stands out from it along z.
  */
@@ -79,6 +91,9 @@
   const TURN_PER_PIXEL = 0.008;
   // Room round the wall in the first view, as a share of what it needs.
   const FRAME_ROOM = 1.12;
+  // Looking at the wall's front this squarely or more, up close, the view
+  // tells the page what part of the wall it sees (requested 2026-12-09).
+  const FACING = 0.2;
 
   // One vertex per sample, at the middle of its cell, standing out by its
   // height; two triangles per square of four samples, wound to face out of
@@ -1302,8 +1317,98 @@
     return shades;
   }
 
-  function open(host) {
+  // What of the wall a camera at `eye` looking at `target` sees (requested
+  // 2026-12-09), plain arithmetic so a check can run it without a page:
+  // `facing`, whether it looks at the wall's front, square enough to read
+  // its layers; `box`, [left, bottom, right, top] of the wall in the
+  // picture, across the middle of the clay's depth and kept on the wall
+  // (the whole wall when an edge of the picture looks past the wall's
+  // plane), or null; `focus`, the point in the middle of the picture; and
+  // `mmPerPx`, how many of the wall's millimetres one pixel up the picture
+  // spans there. `aspect` is the picture's width over its height, `tall`
+  // its height in pixels.
+  function sight({ eye, target, aspect, tall, width, height, deep, field = FIELD }) {
+    const unit = (a) => {
+      const length = Math.hypot(a[0], a[1], a[2]) || 1;
+      return [a[0] / length, a[1] / length, a[2] / length];
+    };
+    const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    const toward = unit([eye[0] - target[0], eye[1] - target[1], eye[2] - target[2]]);
+    const none = { facing: false, box: null, focus: null, mmPerPx: Infinity };
+    if (!(toward[2] > FACING) || !(tall > 0) || !(aspect > 0)) return none;
+    const right = unit(cross([0, 1, 0], toward));
+    const upward = cross(toward, right);
+    const slope = Math.tan((field * Math.PI) / 360);
+    const plane = Math.max(0, deep) / 2;
+    // Where the line of sight through a point of the picture, -1 to 1 each
+    // way, meets the wall's plane, and how far along it; null if never.
+    const hit = (sx, sy) => {
+      const way = [0, 1, 2].map((k) => -toward[k] + right[k] * sx * slope * aspect + upward[k] * sy * slope);
+      if (!(way[2] < -1e-12)) return null;
+      const t = (plane - eye[2]) / way[2];
+      return t > 0 ? [eye[0] + t * way[0], eye[1] + t * way[1], t] : null;
+    };
+    const middle = hit(0, 0);
+    if (!middle) return none;
+    const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([sx, sy]) => hit(sx, sy));
+    let box = [0, 0, width, height];
+    if (corners.every(Boolean)) {
+      const xs = corners.map((corner) => corner[0]);
+      const ys = corners.map((corner) => corner[1]);
+      box = [
+        Math.max(0, Math.min(...xs)),
+        Math.max(0, Math.min(...ys)),
+        Math.min(width, Math.max(...xs)),
+        Math.min(height, Math.max(...ys)),
+      ];
+    }
+    return {
+      facing: true,
+      box: box[2] > box[0] && box[3] > box[1] ? box : null,
+      focus: [middle[0], middle[1]],
+      mmPerPx: (2 * middle[2] * slope) / tall,
+    };
+  }
+
+  // The corners of a solid with the triangles of the tiles listed left out:
+  // each tile's triangles use its own points alone, from starts[k] up to
+  // starts[k + 1], so a triangle is known by its first point. The smooth
+  // triangles still come first, `smooth` of them.
+  function cornersWithout(solid, listed) {
+    const { corners, starts } = solid;
+    const smooth = Number.isInteger(solid.smooth) ? solid.smooth : corners.length;
+    const tiles = starts.length - 1;
+    const drop = new Uint8Array(Math.max(0, tiles));
+    listed.forEach((index) => {
+      if (Number.isInteger(index) && index >= 0 && index < tiles) drop[index] = 1;
+    });
+    const owner = (point) => {
+      let low = 0;
+      let high = tiles - 1;
+      while (low < high) {
+        const mid = (low + high + 1) >> 1;
+        if (starts[mid] <= point) low = mid;
+        else high = mid - 1;
+      }
+      return low;
+    };
+    const kept = new Uint32Array(corners.length);
+    let count = 0;
+    let keptSmooth = 0;
+    for (let at = 0; at + 2 < corners.length; at += 3) {
+      if (tiles > 0 && drop[owner(corners[at])]) continue;
+      kept[count] = corners[at];
+      kept[count + 1] = corners[at + 1];
+      kept[count + 2] = corners[at + 2];
+      count += 3;
+      if (at < smooth) keptSmooth = count;
+    }
+    return { corners: kept.slice(0, count), smooth: keptSmooth };
+  }
+
+  function open(host, options = {}) {
     const THREE = window.THREE;
+    const looked = options && typeof options.looked === "function" ? options.looked : null;
     if (!host || !THREE || typeof THREE.WebGLRenderer !== "function") return null;
     let renderer = null;
     try {
@@ -1354,6 +1459,13 @@
     let shownSolid = null;
     let shownTiles = null;
     let tinted = [];
+    // The part of the wall shown up close (requested 2026-12-09): its clay,
+    // what it was built from, and the whole grid's tiles it stands in for.
+    let near = null;
+    let nearSolid = null;
+    let nearTiles = null;
+    // Whether the view has moved since the page was last told where it looks.
+    let moved = false;
 
     // Where the view looks, how far from it, and from which way.
     const look = {
@@ -1428,12 +1540,34 @@
         .addScaledVector(right, -reach)
         .addScaledVector(upward, reach)
         .addScaledVector(toward, reach * 1.2);
+      moved = true;
     }
 
     function draw() {
       frame = 0;
       if (closed || lost) return;
       renderer.render(scene, camera);
+      tell();
+    }
+
+    // Where the view looks, told once it has drawn there (requested
+    // 2026-12-09), so the page's answer never runs inside a show().
+    function tell() {
+      if (!looked || !moved || !size) return;
+      moved = false;
+      try {
+        looked(sight({
+          eye: camera.position.toArray(),
+          target: look.target.toArray(),
+          aspect: camera.aspect,
+          tall: host.clientHeight,
+          width: size.width,
+          height: size.height,
+          deep: size.deep,
+        }));
+      } catch {
+        // The view goes on as it was.
+      }
     }
 
     function drawSoon() {
@@ -1531,6 +1665,8 @@
 
     function show(grid) {
       if (closed || !grid) return;
+      // The part shown up close was of the wall before.
+      dropNear();
       // A grid that says where its tiles are is drawn tile by tile, whole;
       // one that does not, as its front alone.
       const whole = Array.isArray(grid.tiles) && grid.tiles.length > 0;
@@ -1573,17 +1709,63 @@
     }
 
     // The tinted tiles' red over the clay shown, or the plain clay when none
-    // of its tiles is tinted.
+    // of its tiles is tinted; the part shown up close too.
     function paint() {
-      if (!clay) return;
-      const shades = tileShades(shownSolid, shownTiles, tinted, plainShade, sagShade);
-      if (shades) {
-        clay.geometry.setAttribute("color", new THREE.BufferAttribute(shades, 3));
-        clay.material = [tintedMaterial, tintedFacets];
-      } else {
-        if (clay.geometry.getAttribute("color")) clay.geometry.deleteAttribute("color");
-        clay.material = [clayMaterial, clayFacets];
+      [[clay, shownSolid, shownTiles], [near, nearSolid, nearTiles]].forEach(([mesh, solid, tiles]) => {
+        if (!mesh) return;
+        const shades = tileShades(solid, tiles, tinted, plainShade, sagShade);
+        if (shades) {
+          mesh.geometry.setAttribute("color", new THREE.BufferAttribute(shades, 3));
+          mesh.material = [tintedMaterial, tintedFacets];
+        } else {
+          if (mesh.geometry.getAttribute("color")) mesh.geometry.deleteAttribute("color");
+          mesh.material = [clayMaterial, clayFacets];
+        }
+      });
+    }
+
+    // The whole grid's clay with the tiles listed left out, or all of it.
+    function corners(listed) {
+      if (!clay || !shownSolid) return;
+      const solid = listed && Array.isArray(shownSolid.starts)
+        ? cornersWithout(shownSolid, listed)
+        : { corners: shownSolid.corners, smooth: shownSolid.smooth ?? shownSolid.corners.length };
+      const geometry = clay.geometry;
+      geometry.setIndex(new THREE.BufferAttribute(solid.corners, 1));
+      geometry.clearGroups();
+      geometry.addGroup(0, solid.smooth, 0);
+      if (solid.corners.length > solid.smooth) geometry.addGroup(solid.smooth, solid.corners.length - solid.smooth, 1);
+    }
+
+    // The part of the wall in view, one row to each printed layer
+    // (requested 2026-12-09): its tiles drawn from it, in place of the whole
+    // grid's. Null, or a part with no tile whole in it, puts the whole
+    // grid's tiles back.
+    function showPart(part) {
+      if (closed) return;
+      const usable = part && shownTiles && Array.isArray(part.tiles) && part.tiles.length > 0
+        && Array.isArray(part.inside) && part.inside.length === part.tiles.length;
+      if (!usable) {
+        dropNear();
+        drawSoon();
+        return;
       }
+      const solids = wallSolids(part);
+      near = swap(near, geometryOf(solids.clay), [clayMaterial, clayFacets]);
+      near.position.set(part.x_mm, part.y_mm, 0);
+      nearSolid = solids.clay;
+      nearTiles = part.tiles;
+      corners(part.inside);
+      paint();
+      drawSoon();
+    }
+
+    function dropNear() {
+      if (!near) return;
+      near = swap(near, null);
+      nearSolid = null;
+      nearTiles = null;
+      corners(null);
     }
 
     function tint(tiles) {
@@ -1713,6 +1895,7 @@
       canvas.removeEventListener("contextmenu", noMenu);
       canvas.removeEventListener("webglcontextlost", onLost);
       canvas.removeEventListener("webglcontextrestored", onRestored);
+      if (near) near.geometry.dispose();
       if (clay) clay.geometry.dispose();
       if (wood) wood.geometry.dispose();
       if (wall) wall.geometry.dispose();
@@ -1729,10 +1912,10 @@
     }
 
     fit();
-    return { show, view, close, tint };
+    return { show, view, close, tint, showPart };
   }
 
   window.claylineTessView3d = Object.freeze({
-    open, wallGeometry, wallSolids, earClip, thinned, tileShades,
+    open, wallGeometry, wallSolids, earClip, thinned, tileShades, sight, cornersWithout,
   });
 })();

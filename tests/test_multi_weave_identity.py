@@ -299,8 +299,11 @@ GCODE_DIGESTS: dict[str, dict[str, str]] = {
         "capsule": "47e03114082b38134f46de8f817ff5d11a72df6137d20cc29ba683545db32159",
         "pattern": "6a3b1f3a6c6d11e8b439ed3c9e0cb5ab05786f173380c54ee1d040f1839fc60c",
     },
+    # Since 2026-12-08 an overhang is measured from the nearest clay below:
+    # this cone's three false overhang warnings are gone. Only the header's
+    # warning counts moved; every move is as 0.8.3 wrote it.
     "cone-noise-seed": {
-        "gcode": "6218501d366736dcfed18511e2707b4e06f6fc15963ad3d88b25efe20617971d",
+        "gcode": "87c0e6b6cd411f4dc2847ce6fd2f1e7979e0bd14d37c84eab4f5a7f82ec00126",
         "capsule": "41a454c5ec667e0338f5eec547126664de0a24c2ebfd4434acec1eb82b62abee",
         "pattern": "e69b600d7fae700f7ededa1cbac26e6b4449d862b193942ecfc458901325fad5",
     },
@@ -515,7 +518,9 @@ STUDIO_DIGESTS: dict[str, str] = {
     "drag": "ade13bf7c9998f15262fd6a8971c2be5160e4ccd4da35b692f98c1b53b6c78fa",
     "drag_vase": "1f5bf0fff226be544bdcbeb7ddbb36ab3bb44fe0fb902e078932da291a492dcb",
     "settle_safe_offer": "d5592da574ae2d25873ca2eb4d1a0c0e727834703ea48312c2a7cab1ec130764",
-    "settle_safe_offer_vase": "771180300a7a0417bb1bab408a8e737609ae1bf064194f24f075455c27703698",
+    # The same 2026-12-08 change: the warning's worst offset is now 7.688 mm,
+    # from the nearest clay below, not 15.977 mm; nothing else moved.
+    "settle_safe_offer_vase": "267dc76a0dd5ee744e925cf7267706586a8c6a7f28d203151ee33bb2225b923b",
     "settle_settings_snapshot": "e5c6d1e01e3c3b50adff6e151beb51067d67e2ce4f31fc09f7b157c39cad33fd",
 }
 

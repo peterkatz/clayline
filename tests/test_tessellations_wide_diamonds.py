@@ -183,10 +183,10 @@ def test_wide_diamonds_are_refused_where_they_would_not_stand() -> None:
     assert wall("left", 3, 3).warnings == ()
     warned = wall("left", 3, 2, aspect=0.6)
     assert warned.ok and warned.whole[1] > warned.whole[0]
-    assert warned.warnings == (
-        "These diamonds' slanted sides lean far enough that the relief near them is "
-        "softened as they print. More rows keep more of it.",
-    )
+    # A blank wall has no relief to soften, so nothing is said (requested
+    # 2026-12-09: no false warnings; the line on a steep relief is tested in
+    # tests/test_tessellations_in_outlines.py).
+    assert warned.warnings == ()
     assert wall("left", 6, 2).problems == (
         "These diamonds are too tall for their sides to stand. "
         "Use more rows, or fewer tiles across.",
@@ -350,14 +350,13 @@ def test_a_wall_saves_a_print_file_for_every_piece_and_its_clay_is_close(
     assert clay is not None and clay["tiles"] == exact["tiles"] == 5
     for key in ("volume_mm3", "wet_weight_g", "print_seconds"):
         assert clay[key] == pytest.approx(exact[key], rel=0.05), key
-    for row, line in enumerate(planned["names"]):
-        for column, name in enumerate(line):
-            (gcode,) = folder.glob(f"*-{name}.gcode")
-            stats = rt.print_stats(gcode.read_bytes())
-            assert stats is not None
-            tile = clay["per_tile"][row][column]
-            for key in ("volume_mm3", "print_seconds"):
-                assert tile[key] == pytest.approx(stats[key], rel=0.05), (name, key)
+    for name in (name for row in planned["names"] for name in row):
+        (gcode,) = folder.glob(f"*-{name}.gcode")
+        stats = rt.print_stats(gcode.read_bytes())
+        assert stats is not None
+        tile = clay["per_tile"][name]
+        for key in ("volume_mm3", "print_seconds"):
+            assert tile[key] == pytest.approx(stats[key], rel=0.05), (name, key)
 
 
 # --------------------------------------------------------------- the server

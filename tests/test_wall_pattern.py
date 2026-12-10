@@ -616,13 +616,18 @@ def test_the_picture_of_a_turned_weave_is_the_print() -> None:
 
 
 def test_a_turn_changes_neither_the_room_a_weave_needs_nor_its_slider() -> None:
-    from clayline.wall_pattern import amplitude_most
+    from clayline.wall_pattern import SWING_TOLERANCE_MM, amplitude_most, wall_swing
 
+    plan = wall()
+    sizes = {"wall_w": plan.wall_w, "wall_h": plan.wall_h, "layer_mm": LAYER}
     plain = weave(amplitude=2.5)
     for rotate_deg in (17.0, 90.0, -135.0):
         assert pattern_swing(turned(plain, rotate_deg)) == pattern_swing(plain)
-        assert amplitude_most(turned(plain, rotate_deg), 4.0, 6.0, 9.0) == amplitude_most(
-            plain, 4.0, 6.0, 9.0
+        assert wall_swing(turned(plain, rotate_deg), **sizes) == pytest.approx(
+            wall_swing(plain, **sizes), abs=SWING_TOLERANCE_MM
+        )
+        assert amplitude_most(turned(plain, rotate_deg), 4.0, 6.0, 9.0, **sizes) == (
+            amplitude_most(plain, 4.0, 6.0, 9.0, **sizes)
         )
 
 

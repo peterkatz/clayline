@@ -89,19 +89,19 @@ def test_a_brick_walls_figure_comes_within_5_percent_of_its_print_files(
     assert clay is not None
     # Five pieces: a row of two whole bricks, then one and a part brick each side.
     assert clay["tiles"] == exact["tiles"] == len(planned["tiles"]) == 5
-    assert [len(line) for line in clay["per_tile"]] == [len(row) for row in planned["names"]]
+    # Each tile's figures by its name, in the order its files are written.
+    assert list(clay["per_tile"]) == [name for row in planned["names"] for name in row]
     for key in ("volume_mm3", "wet_weight_g", "print_seconds"):
         assert clay[key] == pytest.approx(exact[key], rel=0.05), key
     assert clay["heaviest"]["name"] in {name for row in planned["names"] for name in row}
     folder = Path(status["folder"])
-    for row, names in enumerate(planned["names"]):
-        for column, name in enumerate(names):
-            (gcode,) = folder.glob(f"*-{name}.gcode")
-            stats = rt.print_stats(gcode.read_bytes())
-            assert stats is not None
-            tile = clay["per_tile"][row][column]
-            for key in ("volume_mm3", "print_seconds"):
-                assert tile[key] == pytest.approx(stats[key], rel=0.05), (name, key)
+    for name in (name for row in planned["names"] for name in row):
+        (gcode,) = folder.glob(f"*-{name}.gcode")
+        stats = rt.print_stats(gcode.read_bytes())
+        assert stats is not None
+        tile = clay["per_tile"][name]
+        for key in ("volume_mm3", "print_seconds"):
+            assert tile[key] == pytest.approx(stats[key], rel=0.05), (name, key)
 
 
 def _counted(plan: rt.WallPlan, pattern: Any | None) -> dict[str, Any]:
@@ -144,7 +144,8 @@ def test_a_whole_brick_counts_as_the_rectangle_tile_at_its_place(
             ),
         )
         assert plan.ok, plan.problems
-        figures.append(_counted(plan, pattern)["per_tile"][0])
+        per_tile = _counted(plan, pattern)["per_tile"]
+        figures.append([per_tile[tile.name] for tile in rt.wall_tiles(plan) if tile.row == 0])
     rectangles, bricks = figures
     for theirs, ours in zip(rectangles, bricks, strict=True):
         for key in ("volume_mm3", "print_seconds"):
@@ -191,9 +192,7 @@ def test_counting_changes_neither_a_brick_walls_picture_nor_its_numbers(
         assert plain[key] == counted[key], key
     totals = counter.totals()
     assert totals is not None and totals["tiles"] == len(plan.tiles)
-    assert [len(line) for line in totals["per_tile"]] == [
-        sum(1 for tile in plan.tiles if tile.row == row) for row in range(plan.job.rows)
-    ]
+    assert list(totals["per_tile"]) == [tile.name for tile in plan.tiles]
     numbers_counter = wall_clay.ClayCounter(plan, pattern, wall_clay.ClaySettings())
     assert rt.wall_numbers(plan, pattern) == rt.wall_numbers(plan, pattern, clay=numbers_counter)
     # The same figure, with the picture or without it.

@@ -544,6 +544,16 @@ def weave_climb(ring: Ring, settings: WeaveSettings) -> float:
     return settings.twist + rise * slope
 
 
+def term_wall(wall: Any, marked: bool) -> Any:
+    """The face a Weave or an Image reads on a wall tile: its pattern cell for
+    one laid the same on every tile (requested 2026-12-09, WallFace.cell),
+    otherwise the face itself, at its place on the wall.  None off a wall."""
+
+    if marked and wall is not None and wall.cell is not None:
+        return wall.cell
+    return wall
+
+
 def settings_wave_count(ring: Ring, settings: WeaveSettings) -> int | float:
     """The count one weave puts round ``ring``, held or the ring's own.
 
@@ -564,12 +574,12 @@ def settings_wave_count(ring: Ring, settings: WeaveSettings) -> int | float:
         if not math.isfinite(wavelength) or wavelength <= 0.0:
             raise ValueError("wavelength must be finite and positive")
         if settings.rotate_deg == 0.0:
-            return float(np.ptp(ring.wall.along_mm)) / wavelength
+            return float(np.ptp(term_wall(ring.wall, settings.wall_cell).along_mm)) / wavelength
         # Turned by Rotate (requested 2026-12-07), one layer meets as many
         # waves as the turned weave's height changes along it, read where the
         # face lays it (ring_phase); the layer's own count only shifts that
         # height, so it is left out.
-        wall = ring.wall
+        wall = term_wall(ring.wall, settings.wall_cell)
         across = wall.layer_offset if wall.layer_offset_each is None else wall.layer_offset_each
         return float(np.ptp(wall_turned_height(wall, across, settings.rotate_deg))) / wavelength
     if not settings.hold_wave_count or not ring.closed:
@@ -622,7 +632,8 @@ def ring_phase(
     layer = float(ring.provenance.layer_index) if layer_coordinate is None else layer_coordinate
     if not math.isfinite(layer):
         raise ValueError("layer coordinate must be finite")
-    wall = ring.wall
+    # A weave laid the same on every tile of a wall reads its pattern cell.
+    wall = term_wall(ring.wall, settings.wall_cell)
     if wall is not None:
         # On a wall tile the wave is read at the wall's own coordinates: so far
         # up the wall, and so many layers across it.  Neighbouring tiles then
@@ -1131,6 +1142,18 @@ def image_ring_fields(
         )
         surface_height_mm = wall.along_mm - 0.5 * wall.wall_h
         circumference_mm = reference_mm = wall.wall_w
+    # Images laid the same on every tile of a wall read the face in its
+    # pattern cell (requested 2026-12-09): the same coordinates, from there.
+    cell_read = None
+    if wall is not None and own_samples and wall.cell is not None:
+        cell = wall.cell
+        cell_read = (
+            np.full(len(ring.u), cell.across_mm / cell.wall_w - 0.5)
+            if cell.across_each_mm is None
+            else cell.across_each_mm / cell.wall_w - 0.5,
+            cell.along_mm - 0.5 * cell.wall_h,
+            cell.wall_w,
+        )
     u = np.asarray(ring.u - ring.hold_u_offset if around is None else around, dtype=np.float64)
     height = (
         ring.surface_height_mm
@@ -1166,12 +1189,18 @@ def image_ring_fields(
         else:
             rhythm = 1.0
         scale = rhythm * effect_fade_scale(settings, active, count)
+        here_u, here_height = u, height
+        here_round = ring.circumference if circumference_mm is None else circumference_mm
+        here_reference = reference_mm
+        if image.wall_cell and cell_read is not None:
+            here_u, here_height, here_round = cell_read
+            here_reference = here_round
         relief, footprint = evaluate_image(
             image,
-            u,
-            height,
-            ring.circumference if circumference_mm is None else circumference_mm,
-            reference_mm,
+            here_u,
+            here_height,
+            here_round,
+            here_reference,
             joins_round=wall is None,
         )
         depth, clay = ring_curvature_scales(ring, settings)
@@ -1185,10 +1214,10 @@ def image_ring_fields(
         if image.extrusion_phase_offset:
             flow_relief, _flow_footprint = evaluate_image(
                 image,
-                u,
-                height,
-                ring.circumference if circumference_mm is None else circumference_mm,
-                reference_mm,
+                here_u,
+                here_height,
+                here_round,
+                here_reference,
                 phase_offset=image.extrusion_phase_offset,
                 joins_round=wall is None,
             )
@@ -1343,6 +1372,59 @@ def ring_curvature_scales(
     )
 
 
+def _wall_face_chain(ring: Ring) -> np.ndarray | None:
+    """A wall tile's face as one open run, in order, or None where it has no curves.
+
+    The samples on the face alone (weight 1), in the order the coil lays them.
+    None for a face in more than one run, of fewer than five samples, or with
+    no relief: then Wave depth on curves leaves the whole ring at 1.
+    """
+
+    wall = ring.wall
+    assert wall is not None
+    count = len(ring.points)
+    unique = count - 1 if ring.closed else count
+    on_face = wall.weight[:unique] >= 1.0
+    if ring.closed:
+        starts = np.flatnonzero(on_face & ~np.roll(on_face, 1))
+        if len(starts) != 1:
+            return None
+        order = (int(starts[0]) + np.arange(int(on_face.sum()))) % unique
+        if not bool(on_face[order].all()):
+            return None
+    else:
+        order = np.flatnonzero(on_face)
+        if len(order) and bool(np.any(np.diff(order) != 1)):
+            return None
+    if len(order) < 5:
+        return None
+    chain = ring.points[order]
+    out = wall.push[order[len(order) // 2]]
+    length = float(np.linalg.norm(chain[-1] - chain[0]))
+    # Whether the face has relief is read without its first and last
+    # samples.  Each is where the coil turns down the tile's edge: the slicer
+    # samples the ring a millimetre or so apart, so it may sit on the edge up
+    # to half that short of the face, and on a face under 100 mm long that
+    # alone read as relief (found 2026-12-09: on a blank wall of tiles 80 mm
+    # tall standing on their left edge, Wave depth on curves 2.5 laid the
+    # weave up to 2.5 times as deep on the face's last three samples beside a
+    # corner, about 2 mm further than anywhere else on the face).
+    if length <= 1e-9 or float(np.ptp(chain[1:-1] @ out)) <= 0.005 * length:
+        return None
+    return order
+
+
+def wall_face_has_curves(ring: Ring) -> bool:
+    """Whether Wave depth on curves changes anything on this wall tile's ring.
+
+    A face with no relief, such as every tile of a blank wall, has no lobes or
+    coves, so every Weave and Image is laid on it at its own depth, whatever
+    Wave depth on curves is set to.
+    """
+
+    return ring.wall is not None and _wall_face_chain(ring) is not None
+
+
 def _wall_curvature_scales(ring: Ring, settings: WeaveSettings) -> tuple[FloatArray, FloatArray]:
     """The same two multipliers for a wall tile, read from its face alone.
 
@@ -1364,27 +1446,12 @@ def _wall_curvature_scales(ring: Ring, settings: WeaveSettings) -> tuple[FloatAr
             _readonly_vector(flow_scale, label="curvature_flow_scale"),
         )
 
-    unique = count - 1 if ring.closed else count
-    on_face = wall.weight[:unique] >= 1.0
-    if ring.closed:
-        starts = np.flatnonzero(on_face & ~np.roll(on_face, 1))
-        if len(starts) != 1:
-            return done()
-        order = (int(starts[0]) + np.arange(int(on_face.sum()))) % unique
-        if not bool(on_face[order].all()):
-            return done()
-    else:
-        order = np.flatnonzero(on_face)
-        if len(order) and bool(np.any(np.diff(order) != 1)):
-            return done()
-    if len(order) < 5:
+    order = _wall_face_chain(ring)
+    if order is None:
         return done()
     chain = ring.points[order]
     out = wall.push[order[len(order) // 2]]
     run = chain[-1] - chain[0]
-    length = float(np.linalg.norm(run))
-    if length <= 1e-9 or float(np.ptp(chain @ out)) <= 0.005 * length:
-        return done()
 
     weights = np.asarray((1.0, 4.0, 6.0, 4.0, 1.0), dtype=np.float64) / 16.0
     padded = np.pad(chain, ((2, 2), (0, 0)), mode="edge")
@@ -2329,6 +2396,7 @@ __all__ = [
     "turned_phase",
     "turned_wave_count",
     "unheld_wave_count",
+    "wall_face_has_curves",
     "wall_turned_height",
     "weave_climb",
 ]

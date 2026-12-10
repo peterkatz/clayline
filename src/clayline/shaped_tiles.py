@@ -58,6 +58,11 @@ class ShapedPlan:
     whole: tuple[float, float]
     # Leaning bricks have flat backs only: no hanger.
     flat_only: bool
+    # On a wall a planner cut to its outline itself (sizes inside outlines,
+    # requested 2026-12-08): the pieces at the outline left out, and those
+    # joined to a neighbour, by name, as an outline's cut names them.
+    left_out: tuple[str, ...] = ()
+    joined: tuple[str, ...] = ()
 
 
 # ------------------------------------------------------------ the lean limits
@@ -163,16 +168,18 @@ def tile_print_size(tile: rt.Tile) -> tuple[float, float]:
 
 
 def printed_rise(plan: rt.WallPlan, tile: rt.Tile) -> float:
-    """How tall a tile prints.  A tile that changes size smoothly leaves out the
-    layers at its top shorter than four coils (plan, section 9.3); every other
-    tile prints its whole height."""
+    """How tall a tile prints.  A tile standing at its own angle (one that
+    changes size smoothly, or a piece in steps cut to fit on a slanted side of
+    its own) leaves out the layers at its top shorter than four coils (plan,
+    section 9.3), and every layer a sloping top cuts, so its top is level
+    (requested 2026-12-08); every other tile prints its whole height."""
 
     _length, rise = tile_print_size(tile)
-    if tile.angle is None or not rt.is_smooth(plan.job):
+    if tile.angle is None:
         return rise
-    from clayline.smooth_tiles import top_cut
+    from clayline.smooth_tiles import level_top
 
-    return top_cut(_outline_in_print(tile), _LEAST_FLAT_COILS * plan.job.coil_mm)
+    return level_top(_outline_in_print(tile), _LEAST_FLAT_COILS * plan.job.coil_mm)
 
 
 def _outline_in_print(tile: rt.Tile) -> FloatArray:
@@ -184,20 +191,21 @@ def _outline_in_print(tile: rt.Tile) -> FloatArray:
 def chords(outline: FloatArray, levels: FloatArray) -> tuple[FloatArray, FloatArray]:
     """Where each level cuts a convex outline in the print frame: its two ends."""
 
-    low = np.full(len(levels), np.inf)
-    high = np.full(len(levels), -np.inf)
+    # Every edge against every level at once: the same sums as one edge at a
+    # time, so the same numbers, a good deal quicker for the many outlines a
+    # wall that changes size smoothly tries (2026-12-09).
+    outline = np.asarray(outline, dtype=np.float64)
+    levels = np.asarray(levels, dtype=np.float64)
     ends = np.roll(outline, -1, axis=0)
-    for (x0, z0), (x1, z1) in zip(outline, ends, strict=True):
-        if abs(z1 - z0) < 1e-12:
-            on = np.abs(levels - z0) <= 1e-9
-            low[on] = np.minimum(low[on], min(x0, x1))
-            high[on] = np.maximum(high[on], max(x0, x1))
-            continue
-        share = (levels - z0) / (z1 - z0)
-        on = (share >= -1e-9) & (share <= 1.0 + 1e-9)
-        x = x0 + np.clip(share, 0.0, 1.0) * (x1 - x0)
-        low[on] = np.minimum(low[on], x[on])
-        high[on] = np.maximum(high[on], x[on])
+    x0, z0 = outline[:, 0][:, None], outline[:, 1][:, None]
+    x1, z1 = ends[:, 0][:, None], ends[:, 1][:, None]
+    # A level edge holds the levels at its height; any other, those it spans.
+    level = np.abs(z1 - z0) < 1e-12
+    share = (levels - z0) / np.where(level, 1.0, z1 - z0)
+    x = x0 + np.clip(share, 0.0, 1.0) * (x1 - x0)
+    on = np.where(level, np.abs(levels - z0) <= 1e-9, (share >= -1e-9) & (share <= 1.0 + 1e-9))
+    low = np.where(on, np.where(level, np.minimum(x0, x1), x), np.inf).min(axis=0)
+    high = np.where(on, np.where(level, np.maximum(x0, x1), x), -np.inf).max(axis=0)
     if not (np.isfinite(low).all() and np.isfinite(high).all()):
         raise ValueError("A level of this tile cuts no clay.")
     return low, high
@@ -304,28 +312,62 @@ def _level(
     problems: list[str] = []
     edge = job.stand_on
     half_w = pitch_u / 2.0 - joint
+
+    def part_fits(side: str) -> bool:
+        # A part brick is half a brick wide: along its layers standing on its
+        # bottom or top edge, up its layers on its left or right.
+        upright = side in ("bottom", "top")
+        least = _LEAST_FLAT_COILS * job.coil_mm if upright else 4.0 * job.layer_mm
+        return half_w >= least - 1e-9
+
+    def part_edge(row: int, column: int) -> str:
+        # With Alternate on (requested 2026-12-08) a part brick tries its
+        # place's edge first, then stands on a straight side of its own.
+        own = rt.place_edge(job, row, column)
+        if part_fits(own) or not rt.alternates(job):
+            return own
+        other = rt.TURNED_EDGE[own]
+        return other if part_fits(other) else own
+
     rows: list[list[tuple[tuple, str, bool]]] = []
     for row in range(job.rows):
         bottom = row * pitch_v
         top = bottom + tile_h
         pieces: list[tuple[tuple, str, bool]] = []
+        # Each brick's edge goes by its place along the row (rt.place_edge),
+        # a part brick counted as the brick it was cut from.
         if row % 2 == 0:
             for column in range(job.columns):
                 left = column * pitch_u
-                pieces.append((_rectangle(left, bottom, left + tile_w, top), edge, False))
+                pieces.append(
+                    (
+                        _rectangle(left, bottom, left + tile_w, top),
+                        rt.place_edge(job, row, column),
+                        False,
+                    )
+                )
         else:
-            pieces.append((_rectangle(0.0, bottom, half_w, top), edge, True))
+            pieces.append((_rectangle(0.0, bottom, half_w, top), part_edge(row, 0), True))
             for column in range(job.columns - 1):
                 left = (column + 0.5) * pitch_u
-                pieces.append((_rectangle(left, bottom, left + tile_w, top), edge, False))
+                pieces.append(
+                    (
+                        _rectangle(left, bottom, left + tile_w, top),
+                        rt.place_edge(job, row, column + 1),
+                        False,
+                    )
+                )
             pieces.append(
-                (_rectangle((job.columns - 0.5) * pitch_u, bottom, wall_w, top), edge, True)
+                (
+                    _rectangle((job.columns - 0.5) * pitch_u, bottom, wall_w, top),
+                    part_edge(row, job.columns),
+                    True,
+                )
             )
         rows.append(pieces)
     if job.rows > 1:
         upright = edge in ("bottom", "top")
-        least = _LEAST_FLAT_COILS * job.coil_mm if upright else 4.0 * job.layer_mm
-        if half_w < least - 1e-9:
+        if not all(part_fits(side) for row in rows for _o, side, part in row if part):
             problems.append(
                 f"The part bricks at the wall's sides are {rt._short(max(half_w, 0.0) / grow)} mm "
                 + (
@@ -460,8 +502,12 @@ def _leaning(
 # ------------------------------------------------------------------ building
 
 
-def _batches(tiles: tuple[rt.Tile, ...]) -> list[list[rt.Tile]]:
-    """Tiles that are the same outline and edge, only placed elsewhere."""
+def _batches(
+    tiles: tuple[rt.Tile, ...], row_seats: tuple[float | None, ...] = ()
+) -> list[list[rt.Tile]]:
+    """Tiles that are the same outline and edge, only placed elsewhere.  On a
+    wall whose rows' rails sit at their own heights (``row_seats``, requested
+    2026-12-08), only tiles of rows whose rail sits alike."""
 
     found: dict[tuple, list[rt.Tile]] = {}
     for tile in tiles:
@@ -474,7 +520,10 @@ def _batches(tiles: tuple[rt.Tile, ...]) -> list[list[rt.Tile]]:
             if tile.cut_from is None
             else tuple((round(u - left, 6), round(v - bottom, 6)) for u, v in tile.cut_from)
         )
-        found.setdefault((tile.edge, tile.angle, shape, whole), []).append(tile)
+        key: tuple = (tile.edge, tile.angle, shape, whole)
+        if row_seats:
+            key += (row_seats[tile.row],)
+        found.setdefault(key, []).append(tile)
     return list(found.values())
 
 
@@ -531,11 +580,60 @@ def _band(plan: rt.WallPlan, tiles: list[rt.Tile], levels: FloatArray, reach: fl
     return _Band(along, centre, eased, low, high, 2.0 * dx)
 
 
-def build_piece(plan: rt.WallPlan, tile: rt.Tile) -> rt.TileMesh:
-    """One tile of a shaped wall as its file holds it: X along each layer, Y out
-    from the wall, Z up the print, standing on the tile's own edge."""
+@dataclass(frozen=True)
+class _Face:
+    """A piece's face as its file holds it, layer by layer (:func:`build_piece`):
+    its length and height as it prints, the levels, each level's chord and the
+    chord its back runs along, the levels that meet a corner, the places
+    along each level and the face's distance from the wall at each.  ``moved``
+    is how far the lean rule moved the face, at most, and ``held`` how far,
+    at most, a level's end that steps out past the one below was moved to
+    keep the end below within reach, both printed: where a side leans that
+    much, the relief near it is softened as it prints."""
 
-    from clayline.wall_pattern import WallTileFrame, frame_note
+    length: float
+    rise: float
+    levels: FloatArray
+    back_low: FloatArray
+    back_high: FloatArray
+    extra: FloatArray
+    xs: FloatArray
+    front: FloatArray
+    places: int
+    moved: float
+    held: float
+
+
+def side_softened(plan: rt.WallPlan, tile: rt.Tile) -> float:
+    """How far, at most, printed, the relief near a piece's slanted sides is
+    moved as it prints, to keep each layer's end within reach of the end
+    below where a side steps out (requested 2026-12-09: a line saying the
+    relief is softened is said only where it is).  Weaves and Images are laid
+    on the face as they are asked, so they never move it."""
+
+    return _face(plan, tile).held
+
+
+def outward_step(plan: rt.WallPlan, tile: rt.Tile) -> float:
+    """How far, at most, a side of a piece steps out past the layer below on
+    each layer as it prints, printed; 0 for a piece whose layers never reach
+    out past the one below (a rectangle, a triangle on its long side).  Only
+    such a side holds the relief near it back (:func:`side_softened`)."""
+
+    printed = _outline_in_print(tile)
+    rise = printed_rise(plan, tile)
+    levels = np.unique(np.clip(printed[:, 1], 0.0, rise))
+    if len(levels) < 2:
+        return 0.0
+    low, high = chords(printed, levels)
+    dz = np.diff(levels)
+    rising = dz > 1e-9
+    out = np.maximum(-np.diff(low), np.diff(high))[rising] / dz[rising]
+    return float(max(0.0, out.max(initial=0.0)) * plan.job.layer_mm)
+
+
+def _face(plan: rt.WallPlan, tile: rt.Tile) -> _Face:
+    """:class:`_Face` of one piece."""
 
     job = plan.job
     half = job.coil_mm / 2.0
@@ -585,6 +683,30 @@ def build_piece(plan: rt.WallPlan, tile: rt.Tile) -> rt.TileMesh:
         low, high = low + half, high - half
         reaches = reach * np.diff(every, prepend=0.0) / dz
         levels, count = every, len(every)
+    # A piece the wall's outline cut whose next layer stops laying its groove's
+    # lip or hook (requested 2026-12-08) steps there within a hair: a level just
+    # above the last layer that lays it whole takes the next layer's back, so no
+    # layer printed between the two leans half way across the open groove.
+    back_low, back_high = low, high
+    if tile.cut_from is not None and rt.back_for(plan, tile) is not None:
+        from clayline.shaped_hangers import groove_breaks
+
+        breaks = groove_breaks(plan, tile, low, high)
+        if len(breaks):
+            hair = min(1e-3, float(np.diff(levels).min()) / 4.0)
+            stepped = levels[breaks] + hair
+            every = np.sort(np.concatenate((levels, stepped)))
+            below = np.clip(np.searchsorted(levels, every, side="right") - 1, 0, count - 2)
+            share = ((every - levels[below]) / (levels[below + 1] - levels[below]))[:, None]
+            designed = designed[below] * (1.0 - share) + designed[below + 1] * share
+            eased = eased[below] * (1.0 - share) + eased[below + 1] * share
+            low, high = chords(_outline_in_print(tile), every)
+            low, high = low + half, high - half
+            reaches = reach * np.diff(every, prepend=0.0) / dz
+            pick = np.arange(len(every))
+            pick[np.searchsorted(every, stepped)] += 1
+            back_low, back_high = low[pick], high[pick]
+            levels, count = every, len(every)
     inside = (band.along[None, :] >= low[:, None] - 1e-9) & (
         band.along[None, :] <= high[:, None] + 1e-9
     )
@@ -596,6 +718,7 @@ def build_piece(plan: rt.WallPlan, tile: rt.Tile) -> rt.TileMesh:
     front = np.stack([np.interp(xs[level], band.along, eased[level]) for level in range(count)])
     # Where a level's end steps out past the one below, its last sample is held
     # within the reach left over by that step (plan, section 3, item 7).
+    held = 0.0
     for level in range(1, count):
         for end, outward in (
             (0, low[level] < low[level - 1] - 1e-9),
@@ -607,7 +730,38 @@ def build_piece(plan: rt.WallPlan, tile: rt.Tile) -> rt.TileMesh:
             here = float(reaches[level])
             room = math.sqrt(max(here * here - step * step, 0.0))
             below = front[level - 1, end]
+            was = front[level, end]
             front[level, end] = min(max(front[level, end], below - room), below + room)
+            held = max(held, abs(float(front[level, end] - was)))
+    return _Face(
+        length=float(length),
+        rise=float(rise),
+        levels=levels,
+        back_low=back_low,
+        back_high=back_high,
+        extra=extra,
+        xs=xs,
+        front=front,
+        places=places,
+        moved=moved,
+        held=held,
+    )
+
+
+def build_piece(plan: rt.WallPlan, tile: rt.Tile) -> rt.TileMesh:
+    """One tile of a shaped wall as its file holds it: X along each layer, Y out
+    from the wall, Z up the print, standing on the tile's own edge."""
+
+    from clayline.same_pattern import pattern_frame
+    from clayline.wall_pattern import WallTileFrame, frame_note
+
+    job = plan.job
+    half = job.coil_mm / 2.0
+    face = _face(plan, tile)
+    length, rise, levels, extra = face.length, face.rise, face.levels, face.extra
+    xs, front, places, moved = face.xs, face.front, face.places, face.moved
+    back_low, back_high = face.back_low, face.back_high
+    count = len(levels)
     kind = ("uline" if job.brackets else "line") if plan.one_line else "loop"
 
     def noted(points: FloatArray) -> str:
@@ -619,12 +773,17 @@ def build_piece(plan: rt.WallPlan, tile: rt.Tile) -> rt.TileMesh:
         if tile.angle is not None:
             start = float(points[:, 0].min()) - half
             ox, oy = tile_wall_places(tile, start, 0.0)
+            ox, oy, wall_w, wall_h = float(ox), float(oy), plan.wall_w, plan.wall_h
+            if plan.laying is not None:
+                # The same pattern on every tile (requested 2026-12-08): its
+                # cell, when all it lays is the same on every tile.
+                ox, oy, wall_w, wall_h = pattern_frame(plan, tile.name, ox, oy, corner=tile.box[:2])
             return frame_note(
                 WallTileFrame(
-                    left=float(ox),
-                    bottom=float(oy),
-                    wall_w=plan.wall_w,
-                    wall_h=plan.wall_h,
+                    left=ox,
+                    bottom=oy,
+                    wall_w=wall_w,
+                    wall_h=wall_h,
                     floor=plan.floor,
                     coil=job.coil_mm,
                     edge=tile.edge,
@@ -633,12 +792,15 @@ def build_piece(plan: rt.WallPlan, tile: rt.Tile) -> rt.TileMesh:
                 )
             )
         left, bottom, _width, _height = tile.box
+        wall_w, wall_h = plan.wall_w, plan.wall_h
+        if plan.laying is not None:
+            left, bottom, wall_w, wall_h = pattern_frame(plan, tile.name, left, bottom)
         return frame_note(
             WallTileFrame(
                 left=left,
                 bottom=bottom,
-                wall_w=plan.wall_w,
-                wall_h=plan.wall_h,
+                wall_w=wall_w,
+                wall_h=wall_h,
                 floor=plan.floor,
                 coil=job.coil_mm,
                 edge=tile.edge,
@@ -680,7 +842,7 @@ def build_piece(plan: rt.WallPlan, tile: rt.Tile) -> rt.TileMesh:
         # other such tile.  A piece the wall's outline cut runs flat along
         # each layer's own chord, round its whole tile's groove where it
         # keeps it (requested 2026-12-07).
-        back = level_backs(plan, tile, low, high)
+        back = level_backs(plan, tile, back_low, back_high)
     elif own is not None:
         # Level bricks standing on their left or right edge all share one height,
         # and so the back the plan worked out for it; tiles in steps have their
@@ -761,6 +923,51 @@ def _box_cells(tile: rt.Tile, u: FloatArray, v: FloatArray) -> tuple[slice, slic
     )
 
 
+def _sag_back(plan: rt.WallPlan, tile: rt.Tile, first: float) -> Any:
+    """A piece's back as :meth:`clayline.tile_sag.SagMeter.loop` takes it, along
+    counted from ``first``: None for a one-line piece, the back's line where
+    every layer shares it, else a flat back half a coil out along each layer's
+    chord.  A groove that changes from layer to layer is taken flat, which is
+    never nearer the face than the back as built."""
+
+    if plan.one_line:
+        return None
+    from clayline.shaped_hangers import grooves_in_band
+
+    own = rt.back_for(plan, tile)
+    if own is None or grooves_in_band(plan.job) or tile.cut_from is not None:
+        return plan.job.coil_mm / 2.0
+    return own - np.array((first, 0.0))
+
+
+def laid_pieces(
+    plan: rt.WallPlan, batch: Any, pattern: Any, across: Any, upward: Any
+) -> dict[str, Any]:
+    """What :func:`clayline.wall_pattern.wall_field` is handed for a batch of
+    pieces of a wall whose Weaves and Images are laid tile by tile (requested
+    2026-12-09): each piece's own pattern and, where the wall repeats, its
+    samples' places in its pattern cell, moved by its whole steps.  Nothing
+    for a wall laid across as always."""
+
+    if plan.laying is None:
+        return {}
+    from clayline.same_pattern import frame_wall, piece_shift, tile_patterns
+
+    handed: dict[str, Any] = {
+        "patterns": tile_patterns(plan, [tile.name for tile in batch], pattern)
+    }
+    if plan.lay is not None:
+        cell_across = np.array(across, copy=True)
+        cell_up = np.array(upward, copy=True)
+        for index, tile in enumerate(batch):
+            du, dv = piece_shift(plan, tile)
+            cell_across[:, index] -= du
+            cell_up[:, index] -= dv
+        handed["cell_size"] = frame_wall(plan)
+        handed["cell_places"] = (cell_across, cell_up)
+    return handed
+
+
 def shaped_look(
     plan: rt.WallPlan,
     max_cells: int,
@@ -804,7 +1011,7 @@ def shaped_look(
         meter = SagMeter(sag)
     if clay is not None:
         clay.start_pieces()
-    for batch in _batches(plan.tiles):
+    for batch in _batches(plan.tiles, plan.row_seats):
         first = batch[0]
         rise = printed_rise(plan, first)
         layers = max(1, round(rise / job.layer_mm))
@@ -845,6 +1052,7 @@ def shaped_look(
                 wall_h=plan.wall_h,
                 places=(across, upward),
                 flow=counted,
+                **laid_pieces(plan, batch, pattern, across, upward),
             )
             if counted:
                 clay.pieces(batch, band.along, band.low, band.high, levels, eased, laid=field)
@@ -865,9 +1073,16 @@ def shaped_look(
                     )
         if meter is not None:
             # Each piece as it prints, its pattern laid, measured where both
-            # layers lay clay along their own chords.
+            # layers lay clay along their own chords, from all the clay of the
+            # layer below: its face, its back and the turns between.
             for index, tile in enumerate(batch):
-                meter.tile((tile.row, tile.column), eased[:, index, :], inside)
+                meter.loop(
+                    (tile.row, tile.column),
+                    eased[:, index, :],
+                    _sag_back(plan, tile, float(band.along[0])),
+                    inside,
+                    spacing=band.step,
+                )
         outside = rt._roll(eased, rt._ball(half, band.step), over=True)
         for index, tile in enumerate(batch):
             # Only the samples under the tile's box are tested, in the same
@@ -910,6 +1125,23 @@ def shaped_look(
     return look
 
 
+def _off_clay(tree: Any, xs: FloatArray, ys: FloatArray, joint: float) -> np.ndarray:
+    """Which of the points at ``xs`` across and ``ys`` up, each on a tile's
+    outline grown by half a joint, lie in a joint: nearly half a joint from
+    every tile in ``tree`` (a :class:`shapely.STRtree` of their outlines), as a
+    joint's middle line is.  The pieces of one tile cut round an opening meet
+    with no joint between them, so the line one would have runs over the next
+    piece's clay, and on past its edge into the opening; neither is a joint."""
+
+    import shapely
+
+    off = np.ones(len(xs), dtype=bool)
+    if len(xs):
+        near, _tile = tree.query(shapely.points(xs, ys), predicate="dwithin", distance=0.4 * joint)
+        off[near] = False
+    return off
+
+
 def shaped_joints(plan: rt.WallPlan, count_u: int, count_v: int) -> np.ndarray:
     """Which samples of a shaped wall fall in a joint: outside every tile, and
     every cell a joint's middle line crosses, so every joint shows however
@@ -929,6 +1161,7 @@ def shaped_joints(plan: rt.WallPlan, count_u: int, count_v: int) -> np.ndarray:
         return joint
     cell_u, cell_v = plan.wall_w / count_u, plan.wall_h / count_v
     spacing = min(cell_u, cell_v) / 2.0
+    tree = shapely.STRtree([shapely.Polygon(tile.outline) for tile in plan.tiles])
     for tile in plan.tiles:
         grown = shapely.Polygon(tile.outline).buffer(plan.joint / 2.0, join_style="mitre")
         line = grown.exterior
@@ -936,8 +1169,135 @@ def shaped_joints(plan: rt.WallPlan, count_u: int, count_v: int) -> np.ndarray:
         points = shapely.line_interpolate_point(line, marks)
         xs, ys = shapely.get_x(points), shapely.get_y(points)
         keep = (xs > 1e-6) & (xs < plan.wall_w - 1e-6) & (ys > 1e-6) & (ys < plan.wall_h - 1e-6)
+        keep[keep] = _off_clay(tree, xs[keep], ys[keep], plan.joint)
         columns = np.clip(np.floor(xs[keep] / cell_u).astype(np.intp), 0, count_u - 1)
         rows = np.clip(np.floor(ys[keep] / cell_v).astype(np.intp), 0, count_v - 1)
+        joint[rows, columns] = True
+    return joint
+
+
+def shaped_part(plan: rt.WallPlan, u: FloatArray, v: FloatArray, pattern: Any | None) -> FloatArray:
+    """:func:`shaped_look`'s surface at the places ``u`` across and ``v`` up the
+    wall, each sample showing the one layer of its piece it lies in as its
+    print file lays it (:func:`clayline.relief_tiles.print_levels`), never
+    between two (:func:`clayline.relief_tiles.wall_part`).  Only the pieces
+    the samples fall on are worked out, each over every one of its layers."""
+
+    job = plan.job
+    half = job.coil_mm / 2.0
+    grid_u, grid_v = np.meshgrid(u, v)
+    surface = np.zeros((len(v), len(u)), dtype=np.float64)
+    reach = rt._LEAN_MARGIN * job.lean_coils * job.coil_mm
+    for batch in _batches(plan.tiles, plan.row_seats):
+        mine = []
+        for tile in batch:
+            rows, columns = _box_cells(tile, u, v)
+            if rows.start < rows.stop and columns.start < columns.stop:
+                mine.append(tile)
+        if not mine:
+            continue
+        rise = printed_rise(plan, mine[0])
+        layers = rt.print_layers(rise, job.layer_mm)
+        # Each layer as its print file has it: cut through the piece at its
+        # top, and its pattern read there.
+        cut, levels = rt.print_levels(rise, layers, job.layer_mm)
+        band = _band(plan, mine, cut, reach)
+        eased = band.eased
+        if pattern is not None:
+            from clayline.wall_pattern import wall_field
+
+            across = np.empty_like(eased)
+            upward = np.empty_like(eased)
+            for index, tile in enumerate(mine):
+                across[:, index], upward[:, index] = tile_wall_places(
+                    tile, band.along[None, :], levels[:, None]
+                )
+            eased = eased + wall_field(
+                pattern,
+                up=band.along,
+                surface=eased,
+                levels=levels,
+                lefts=np.zeros(len(mine)),
+                bottom=0.0,
+                layer_mm=job.layer_mm,
+                wall_w=plan.wall_w,
+                wall_h=plan.wall_h,
+                places=(across, upward),
+                # Laid tile by tile as the print files lay them (requested
+                # 2026-12-09), as :func:`shaped_look` lays them.
+                **laid_pieces(plan, mine, pattern, across, upward),
+            )
+            # The coil's middle stops half a coil inside both ends of every
+            # layer, so the clay out to the side is laid where the pattern is
+            # at the coil's end, as the print file lays it: an Image beside a
+            # hexagon's slanted side shows on no layer whose coil stops short
+            # of it.
+            from clayline.shaped_line_tiles import held_ends
+
+            eased = held_ends(eased, band.along, band.low, band.high)
+        outside = rt._roll(eased, rt._ball(half, band.step), over=True)
+        for index, tile in enumerate(mine):
+            rows, columns = _box_cells(tile, u, v)
+            under_u, under_v = grid_u[rows, columns], grid_v[rows, columns]
+            hit = _inside(tile, under_u, under_v)
+            if not hit.any():
+                continue
+            along, height = tile_to_print(tile, under_u[hit], under_v[hit])
+            layer = np.clip(np.floor(height / job.layer_mm).astype(np.intp), 0, layers - 1)
+            at = np.clip((along - band.along[0]) / band.step, 0.0, len(band.along) - 1.0)
+            lower = np.floor(at).astype(np.intp)
+            upper = np.minimum(lower + 1, len(band.along) - 1)
+            part = at - lower
+            here = outside[:, index]
+            surface[rows, columns][hit] = (
+                here[layer, lower] * (1.0 - part) + here[layer, upper] * part
+            )
+    return surface
+
+
+def shaped_part_joints(
+    plan: rt.WallPlan, u: FloatArray, v: FloatArray, step_u: float, step_v: float
+) -> np.ndarray:
+    """:func:`shaped_joints` for samples at ``u`` across and ``v`` up, ``step_u``
+    and ``step_v`` apart, which may lie anywhere on the wall or past it."""
+
+    import shapely
+
+    grid_u, grid_v = np.meshgrid(u, v)
+    on_clay = np.zeros((len(v), len(u)), dtype=bool)
+    for tile in plan.tiles:
+        rows, columns = _box_cells(tile, u, v)
+        if rows.start < rows.stop and columns.start < columns.stop:
+            on_clay[rows, columns] |= _inside(tile, grid_u[rows, columns], grid_v[rows, columns])
+    joint = ~on_clay
+    if plan.joint <= 1e-9:
+        return joint
+    start_u, start_v = u[0] - step_u / 2.0, v[0] - step_v / 2.0
+    end_u, end_v = start_u + len(u) * step_u, start_v + len(v) * step_v
+    spacing = min(step_u, step_v) / 2.0
+    reach = plan.joint
+    near = []
+    for tile in plan.tiles:
+        left, bottom, width, height = tile.box
+        if not (
+            left - reach > end_u
+            or left + width + reach < start_u
+            or bottom - reach > end_v
+            or bottom + height + reach < start_v
+        ):
+            near.append(tile)
+    tree = shapely.STRtree([shapely.Polygon(tile.outline) for tile in near])
+    for tile in near:
+        grown = shapely.Polygon(tile.outline).buffer(plan.joint / 2.0, join_style="mitre")
+        line = grown.exterior
+        marks = np.linspace(0.0, line.length, max(4, math.ceil(line.length / spacing)))
+        points = shapely.line_interpolate_point(line, marks)
+        xs, ys = shapely.get_x(points), shapely.get_y(points)
+        keep = (xs > 1e-6) & (xs < plan.wall_w - 1e-6) & (ys > 1e-6) & (ys < plan.wall_h - 1e-6)
+        keep &= (xs >= start_u) & (xs < end_u) & (ys >= start_v) & (ys < end_v)
+        keep[keep] = _off_clay(tree, xs[keep], ys[keep], plan.joint)
+        columns = np.clip(np.floor((xs[keep] - start_u) / step_u).astype(np.intp), 0, len(u) - 1)
+        rows = np.clip(np.floor((ys[keep] - start_v) / step_v).astype(np.intp), 0, len(v) - 1)
         joint[rows, columns] = True
     return joint
 
@@ -954,6 +1314,8 @@ __all__ = [
     "printed_rise",
     "shaped_joints",
     "shaped_look",
+    "shaped_part",
+    "shaped_part_joints",
     "tile_print_size",
     "tile_to_print",
     "tile_wall_places",
