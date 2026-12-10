@@ -2,6 +2,14 @@
 
 What changed in each release of Clayline, newest first. Dates are release dates.
 
+## 0.25.3 — 2026-12-10
+
+### Tessellations
+- The wall in 3D shows each piece as its own shape where the wall's outline
+  joins two tiles into one, such as two hexagons' tops where an oval cuts
+  across them. These pieces showed as flat slabs reaching past the outline,
+  with stepped edges. Your tiles and their print files were always right.
+
 ## 0.25.2 — 2026-12-10
 
 ### Tessellations

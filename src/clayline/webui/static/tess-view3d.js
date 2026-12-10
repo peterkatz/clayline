@@ -35,7 +35,12 @@
  * 2026-12-07) each tile also carries size, how many times it was split; the
  * grid carries backs, each size's own back the biggest first; and the rail
  * carries pieces ([{ left_mm, width_mm, top_mm }]), one short rail behind
- * each tile that hangs, drawn in place of the rows' rails.
+ * each tile that hangs, drawn in place of the rows' rails. A piece whose
+ * outline dips in from its top or bottom, two hexagons or two fish scales
+ * joined at an oval's edge among them, is drawn as its outline too
+ * (requested 2026-12-10: such pieces were drawn by their boxes, flat slabs
+ * past the wall's outline): cut level across at each dip into parts that
+ * each cross every height once, drawn as one solid with no seam.
  *
  * window.claylineTessView3d.open(host) builds a view inside host and gives
  * back { show(grid), view(name), close() }, or null when this page cannot
@@ -352,13 +357,25 @@
   // bottom, in four parts: the run along its bottom (one corner when it
   // comes to a point there), the side up its right, the run along its top,
   // and the side down its left. Every height across it then crosses it once
-  // on each side, as each shape and each piece of a wall does, a fish
-  // scale's round and point too. Corners closer in height than a speck are
-  // drawn level with each other. An outline that fills its box gives null,
-  // and so is drawn by its box as every rectangle is; so does one crossed
-  // more than once on a side at some height, which no wall has.
+  // on each side, as each shape and most pieces of a wall do, a fish scale's
+  // round and point too. Corners closer in height than a speck are drawn
+  // level with each other. An outline that fills its box gives null, and so
+  // is drawn by its box as every rectangle is; so does one crossed more than
+  // once on a side at some height, a piece that dips in from its top or
+  // bottom, which notchedParts cuts into parts that are not.
   function outlineOf(tile) {
-    const outline = tile.outline_mm;
+    const kept = levelled(tile.outline_mm);
+    if (!kept) return null;
+    const size = area(kept);
+    if (!(size > 0) || size >= (1 - 1e-9) * tile.w_mm * tile.h_mm) return null;
+    return shapeOf(kept);
+  }
+
+  // An outline's corners counter-clockwise, those closer in height than a
+  // speck level with each other, and a corner within a speck of the one
+  // before it at the same height left out; null for anything but three
+  // corners or more.
+  function levelled(outline) {
     if (!Array.isArray(outline) || outline.length < 3) return null;
     const points = [];
     for (const point of outline) {
@@ -388,11 +405,14 @@
       if (y0 !== y1 || Math.abs(x0 - x1) > SPECK) break;
       kept.pop();
     }
+    return kept.length >= 3 ? kept : null;
+  }
+
+  // The four parts of a levelled outline, as outlineOf gives them, or null
+  // when some height crosses it more than once on a side.
+  function shapeOf(kept) {
     const count = kept.length;
-    if (count < 3) return null;
-    const size = area(kept);
-    if (!(size > 0) || size >= (1 - 1e-9) * tile.w_mm * tile.h_mm) return null;
-    const low = heights[0];
+    const low = Math.min(...kept.map(([, y]) => y));
     const high = Math.max(...kept.map(([, y]) => y));
     let first = -1;
     for (let k = 0; k < count && first < 0; k += 1) {
@@ -430,6 +450,159 @@
       leftAt: (v) => sideAt(left, v),
       rightAt: (v) => sideAt(right, v),
     };
+  }
+
+  // The heights of a levelled outline's dips (requested 2026-12-10): each
+  // corner, or level run of corners, lower than the corners either side of
+  // it with the clay below it, the low point between two hexagons' tops
+  // joined at an oval's edge; or higher than both with the clay above it,
+  // the high point between two bottoms. The outline's own lowest and highest
+  // corners turn the other way. Lowest first, each once; and which corners
+  // are dips by themselves, not on a level run.
+  function dipsOf(kept) {
+    const count = kept.length;
+    const heights = new Set();
+    const alone = new Array(count).fill(false);
+    let first = 0;
+    while (first < count && kept[first][1] === kept[(first + count - 1) % count][1]) first += 1;
+    if (first === count) return { heights: [], alone };
+    let k = first;
+    do {
+      let end = k;
+      while (kept[(end + 1) % count][1] === kept[k][1]) end = (end + 1) % count;
+      const y = kept[k][1];
+      const before = kept[(k + count - 1) % count];
+      const after = kept[(end + 1) % count];
+      let dip = false;
+      if (before[1] > y && after[1] > y) {
+        // Counter-clockwise, a bottom runs left to right and a dip in a top
+        // right to left; a corner alone turns left at a bottom.
+        dip = k === end ? turn(before, kept[k], after) < 0 : kept[end][0] < kept[k][0];
+      } else if (before[1] < y && after[1] < y) {
+        dip = k === end ? turn(before, kept[k], after) < 0 : kept[end][0] > kept[k][0];
+      }
+      if (dip) {
+        heights.add(y);
+        if (k === end) alone[k] = true;
+      }
+      k = (end + 1) % count;
+    } while (k !== first);
+    return { heights: [...heights].sort((a, b) => a - b), alone };
+  }
+
+  // Which way a path turns at b, coming from a and going on to c: more than
+  // 0 to the left.
+  function turn(a, b, c) {
+    return (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]);
+  }
+
+  // A levelled outline that dips in from its top or bottom, cut level across
+  // at each dip's height into parts that each cross every height once
+  // (requested 2026-12-10). Between two cuts, each part's sides are the
+  // outline's own edges, split where a cut crosses them, and its bottom and
+  // top are the cuts or the outline's own. Gives { parts, cuts }: each part
+  // levelled, counter-clockwise, with a corner on each of its cuts wherever
+  // a part on the cut's other side has one, so the two meet corner for
+  // corner; and each cut as { y, from, to }, a stretch of a level line with
+  // clay above and below it. Null for an outline with no dip, or one these
+  // steps cannot cut whole.
+  function notchedParts(kept) {
+    const { heights: cutsAt, alone } = dipsOf(kept);
+    if (!cutsAt.length) return null;
+    // The outline with a corner wherever a cut crosses an edge; a dip by
+    // itself ends one part's side and starts the next's.
+    const ring = [];
+    const dip = [];
+    kept.forEach((p, k) => {
+      const q = kept[(k + 1) % kept.length];
+      ring.push(p);
+      dip.push(alone[k]);
+      const crossed = cutsAt.filter((h) => (p[1] < h && h < q[1]) || (q[1] < h && h < p[1]));
+      if (q[1] < p[1]) crossed.reverse();
+      for (const h of crossed) {
+        ring.push([p[0] + ((h - p[1]) / (q[1] - p[1])) * (q[0] - p[0]), h]);
+        dip.push(false);
+      }
+    });
+    const count = ring.length;
+    const parts = [];
+    const cuts = [];
+    for (let band = 0; band <= cutsAt.length; band += 1) {
+      const lo = band === 0 ? -Infinity : cutsAt[band - 1];
+      const hi = band === cutsAt.length ? Infinity : cutsAt[band];
+      // An edge on a cut's line is on the side its clay is: a bottom runs
+      // left to right, with clay above it.
+      const inside = ring.map((p, k) => {
+        const q = ring[(k + 1) % count];
+        if (p[1] < lo || p[1] > hi || q[1] < lo || q[1] > hi) return false;
+        if (p[1] === q[1] && p[1] === lo) return q[0] > p[0];
+        if (p[1] === q[1] && p[1] === hi) return q[0] < p[0];
+        return true;
+      });
+      const runs = [];
+      for (let k = 0; k < count; k += 1) {
+        if (!inside[k] || (inside[(k + count - 1) % count] && !dip[k])) continue;
+        const run = [ring[k]];
+        let at = k;
+        do {
+          at = (at + 1) % count;
+          run.push(ring[at]);
+        } while (inside[at] && !dip[at] && at !== k);
+        if (at === k) return null;
+        const [s, e] = [run[0], run[run.length - 1]];
+        if ((s[1] !== lo && s[1] !== hi) || (e[1] !== lo && e[1] !== hi)) return null;
+        runs.push(run);
+      }
+      // Each run joined to the next along a cut: along the bottom one left
+      // to right, along the top one right to left, to the nearest start.
+      const used = runs.map(() => false);
+      for (let r0 = 0; r0 < runs.length; r0 += 1) {
+        if (used[r0]) continue;
+        const part = [];
+        let r = r0;
+        for (;;) {
+          if (used[r]) return null;
+          used[r] = true;
+          part.push(...runs[r]);
+          const end = runs[r][runs[r].length - 1];
+          const rightward = end[1] === lo;
+          let next = -1;
+          runs.forEach((other, o) => {
+            const [x, y] = other[0];
+            if (y !== end[1] || !(rightward ? x > end[0] : x < end[0])) return;
+            if (next < 0 || (rightward ? x < runs[next][0][0] : x > runs[next][0][0])) next = o;
+          });
+          if (next < 0) return null;
+          const to = runs[next][0][0];
+          cuts.push({ y: end[1], from: Math.min(end[0], to), to: Math.max(end[0], to) });
+          if (next === r0) break;
+          r = next;
+        }
+        parts.push(part);
+      }
+    }
+    // Every corner on a cut, from either side of it, on each part along it.
+    const onCut = (x, y) => cuts.some((cut) => cut.y === y && x >= cut.from && x <= cut.to);
+    const corners = new Map();
+    parts.forEach((part) => part.forEach(([x, y]) => {
+      if (!onCut(x, y)) return;
+      if (!corners.has(y)) corners.set(y, new Set());
+      corners.get(y).add(x);
+    }));
+    const met = parts.map((part) => {
+      const out = [];
+      part.forEach((p, k) => {
+        const q = part[(k + 1) % part.length];
+        out.push(p);
+        if (p[1] !== q[1] || !corners.has(p[1])) return;
+        const [from, to] = [Math.min(p[0], q[0]), Math.max(p[0], q[0])];
+        const between = [...corners.get(p[1])].filter((x) => x > from && x < to);
+        between.sort((a, b) => (q[0] > p[0] ? a - b : b - a));
+        between.forEach((x) => out.push([x, p[1]]));
+      });
+      return out;
+    });
+    return { parts: met, cuts };
   }
 
   // How far past a groove's reach up a piece its corners on the sides go, in
@@ -702,11 +875,52 @@
     // points; a row within a speck of a corner's height is drawn at that
     // height exactly, so the corner is the row's end. Its cost is every
     // point it adds: the rows, the corners between them, and its back.
-    const shapedRows = (shape) => {
+    //
+    // A part of a piece cut at its dips (requested 2026-12-10) takes its row
+    // along a cut from the row both parts there share, seams.low at its
+    // bottom and seams.high at its top, so the two meet point for point;
+    // along a stretch of that run that is the outline's own level edge, with
+    // air past it, the row goes through its own samples, as any other row
+    // does, and each corner where a cut ends is as high as the shared row
+    // has it.
+    const shapedRows = (shape, seams = null) => {
       const { ring, low, high } = shape;
       const tall = across(low, high, rows, cellUp, gapRow);
       const last = tall.places.length - 1;
       const lines = tall.places.map((place, j) => {
+        const seam = seams && (j === 0 ? seams.low : (j === last ? seams.high : null));
+        if (seam) {
+          const run = j === 0
+            ? ring.slice(0, shape.bottomEnd + 1)
+            : ring.slice(shape.topStart, shape.topEnd + 1).reverse();
+          const shared = (x) => seam.xs.indexOf(x);
+          const row = tall.samples[j];
+          const xs = [];
+          const zs = [];
+          const add = (x, z) => {
+            if (xs.length && xs[xs.length - 1] === x) return;
+            xs.push(x);
+            zs.push(z);
+          };
+          for (let k = 0; k + 1 < run.length; k += 1) {
+            const a = run[k][0];
+            const b = run[k + 1][0];
+            if (seams.alongCut(place, a, b)) {
+              seam.xs.forEach((x, i) => {
+                if (x >= a && x <= b) add(x, seam.zs[i]);
+              });
+              continue;
+            }
+            const own = alongRow(a, b, row);
+            const ownZs = own.samples.map((column) => (row < 0 || column < 0 ? depth : heights[row * columns + column]));
+            own.places.forEach((x, i) => {
+              const at = i === 0 || i === own.places.length - 1 ? shared(x) : -1;
+              add(x, at >= 0 ? seam.zs[at] : ownZs[i]);
+            });
+          }
+          if (xs.length < 2) return { v: place, xs: [run[0][0]], zs: [zs.length ? zs[0] : depth] };
+          return { v: place, xs, zs };
+        }
         let v = place;
         if (j > 0 && j < last) {
           let nearest = SPECK;
@@ -748,6 +962,108 @@
       return { shape, lines, cost };
     };
 
+    // The row along a cut at height h that the parts either side of it share
+    // (requested 2026-12-10): through the samples of the row of the grid
+    // nearest the cut, leaving out its gaps, along each stretch of the cut,
+    // and through every corner on it, each corner as high as the sample
+    // nearest it on that stretch. The stretches have clay either side, so
+    // the row's samples along them are the piece's own.
+    const seamRow = (h, stretches, corners) => {
+      let row = -1;
+      for (let r = 0; r < rows; r += 1) {
+        if (gapRow[r]) continue;
+        if (row < 0 || Math.abs((r + 0.5) * cellUp - h) < Math.abs((row + 0.5) * cellUp - h)) row = r;
+      }
+      const xs = [];
+      const zs = [];
+      stretches.forEach(([from, to]) => {
+        const samples = [];
+        if (row >= 0) {
+          const firstColumn = Math.max(0, Math.floor(from / cellAcross - 0.5));
+          const lastColumn = Math.min(columns - 1, Math.ceil(to / cellAcross - 0.5));
+          for (let column = firstColumn; column <= lastColumn; column += 1) {
+            const middle = (column + 0.5) * cellAcross;
+            if (middle <= from || middle >= to || joint[row * columns + column]) continue;
+            samples.push([middle, heights[row * columns + column]]);
+          }
+        }
+        const nearest = (x) => {
+          let z = depth;
+          let off = Infinity;
+          samples.forEach(([middle, height]) => {
+            if (Math.abs(middle - x) < off) [off, z] = [Math.abs(middle - x), height];
+          });
+          return z;
+        };
+        const on = corners.filter((x) => x >= from && x <= to);
+        const points = on.map((x) => [x, nearest(x)]);
+        samples.forEach(([middle, height]) => {
+          if (on.every((x) => Math.abs(x - middle) > SPECK)) points.push([middle, height]);
+        });
+        points.sort((a, b) => a[0] - b[0]);
+        points.forEach(([x, z]) => {
+          xs.push(x);
+          zs.push(z);
+        });
+      });
+      return { xs, zs };
+    };
+
+    // A piece that dips in from its top or bottom (requested 2026-12-10), cut
+    // into parts by notchedParts: each part's rows, its rows along cuts
+    // shared with the parts across them. Null, and so drawn by its box as
+    // before, unless every part is an outline outlineOf would draw and they
+    // fill the piece exactly.
+    const notchedRows = (tile) => {
+      const kept = levelled(tile.outline_mm);
+      if (!kept || !(area(kept) > 0)) return null;
+      const cut = notchedParts(kept);
+      if (!cut) return null;
+      const shapes = cut.parts.map((part) => (part.length >= 3 && area(part) > 0 ? shapeOf(part) : null));
+      if (shapes.some((shape) => !shape)) return null;
+      const filled = cut.parts.reduce((sum, part) => sum + area(part), 0);
+      if (Math.abs(filled - area(kept)) > 1e-6 * area(kept)) return null;
+      const alongCut = (y, x0, x1) => cut.cuts.some((c) => (
+        c.y === y && Math.min(x0, x1) >= c.from && Math.max(x0, x1) <= c.to
+      ));
+      // Whether a part's bottom (from its first corner) or top run lies along
+      // a cut anywhere: the bottom of a dip with a level edge, along the top
+      // of the part below it, is that part's own edge between two cuts.
+      const runAlong = (ring, from, to) => {
+        for (let k = from; k < to; k += 1) {
+          if (alongCut(ring[k][1], ring[k][0], ring[k + 1][0])) return true;
+        }
+        return false;
+      };
+      const ends = shapes.map(({ ring, bottomEnd, topStart, topEnd }) => ({
+        low: runAlong(ring, 0, bottomEnd),
+        high: runAlong(ring, topStart, topEnd),
+      }));
+      // Each cut's line: its stretches, joined where they touch, and every
+      // corner on them.
+      const seams = new Map();
+      [...new Set(cut.cuts.map(({ y }) => y))].forEach((y) => {
+        const stretches = cut.cuts.filter((c) => c.y === y).map((c) => [c.from, c.to]).sort((a, b) => a[0] - b[0]);
+        const joined = [];
+        stretches.forEach(([from, to]) => {
+          const before = joined[joined.length - 1];
+          if (before && from <= before[1]) before[1] = Math.max(before[1], to);
+          else joined.push([from, to]);
+        });
+        const corners = new Set();
+        cut.parts.forEach((part) => part.forEach(([x, py]) => {
+          if (py === y && joined.some(([from, to]) => x >= from && x <= to)) corners.add(x);
+        }));
+        seams.set(y, seamRow(y, joined, [...corners].sort((a, b) => a - b)));
+      });
+      const parts = shapes.map((shape, k) => shapedRows(shape, {
+        low: ends[k].low ? seams.get(shape.low) : null,
+        high: ends[k].high ? seams.get(shape.high) : null,
+        alongCut,
+      }));
+      return { parts, alongCut, cost: parts.reduce((sum, part) => sum + part.cost, 0) };
+    };
+
     // Where a grooved piece's groove meets its outline's upright sides
     // (requested 2026-12-07): the four corners groovedOutline put there, as
     // places round the ring, each side's two one after the other. Null when
@@ -773,7 +1089,8 @@
     // Where each tile's face is drawn through the samples. A piece with a
     // back of its own is drawn by its outline with its own groove (requested
     // 2026-12-07); a leaning brick with a back is drawn by its outline, and
-    // so is a tile of any other outline on a flat back; every other tile by
+    // so is a tile of any other outline on a flat back, one that dips in from
+    // its top or bottom in parts (requested 2026-12-10); every other tile by
     // its box, as before.
     const laid = (grid.tiles || []).map((tile) => {
       const tall = across(tile.y_mm, tile.y_mm + tile.h_mm, rows, cellUp, gapRow);
@@ -791,11 +1108,12 @@
         }
       } else if (own) {
         const shape = outlineOf(tile);
-        rowsOf = shape ? shapedRows(shape) : null;
+        rowsOf = shape ? shapedRows(shape) : notchedRows(tile);
       } else {
         ends = back ? slantedEnds(tile) : null;
         const shape = ends || flatOut === null ? null : outlineOf(tile);
-        rowsOf = shape ? shapedRows(shape) : null;
+        if (shape) rowsOf = shapedRows(shape);
+        else if (!ends && flatOut !== null) rowsOf = notchedRows(tile);
       }
       if (rowsOf) rowsOf.base = own ? 0 : flatOut;
       return {
@@ -936,12 +1254,23 @@
     // the sides on those two upright edges follow the groove too. A one-line
     // piece (requested 2026-12-07) has no back of its own: the face again one
     // coil nearer the wall, and each side a strip one coil wide.
-    function shapedSolid({ shape, lines, groove, base }) {
+    //
+    // A part of a piece cut at its dips (requested 2026-12-10) is given
+    // joined: { shared, alongCut }. Its points are kept in shared, one point
+    // for each place, so the parts of one piece share every point where they
+    // meet; and no side is drawn along a cut, which has clay either side.
+    function shapedSolid({ shape, lines, groove, base }, joined = null) {
       const { ring, bottomEnd, topStart, topEnd } = shape;
       const count = ring.length;
       const spot = new Map();
+      const point = (x, y, z) => {
+        if (!joined) return clay.point(x, y, z);
+        const key = `${x},${y},${z}`;
+        if (!joined.shared.has(key)) joined.shared.set(key, clay.point(x, y, z));
+        return joined.shared.get(key);
+      };
       const put = (x, y, z) => {
-        const id = clay.point(x, y, z);
+        const id = point(x, y, z);
         spot.set(id, [x, y, z]);
         return id;
       };
@@ -1043,7 +1372,7 @@
       // wall, its triangles turned to face the wall.
       const rear = new Map();
       if (shell) {
-        for (const [id, [x, y, z]] of [...spot]) rear.set(id, clay.point(x, y, z - shell));
+        for (const [id, [x, y, z]] of [...spot]) rear.set(id, point(x, y, z - shell));
         for (let k = 0; k < faceTriangles.length; k += 3) {
           const [a, b, c] = faceTriangles.slice(k, k + 3).map((id) => rear.get(id));
           clay.smooth(a, c, b);
@@ -1102,6 +1431,7 @@
         const q = (p + 1) % count;
         const [px, py] = ring[p];
         const [qx, qy] = ring[q];
+        if (joined && py === qy && joined.alongCut(py, px, qx)) continue;
         let edge;
         if (py === qy) {
           const k = p <= bottomEnd ? 0 : lastRow;
@@ -1161,6 +1491,11 @@
     const starts = [];
     laid.forEach(({ size, left, right, bottom, top, wide, tall, slant, shaped, own: pieceBack }) => {
       starts.push(clay.size());
+      if (shaped && shaped.parts) {
+        const joined = { shared: new Map(), alongCut: shaped.alongCut };
+        shaped.parts.forEach((part) => shapedSolid({ ...part, base: shaped.base }, joined));
+        return;
+      }
       if (shaped) {
         shapedSolid(shaped);
         return;

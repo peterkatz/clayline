@@ -10,6 +10,13 @@ under node without a page, as tests/test_tess_view3d_bricks.py does for bricks.
 
 Rectangles and bricks are checked against the drawing as committed before
 this change (2b18bae), point for point.
+
+Pieces that dip in from their top or bottom, two hexagons' or two fish
+scales' tops joined where an oval cuts them among them, are drawn as their
+outlines too (requested 2026-12-10: Clayline 0.25.2 drew them by their boxes,
+flat slabs reaching past the wall's outline): cut level across at each dip,
+the parts drawn as one closed solid. Every other tile is checked against the
+drawing as released in 0.25.2 (aa0165b), point for point.
 """
 
 from __future__ import annotations
@@ -29,6 +36,9 @@ DEPTH = 20.0
 # The drawing as it was before tiles of other outlines were drawn as
 # themselves: Clayline 0.21.0.
 BEFORE = "2b18bae"
+# The drawing as it was before pieces that dip were drawn as themselves:
+# Clayline 0.25.2.
+BEFORE_DIPS = "aa0165b"
 
 _DRAW = r"""
 const fs = require("node:fs");
@@ -158,6 +168,64 @@ for (const [name, sent] of Object.entries(answers)) {
     wood: same(old.wood, fresh.wood),
     points: fresh.clay.positions.length / 3,
   };
+}
+process.stdout.write(JSON.stringify(seen));
+"""
+
+
+# Each tile of each answer drawn alone, the one before and the one now: whether
+# both draw it with the same points and triangles, and how far past its
+# outline across the wall the one before reached.
+_SAME_TILES = r"""
+const fs = require("node:fs");
+const vm = require("node:vm");
+globalThis.window = globalThis;
+vm.runInThisContext(fs.readFileSync(process.argv[1], "utf8"), { filename: "before.js" });
+const before = window.claylineTessView3d;
+vm.runInThisContext(fs.readFileSync(process.argv[2], "utf8"), { filename: "tess-view3d.js" });
+const now = window.claylineTessView3d;
+const answers = JSON.parse(fs.readFileSync(process.argv[3], "utf8"));
+function gridOf(sent, tiles) {
+  const raw = Buffer.from(sent.heights, "base64");
+  const heights = new Float32Array(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.length));
+  return {
+    columns: sent.columns, rows: sent.rows, width_mm: sent.width_mm, height_mm: sent.height_mm,
+    depth_mm: sent.depth_mm, heights, joint: Uint8Array.from(Buffer.from(sent.joint, "base64")),
+    tiles, design: sent.design, back: sent.back, coil_mm: sent.coil_mm, rail: null,
+  };
+}
+const same = (one, other) => (
+  one.smooth === other.smooth
+  && one.positions.length === other.positions.length
+  && one.positions.every((value, at) => Object.is(value, other.positions[at]))
+  && one.corners.length === other.corners.length
+  && one.corners.every((value, at) => value === other.corners[at])
+);
+function past(outline, x, y) {
+  let inside = false;
+  let nearest = Infinity;
+  for (let k = 0; k < outline.length; k += 1) {
+    const [ax, ay] = outline[k];
+    const [bx, by] = outline[(k + 1) % outline.length];
+    if ((ay > y) !== (by > y) && x < ax + ((y - ay) * (bx - ax)) / (by - ay)) inside = !inside;
+    const dx = bx - ax;
+    const dy = by - ay;
+    const t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1)));
+    nearest = Math.min(nearest, Math.hypot(ax + t * dx - x, ay + t * dy - y));
+  }
+  return inside ? 0 : nearest;
+}
+const seen = {};
+for (const [name, sent] of Object.entries(answers)) {
+  seen[name] = sent.tiles.map((tile) => {
+    const old = before.wallSolids(gridOf(sent, [tile])).clay;
+    const fresh = now.wallSolids(gridOf(sent, [tile])).clay;
+    let reach = 0;
+    for (let k = 0; k < old.positions.length; k += 3) {
+      reach = Math.max(reach, past(tile.outline_mm, old.positions[k], old.positions[k + 1]));
+    }
+    return { name: tile.name, same: same(old, fresh), reach };
+  });
 }
 process.stdout.write(JSON.stringify(seen));
 """
@@ -462,6 +530,69 @@ def _fish_scales(
     return _answer(width, height, cell, _pieces(cells, width, height), ripple)
 
 
+def _dips(ripple: float = 0.0) -> dict[str, Any]:
+    """Pieces that dip in from their top or bottom (requested 2026-12-10), each
+    something a wall leaves: two hexagons' tops joined, with a dip between
+    them level with the piece's upper corners; the same upside down; a piece
+    with a narrow slot down from its top as deep as the lowest point of its
+    right-hand bottom, which is no dip and is not cut there; a dip with a
+    level bottom; a dip from the top and one from the bottom together; a
+    dent in a side; and a piece an oval left of a hexagon, whose dip at its
+    left end is too small to reach a row of samples."""
+
+    outlines = [
+        [[10, 20], [110, 5], [110, 50], [85, 64], [60, 50], [35, 64], [10, 50]],
+        [[130, 40], [155, 26], [180, 40], [205, 26], [230, 40], [230, 80], [130, 65]],
+        [
+            [255, 8],
+            [300, 60],
+            [340, 30],
+            [390, 55],
+            [390, 140],
+            [270, 140],
+            [262, 30],
+            [256, 140],
+            [250, 140],
+            [250, 20],
+        ],
+        [[10, 100], [120, 100], [120, 170], [80, 170], [80, 140], [50, 140], [50, 170], [10, 170]],
+        [
+            [140, 110],
+            [165, 96],
+            [190, 110],
+            [215, 96],
+            [240, 110],
+            [240, 150],
+            [215, 164],
+            [190, 150],
+            [165, 164],
+            [140, 150],
+        ],
+        [[260, 160], [300, 160], [300, 190], [280, 180], [300, 200], [300, 230], [260, 230]],
+        [
+            [24.31, 209.15],
+            [18.67, 202.10],
+            [18.61, 202.00],
+            [19.83, 202.75],
+            [62.13, 177.74],
+            [105.39, 203.55],
+            [106.65, 253.86],
+            [95.73, 259.81],
+            [93.31, 258.72],
+            [82.56, 253.35],
+            [72.37, 247.71],
+            [62.77, 241.82],
+            [53.77, 235.69],
+            [45.41, 229.34],
+            [37.70, 222.80],
+            [30.66, 216.06],
+        ],
+    ]
+    return _answer(
+        420.0, 300.0, 1.0, [[[float(x), float(y)] for x, y in o] for o in outlines], ripple
+    )
+
+
 def _corners(tile: dict[str, Any]) -> int:
     """How many corners a tile's outline has, points on a straight run left out."""
 
@@ -527,6 +658,31 @@ _WALLS = {
     ),
     # Many small scales of about 60 corners each on about 60,000 samples.
     "small_fish_scales": lambda: _fish_scales(a=12.0, rows=14, across=13, cell=1.0, steps=30),
+    "dips": _dips,
+    "rippled_dips": lambda: _dips(ripple=3.0),
+}
+
+# Walls as the engine sends them whose oval, or whose tiles changing size,
+# leave pieces that dip: each drawn by its box in Clayline 0.25.2.
+_DIPPING = {
+    "hexagons_in_an_oval": {"shape": "hexagon"},
+    "hexagons_in_steps_in_an_oval": {
+        "shape": "hexagon",
+        "tile_sizes": "steps",
+        "grow_point": [0.5, 0.5, 0.6],
+    },
+    "hexagons_changing_size_in_an_oval": {
+        "shape": "hexagon",
+        "tile_sizes": "smooth",
+        "grow_point": [0.5, 0.5, 0.6],
+    },
+    "hexagons_changing_size": {
+        "shape": "hexagon",
+        "outline": "rectangle",
+        "tile_sizes": "smooth",
+        "grow_point": [0.5, 0.5, 0.6],
+    },
+    "fish_scales_in_an_oval": {"shape": "fish_scale"},
 }
 
 
@@ -541,15 +697,18 @@ def drawn(tmp_path_factory: pytest.TempPathFactory) -> tuple[dict[str, Any], dic
 
 def _check_wall(answers: dict[str, Any], seen: dict[str, Any], name: str) -> None:
     answer, drawing = answers[name], seen[name]
+    depth = answer["depth_mm"]
     for tile, solid in zip(answer["tiles"], drawing["tiles"], strict=True):
         label = (name, tile["name"], len(tile["outline_mm"]))
         # Closed, every face facing out of the clay, none drawn flat.
         assert solid["open"] == 0 and solid["flat"] == 0, label
         assert solid["backward"] == 0, label
         # Its outline's area times the depth: the shape itself, not its box.
-        assert solid["volume"] == pytest.approx(_area(tile["outline_mm"]) * DEPTH, rel=1e-3), label
+        assert solid["volume"] == pytest.approx(abs(_area(tile["outline_mm"])) * depth, rel=1e-3), (
+            label
+        )
         # The face keeps to the clay, never down into a gap.
-        assert solid["lowest"] > 0.5 * DEPTH, label
+        assert solid["lowest"] > 0.5 * depth, label
         # A point on the face and on the back at every corner of the outline.
         assert max(solid["missed"]) < 3e-3, label
     whole = drawing["clay"]
@@ -705,3 +864,196 @@ def test_shapes_on_a_back_that_is_not_flat_draw_as_before(before: Path, tmp_path
     seen = _node(_SAME, str(before), str(STATIC / "tess-view3d.js"), str(tmp_path / "answers.json"))
     for name, result in seen.items():
         assert result["clay"] is True and result["wood"] is True, name
+
+
+# ---------------------------------------------------------------------------
+# Pieces that dip (requested 2026-12-10).
+
+
+def test_pieces_that_dip_are_drawn_as_their_outlines(drawn: Any) -> None:
+    answers, seen = drawn
+    _check_wall(answers, seen, "dips")
+    for tile, solid in zip(answers["dips"]["tiles"], seen["dips"]["tiles"], strict=True):
+        # Less than its box, which 0.25.2 drew; the dent in a side is the
+        # least of them, a twenty-eighth of its box.
+        assert solid["volume"] < 0.97 * tile["w_mm"] * tile["h_mm"] * DEPTH, tile["name"]
+
+
+def test_a_rippled_face_meets_itself_where_a_piece_is_cut(drawn: Any) -> None:
+    answers, seen = drawn
+    for tile, solid in zip(
+        answers["rippled_dips"]["tiles"], seen["rippled_dips"]["tiles"], strict=True
+    ):
+        # The parts share every point along each cut: no crack, no step.
+        assert solid["open"] == 0 and solid["flat"] == 0 and solid["backward"] == 0, tile["name"]
+        assert solid["volume"] > 0.0 and solid["lowest"] > 0.5 * DEPTH, tile["name"]
+    whole = seen["rippled_dips"]["clay"]
+    assert whole["open"] == 0 and whole["flat"] == 0
+
+
+@pytest.fixture(scope="module")
+def dipping(tmp_path_factory: pytest.TempPathFactory) -> tuple[dict[str, Any], Path]:
+    from fastapi.testclient import TestClient
+    from test_tessellations_api import SURFACE
+
+    from clayline.webui.app import create_app
+
+    client = TestClient(create_app())
+    answers = {}
+    for name, job in _DIPPING.items():
+        body = {
+            "blank": {"height_mm": 300},
+            "job": {
+                "wall_width_mm": 600,
+                "columns": 6,
+                "rows": 4,
+                "design": "flat",
+                "outline": "oval",
+                **job,
+            },
+        }
+        answer = client.post(SURFACE, json=body)
+        assert answer.status_code == 200 and answer.json()["ok"] is True, (name, answer.text)
+        answers[name] = answer.json()
+    folder: Path = tmp_path_factory.mktemp("dipping3d")
+    path = folder / "answers.json"
+    path.write_text(json.dumps(answers))
+    return answers, path
+
+
+def test_the_pieces_an_oval_leaves_are_drawn_as_their_outlines(dipping: Any) -> None:
+    answers, path = dipping
+    seen = _node(_DRAW, str(STATIC / "tess-view3d.js"), str(path), timeout=600)
+    for name in _DIPPING:
+        _check_wall(answers, seen, name)
+
+
+@pytest.fixture(scope="module")
+def before_dips(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    folder = tmp_path_factory.mktemp("before_dips3d")
+    try:
+        root = subprocess.run(
+            ["git", "rev-parse", "--show-toplevel"],
+            cwd=STATIC,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+        shown = subprocess.run(
+            ["git", "show", f"{BEFORE_DIPS}:src/clayline/webui/static/tess-view3d.js"],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+    except (OSError, subprocess.CalledProcessError):
+        pytest.skip(f"the drawing as committed at {BEFORE_DIPS} is not in this copy")
+    path = folder / "before.js"
+    path.write_text(shown)
+    return path
+
+
+def test_only_pieces_drawn_by_their_box_before_are_drawn_anew(
+    before_dips: Path, dipping: Any, tmp_path: Path
+) -> None:
+    answers, _path = dipping
+    every = {**answers, **{name: make() for name, make in _WALLS.items()}}
+    (tmp_path / "answers.json").write_text(json.dumps(every))
+    seen = _node(
+        _SAME_TILES,
+        str(before_dips),
+        str(STATIC / "tess-view3d.js"),
+        str(tmp_path / "answers.json"),
+        timeout=600,
+    )
+    anew = 0
+    for name, tiles in seen.items():
+        for tile in tiles:
+            # 0.25.2 drew a piece that dips by its box, reaching well past its
+            # outline; every other tile is drawn point for point as it was.
+            assert tile["same"] == (tile["reach"] < 0.5), (name, tile)
+            anew += not tile["same"]
+    # The pieces that dip in the engine's walls, and the hand-made ones.
+    assert anew >= 15 + 7 + 7
+
+
+# The face's points along one level line of each answer's tiles: [x, z] for
+# every point of the face (the smooth triangles) at height y.
+_FACE_ALONG = r"""
+const fs = require("node:fs");
+const vm = require("node:vm");
+globalThis.window = globalThis;
+vm.runInThisContext(fs.readFileSync(process.argv[1], "utf8"), { filename: "tess-view3d.js" });
+const view = window.claylineTessView3d;
+const sent = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+const raw = Buffer.from(sent.heights, "base64");
+const grid = {
+  columns: sent.columns, rows: sent.rows, width_mm: sent.width_mm, height_mm: sent.height_mm,
+  depth_mm: sent.depth_mm,
+  heights: new Float32Array(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.length)),
+  joint: Uint8Array.from(Buffer.from(sent.joint, "base64")), tiles: sent.tiles, design: sent.design,
+  back: sent.back, coil_mm: sent.coil_mm, rail: null,
+};
+const { positions, corners, smooth } = view.wallSolids(grid).clay;
+const seen = {};
+for (const y of sent.lines) {
+  const level = Math.fround(y);
+  const points = new Map();
+  for (let k = 0; k < smooth; k += 1) {
+    const at = corners[k];
+    if (positions[at * 3 + 1] === level) points.set(at, [positions[at * 3], positions[at * 3 + 2]]);
+  }
+  seen[y] = [...points.values()];
+}
+process.stdout.write(JSON.stringify(seen));
+"""
+
+
+def test_a_level_edge_beside_a_cut_keeps_its_own_heights(tmp_path: Path) -> None:
+    """Where a part's run along a cut goes on along the outline's own level
+    edge, with air past it, that edge's face follows its own clay: the bottom
+    of a dip a little off the grid's rows, and the underside of a step with a
+    dip from the top at its height (found 2026-12-10)."""
+
+    ripple = 3.0
+    dip = [
+        [10, 10.3],
+        [120, 10.3],
+        [120, 80.3],
+        [80, 80.3],
+        [80, 50.3],
+        [50, 50.3],
+        [50, 80.3],
+        [10, 80.3],
+    ]
+    step = [
+        [x + 130, y]
+        for x, y in [
+            [10, 10],
+            [60, 10],
+            [60, 60],
+            [110, 60],
+            [110, 110],
+            [50, 110],
+            [40, 60],
+            [30, 110],
+            [10, 110],
+        ]
+    ]
+    answer = _answer(
+        260.0, 130.0, 1.0, [[[float(x), float(y)] for x, y in o] for o in (dip, step)], ripple
+    )
+    # Each edge, its ends across the wall, and the row of samples on its clay's side.
+    edges = {50.3: (50.0, 80.0, 49.5), 60.0: (190.0, 240.0, 60.5)}
+    answer["lines"] = list(edges)
+    (tmp_path / "answer.json").write_text(json.dumps(answer))
+    seen = _node(_FACE_ALONG, str(STATIC / "tess-view3d.js"), str(tmp_path / "answer.json"))
+    seen = {float(y): points for y, points in seen.items()}
+    for y, (start, end, row) in edges.items():
+        along = [(x, z) for x, z in seen[y] if start < x < end]
+        # A point at each sample along it, each as high as its own clay.
+        assert len(along) >= end - start - 2, y
+        for x, z in along:
+            assert z == pytest.approx(
+                DEPTH + ripple * math.sin(x / 7.0) * math.cos(row / 5.0), abs=1e-3
+            ), (y, x)
