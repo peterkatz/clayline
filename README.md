@@ -39,7 +39,7 @@ is not on PyPI.
 - **Hold up what leans out:** add a wider base, radial curtains of clay round the piece, or one support where you click. Each is laid as part of the wall's own line, so the nozzle never lifts or crosses the piece to reach it, and is trimmed off once the piece stiffens.
 - **Tile a wall from a relief:** give Tessellations a relief sculpture, as a model or as a picture where lighter is higher, set the wall's fired size and a grid, and it writes one OBJ or STL for every tile, named by row and column, with a French cleat groove or a flat back, and each tile's print file beside it. Each tile is a hollow loop that prints standing on its edge; open one in Mesh Mode to look at it or slice it another way. Nothing made this way has been printed yet.
 - **Decorate a wall or one tile.** Lay a weave or picture across a wall, repeat it per tile or select one tile and open it in Mesh Mode. A later wall edit takes precedence for the settings it changes.
-- **Inspect and keep your work:** use the 2D and 3D previews, move-by-move scrubber, flow coloring, reports and warnings. Portable projects include source drawings or the model, settings and uploaded artwork. Reusable pattern files carry every Weave and Image; export G-code for the printer or sliced coils as an OBJ for another program.
+- **Inspect and keep your work.** Use the 2D and 3D previews, move-by-move scrubber, flow coloring, reports and warnings. Portable projects keep source drawings or the model together with settings, Weaves, Images and uploaded artwork. Export G-code for the printer or sliced coils as an OBJ for another program.
 
 ![Images shaping a tapered, lobed vase in the real local studio](guide/images/clayline-images-vase.png)
 
@@ -201,7 +201,11 @@ choose **Open in Mesh Mode** to customize it, then **Back to the wall**.
 A later wall-wide depth change updates every tile’s depth and leaves
 unrelated settings alone. [Working on one tile](guide/tessellations.md#one-tile)
 
-![A single tile with a custom surface in an 18-tile wall](guide/images/tessellations-one-tile.png)
+![Tile r02c04 with a custom surface among 23 plain tiles](guide/images/tessellations-one-tile.png)
+
+Choose **3D → Back** to see where the rails run. **Show tiles** highlights
+pieces that need extra support along a curved edge.
+[See the fish-scale example](guide/tessellations.md#06-tile-design)
 
 **Export mesh…** by the preview, or **File → Export Mesh…** in the Mac app,
 offers **Printed coils** with layer lines after slicing and **Designed surface**

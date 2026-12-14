@@ -476,8 +476,7 @@
   color: var(--md-default-fg-color--light);
 }
 
-/* The wall's card runs the width of the page: its picture is a whole wall, wider than it is
-   tall, so the picture sits beside the words instead of over them. */
+/* Keep the complete studio window visible, including the edge support inspector. */
 .md-typeset .cl-card--wall {
   grid-column: 1 / -1;
   flex-direction: row;
@@ -486,9 +485,14 @@
 
 .md-typeset .cl-card--wall > p:first-child {
   flex: 0 0 60%;
-  aspect-ratio: 2 / 1;
+  aspect-ratio: 1480 / 960;
+  align-self: center;
   border-bottom: 0;
   border-right: 1px solid var(--cl-hairline);
+}
+
+.md-typeset .cl-card--wall > p:first-child img {
+  object-fit: contain;
 }
 
 .md-typeset .cl-card--wall .cl-card-words {
@@ -608,6 +612,7 @@
 
   .md-typeset .cl-card--wall > p:first-child {
     flex: none;
+    align-self: stretch;
     border-right: 0;
     border-bottom: 1px solid var(--cl-hairline);
   }

@@ -55,13 +55,15 @@ Hold up the parts that lean out with a wider base, with thin curtains of clay ro
 
 <div class="cl-card cl-card--wall" markdown>
 
-![A relief of swallows drawn as a wall of tiles, with a narrow gap between each tile and the next](images/tessellations-wall-picture.png)
+![Clayline highlights six edge pieces in teal on the back of a fish-scale wall. Wooden rails run through the rows.](images/tessellations-edge-rails.png)
 
 <div class="cl-card-words" markdown>
 
 ### Tessellations
 
-Set the size of the finished wall and the tiles. Bring in a relief or start with a blank wall. Run a pattern across the joints, repeat it on each tile or [make a single tile different](tessellations.md#one-tile).
+Start with a blank 36 × 24 inch wall or bring in a relief. Run a pattern across the joints, repeat it on each tile or [decorate a single tile](tessellations.md#one-tile).
+
+Turn the wall around to [check the rails](tessellations.md#06-tile-design). The teal tiles in this example need extra support.
 
 The full wall workflow still awaits a physical print and firing test. [Explore Tessellations](tessellations.md).
 
@@ -86,7 +88,7 @@ Draw in Clay and Mesh Mode show the nozzle path in 2D and 3D, with a move-by-mov
 | Hold up a wall that leans out | A wider base, radial curtains, or one support where you click, each laid as part of the wall's own line and trimmed off afterwards. [Supports](weave.md#07-supports) |
 | Make a relief larger than the printer | A wall of tiles cut from a relief sculpture, or a blank wall with a picture laid on it, each tile with a groove for a wooden rail, a notch for a strip, or a flat back, saved one file to a tile with its print file beside it. [Tessellations](tessellations.md) |
 | Decorate a wall or a single tile | [Edit the surface](tessellations.md#08-weaves-and-images) across the whole wall, repeat it per tile or open just one tile in Mesh Mode. |
-| Keep working on a design later | Portable projects include the drawings or model, settings and uploaded artwork. Save a surface pattern separately to use it on another form, or export G-code and the sliced coils as an OBJ. [Saving your work](weave.md#saving-your-project) |
+| Keep working on a design later | [Save a project](weave.md#saving-your-project) to keep the drawings or model, settings and uploaded artwork together. Export G-code for the printer or sliced coils as an OBJ. |
 
 ## Out of the kiln
 

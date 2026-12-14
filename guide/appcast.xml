@@ -6,6 +6,34 @@
     <description>New versions of Clayline.</description>
     <language>en</language>
     <item>
+      <title>Clayline 0.27.1</title>
+      <link>https://github.com/peterkatz/clayline/releases/tag/v0.27.1</link>
+      <sparkle:version>90</sparkle:version>
+      <sparkle:shortVersionString>0.27.1</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0.0</sparkle:minimumSystemVersion>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+      <sparkle:fullReleaseNotesLink>https://peterkatz.github.io/clayline/whats-new/</sparkle:fullReleaseNotesLink>
+      <pubDate>Mon, 14 Dec 2026 12:00:00 +0000</pubDate>
+      <description sparkle:format="markdown">## 0.27.1
+
+### Fit the rail to the edges
+
+- A curved edge can trim the end of a hook while leaving room for the rail. Clayline now keeps the groove where the rail fits, lines it up with its neighbors and shows the cut in the 3D back view.
+- Choose **Show tiles** to find pieces that need extra support. Select one to see whether it has a short hook or no groove. When a different row count fits the rail, you can apply it directly from the warning.
+- New blank walls start at **914.4 × 609.6 mm** (36 × 24 inches). Saved wall dimensions stay as you set them.
+
+### See the change in tile size
+
+- **Tiles → Size variation → Smooth** now checks a range of tile sizes against the outline and coil width. Drag a dot or its dashed circle to see the grid move inside the outline. Release to see the final cuts and tile count.
+- Older walls keep their original sizing. Click **Auto** beside **Target minimum** to fit them again, or type your own width.
+
+### Start with your own work
+
+- Mesh Mode opens with the tools for creating or importing a form. **Sway** stays in the Weaves editor with the other starting points.
+- Switching between a wall and a form preserves each one's fade settings.</description>
+      <enclosure url="https://github.com/peterkatz/clayline/releases/download/v0.27.1/Clayline-0.27.1.zip" length="215578579" type="application/octet-stream" sparkle:edSignature="Inm2Lb5bDEu6m/mmHSAPsDIPWyRFJhYpVVn7nr9DYNUn5php1zykqfMDhraSPsRy4+k4+pEBe/rOrXFox8/XAg==" />
+    </item>
+    <item>
       <title>Clayline 0.27.0</title>
       <link>https://github.com/peterkatz/clayline/releases/tag/v0.27.0</link>
       <sparkle:version>89</sparkle:version>
