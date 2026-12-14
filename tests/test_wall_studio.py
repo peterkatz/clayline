@@ -39,7 +39,14 @@ def test_preview_counts_the_staggered_pieces_instead_of_multiplying_rows_and_col
     out = _run(
         _STUDIO
         + r"""
-  editor.example("hexagon");
+  click("#tessEmptyBlankButton");
+  await settle(1200);
+  type("#tessWallWidth", 356);
+  type("#tessWallHeight", 238);
+  type("#tessColumns", 4);
+  type("#tessRows", 3);
+  click('input[name="tessDesign"][value="flat"]');
+  await layout("hexagon");
   await settle(1800);
   const s = editor.studio();
   out.wall = [s.columns, s.rows, s.tiles, words("#tessPreviewTitle"), editor.read().name];

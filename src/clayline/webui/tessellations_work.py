@@ -13,6 +13,7 @@ box.
 from __future__ import annotations
 
 import dataclasses
+import functools
 import json
 import math
 import re
@@ -37,7 +38,7 @@ MOST_COLUMNS = 200
 MOST_ROWS = 200
 MOST_TILES = 10_000
 # The wall a new job starts as.  Every other default is the tile maker's own.
-START_WALL = {"wall_width_mm": 600.0, "columns": 6, "rows": 3}
+START_WALL = {"wall_width_mm": 914.4, "columns": 6, "rows": 4}
 RELIEFS_KEPT = 2
 SAVES_KEPT = 4
 # How long the end of a save waits for the page's wall file before the sheet
@@ -507,6 +508,9 @@ def _job(sent: Any) -> tuple[relief_tiles.TileJob | None, list[str]]:
     if values["tile_sizes"] != "smooth":
         # Only a wall whose tiles change size smoothly reads its smallest.
         values["smallest_mm"] = None
+        values["smooth_fit"] = False
+    elif not isinstance(values["smooth_fit"], bool):
+        raise UiRequestError(_JOB_UNREADABLE, status_code=400, code=JOB_UNREADABLE)
     # How each Weave and Image is laid, and each tile's own settings
     # (requested 2026-12-08 and 2026-12-09).  Where every tile is its own size
     # the wall has no steps, and they are laid across it.
@@ -693,6 +697,129 @@ def _row_points(plan: relief_tiles.WallPlan) -> int:
     spans = max(2, math.ceil(run))
     spare = math.ceil(2.0 * job.coil_mm / (run / (2 * spans)))
     return layers * job.columns * (2 * spans + 1 + 2 * spare)
+
+
+@functools.lru_cache(maxsize=32)
+def _supported_rows(job: relief_tiles.TileJob, aspect: float) -> int | None:
+    """A nearby row count with a groove and a full support span on every tile.
+
+    Only for small blank ovals. Geometry is independent of the camera and
+    selected tile, so reuse the answer when switching views.
+    """
+    relief = relief_tiles.blank_relief(aspect)
+    for rows in range(job.rows - 1, max(1, job.rows - 5), -1):
+        try:
+            check = relief_tiles.plan_wall(relief, dataclasses.replace(job, rows=rows))
+        except ValueError:
+            continue
+        if not check.ok or check.job.design != job.design or check.left_out:
+            continue
+        if any(getattr(note, "kind", "") == "partial" for note in check.warnings):
+            continue
+        if any(t.edge_channel and not t.edge_channel.supported for t in check.tiles):
+            continue
+        if _row_points(check) <= MOST_ROW_POINTS:
+            return rows
+    return None
+
+
+def _backing_options(plan: relief_tiles.WallPlan, facts: dict[str, Any]) -> dict[str, Any]:
+    """Identify actual pieces on the wall and offer only a layout we can build."""
+
+    from clayline.wall_outlines import keeps_groove
+
+    job = plan.job
+    if not plan.ok or plan.design_asked not in relief_tiles.HANGERS:
+        return {}
+    if job.design == plan.design_asked:
+        rail = facts.get("rail", {})
+        if "pieces" in rail:
+            carried = {part["tile"] for part in rail["pieces"]}
+            missing = [t.name for t in plan.tiles if t.name not in carried]
+        elif "no_groove" in rail:
+            missing = rail["no_groove"]
+        elif any(getattr(note, "kind", "") == "partial" for note in plan.warnings):
+            missing = [t.name for t in plan.tiles if not keeps_groove(plan, t)]
+        else:
+            missing = []
+        partial = rail.get("partial_support", [])
+        result = {"missing": missing, "partial": partial}
+        if (
+            (missing or partial)
+            and job.tile_sizes == "same"
+            and job.outline == "oval"
+            and plan.relief.source == "blank"
+            and job.columns * job.rows <= 64
+            and not (
+                job.gaps
+                or job.openings
+                or job.tile_settings
+                or job.outline_shapes
+                or job.weave_lays
+                or job.image_lays
+                or job.swing_in_mm
+                or job.swing_out_mm
+            )
+        ):
+            rows = _supported_rows(job, plan.relief.aspect)
+            if rows:
+                result.update(action="rows", rows=rows)
+        return result
+
+    # A change of layout can move intentionally omitted tiles or overrides.
+    # Leave those jobs alone. Keep the search small on interactive edits.
+    if job.gaps or job.tile_settings or job.columns * job.rows > 400:
+        return {}
+    needs = facts.get("hanger_needs") or {}
+    auto_depth = job.body_depth_mm is not None and job.body_depth_mm < needs.get(
+        "tile_depth_fired", 0
+    )
+    original = dataclasses.replace(job, design=plan.design_asked)
+    if auto_depth:
+        choices = [("depth", dataclasses.replace(original, body_depth_mm=None))]
+    elif job.tile_sizes != "same":
+        choices = [
+            (
+                "uniform",
+                dataclasses.replace(
+                    original,
+                    tile_sizes="same",
+                    grow_point=None,
+                    grow_fields=None,
+                    sizes=None,
+                    smallest_mm=None,
+                ),
+            )
+        ]
+    else:
+        # Estimate from the pitch. A curved or pointed tile can require
+        # fewer rows still. Prefer full coverage, then the closest layout.
+        extra = max(0, needs.get("tile_height_fired", 0) - facts["tile_fired"][1])
+        pitch = plan.fired(plan.pitch_v)
+        start = min(job.rows - 1, math.floor(job.rows * pitch / (pitch + extra) + 1e-9))
+        choices = [
+            ("rows", dataclasses.replace(original, rows=rows))
+            for rows in range(start, max(0, start - 4), -1)
+        ]
+    best = {}
+    for action, candidate in choices:
+        try:
+            check = relief_tiles.plan_wall(plan.relief, candidate)
+        except ValueError:
+            continue
+        if (
+            not check.ok
+            or check.job.design != plan.design_asked
+            or check.left_out
+            or _row_points(check) > MOST_ROW_POINTS
+        ):
+            continue
+        suggestion = {"action": action, "rows": candidate.rows}
+        if not any(getattr(note, "kind", "") == "partial" for note in check.warnings):
+            return suggestion
+        if not best:
+            best = suggestion
+    return best
 
 
 def _fired_points(points: Any, grow: float) -> list[list[float]] | None:
@@ -1989,11 +2116,10 @@ class Tessellations:
             # What was changed so the wall could be made, such as a hanger
             # left off tiles too short for it.  Nothing in the way.
             "warnings": [],
-            # What each warning is about, one for each, so the page can head
-            # it: "wall" for the tile maker's own, "lean" for a one-line
-            # tile's line stepping past the lean, "breaks" for its line
-            # breaking between layers.
+            # Categories travel with the original text, even if some notes
+            # are filtered out before this response is built.
             "warning_kinds": [],
+            "backing": {},
             "facts": None,
             "names": [],
             # Each tile's place and outline on the wall, fired (_tiles_fired).
@@ -2050,8 +2176,10 @@ class Tessellations:
             )
             answer["stem"] = _stem(plan)
             answer["warnings"] = list(plan.warnings)
-            answer["warning_kinds"] = ["wall"] * len(plan.warnings)
+            answer["warning_kinds"] = [getattr(note, "kind", "wall") for note in plan.warnings]
             answer["facts"] = relief_tiles.wall_facts(plan)
+            if not problems:
+                answer["backing"] = _backing_options(plan, answer["facts"])
             answer["depth"] = relief_tiles.stand_off(plan)
             if pattern is not None and job.stand_out_mm is not None:
                 answer["pressed"] = {
@@ -2578,6 +2706,10 @@ class Tessellations:
                     back = piece_back(plan, tile)
                     if back is not None:
                         railed.add(tile.row)
+                        if tile.edge_channel is not None:
+                            from clayline import edge_rails
+
+                            listed["back_sections_mm"] = edge_rails.sections(plan, tile, columns)
                     listed["back_mm"] = (
                         _fired_points(back, plan.grow)
                         if back is not None

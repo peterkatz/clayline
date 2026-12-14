@@ -1093,6 +1093,9 @@
     // its top or bottom in parts (requested 2026-12-10); every other tile by
     // its box, as before.
     const laid = (grid.tiles || []).map((tile) => {
+      if (back && tile.back_sections_mm?.length > 1) {
+        return { sections: tile.back_sections_mm };
+      }
       const tall = across(tile.y_mm, tile.y_mm + tile.h_mm, rows, cellUp, gapRow);
       const own = back ? ownBack(tile) : null;
       let ends = null;
@@ -1152,7 +1155,13 @@
     let shapes = null;
     if (back && laid.length) {
       let fixed = 0;
-      laid.forEach(({ wide, tall, slant, shaped }) => {
+      laid.forEach(({ wide, tall, slant, shaped, sections }) => {
+        if (sections) {
+          for (const [, line] of sections) {
+            fixed += line.length + Math.ceil((line[line.length - 1][0] - line[0][0]) / cellUp);
+          }
+          return;
+        }
         if (shaped) {
           fixed += shaped.cost;
           return;
@@ -1570,11 +1579,57 @@
       }
     }
 
+    // A groove cut by the outline can leave the tile through its lower or
+    // upper edge. Join upright sections along the print direction. Anchor
+    // the arc lengths at the recessed face so the two hooks still line up
+    // when the outline cuts the lip off one section.
+    function channelSolid(sections) {
+      const gap = new Uint8Array(rows);
+      let previous = null;
+      sections.forEach(([x, profile], k) => {
+        const last = profile.length - 1;
+        const column = Math.min(columns - 1, Math.max(0, Math.floor(x / cellAcross)));
+        for (let j = 0; j < rows; j += 1) gap[j] = joint[j * columns + column];
+        const { samples, places } = across(profile[0][0], profile[last][0], rows, cellUp, gap);
+        const face = samples.map((j, i) => [places[i], j < 0 ? depth : heights[j * columns + column]]);
+        const front = face.map(([y, z]) => clay.point(x, y, z));
+        const rear = profile.map(([y, z]) => clay.point(x, y, z));
+        const distance = [0];
+        let anchor = 0;
+        for (let j = 1; j < profile.length; j += 1) {
+          const [y, z] = profile[j];
+          const [py, pz] = profile[j - 1];
+          distance.push(distance[j - 1] + Math.hypot(y - py, z - pz));
+          if (z > profile[anchor][1]) anchor = j;
+        }
+        const offset = profile[anchor][0] - distance[anchor];
+        const along = distance.map((v) => v + offset);
+        if (previous) {
+          stitch(clay.smooth, previous.front, previous.places, front, places);
+          stitch(clay.facet, rear, along, previous.rear, previous.along);
+          clay.facet(previous.rear[0], rear[0], front[0]);
+          clay.facet(previous.rear[0], front[0], previous.front[0]);
+          const p = previous.rear[previous.rear.length - 1];
+          const q = front[front.length - 1];
+          clay.facet(p, previous.front[previous.front.length - 1], q);
+          clay.facet(p, q, rear[last]);
+        }
+        if (k === 0 || k === sections.length - 1) {
+          cap(clay.facet, rear.concat(front.slice().reverse()), profile.concat(face.reverse()), k > 0);
+        }
+        previous = { front, places, rear, along };
+      });
+    }
+
     // Where each tile's own points start, in the order of grid.tiles, and
     // where the last one's end: each tile is built whole before the next.
     const starts = [];
-    laid.forEach(({ size, left, right, bottom, top, wide, tall, slant, shaped, own: pieceBack }) => {
+    laid.forEach(({ size, left, right, bottom, top, wide, tall, slant, shaped, sections, own: pieceBack }) => {
       starts.push(clay.size());
+      if (sections) {
+        channelSolid(sections);
+        return;
+      }
       if (shaped && shaped.parts) {
         const joined = { shared: new Map(), alongCut: shaped.alongCut };
         shaped.parts.forEach((part) => shapedSolid({ ...part, base: shaped.base }, joined));
@@ -1720,18 +1775,19 @@
   // the solid's tiles is listed (requested 2026-12-07: tiles that may sag are
   // red in 3D too). `solid` is wallSolids' clay, whose starts say where each
   // of the grid's tiles' points begin.
-  function tileShades(solid, tiles, listed, plain, marked) {
+  function tileShades(solid, tiles, listed, plain, marked, support = marked) {
     const starts = solid && Array.isArray(solid.starts) ? solid.starts : null;
     if (!starts || !Array.isArray(tiles) || starts.length !== tiles.length + 1) return null;
-    const wanted = new Set((listed || []).map((tile) => `${tile.row},${tile.column}`));
-    const red = tiles.map((tile) => wanted.has(`${tile.row},${tile.column}`));
-    if (!red.some(Boolean)) return null;
+    const wanted = new Map((listed || []).map((tile) =>
+      [`${tile.row},${tile.column}`, tile.support ? support : marked]));
+    const colors = tiles.map((tile) => wanted.get(`${tile.row},${tile.column}`));
+    if (!colors.some(Boolean)) return null;
     const count = solid.positions.length / 3;
     const shades = new Float32Array(count * 3);
     for (let at = 0; at < count; at += 1) shades.set(plain, at * 3);
-    red.forEach((isRed, index) => {
-      if (!isRed) return;
-      for (let at = starts[index]; at < starts[index + 1]; at += 1) shades.set(marked, at * 3);
+    colors.forEach((color, index) => {
+      if (!color) return;
+      for (let at = starts[index]; at < starts[index + 1]; at += 1) shades.set(color, at * 3);
     });
     return shades;
   }
@@ -1907,6 +1963,7 @@
     });
     const plainShade = new THREE.Color(CLAY).toArray();
     const sagShade = new THREE.Color(SAGGING).toArray();
+    const supportShade = new THREE.Color(0x227c79).toArray();
     let wall = null;
     let clay = null;
     let wood = null;
@@ -2172,17 +2229,17 @@
             mesh.geometry.setAttribute("clayMark", marks);
           } else marks.array.fill(0);
           if (tiles && solid.starts && (selection || tinted.length)) {
-            const danger = new Set(tinted.map((t) => `${t.row},${t.column}`));
+            const marksByTile = new Map(tinted.map((t) => [`${t.row},${t.column}`, t.support ? 4 : 2]));
             tiles.forEach(({ row, column }, i) => {
               const picked = selection && selection.row === row && selection.column === column;
-              const mark = (picked ? 1 : 0) + (danger.has(`${row},${column}`) ? 2 : 0);
+              const mark = (picked ? 1 : 0) + (marksByTile.get(`${row},${column}`) || 0);
               if (mark) marks.array.fill(mark, solid.starts[i], solid.starts[i + 1]);
             });
           }
           marks.needsUpdate = true;
           return;
         }
-        const shades = tileShades(solid, tiles, tinted, plainShade, sagShade);
+        const shades = tileShades(solid, tiles, tinted, plainShade, sagShade, supportShade);
         if (shades) {
           mesh.geometry.setAttribute("color", new THREE.BufferAttribute(shades, 3));
           mesh.material = [tintedMaterial, tintedFacets];
@@ -2237,9 +2294,11 @@
       corners(null);
     }
 
-    function tint(tiles) {
+    function tint(tiles, support = []) {
       if (closed) return;
-      tinted = Array.isArray(tiles) ? tiles.map((tile) => ({ row: tile.row, column: tile.column })) : [];
+      // Red for a print issue wins if a tile is also marked for its backing.
+      tinted = support.map(({ row, column }) => ({ row, column, support: true }));
+      if (Array.isArray(tiles)) tinted.push(...tiles.map(({ row, column }) => ({ row, column })));
       paint();
       drawSoon();
     }

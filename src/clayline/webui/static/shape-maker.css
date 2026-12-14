@@ -16,7 +16,7 @@
 }
 #weaveShapeMaker:hover { background: #f0d8c9; }
 #weaveEmptyState .empty-actions { max-width: 360px; }
-#weaveEmptyState:has(#weaveEmptyShapeMaker:not([hidden])) :is(#weaveEmptyOpenProjectButton, #trySway) {
+#weaveEmptyState:has(#weaveEmptyShapeMaker:not([hidden])) #weaveEmptyOpenProjectButton {
   color: var(--clay-dark);
   background: transparent;
   border-color: transparent;
@@ -24,7 +24,7 @@
   min-height: 28px;
   font-weight: 550;
 }
-#weaveEmptyState:has(#weaveEmptyShapeMaker:not([hidden])) :is(#weaveEmptyOpenProjectButton, #trySway):hover {
+#weaveEmptyState:has(#weaveEmptyShapeMaker:not([hidden])) #weaveEmptyOpenProjectButton:hover {
   text-decoration: underline;
 }
 #weaveEmptyState .empty-actions svg { stroke: currentColor; fill: none; stroke-width: 1.6; }

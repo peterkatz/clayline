@@ -47,11 +47,14 @@ def test_new_wall_and_form_keep_separate_artwork_and_history() -> None:
         + WALL_PAGE
         + """
           out.blank = summary();
-          await edit({shape:"triangle", amplitude:0.8});
+          await edit({shape:"triangle", amplitude:0.8,
+                      swell_mode:"linear", swell_axis:"round", swell_amount:0.55});
           await switchMode("weave");
           out.stillPot = summary();
           await switchMode("tessellations");
           out.stillWall = summary();
+          const fade = page.patternObject().settings;
+          out.wallFade = [fade.swell_mode, fade.swell_axis, fade.swell_amount];
           wall.newBlank();
           await settle(1000);
           out.fresh = summary();
@@ -66,6 +69,7 @@ def test_new_wall_and_form_keep_separate_artwork_and_history() -> None:
     assert result["pot"] == result["stillPot"] == result["potAgain"] == ["sine", 2.75, 1, 0]
     assert result["blank"] == result["fresh"] == ["flat", 1, 0, 0]
     assert result["stillWall"] == result["undone"] == ["triangle", 0.8, 0, 0]
+    assert result["wallFade"] == ["linear", "round", 0.55]
 
 
 def test_opening_a_wall_from_another_mode_keeps_placement_and_tile_changes() -> None:

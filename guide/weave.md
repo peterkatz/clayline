@@ -69,6 +69,11 @@ setting. One completed edit takes one Undo. Choose **mm** or **in** in the toolb
 
 ### 02 Form
 
+![An empty Mesh Mode workspace with Shape Maker, Open model and Open project](images/weave-empty.png)
+
+Choose a form first. Once it’s on the bed, **Edit Weaves…** and **Edit Images…**
+appear in the toolbar. You’ll find **Sway** in **Edit Weaves… → Starting points**.
+
 #### Shape Maker
 
 Choose **Shape Maker** beside **Open project**. Start with the cylinder. Pull the middle dot out to give it a belly, pull the next dot in to narrow the neck, then widen the rim a little. Drag the green arrow up to make the vase taller.

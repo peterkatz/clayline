@@ -295,7 +295,7 @@ def test_every_field_of_the_tile_makers_job_has_a_row_in_the_job_key_table() -> 
 _JOB_VALUES: dict[str, Any] = {
     "wall_width_mm": 432.5,
     "columns": 7,
-    "rows": 4,
+    "rows": 5,
     "design": "ledge",
     "joint_mm": 3.5,
     "shrinkage_percent": 11.5,
@@ -334,6 +334,7 @@ _JOB_VALUES: dict[str, Any] = {
     ],
     "gaps": [[0.25, 0.5]],
     "smallest_mm": 40,
+    "smooth_fit": True,
     "bottom_layers": 2,
     "interior": "infill",
     "roof_layers": 1,
@@ -378,6 +379,9 @@ def test_every_job_key_is_written_and_read_back_by_the_file_reader() -> None:
   out.unread = wall.jobFromFile({ ...keys.start, columns: "seven" });
   out.unreadLays = wall.jobFromFile({ ...keys.start, weave_lays: ["sideways"] });
   out.unreadSkips = wall.jobFromFile({ ...keys.start, image_skips: ["sideways"] });
+  const { smooth_fit: _fit, ...olderAuto } = keys.start;
+  out.olderAuto = wall.jobFromFile({ ...olderAuto, tile_sizes: "smooth" });
+  out.invalidFit = wall.jobFromFile({ ...keys.start, smooth_fit: "yes" });
   // A wall kept before Skip layers and fades could run along the wall
   // (requested 2026-12-10) has no choice for them: each counts on each tile.
   const { weave_skips: _weaves, image_skips: _images, ...beforeSkips } = keys.start;
@@ -401,6 +405,8 @@ def test_every_job_key_is_written_and_read_back_by_the_file_reader() -> None:
     assert out["unread"] == {"refused": "not-a-project"}
     assert out["unreadLays"] == {"refused": "not-a-project"}
     assert out["unreadSkips"] == {"refused": "not-a-project"}
+    assert out["olderAuto"]["job"]["smooth_fit"] is False
+    assert out["invalidFit"] == {"refused": "not-a-project"}
     assert start["weave_skips"] == [] and start["image_skips"] == []
     assert out["beforeSkips"]["job"]["weave_skips"] == []
     assert out["beforeSkips"]["job"]["image_skips"] == []

@@ -19,7 +19,7 @@ plain language; this README is the developer's view.
 won't slice or a print that went wrong belongs under [Issues](https://github.com/peterkatz/clayline/issues), with the
 drawing or model and the settings you used.
 
-This is release `0.27.0`. See the [changelog](CHANGELOG.md) for the release
+This is release `0.27.1`. See the [changelog](CHANGELOG.md) for the release
 history. Draw in Clay tiles and Mesh Mode vessels have been printed on the
 PotterBot. Verification of the new features is software-only. The package
 is not on PyPI.

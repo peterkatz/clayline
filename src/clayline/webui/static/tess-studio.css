@@ -1022,17 +1022,33 @@
 .wall-studio .tess-inspection #tessWarningSection {
   order: 3;
 }
-.wall-studio .tess-inspection #wallQuickFix {
+.wall-studio .tess-inspection #tessJoinedNote {
   order: 3;
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 5px;
-  margin-top: -10px;
-}
-.wall-studio .tess-inspection #wallQuickFix button {
+  margin: 0;
   font-size: 12px;
+}
+.wall-studio .tess-warning-actions {
+  display: flex;
+  gap: 4px 15px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+}
+.wall-studio :is(.tess-warning-actions, #tessShrinkageCaution) button {
+  font-size: 12px;
+  font-weight: 600;
   padding: 3px 0;
+}
+.wall-studio .tess-warning-actions [aria-pressed]::before {
+  content: "";
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  margin-right: 5px;
+  border-radius: 2px;
+  background: #237775;
+}
+.wall-studio #tessTileBacking {
+  color: #1c6662;
 }
 .wall-studio #tessWarningSection h3 {
   font: 600 14px/1.3 var(--studio-type);
@@ -1116,9 +1132,6 @@
   }
   .wall-studio #tessReportSummary .metric strong {
     font-size: 12px;
-  }
-  .wall-studio .tess-inspection #wallQuickFix button {
-    font-size: 11px;
   }
   .wall-studio .tess-inspection .inspector-heading h2 {
     font-size: 22px;
@@ -1625,14 +1638,7 @@
 .wall-studio .image-source-actions {
   gap: 7px;
 }
-.wall-studio #wallTryHex {
-  margin: 10px auto 0;
-}
 .wall-studio #tessEmptyState {
   overflow: auto;
   max-height: 100%;
-}
-.wall-studio #tessEmptyState .wall-link {
-  width: max-content;
-  max-width: 100%;
 }

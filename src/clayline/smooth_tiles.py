@@ -40,7 +40,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 import numpy as np
@@ -135,13 +135,51 @@ class Field:
 
 
 def smallest_share(job: rt.TileJob) -> float:
-    """The smallest tile a wall starts with when none is typed, as a share of
-    the biggest's width: half for rectangles and bricks; four fifths for
-    hexagons, triangles and diamonds, whose sides already lean most of what
-    the clay holds, so that they plan on the starting wall (requested
-    2026-12-08; docs/plan-size-fields-and-outline-shapes.md, section 5)."""
+    """Fixed proportions used in saved walls before adaptive sizing."""
 
     return 0.8 if job.shape in LATTICE_SHAPES else 0.5
+
+
+def fit_smallest(relief: rt.Relief, job: rt.TileJob) -> rt.WallPlan:
+    """Fit a visible change in size while keeping the pieces at the edge.
+
+    The grid changes discretely as its pitch changes. A narrower cell can
+    put a cut in a better place, so a binary search would miss valid fits.
+    Try a small set of pitches, using the same checks as a manual width.
+    The width belongs to the plan. Leaving Auto on in the job lets the fit
+    follow the next edit, and keeps the printed files and preview in sync.
+    """
+    if job.columns < 1:
+        return rt._plan_wall(relief, job)
+    width = (job.wall_width_mm + job.joint_mm) / job.columns - job.joint_mm
+    least = _LEAST_ALONG_COILS * job.coil_mm * (1 - job.shrinkage_percent / 100)
+    # A pointed tile's two flats need room for a full coil turn. Start
+    # diamonds closer to their full width than the other shapes. On a
+    # hexagonal grid, just over half pitch avoids the repeated slivers
+    # that form where every second small cell meets the edge.
+    if job.shape == "diamond":
+        shares = (0.7, 0.74, 0.78, 0.8, 0.86, 0.9)
+    elif job.shape == "hexagon":
+        shares = (0.5, 0.52, 0.56, 0.62, 0.64, 0.66, 0.7, 0.75, 0.8, 0.9)
+    elif job.shape == "triangle":
+        shares = (0.5, 0.56, 0.6, 0.68, 0.7, 0.75, 0.8, 0.9)
+    else:
+        shares = (0.4, 0.48, 0.5, 0.6, 0.66, 0.7, 0.8, 0.9)
+    best = None
+    previous = None
+    for share in shares:
+        trial = max(least, share * width)
+        if trial == previous or trial >= width:
+            continue
+        previous = trial
+        plan = rt._plan_wall(relief, replace(job, smallest_mm=trial))
+        if not plan.ok or (best and len(plan.left_out) >= len(best.left_out)):
+            continue
+        best = replace(plan, job=replace(plan.job, smallest_mm=None), smooth_smallest_mm=trial)
+        if not best.left_out:
+            return best
+    # When no width works, use the original plan's actionable refusal.
+    return best or rt._plan_wall(relief, job)
 
 
 def smallest_printed(job: rt.TileJob, tile_w: float, grow: float) -> float:
@@ -3089,7 +3127,7 @@ def plan_smooth(
                 f"{'are' if several else 'is'} left out."
             )
         if said:
-            warnings.append(" ".join(said))
+            warnings.append(rt.WallNotice(" ".join(said), "omitted"))
         if not standings:
             problems.append(
                 f"No {one} inside the outline has a side it can stand on to print. Make the "
@@ -3109,17 +3147,20 @@ def plan_smooth(
             else f" Moving the {'places' if many else 'point'} keeps them whole."
         )
         warnings.append(
-            ("The outline" if outline is not None else "The wall's straight edge")
-            + f" cuts {count:,} part "
-            + (one if count == 1 else kinds)
-            + " at a slant their layers can't follow, so their tops are left level: each "
-            f"is up to {max(short) / grow:.1f} mm short at one corner.{remedy}"
+            rt.WallNotice(
+                ("The outline" if outline is not None else "The wall's straight edge")
+                + f" cuts {count:,} part "
+                + (one if count == 1 else kinds)
+                + " at a slant their layers can't follow, so their tops are left level: each "
+                f"is up to {max(short) / grow:.1f} mm short at one corner.{remedy}",
+                "corner",
+            )
         )
     level = level_tops_said(
         [standing.lost for _o, standing in standings.values()], grow, one, kinds
     )
     if level is not None:
-        warnings.append(level)
+        warnings.append(rt.WallNotice(level, "level"))
     reach = st.lean_reach(job)
     if (
         bricks
@@ -3271,16 +3312,20 @@ def smooth_facts(plan: rt.WallPlan) -> dict[str, Any]:
     from clayline.shaped_tiles import printed_rise, tile_print_size
 
     job = plan.job
+    if plan.smooth_smallest_mm is not None:
+        job = replace(job, smallest_mm=plan.smooth_smallest_mm)
     facts: dict[str, Any] = {
         "tile_sizes": job.tile_sizes,
         "grow_point": [float(value) for value in job.grow_point or ()],
-        # As typed, or None for half the biggest; then what it is, and the
-        # least that still prints with this coil.
-        "smallest_asked": None if job.smallest_mm is None else float(job.smallest_mm),
+        # The width the potter typed, the resolved width and the coil limit.
+        "smallest_asked": plan.job.smallest_mm,
         "smallest_fired": plan.fired(smallest_printed(job, plan.tile_w, plan.grow)),
         "smallest_least_fired": plan.fired(_LEAST_ALONG_COILS * job.coil_mm),
         "parts": sum(1 for tile in plan.tiles if tile.part),
     }
+    lost = [mm for mm in level_tops(plan) if mm > _HAIR]
+    if lost:
+        facts["level_tops"] = {"count": len(lost), "gap_fired": plan.fired(max(lost))}
     if job.shape in LATTICE_SHAPES:
         # The grid of the shape's own cells at the smallest size, fired, about
         # the point: the push alone moves it while the point or the reach is

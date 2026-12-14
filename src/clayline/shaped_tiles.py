@@ -520,7 +520,8 @@ def _batches(
             if tile.cut_from is None
             else tuple((round(u - left, 6), round(v - bottom, 6)) for u, v in tile.cut_from)
         )
-        key: tuple = (tile.edge, tile.angle, shape, whole)
+        # Matching faces can still have different backs at an outline.
+        key: tuple = (tile.edge, tile.angle, shape, whole, tile.rail_shift, tile.edge_channel)
         if row_seats:
             key += (row_seats[tile.row],)
         found.setdefault(key, []).append(tile)
@@ -842,7 +843,7 @@ def build_piece(plan: rt.WallPlan, tile: rt.Tile) -> rt.TileMesh:
         # other such tile.  A piece the wall's outline cut runs flat along
         # each layer's own chord, round its whole tile's groove where it
         # keeps it (requested 2026-12-07).
-        back = level_backs(plan, tile, back_low, back_high)
+        back = level_backs(plan, tile, back_low, back_high, levels)
     elif own is not None:
         # Level bricks standing on their left or right edge all share one height,
         # and so the back the plan worked out for it; tiles in steps have their

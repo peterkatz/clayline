@@ -21,10 +21,10 @@ for it (:func:`flat_for_hanger`).
 - **One rail a row:** the groove is set from the band's top, which every tile
   and part tile of a row shares, so one rail passes behind the whole row.
   Only one row reaches into each band, so rows never share a rail.
-- **Too short:** when the whole tiles' band is shorter than the hanger needs,
-  the wall is made flat with a warning, as a wall of rectangles is.  A part
-  tile at the wall's edge whose own band is too short is made flat on its own,
-  and a warning names it.  A row made flat all along hangs on no rail, and
+- **Cut ends:** :mod:`clayline.edge_rails` fits a shared height in the band,
+  allowing a groove to run out through an edge while the rail stays inside
+  the outline. Where the whole band is too short the wall gets flat backs.
+  A row made flat all along hangs on no rail, and
   :func:`rail_tops` says so for it.
 
 Tall diamonds keep flat backs: their layers run across the wall, so a groove
@@ -118,14 +118,16 @@ def _groove(job: rt.TileJob, tile: rt.Tile, grow: float) -> rt._Back | None:
 
         whole = _whole(job, tile)
         back = _groove(job, whole, grow)
-        if back is None:
-            return None
+        if back is None or tile.edge_channel is not None:
+            return back
         groove = back.points[1:-1].copy()
         groove[:, 0] += band(whole)[0]
         # Its layers lay as much of the groove as they reach (requested 2026-12-08).
         return back if hook_layers(job, tile.outline, tile.edge, groove) > 0 else None
     low, high = band(tile)
     back, _why = rt._hanger(job, high - low, grow)
+    if tile.rail_shift and back is not None and back.seat is not None:
+        return rt._placed(job, high - low, grow, back.seat + tile.rail_shift)
     return back
 
 
@@ -189,7 +191,13 @@ def piece_back(plan: rt.WallPlan, tile: rt.Tile) -> FloatArray | None:
     return face
 
 
-def level_backs(plan: rt.WallPlan, tile: rt.Tile, low: FloatArray, high: FloatArray) -> FloatArray:
+def level_backs(
+    plan: rt.WallPlan,
+    tile: rt.Tile,
+    low: FloatArray,
+    high: FloatArray,
+    levels: FloatArray | None = None,
+) -> FloatArray:
     """Each layer's back of a hexagon or fish scale, [layer, point, along or out],
     in the print frame: from the chord's near end, round the groove, to its far
     end.  ``low`` and ``high`` are where each layer's coil middle starts and
@@ -202,8 +210,7 @@ def level_backs(plan: rt.WallPlan, tile: rt.Tile, low: FloatArray, high: FloatAr
     if job.design not in rt.HANGERS:
         groove = None
     elif tile.cut_from is not None:
-        # A piece the wall's outline cut keeps its whole tile's groove when
-        # every layer holds it, whatever the tiles' shape (requested 2026-12-07).
+        # The outline and the shared rail height decide how far the groove runs.
         from clayline.wall_outlines import piece_groove
 
         groove = piece_groove(plan, tile)
@@ -229,11 +236,18 @@ def level_backs(plan: rt.WallPlan, tile: rt.Tile, low: FloatArray, high: FloatAr
 
         fold = rt._FOLD_MM
         start, end = on_wall
-        if (start > groove[0, 0] - fold).any() or (end < groove[:, 0].max() + fold).any():
+        taper = tile.edge_channel is not None and tile.edge_channel.taper_at is not None
+        if taper or (start > groove[0, 0] - fold).any() or (end < groove[:, 0].max() + fold).any():
             # A piece the outline cut lays the groove on each layer only as far
             # as that layer reaches, and closes its ends there, so the groove
             # runs out through the cut side (requested 2026-12-08).
             laid = clipped_backs(groove, start, end, half)
+            if taper and tile.edge_channel is not None:
+                from clayline.edge_rails import taper_back
+
+                if levels is None:
+                    levels = np.linspace(0.0, _width, count)
+                taper_back(job, tile.edge_channel, levels, start, end, groove, laid)
             if tile.edge == "right":
                 laid = laid[:, ::-1].copy()
                 laid[:, :, 0] = bottom + height - laid[:, :, 0]

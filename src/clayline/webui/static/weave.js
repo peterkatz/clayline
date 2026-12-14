@@ -12500,19 +12500,6 @@
     add() { addWeave(); commitWeaveStep(); },
     remove() { removeWeave(); commitWeaveStep(); },
     slice: runSlice,
-    async tryVase(file, initialFields = null) {
-      if (S.activeMode !== "weave") return;
-      if (initialFields) {
-        // The sample is the starting point of a fresh preview. Never replace
-        // a document, or discard a real edit that arrived during startup.
-        if (S.file || S.restoreAwaitingModel || weaveHistory?.state().length > 1) return;
-        editSurface([{ fields: initialFields }]);
-      }
-      setMeshFile(file);
-      if (initialFields) weaveHistory?.seed(weaveHistoryEntry());
-      await meshUploadPromise;
-      if (S.file === file && S.mesh && !S.slice && S.activeMode === "weave") await runSlice();
-    },
     model: () => ({
       name: S.file?.name, mesh: S.mesh?.preview, slice: S.slice?.centerline,
       height: S.lastDims?.height,

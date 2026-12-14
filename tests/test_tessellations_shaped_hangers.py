@@ -812,11 +812,7 @@ def test_the_page_offers_cleat_and_ledge_for_wide_diamonds_only() -> None:
     typed = out["typed"]
     assert typed["asked"]["point_flat_mm"] == 30 and typed["follows"] == "false"
     assert typed["facts"]["design"] == "flat"
-    assert typed["madeFlat"] == (
-        "A cleat's groove runs along the flat at each diamond's side, and on this rail it "
-        "needs that flat at least 61.5 mm long. These diamonds' flats are 30 mm, so they are "
-        "flat for now. A longer Flat at the points or a shorter rail brings the cleat back."
-    )
+    assert typed["madeFlat"] == "All tiles will print with flat backs."
     assert typed["railList"] == []
     # Left to Clayline again, three rows have no room for the flat: the flat
     # tile's diamonds, and what brings the cleat back.
@@ -824,10 +820,7 @@ def test_the_page_offers_cleat_and_ledge_for_wide_diamonds_only() -> None:
     assert crowded["asked"]["point_flat_mm"] is None and crowded["asked"]["rows"] == 3
     assert crowded["facts"]["design"] == "flat" and crowded["follows"] == "true"
     assert float(crowded["flat"]) == pytest.approx(20.0)
-    assert crowded["madeFlat"].endswith(
-        "more than these diamonds have room for, so they are flat for now. "
-        "Fewer rows or a shorter rail brings the cleat back."
-    )
+    assert crowded["madeFlat"] == "All tiles will print with flat backs."
     # Tall again: the hangers are greyed with the clay's reason, and the
     # cleat goes to the flat tile.
     back = out["back"]

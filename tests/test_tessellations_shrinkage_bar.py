@@ -767,8 +767,8 @@ def test_save_test_bar_hands_its_print_file_to_the_save_panel_and_mesh_mode_keep
     assert out["boxes"] == ["120", "49.5"]
     assert out["hint"] == MEASURE
     assert out["caution"] == (
-        "With shrinkage at 0 the hook on the back fires too small for the rail. Save a test "
-        "bar beside Clay shrinkage under Wall, or type your clay's shrinkage."
+        "If your clay shrinks, enter its shrinkage so the fired groove fits the rail. "
+        "Set clay shrinkage"
     )
     assert out["reset"].endswith(
         "Clay shrinkage set from a test bar stays too: it belongs to your clay."

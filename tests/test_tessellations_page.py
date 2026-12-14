@@ -329,10 +329,10 @@ def test_loading_a_relief_names_it_plans_a_wall_and_offers_the_save(bump: rt.Rel
     assert out["waiting"] == [False, False, False, False]
     assert out["sizes"] == [True, True, True, True]
 
-    # A slab 100 by 60 on the wall a new job starts as: 600 wide, six tiles across.
-    # It is 360 tall, and four rows leave its tiles nearest to square. The wall's
+    # A slab 100 by 60 on the wall a new job starts as: 914.4 wide, six tiles across.
+    # It is 548.64 tall, and four rows leave its tiles nearest to square. The wall's
     # size is the clay's own, so the 3 mm gaps come out between the tiles only:
-    # five across leave tiles 97.5 wide, three up leave them 87.75 tall.
+    # five across leave tiles 149.9 wide, three up leave them 134.91 tall.
     depth = bump.depth_per_width
     assert out["loaded"] == {
         "file": "bump.obj",
@@ -341,8 +341,8 @@ def test_loading_a_relief_names_it_plans_a_wall_and_offers_the_save(bump: rt.Rel
         "chip": ["Ready", "exact"],
         "stage": ["Wall"],
         "working": False,
-        "wall": f"600 × 360 mm on the wall · relief {_mm(600 * depth)} mm deep",
-        "tiles": "24 tiles · each 98 × 88 mm fired",
+        "wall": f"914.4 × 548.6 mm on the wall · relief {_mm(914.4 * depth)} mm deep",
+        "tiles": "24 tiles · each 150 × 135 mm fired",
         "saveAll": True,
         "saveLabel": "Save all tiles",
         "stop": False,
@@ -351,14 +351,14 @@ def test_loading_a_relief_names_it_plans_a_wall_and_offers_the_save(bump: rt.Rel
     # A model can be faced the other way and turned; it was read once and planned once.
     assert out["turnRow"] is True
     assert out["read"] == ["/api/tessellations/relief?filename=bump.obj&flip=0&turns=0"]
-    assert out["asked"] == [[600, 6, 4, "cleat"]]
+    assert out["asked"] == [[914.4, 6, 4, "cleat"]]
     # A cleat tile hangs on a rail, one rail a row. The list says how high each
     # rail's top edge goes, measured up from the bottom of the wall.
-    made = rt.plan_wall(bump, rt.TileJob(wall_width_mm=600.0, columns=6, rows=4))
+    made = rt.plan_wall(bump, rt.TileJob(wall_width_mm=914.4, columns=6, rows=4))
     edges = rt.wall_facts(made)["rail"]["top_edges_fired"]
     assert out["rails"] == [f"Row {row}: {_mm(edge)} mm" for row, edge in enumerate(edges, 1)]
-    # No shrinkage is typed yet, and without it a cleat's groove fires too small.
-    assert out["warned"] == ["Shrinkage is 0"]
+    # An unset shrinkage is a reminder in the backing controls, not a wall defect.
+    assert out["warned"] == []
     # The line says what Save all tiles will write, with Print files on and off.
     assert out["tilesOnly"] == f"24 files {INTO_A_NEW_FOLDER}"
     assert out["again"] == f"24 tiles and their print files {INTO_A_NEW_FOLDER}"
@@ -714,7 +714,7 @@ def test_the_wall_is_planned_again_and_its_readouts_follow_each_change(bump: rt.
             # 409 wide. The relief keeps its proportions, so it is 245.4 tall.
             "a tile 100 wide",
             [409, 4, 2],
-            ("bump · 4 × 2 tiles", "409 × 245", "8 tiles · each 100 × 121 mm fired"),
+            ("bump · 4 × 2 tiles", "409 × 245.4", "8 tiles · each 100 × 121 mm fired"),
             ["409", "245.4", "4", "2", "100", "121.2"],
         ),
         (
@@ -960,15 +960,15 @@ def test_reset_puts_every_setting_of_the_wall_back_and_keeps_the_relief() -> Non
     assert changed["boxes"] == ["160", "2", "2", "12"] and changed["design"] == "flat"
     assert changed["depth"] == "custom" and changed["title"] == "bump · 2 × 2 tiles"
 
-    # A new job starts as a wall 600 wide, six cleat tiles across and three up,
+    # A new job starts as a wall 914.4 wide, six cleat tiles across and four up,
     # with no shrinkage typed and the relief at its own depth.
     reset = out["reset"]
-    assert out["asked"] == [[600, 6, 3, "cleat", 0, None]]
-    assert reset["boxes"] == ["600", "6", "3", "0"] and reset["design"] == "cleat"
+    assert out["asked"] == [[914.4, 6, 4, "cleat", 0, None]]
+    assert reset["boxes"] == ["914.4", "6", "4", "0"] and reset["design"] == "cleat"
     assert reset["depth"] == "auto"
     # The relief is the one already loaded, and it is not read again.
     assert reset["file"] == "bump.obj" and reset["read"] == changed["read"] == 1
-    assert reset["title"] == "bump · 6 × 3 tiles"
+    assert reset["title"] == "bump · 6 × 4 tiles"
     assert reset["chip"] == ["Ready", "exact"] and reset["saveAll"] is True
 
 
@@ -993,6 +993,10 @@ def test_a_wall_the_tile_maker_cannot_make_is_not_ready_until_the_setting_is_fix
   type("#tessRows", 2);
   await settle(1000);
   out.flat = design();
+  out.fit = words('[data-fix="rows"]');
+  click('[data-fix="rows"]');
+  await settle(1000);
+  out.corrected = design();
   type("#tessRows", 5);
   await settle(1000);
   out.tooShort = {
@@ -1021,10 +1025,16 @@ def test_a_wall_the_tile_maker_cannot_make_is_not_ready_until_the_setting_is_fix
     flat = out["flat"]
     assert flat["chip"] == ["Ready", "exact"] and flat["saveAll"] is True
     assert flat["listed"] == [] and flat["title"] == "bump · 2 × 2 tiles"
-    assert flat["warned"] == ["Made flat"] and flat["said"] == list(made.warnings)
+    assert flat["warned"] == ["Cleat won’t fit"]
+    assert flat["said"] == [
+        "This rail needs tiles at least 61 mm tall. These are 46.5 mm tall. "
+        "The backs will print flat."
+    ]
     # The cleat stays chosen; the note under it says these tiles are flat.
     assert flat["radio"] == "cleat" and flat["madeFlat"] is True and flat["rails"] == 0
     assert flat["built"] == "flat" and flat["asked"] == "cleat"
+    assert out["fit"] == "Use 1 row"
+    assert out["corrected"]["built"] == "cleat" and out["corrected"]["rails"] == 1
 
     # Five rows are 16.8 each: too short to print at all, flat or not.
     short_rows = rt.plan_wall(
@@ -1042,12 +1052,12 @@ def test_a_wall_the_tile_maker_cannot_make_is_not_ready_until_the_setting_is_fix
     assert short["tiles"] == "10 tiles · each 79 × 17 mm fired"
     assert out["saves"] == 0
 
-    # One row hangs on its rail again: no note, and only the shrinkage warning.
+    # One row hangs on its rail again: no warning or status note.
     fixed = out["fixed"]
     assert fixed["chip"] == ["Ready", "exact"] and fixed["stage"] == ["Wall"]
     assert fixed["saveAll"] is True
     assert fixed["footnote"] == f"2 tiles and their print files {INTO_A_NEW_FOLDER}"
-    assert fixed["madeFlat"] is False and fixed["warned"] == ["Shrinkage is 0"]
+    assert fixed["madeFlat"] is False and fixed["warned"] == []
     assert fixed["rails"] == 1 and fixed["built"] == fixed["asked"] == "cleat"
 
     # A number its box does not take is listed the same way, by the box's own name.
@@ -1117,7 +1127,7 @@ def test_a_ledge_tile_hangs_on_a_plain_strip_and_a_flat_one_has_no_rail(
     assert ledge["rails"] == [f"Row {row + 1}: {_mm(edge)} mm" for row, edge in enumerate(edges)]
     assert ledge["chip"] == ["Ready", "exact"] and ledge["saveAll"] is True
     # Its hook fires too small at 0 shrinkage, as a cleat's does.
-    assert ledge["warned"] == ["Shrinkage is 0"] and ledge["caution"] is True
+    assert ledge["warned"] == [] and ledge["caution"] is True
 
     shrinks = out["shrinks"]
     assert shrinks["warned"] == [] and shrinks["caution"] is False
@@ -1316,7 +1326,7 @@ def test_a_rail_too_thin_for_the_sloped_hook_keeps_the_cleat() -> None:
         "This cleat needs tiles at least 50 mm tall and 22 mm deep."
         + tallest_words("cleat", thin["tallest"], 12.5)
     )
-    assert thin["madeFlat"] is False and thin["warned"] == ["Shrinkage is 0"]
+    assert thin["madeFlat"] is False and thin["warned"] == []
     assert thin["summary"] == "Cleat · rail 10 × 38 mm"
     assert "on a thinner rail the hook's top is square" in thin["tooltip"]
     # In inches, rounded up to the hundredth so the size named is enough.
@@ -1329,7 +1339,7 @@ def test_a_rail_too_thin_for_the_sloped_hook_keeps_the_cleat() -> None:
     # A rail just thick enough keeps the cleat, and the line names the tiles again:
     # a groove of 14.5 asks for tiles 54.5 tall and 24.5 deep.
     enough = out["enough"]
-    assert enough["madeFlat"] is False and enough["warned"] == ["Shrinkage is 0"]
+    assert enough["madeFlat"] is False and enough["warned"] == []
     assert enough["needs"] == "This cleat needs tiles at least 54.5 mm tall and 24.5 mm deep." + (
         tallest_words("cleat", enough["tallest"], 12.5)
     )
@@ -3044,18 +3054,19 @@ def test_a_new_blank_relief_is_a_wall_of_any_size_cut_into_any_grid() -> None:
     )
     assert out["offered"] == [True, True]
 
-    # It starts as wide as the wall was set and half as tall, in tiles nearest
+    # It starts at 36 by 24 inches, in tiles nearest
     # to square, with Weaves and Images on and their panels showing.
     started = out["started"]
     assert started["file"] == "New blank relief" and started["facts"] == BLANK_FACTS
-    assert started["title"] == "Blank relief · 6 × 3 tiles"
+    assert started["title"] == "Blank relief · 6 × 4 tiles"
     assert started["stage"] == ["Wall"] and started["chip"] == ["Ready", "exact"]
-    assert started["wall"] == "600 × 300 mm on the wall"
-    assert (started["height"], started["rows"], started["blankHeight"]) == ("300", "3", 300)
+    assert started["wall"] == "914.4 × 609.6 mm on the wall"
+    assert (started["height"], started["rows"], started["blankHeight"]) == ("609.6", "4", 609.6)
     assert started["depthBox"] is False and started["turnRow"] is False
     assert started["on"] is True and started["panels"] is True
     assert started["hint"] == PATTERN_EMPTY
-    assert started["first"]["blank"] == {"height_mm": 300}
+    assert started["first"]["blank"] == {"height_mm": 609.6}
+    assert started["first"]["job"]["wall_width_mm"] == 914.4
     assert "relief_id" not in started["first"] and "pattern" in started["first"]
 
     # Width and Height are each typed: a blank relief has no proportions to keep.
@@ -3066,7 +3077,7 @@ def test_a_new_blank_relief_is_a_wall_of_any_size_cut_into_any_grid() -> None:
     assert wall["facts"]["wall_fired"] == [1219.2, 609.6] and wall["facts"]["tiles"] == 30
     assert wall["title"] == "Blank relief · 10 × 3 tiles"
     assert wall["wall"] == "1,219 × 610 mm on the wall"
-    assert wall["saveAll"] is True and out["warned"] == ["Shrinkage is 0"]
+    assert wall["saveAll"] is True and out["warned"] == []
     # No file was ever read for it.
     assert out["filesRead"] == 0
 
@@ -3419,13 +3430,13 @@ def test_the_walls_printed_size_is_its_size_before_the_clay_shrinks() -> None:
     )
     # No wall, no size.
     assert out["none"] is None
-    # A blank wall starts 600 wide and half as tall; at 0 shrinkage it prints as it fires.
-    assert out["blank"] == {"width_mm": 600, "height_mm": 300}
+    # A blank wall starts at three feet by two; at 0 shrinkage it prints as it fires.
+    assert out["blank"] == {"width_mm": 914.4, "height_mm": 609.6}
     # Clay that shrinks 10% is printed larger by 1 / 0.9, as the tile maker prints it.
     shrunk = out["shrunk"]
     assert shrunk["size"] == {
-        "width_mm": pytest.approx(600 / 0.9),
-        "height_mm": pytest.approx(300 / 0.9),
+        "width_mm": pytest.approx(914.4 / 0.9),
+        "height_mm": pytest.approx(609.6 / 0.9),
     }
     assert [shrunk["size"]["width_mm"], shrunk["size"]["height_mm"]] == pytest.approx(
         shrunk["printed"]

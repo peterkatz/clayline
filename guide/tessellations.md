@@ -5,7 +5,7 @@ reopen a saved wall project. Set the finished size and choose the tiles.
 Then lay a design across the whole wall, repeat it on every tile or
 [decorate just one tile](#one-tile).
 
-![A 600 by 300 mm oval wall with a swallow image across 18 tiles and the cut edges visible in 3D](images/tessellations-wall.png)
+![Swallows spanning the tiles of a 36 by 24 inch oval wall in the 3D preview](images/tessellations-wall.png)
 
 !!! warning "Nothing made this way has been printed yet"
     Tessellations is new. The tiles are checked the way every Clayline file is, but no wall has been printed, fired and hung from them. Print one tile and fire it before you commit to a wall.
@@ -71,7 +71,9 @@ Check your current flow and start charge before printing a replacement tile.
 
 ### Wall → Finished size {#03-wall}
 
-The size of the whole piece on the wall, **after firing**.
+A new blank wall measures **914.4 × 609.6 mm** (36 × 24 inches) after firing.
+Choose **mm** or **in** in the top bar to change the display. Opening a saved
+wall keeps the dimensions in the file. A relief keeps its original proportions.
 
 | Setting | What it does |
 |---|---|
@@ -83,9 +85,17 @@ The size of the whole piece on the wall, **after firing**.
 
 A shallower relief keeps more of its steep edges. If the wall looks soft where the sculpture is crisp, lower **Relief depth** and watch **Steep edges eased** under **Wall details**.
 
-With any outline but the Rectangle, the tiles are laid over the wall as always and then cut by the outline. Tiles inside it stay whole. Tiles it cuts print as part tiles, each standing on a straight side of its own; **Wall details** names the ones that stand on a different edge from the rest. A piece too small to print, or with no side it can stand on, is joined to the tile beside it, or left out when that would not print either, and **Warnings** names it. A part tile keeps its groove as far as its layers reach it, so the groove runs out through the cut side, and it stands on whichever upright side lets it. One whose hook is shorter than it is wide is named on the sheet for a dab of adhesive on the back as well. A part tile with too little of the groove to hang by hangs without one, as part tiles do at a wall's edge. Every tile shape works inside an outline, and **In steps** and **Smoothly** work there too, on every shape that takes them on a Rectangle wall. Rectangles and level bricks in steps are split as on the whole wall and then cut by the outline; hexagons, triangles and leaning bricks in steps, and tiles that change size smoothly, are cut by the outline as they are laid, so the outline is the wall's edge for them: a piece it cuts at a slant its layers can't follow stands with its top left level, so it prints short of the outline at one corner, and **Warnings** says by how much. A tile the outline cuts in two keeps its name on one piece, and the other piece's name ends in a dash and a number, such as **-2**.
+On an oval or a drawn wall, the outline cuts the outer tiles to shape.
+If a piece is too small to print on its own, Clayline tries to join it to a
+neighbor. Check **Wall details** for joins and for pieces left out entirely.
+If a cut splits one tile in two, the second piece gets a suffix such as **-2**.
 
-**Openings** go right through the wall, for a switch, a socket, a mirror or a window, or many of them to make a screen. Make them in the **Outline** view on any outline, described under [The wall](#the-wall). Each keeps its place and size after firing, measured from the wall's bottom left, so it stays where the socket is when you change the wall's width or height. The tiles stop at its edge, with no gap added there. No tile prints with a hole in it: a tile an opening falls inside is cut into pieces round it, each standing on a straight side of its own, named as an outline names its pieces (**r02c03-2**, **-3** and on). A thin strip between an opening and the gap between two tiles joins the tile across that gap, and **Warnings** names it; where no tile can take it, the words beside the opening say how far to move it in (beside a round opening, to move it further in), or out to the wall's edge to make a notch. Openings that overlap join into one. A crumb of clay too small to print even joined to a tile beside it, such as a tile's corner a round opening nearly reaches, is left out and named, so the opening is that much bigger there (or, for a crumb a little apart from the opening, the wall is bare there). So is a sliver by an opening too narrow for a coil, and **Warnings** says how much bigger the opening is there; a narrow tip of a piece cut beside an opening, too narrow for a coil, is not printed either, and **Warnings** says how far the wall is bare there. Where a piece beside an opening can't stand to print on any edge, even joined to a tile beside it, the words beside the opening name it; with **Smoothly**, they offer **In steps** as well when the same wall in steps prints. The relief and the pattern run on across an opening and meet again on its far side. An opening that leaves no wall, or lies past the wall's edge once you make the wall smaller, says so beside it, and so does a place for big tiles that lies inside one. A wall with openings starts two coils deeper, as a wall cut to an outline does.
+**In steps** and **Smooth** also work inside a curved outline. A sloping cut
+can leave part of a coil unsupported. Clayline ends those layers at a level
+top and reports the widest extra gap at a corner. Check the edge pieces in
+**3D** before saving the files.
+
+**Openings** go right through the wall, for a switch, a socket, a mirror or a window, or many of them to make a screen. Make them in the **Outline** view on any outline, described under [The wall](#the-wall). Each keeps its place and size after firing, measured from the wall's bottom left, so it stays where the socket is when you change the wall's width or height. The tiles stop at its edge, with no gap added there. No tile prints with a hole in it: a tile an opening falls inside is cut into pieces round it, each standing on a straight side of its own, named as an outline names its pieces (**r02c03-2**, **-3** and on). A thin strip between an opening and the gap between two tiles joins the tile across that gap, and **Warnings** names it; where no tile can take it, the words beside the opening say how far to move it in (beside a round opening, to move it further in), or out to the wall's edge to make a notch. Openings that overlap join into one. A crumb of clay too small to print even joined to a tile beside it, such as a tile's corner a round opening nearly reaches, is left out and named, so the opening is that much bigger there (or, for a crumb a little apart from the opening, the wall is bare there). So is a sliver by an opening too narrow for a coil, and **Warnings** says how much bigger the opening is there; a narrow tip of a piece cut beside an opening, too narrow for a coil, is not printed either, and **Warnings** says how far the wall is bare there. Where a piece beside an opening can't stand to print on any edge, even joined to a tile beside it, the words beside the opening name it; with **Smooth**, they offer **In steps** as well when the same wall in steps prints. The relief and the pattern run on across an opening and meet again on its far side. An opening that leaves no wall, or lies past the wall's edge once you make the wall smaller, says so beside it, and so does a place for big tiles that lies inside one. A wall with openings starts two coils deeper, as a wall cut to an outline does.
 
 Shrinkage matters most for the cleat tile and the ledge tile: the groove has to fit a real wooden rail after firing. If you don't know your clay's shrinkage, save a test bar with **Save test bar…** and print and fire it with your tiles.
 
@@ -107,26 +117,68 @@ A tile prints standing on an edge. Standing on its left or right edge, its **wid
 
 ### Tiles → Size variation {#05-tile-sizes}
 
-**Tile sizes** is **All the same**, the plain wall, **In steps** or **Smoothly**. For either of the last two, click the wall where the biggest tiles go: a dot marks the spot and a dashed circle round it, its Reach, shows how far out the tiles get small. Tools above the wall make more places for big tiles: **Dot** puts another dot, **Ring**, **Box** and **Polygon** drag out a place of that shape, and **Shape** lays a place of your own a corner a click; click the first corner again, or press Enter, to close it. **Tiles** goes back to choosing tiles. The biggest tiles go inside every place, and each place has its own dashed Reach. Under **Tile sizes** the places are listed as **Place 1**, **Place 2** and so on: click one to choose it, or **Add place** for another dot in the middle of the wall. With **Tiles**, a click on a place's edge chooses it too, and a click inside it picks the tile there. Drag a dot to move it and any dashed Reach to make it longer or shorter, or type a dot's spot in **Point across** and **Point up**, measured from the wall's bottom left corner, and the chosen place's Reach in **Reach**. Hold Space over a place with a shape to move, resize or turn it, or type its **Left**, **Bottom**, **Width** and **Height** above the wall, after firing. The arrow keys nudge the chosen place 5 mm at a time, 25 mm with Shift held, Delete takes it away, and Undo steps back through what you did to the places. While you drag, the tiles' outlines follow and the count beside the wall changes with them, and a place moved off the wall says so beside it. The only place on the wall stops at its edge with a part still on it, as a dot does. Make the wall smaller or load another relief and the dashed circle is pulled in, so you can still take hold of it.
+Choose **Uniform** for equal tiles, **In steps** for groups of sizes, or
+**Smooth** for a gradual change. With either variable layout, click the wall
+where you want the largest tiles. The dot marks their center. Drag the dot to
+move them, or drag the dashed **Reach** circle to spread the change over more
+or less of the wall.
+
+Use **Dot**, **Oval**, **Box**, **Polygon** or **Draw** above the wall to mark
+more areas. To finish a drawing, click its first corner or press Enter.
+**Select** lets you pick a point, an outline or a tile. Hold Space over a
+shape to move, resize or rotate it. The arrow keys move a selection 5 mm,
+or 25 mm with Shift. Delete removes the selected area.
+
+For precise placement, enter **Point across**, **Point up** and **Reach**.
+The coordinates start at the bottom left of the wall. Dragging previews the
+grid inside your outline. Release to see which edge pieces join and how many
+tiles will print.
 
 **In steps**: the tiles inside each place, and the tile under each dot, stay whole; tiles further out split into four smaller tiles, half as wide and half as tall, and further out again into four more, with the same gap between every tile. **Across** and **Up** still set the biggest tiles. **Sizes** is how many sizes there are, the biggest included; it starts at **auto**, the most whose smallest tiles still print at your coil width, up to 4. A small tile is named after the tile it was cut from, with -1 to -4 on the end for its quarter: -1 bottom left, -2 bottom right, -3 top left, -4 top right. So **r02c04-3** is the top-left quarter of r02c04. **Level** bricks come in steps too: a brick splits into two rows of smaller bricks, two below and a half, a whole and a half above, and where two split bricks meet, their halves join into one brick, so half bricks are left only where sizes change and at the wall's sides. A small brick's name ends in -1 or -2 in the bottom row and -3, -4 or -5 in the top; a -5 brick runs on across the brick to its right. With a **Cleat** or a **Ledge**, every tile hangs on a short rail of its own, as long as the tile is wide and fixed at the tile's own height; the sheet lists where each one goes. Tiles too short for the hanger have flat backs, for magnets or adhesive, and the page says which sizes those are and what brings the hanger back on them.
 
 **Hexagons**, **triangles** and **leaning bricks** come in steps too. They can't split into four of themselves, so the wall is laid with the biggest tiles, and each smaller size fills its own part of the wall, lined up with the big tiles so the joints run on; a leaning brick splits into two rows of bricks half as long and half as tall, with the same lean. Where the sizes meet, the smaller tiles are cut to fit, and the wall shows them in a lighter tone. A piece too small to print alone is joined to a tile beside it. With **Sizes** at **auto**, these shapes use fewer sizes when the pieces where the most sizes meet couldn't all stand to print. A piece that can't stand on an edge of its box stands on a slanted side of its own, with its top left level, so the gap above it can be a little wider at one corner, and **Warnings** says by how much once it is a tenth of a millimetre; **Wall details** names those pieces and the edge every other piece stands on. A smaller tile has the name of the big tile its middle is in, with a letter on the end, read from the left along each row and from the bottom row up: **r02c03a**, **r02c03b**, and after z, aa, ab. With a **Cleat** or a **Ledge**, each hexagon whose band has room for the groove hangs on a short rail of its own, and the rest are flat. Diamonds and fish scales stay one size: where sizes meet, their smaller tiles would be cut into pieces that can't stand to print on any edge, even joined to a tile beside them.
 
-**Smoothly**: each tile is a little smaller than the one nearer a place, the biggest in each place and the smallest again at its Reach. **Across** and **Up**, or **Tile width** and **Tile height**, still set the biggest tile, and **Smallest tile** how big the tiles are beyond the Reach; it starts at **auto**: half the biggest for rectangles and bricks, four fifths of it for hexagons, triangles and tall diamonds. Each tile prints standing on one of its straight edges at its own angle, so its coil lines bow around the places; click a tile and its card says which edge, and how far off upright that edge lies on the wall. The names count rows and columns of the smallest tiles: rows bend around the big tiles, and a name that was pushed off the wall, or left out at an outline, is missing. If the tiles change size too quickly near a place, Clayline says so: make the Reach longer or the smallest tile bigger. Beside the straight side of a box, a polygon or a shape of your own, the tiles stay long, out to the wall's edge; an oval place, or In steps, keeps them even. With a **Cleat** or a **Ledge**, only the tiles that print standing on an upright edge take the groove for now; round a single dot, those are the tiles level with it. Each of those tall enough hangs on a short rail of its own, and the rest have flat backs, for magnets or adhesive; the note under the tile design names the tiles that hang, and the sheet lists where each rail goes. Every tile shape changes size smoothly except wide diamonds and fish scales, inside an outline too. Triangles stand on their long side. A new place's Reach starts a third of the wall's width out, or half of it for triangles, tall diamonds and leaning bricks.
+#### Smooth
+
+**Across** and **Up** set the largest tiles. **Target minimum** is the width
+to aim for beyond the dashed line. With **Auto** on, Clayline tries several
+widths and checks whether the edge pieces can print. The size readout shows
+the largest and smallest whole tiles in the resulting layout. The smallest
+may be larger than the target if the transition covers most of the wall.
+
+![A smooth change from large hexagons near the dot to smaller ones near the oval edge](images/tessellations-smooth.png)
+
+Type a width to take control. For more variation, try a smaller target.
+If a tile changes shape too sharply to print, increase **Reach** or the
+target width. Click **Auto** to fit the tiles again. Saved walls from
+earlier versions keep their original grid until you choose the new fit.
+
+Rectangles, bricks, hexagons, triangles and tall diamonds support Smooth.
+Wide diamonds and fish scales use Uniform. Each tile prints on a straight
+edge of its own. Select one to check its print direction. With variable
+sizes, a tile can take a horizontal groove only if it prints on an upright
+edge and has room for the rail. Check **Wall details** for any pieces that
+need separate support.
 
 ### Tiles → Backing & hanging {#06-tile-design}
 
 How each tile hangs.
 
-- **Cleat tile.** A groove along the back hooks over a wooden rail whose top edge is cut at 45°: a French cleat. One rail carries a whole row.
+- **Cleat tile.** A groove in the back fits a rail with a 45° bevel. Tiles with aligned grooves can share one rail across a row.
 - **Ledge tile.** A square notch hooks over a plain, square-edged strip, with no angled cut. It needs less tile height than a cleat on the same rail.
 - **Flat tile.** A plain flat back, for a magnet, a hanger or adhesive. Each tile hangs on its own.
 - **One-line tile** (experimental). One coil thick, with no back: each layer is a single coil laid along the tile's face, and the next layer starts where the last one ended and runs back the other way, so the whole tile is one unbroken line. The relief, and any Weaves and Images, move the line in and out. It works on every tile shape: on a slanted side, the line's ends and its brackets step in or out with the side, layer by layer. Clayline doesn't check whether a tile this thin will stand while it prints.
 
-For a cleat or ledge tile, **Cleat size** or **Ledge size** sizes the groove to your board, with a small side view of the rail on the wall. Measure the board as it sits there: **Out from the wall** and **Up the wall**; a 1 × 2 screwed flat to the wall is 19 mm out and 38 mm up. The rail is not fired, so these are its real sizes, and any size will do. **Room around it** is the play left in the groove so a tile still slides on when the clay has warped a little. The line under them says how tall and how deep the tiles must be for that hanger, for example "This cleat needs tiles at least 61 mm tall and 31 mm deep." While the tiles hang it also names the tallest rail every tile keeps its hook on, and, for a cleat, how thin a rail its sloped hook can sit on. Tiles a little short of that are flat for now, and the note under the tile design says what brings the hanger back. When the section is closed, its heading still shows the hanger and the board, such as **Cleat · rail 19 × 38 mm**, and adds **made flat** when the tiles are being made flat.
+Under **Cleat size** or **Ledge size**, enter the dimensions of the actual
+rail. **Out from the wall** is its thickness. **Up the wall** is its height.
+The starting dimensions are 19 × 38 mm. **Room around it** leaves clearance
+inside the groove. The diagram shows these measurements in profile.
 
-**Up the tile** is how far up each tile, from its bottom edge, the top edge of its rail sits. It starts at **auto**: the rail sits high on the tile, except in a row the outline trims from above, where it sits lower so more of that row's part tiles keep their groove. Type a height to put every row's rail there. If the tiles can't hold it, the reason shows under the box: too little clay left above the hook or under the groove, or a rail so low on a deep tile that the tile would tip forward off the hook. A higher or lower height, or **auto**, puts the rails back on the tiles. Hexagons, fish scales, wide diamonds and tiles that change size smoothly hang by the band their layers share, so the box is greyed for them.
+**Up the tile** sets the height of the rail’s top edge from the bottom of
+the tile. On **Auto**, Clayline can shift a row’s grooves together to fit
+the curved edge. On hexagons, fish scales and wide diamonds, the usable
+height comes from the strip shared by the whole row. The height control
+stays disabled for those shapes and for Smooth layouts.
 
 **Tile depth** is how far the lowest part of a tile's face stands off the wall after firing; the relief is added on top of it. It starts at the least that prints and shows **auto**: the face's coil beside the back's (behind the groove, with a cleat or a ledge), and as far again as the Weaves and Images press the face in where they really fall on this wall. A flat tile with its edge closed, or with something inside, starts a coil deeper, so there is room for it; on a wall cut to an outline or with openings, two coils deeper, so the narrow tips of its cut tiles have room for a ring of clay. Type a deeper Tile depth for more room. A one-line tile has no body to be deep, so it has no Tile depth.
 
@@ -134,13 +186,34 @@ The line under Tile depth says what holds the wall at its depth, for example "Sh
 
 **Stands out at most**, beside Tile depth, starts blank: the wall stands out as far as its Weaves and Images ask. Type a number, after firing, and the wall's Weaves and Images are pressed in proportion, on this wall only, so the furthest point of every tile's face is no further from the wall than that. Their **Depth** values stay as you set them, and so do Mesh Mode's; the line under the **Weaves and Images** switch says how far they were pressed, such as "Pressed to 64% to stand out 51 mm." If the back and the relief alone stand out further than the number typed, the Weaves and Images are pressed flat, and the same line says what the back needs. The print files, and a tile opened in Mesh Mode, carry them pressed.
 
-A cleat or ledge tile has to be tall enough for its rail. If the tiles are too small, or too shallow, Clayline makes them flat instead of stopping, and says so under **Warnings**. The line under the rail's boxes still says what the hanger needs, so you can see how many rows, or how small a board, keeps it. No rail is too thin for a cleat. Its sloped hook needs a rail at least two and a half coil widths thick; on a thinner rail the hook's top is cut square and rests on the rail's top edge, as a ledge's notch does. The line under the rail's boxes then starts "On a rail this thin the hook rests flat on the rail's top edge.", and the rail is a plain strip with square edges, no 45° cut: the sheet says so.
+#### Check the backs of cut tiles
+
+Choose **3D → Back**. On a curved wall, the rail can continue through a
+groove even where the outline clips part of its hook. It ends where the
+rail would show outside the wall or run into the tile. Check the rail lengths
+on the sheet before cutting the wood.
+
+![Back of a fish-scale wall with rails aligned across the oval and edge pieces highlighted in teal](images/tessellations-edge-rails.png)
+
+Choose **Show tiles** to locate the pieces that need extra support, then
+select a highlighted tile. A **short hook** leaves space for the rail to
+pass through. A tile with **no groove** needs its own mounting method.
+Neither should depend on that rail alone.
+
+If the whole layout is too small for the rail, Clayline previews flat
+backs. When the inspector offers a different row count, it has checked that
+layout with your current rail dimensions. Choose the suggested count to
+apply it, or choose **Keep flat backs**. Nothing changes until you choose.
+
+A sloped hook needs a rail at least two and a half coil widths thick. For a
+thinner rail, Clayline makes a square notch for a square-edged strip. Check
+the sheet for the profile used in your project.
 
 **Brackets to wire off** is for a one-line tile, and starts on. At each end of the face the coil turns and runs straight back, away from the face, so every layer is a U and the tile stands between two flat upright walls while it prints. The relief and the Weaves and Images stay on the face: the brackets are plain. **Bracket length** is how far they reach back behind the face, after firing; it starts at 30 mm. Once the tile is firm, cut the brackets off with a wire. The picture of the wall and the 3D view show the tiles without them.
 
 **Prints standing on** chooses the edge a tile stands on while it prints: **Left edge**, **Bottom edge**, **Right edge** or **Top edge**. It starts on the left edge. The edge decides which way the relief leans as the tile is printed, and which way the coil lines run on the finished wall: standing on its left or right edge, the lines run up the wall; on its bottom or top edge, they run across it. A cleat or ledge tile stands on its left or right edge only, so the other two are greyed: on its bottom or top edge, the groove along its back would be printed over nothing. When the section is closed, its heading names an edge other than the left one, such as **Flat · bottom edge**.
 
-**Alternate the edge it stands on** gives the wall texture from the coil itself, with nothing added to its depth: choose **Every other tile** or **Every other row**, and those tiles stand on the edge a quarter turn from the one chosen (left with bottom, right with top), so their coil lines run the other way. It works on rectangles and level bricks, whole or in steps, with a **Flat** or **One-line** tile; a cleat or ledge always stands on its left or right edge, so with one chosen the choice is greyed. It is greyed too for the other shapes, which a quarter turn would stand on a point or a slanted end, or which have only one straight side, and for tiles that change size **Smoothly**, which each already stand on the edge their shape prints best on. A wall starts with the **Cleat tile**, so choose **Flat tile** or **One-line tile** first. Which tiles turn goes by their place on the wall, so a tile the outline leaves out turns no other; part tiles stand on a straight side of their own. In steps it goes by the places of the smallest tiles, so it is mostly the smallest tiles that turn, and the biggest always stand on the chosen edge. Each tile is built and checked on its own edge, and a tile too small to print turned stays on the chosen edge, named under the choice. A tile's size across its layers rounds to whole layers, so the turned tiles can come out a little taller or wider than the rest; the line under the choice says by how much and what that leaves of the joints. On **Wall** faint lines show which way each tile's coil lines run, a tile's card names its edge, and the sheet marks each tile's edge on its map.
+**Alternate the edge it stands on** gives the wall texture from the coil itself, with nothing added to its depth: choose **Every other tile** or **Every other row**, and those tiles stand on the edge a quarter turn from the one chosen (left with bottom, right with top), so their coil lines run the other way. It works on rectangles and level bricks, whole or in steps, with a **Flat** or **One-line** tile; a cleat or ledge always stands on its left or right edge, so with one chosen the choice is greyed. It is greyed too for the other shapes, which a quarter turn would stand on a point or a slanted end, or which have only one straight side, and for tiles that change size **Smooth**, which each already stand on the edge their shape prints best on. A wall starts with the **Cleat tile**, so choose **Flat tile** or **One-line tile** first. Which tiles turn goes by their place on the wall, so a tile the outline leaves out turns no other; part tiles stand on a straight side of their own. In steps it goes by the places of the smallest tiles, so it is mostly the smallest tiles that turn, and the biggest always stand on the chosen edge. Each tile is built and checked on its own edge, and a tile too small to print turned stays on the chosen edge, named under the choice. A tile's size across its layers rounds to whole layers, so the turned tiles can come out a little taller or wider than the rest; the line under the choice says by how much and what that leaves of the joints. On **Wall** faint lines show which way each tile's coil lines run, a tile's card names its edge, and the sheet marks each tile's edge on its map.
 
 **Most a layer may lean**, under **Advanced**, is how far one layer may sit to the side of the one below, as a share of the coil width. Lower it for a soft clay; the relief's steep edges are eased more.
 
@@ -175,7 +248,7 @@ on the left and set **Apply to** on the right.
   Use **Position** to move or turn it.
 - **Repeat per tile** starts a fresh copy on each tile. Clayline shows any
   adjustments it makes to meet the joints. If the shape or size variation
-  prevents a repeat, the editor explains why. **Smoothly** uses one design
+  prevents a repeat, the editor explains why. **Smooth** uses one design
   across the wall.
 - In **Skip & fade**, **On each tile** restarts the layer count for each tile.
   **Along the wall** carries the count over the joints when the layout allows
@@ -183,7 +256,7 @@ on the left and set **Apply to** on the right.
 
 ![Swallow Flight placed once across an oval wall in Edit Images](images/tessellations-wall-image.png)
 
-![A diagonal sine weave repeated on each of 18 rectangular tiles](images/tessellations-blank-weave.png)
+![A diagonal sine weave repeated on each of 24 rectangular tiles](images/tessellations-blank-weave.png)
 
 #### Change one tile {#one-tile}
 
@@ -195,7 +268,7 @@ on the left and set **Apply to** on the right.
    keep their own surfaces. Select **Use the wall’s settings** on the tile
    card to clear its individual changes.
 
-![Tile r02c04 with its own weave and image, surrounded by 17 plain tiles](images/tessellations-one-tile.png)
+![One tile with its own weave and image surrounded by plain tiles](images/tessellations-one-tile.png)
 
 **A later wall edit wins for the setting you change.** Suppose one tile
 has a weave 2 mm deep and its own picture. Set the same weave’s **Depth**
@@ -218,7 +291,7 @@ Choose **OBJ** or **STL** for the tiles' files. Both hold the tile in millimetre
 
 The middle of the window shows the wall as the printer will leave it. Choose how with the three tabs above it, as in Draw in Clay:
 
-- **Wall** is a flat picture of the whole wall: the relief with its steep edges eased, the gaps between the tiles, and each tile's name. It is where every wall starts. Scroll or pinch to zoom in on it, drag to slide it while it is zoomed in, and double-click to see it whole again. Zoomed in close it shows every layer as it prints, so you can see which layers **Skip layers** or a fade leaves plain; while one of them is on and the wall is too big on screen for its layers to show, the line under the wall says to zoom in, but for a wall **In steps** or **Smoothly**, where that line keeps to placing the biggest tiles.
+- **Wall** is a flat picture of the whole wall: the relief with its steep edges eased, the gaps between the tiles, and each tile's name. It is where every wall starts. Scroll or pinch to zoom in on it, drag to slide it while it is zoomed in, and double-click to see it whole again. Zoomed in close it shows every layer as it prints, so you can see which layers **Skip layers** or a fade leaves plain; while one of them is on and the wall is too big on screen for its layers to show, the line under the wall says to zoom in, but for a wall **In steps** or **Smooth**, where that line keeps to placing the biggest tiles.
 - **3D** shows the whole wall in the round, each tile whole: its face, its sides and its back, with a cleat or ledge tile's groove sitting on its wooden rail. Drag to turn it all the way round, scroll to zoom, and right-drag or shift-drag to slide it; **Front**, **Side** and **Back** show it from in front, along it from its right end, or from behind. Double-click returns it to the view it opened with. Seen whole it shows less detail than the flat picture; zoomed in close on the wall's front, it shows every layer as it prints. It follows every change you make while it is showing.
 - **Outline** shows the wall's outline over the wall, with the wall outside it greyed. With **Points** chosen above it and **Drawn** chosen under **Wall**, the line's points can be shaped: click the line to add a point, drag a point to move it, and double-click a point or press Delete to take it away. The arrow keys nudge the point you picked, Shift for ten times as far. **Smooth** curves the line through the points; off, they are joined by straight lines. **Start from** starts the outline again from an oval, from this outline, or from an SVG shape; an SVG drawing's largest closed shape, filled or drawn as a line, is scaled to fit the wall and centred. A drawn outline stretches with the wall when you change its width or height. Undo and Redo step back and forward through the outline's changes, as through everything else on the wall. If the line crosses itself, the words over it say so: move a point and the wall comes back.
 
@@ -239,7 +312,7 @@ keys to move between tiles.
 
 The panel on the right gives the numbers for the wall: how many tiles, how many layers in each, the wall and one tile both fired and as printed, the relief's depth, and **Stands out from the wall, fired**: how far the wall stands out from the wall it hangs on at the furthest point of any tile's face, with the back's share of it under it.
 
-**Warnings** lists what to know before you print:
+**Warnings** calls out changes that affect the print or how the pieces fit.
 
 | Warning | What it means |
 |---|---|
@@ -247,7 +320,10 @@ The panel on the right gives the numbers for the wall: how many tiles, how many 
 | **Clay may sag** | Some tiles' faces step out further from one layer to the next than a coil can hold on the coil below, so their clay may sag or drip as it prints. Those tiles are shown in red on **Wall** and in **3D**, and picking one says what brings it back, such as a smaller Amplitude, a longer Wavelength or less Twist. |
 | **Line steps past the lean** | On a one-line tile, the Weaves and Images move the line further to the side from one layer to the next than **Most a layer may lean** allows, so some of the line may be laid with little under it. Make them shallower, or their waves longer. |
 | **Line breaks between layers** | On a one-line tile, the Weaves and Images move the end of the line too far from one layer to the next for the next layer to carry on from it, so the tile prints as separate lines there. Turn **Brackets to wire off** on, or choose a gentler Weave or Image. When you save, the line under the button names each tile it happens on: open that tile in Mesh Mode to see on how many layers. |
-| **Shrinkage is 0** | With a cleat tile and no shrinkage entered, the groove fires too small for the rail. Save a test bar beside **Clay shrinkage** under **Wall**, or type your clay's shrinkage. |
+| **Cleat won’t fit** | The layout would print with flat backs. Check the row count, tile depth or rail dimensions. |
+| **Tiles need extra support** | Choose **Show tiles** to see where a hook is short or a groove is missing. |
+| **Wider gaps at corners** | A level top leaves a wider joint at the end of a sloping edge. |
+| **Pieces left out** | One or more pieces could not print, even when joined to a neighbor. Adjust the outline or tile size. |
 | **No flat back** | The model has no flat back, so Clayline read the side it faces. Use **Face the other way** if the wall shows the wrong side. |
 
 For cleat tiles, **Rails** lists where the top edge of each rail goes, measured up from the bottom edge of the bottom row of tiles, after firing. A row whose rail sits lower than the rest also says how far up its tiles. With an outline or openings, the sheet gives each row's rail as the lengths to cut and where each starts from the wall's left edge: the rail stops short of the outline and the openings, behind the tiles that hang on it. Hexagons, fish scales and wide diamonds cut by openings alone keep a rail the whole width of the wall, and the sheet says it shows through the openings and any gaps. The sheet's **Openings** table gives each opening's place and size on the fired wall, in millimetres and inches, to mark on the real wall before you fix the rails or the first tile.

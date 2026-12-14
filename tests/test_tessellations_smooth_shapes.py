@@ -13,6 +13,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -896,10 +897,12 @@ def test_each_shape_smoothly_saves_a_print_file_for_every_tile(saved_shape: dict
 
 
 _PAGE_SHAPES = r"""
-  // The starting wall: blank, 600 wide and half as tall, 6 across.
+  // The original small-wall fixture, now an explicit size.
   type("#tessWallWidth", 600);
   type("#tessColumns", 6);
   wall.newBlank();
+  await settle(1000);
+  type("#tessWallHeight", 300);
   await settle(1000);
   const choices = () => $$('input[name="tessTileSizes"]')
     .map((radio) => [radio.value, radio.checked, radio.disabled]);
@@ -943,6 +946,77 @@ _PAGE_SHAPES = r"""
 """
 
 
+def test_auto_sizes_hexagons_on_the_cut_wall_without_dropping_the_edge() -> None:
+    # A 600 x 300 oval with a dot at (288, 150) and 154 mm reach. The old
+    # fixed pitch gave almost identical whole tiles and lost a piece.
+    args = dict(shape="hexagon", rows=4, outline="oval", grow_point=(0.48, 0.5, 154 / 600))
+    old = start_wall(**args)
+    assert len(old.tiles) == 25
+    assert sm.smooth_facts(old)["smallest_fired"] == pytest.approx(78)
+    plan = start_wall(**args, smooth_fit=True)
+    assert plan.ok and not plan.left_out
+    areas = [shapely.Polygon(tile.outline).area for tile in plan.tiles if not tile.part]
+    assert max(areas) > 2.5 * min(areas)
+    facts = sm.smooth_facts(plan)
+    assert facts["smallest_asked"] is None and plan.job.smallest_mm is None
+    assert facts["smallest_fired"] == pytest.approx(plan.smooth_smallest_mm)
+    manual = start_wall(**args, smallest_mm=facts["smallest_fired"])
+    assert sm.smooth_facts(manual)["smooth_grid"] == facts["smooth_grid"]
+    assert [tile.outline for tile in plan.tiles] == [tile.outline for tile in manual.tiles]
+
+
+def test_off_center_smooth_hexagons_keep_their_range() -> None:
+    job = rt.TileJob(
+        914.4,
+        6,
+        5,
+        shape="hexagon",
+        design="flat",
+        outline="oval",
+        tile_sizes="smooth",
+        grow_point=(384 / 914.4, 0.5, 1 / 3),
+        smooth_fit=True,
+    )
+    plan = rt.plan_wall(rt.blank_relief(2 / 3), job)
+    assert plan.ok and not plan.left_out
+    areas = [shapely.Polygon(tile.outline).area for tile in plan.tiles if not tile.part]
+    assert max(areas) > 1.8 * min(areas)
+
+
+@pytest.mark.parametrize(
+    ("shape", "rows", "edge", "reach"),
+    [
+        ("rectangle", 4, "left", 1 / 3),
+        ("brick", 4, "left", 1 / 3),
+        ("hexagon", 5, "left", 1 / 3),
+        ("triangle", 6, "bottom", 0.5),
+        ("diamond", 7, "bottom", 0.5),
+    ],
+)
+def test_auto_respects_manual_width_and_scales_whole_tiles(
+    shape: str, rows: int, edge: str, reach: float
+) -> None:
+    relief = rt.blank_relief(2 / 3)
+    job = rt.TileJob(
+        914.4,
+        6,
+        rows,
+        shape=shape,
+        stand_on=edge,
+        design="flat",
+        tile_sizes="smooth",
+        grow_point=(0.5, 0.5, reach),
+        smooth_fit=True,
+    )
+    plan = rt.plan_wall(relief, job)
+    assert plan.ok and not plan.left_out
+    areas = [shapely.Polygon(tile.outline).area for tile in plan.tiles if not tile.part]
+    assert max(areas) >= 1.4 * min(areas)
+    manual = rt.plan_wall(relief, replace(job, smallest_mm=0.8 * plan.tile_w))
+    assert manual.job.smallest_mm == pytest.approx(0.8 * plan.tile_w)
+    assert manual.smooth_smallest_mm is None
+
+
 def test_the_page_offers_smoothly_for_every_shape_that_plans() -> None:
     """Hexagons, triangles and tall diamonds offer Smoothly: a click on the
     starting wall places the point with the shape's own ring and plans, and
@@ -978,7 +1052,8 @@ def test_the_page_offers_smoothly_for_every_shape_that_plans() -> None:
         assert facts["rows"] == asked["rows"] and facts["columns"] == 6
         job = placed["job"]
         assert job["grow_point"][2] == pytest.approx(ring) and job["smallest_mm"] is None
-        assert placed["chip"].startswith("Four fifths as wide as the biggest tiles.")
+        assert job["smooth_fit"] is True
+        assert placed["chip"].startswith("Auto fits the smallest tiles")
         assert placed["readout"].startswith("Biggest ")
         assert placed["readout"].endswith(f" · {facts['tiles']} tiles")
         live = each["live"]

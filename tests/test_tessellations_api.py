@@ -176,7 +176,7 @@ def test_the_page_starts_from_the_tile_makers_own_defaults(
         for f in dataclasses.fields(rt.TileJob)
         if not f.name.startswith("swing_") and f.name != "pressed"
     ]
-    job = {"wall_width_mm": 600, "columns": 6, "rows": 3}
+    job = {"wall_width_mm": 914.4, "columns": 6, "rows": 4}
     # A tuple, such as each Weave's choice, comes as a list.
     job.update(
         {
@@ -204,10 +204,10 @@ def test_the_defaults_plan_a_wall_as_they_stand(client: TestClient) -> None:
     relief = loaded(client)
     plan = client.post(PLAN, json={"relief_id": relief["relief_id"]}).json()
     assert plan["ok"] is True and plan["problems"] == [] and plan["warnings"] == []
-    assert plan["facts"]["tiles"] == 18
+    assert plan["facts"]["tiles"] == 24
     assert plan["facts"]["design"] == plan["facts"]["design_asked"] == "cleat"
-    assert [len(row) for row in plan["names"]] == [6, 6, 6]
-    assert plan["folder_name"] == "bump-6x3-cleat"
+    assert [len(row) for row in plan["names"]] == [6, 6, 6, 6]
+    assert plan["folder_name"] == "bump-6x4-cleat"
 
 
 # ---------------------------------------------------------------- the relief
@@ -525,6 +525,38 @@ def test_what_the_tile_maker_finds_in_the_way_comes_back_as_problems_too(
     assert plan["facts"]["tile_fired"] == pytest.approx([78.5, 16.8])
     assert plan["names"][0] == ["r01c01", "r01c02"] and len(plan["names"]) == 5
     assert plan["picture"] is None and plan["eased"] is None
+
+
+def test_oval_explains_which_tiles_need_support_and_checks_the_alternative(
+    client: TestClient,
+) -> None:
+    job = {
+        "shape": "fish_scale",
+        "outline": "oval",
+        "columns": 6,
+        "rows": 6,
+        "wall_width_mm": 914.4,
+        "coil_mm": 4.125,
+        "layer_mm": 1.2375,
+    }
+    body = {"blank": {"height_mm": 609.6}, "job": job}
+    before = client.post(PLAN, json=body).json()
+    assert before["warning_kinds"] == ["joined", "partial"]
+    assert before["backing"] == {
+        "missing": ["r02c01", "r02c07"],
+        "partial": ["r01c02", "r01c05", "r06c03", "r06c05"],
+        "action": "rows",
+        "rows": 3,
+    }
+    job["rows"] = before["backing"]["rows"]
+    fixed = client.post(PLAN, json=body).json()
+    assert fixed["facts"]["design"] == "cleat" and fixed["facts"]["rail"]["height"] == 38
+    assert fixed["backing"] == {"missing": [], "partial": []}
+    job.update(wall_width_mm=600, rows=6)
+    body["blank"]["height_mm"] = 300
+    small = client.post(PLAN, json=body).json()
+    assert small["warning_kinds"] == ["backing", "joined"]
+    assert small["backing"] == {"action": "rows", "rows": 2}
 
 
 def test_a_cleat_too_short_for_its_rail_is_made_flat_with_a_warning(

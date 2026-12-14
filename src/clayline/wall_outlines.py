@@ -564,6 +564,27 @@ def standing(
     low, high = st.chords(flat_print, levels)
     # A tip narrower than a coil is cut back to where its last layer is a short loop.
     least = coil * (1.0 + _TIP_SPARE_COILS)
+    if (
+        job.design in rt.HANGERS
+        and job.tile_sizes == "same"
+        and edge in rt.HANGER_EDGES
+        and job.shape in ("hexagon", "fish_scale", "diamond")
+        and job.outline != "rectangle"
+    ):
+        # A sharply closing end above a recessed back has only one coil
+        # between the front and rear paths. Leave another coil along the
+        # turn for a full last loop, provided this costs at most one layer.
+        def last_loop(span: float) -> float:
+            short = np.flatnonzero(high - low < span)
+            if not len(short) or short[0] == 0:
+                return top
+            k = short[0]
+            before = high[k - 1] - low[k - 1]
+            fraction = (before - span) / (before - high[k] + low[k])
+            return float(levels[k - 1] + fraction * (levels[k] - levels[k - 1]))
+
+        if last_loop(least) - last_loop(2.05 * coil) <= layer + 1e-9:
+            least = 2.05 * coil
     narrow = (high - low) < least - 1e-9
     if narrow.any():
         first = int(np.argmax(narrow))
@@ -838,6 +859,16 @@ def short_hook(job: rt.TileJob, piece: rt.Tile, groove: FloatArray) -> bool:
     so its hook is shorter than the piece is wide and it takes a dab of
     adhesive as well."""
 
+    if piece.edge_channel is not None:
+        # A full lip is not required for a clear passage. Report a shortened
+        # hook even if the old all-or-nothing test would have returned zero.
+        _across, low, high = _upright_layers(job, piece.outline, piece.edge)
+        lip, hook, _tip = _marks(groove)
+        return (
+            not piece.edge_channel.supported
+            or piece.edge_channel.taper_at is not None
+            or bool(np.any(low > lip - rt._FOLD_MM) or np.any(high < hook + rt._FOLD_MM))
+        )
     across, _low, _high = _upright_layers(job, piece.outline, piece.edge)
     return 0 < hook_layers(job, piece.outline, piece.edge, groove) < len(across)
 
@@ -926,11 +957,13 @@ def lip_room(job: rt.TileJob, piece: rt.Tile, groove: FloatArray) -> float:
 
 
 def hook_run(job: rt.TileJob, piece: rt.Tile, groove: FloatArray) -> tuple[float, float] | None:
-    """Where across the wall a cut piece's layers hold the whole of ``groove``,
-    printed, from its left end to its right: from the edge it stands on to its
-    last layer that holds it (:func:`hook_layers`); None when it does not hang
-    by it."""
+    """Span available for the wood, in printed wall coordinates.
 
+    A cut end can clear the rail past its last complete hook.
+    """
+
+    if piece.edge_channel is not None:
+        return piece.edge_channel.left, piece.edge_channel.right
     held = hook_layers(job, piece.outline, piece.edge, groove)
     if held <= 0:
         return None
@@ -1054,6 +1087,8 @@ def piece_groove(plan: rt.WallPlan, piece: rt.Tile) -> FloatArray | None:
         return None
     whole = replace(piece, outline=piece.cut_from, edge=plan.job.stand_on, cut_from=None)
     groove = whole_groove(plan.job, whole, rt.back_for(plan, whole), plan.grow)
+    if piece.edge_channel is not None:
+        return groove
     if groove is None or hook_layers(plan.job, piece.outline, piece.edge, groove) <= 0:
         return None
     if not stays_on(plan, piece):
@@ -1520,9 +1555,12 @@ def cut_wall(
     if joined:
         many = len(joined) > 1
         warnings.append(
-            f"The {'pieces' if many else 'piece'} {_named_list(joined)} at the outline could "
-            f"not stand to print alone, so {'they are' if many else 'it is'} joined to the "
-            f"{'tiles' if many else 'tile'} beside {'them' if many else 'it'}."
+            rt.WallNotice(
+                f"The {'pieces' if many else 'piece'} {_named_list(joined)} at the outline could "
+                f"not stand to print alone, so {'they are' if many else 'it is'} joined to the "
+                f"{'tiles' if many else 'tile'} beside {'them' if many else 'it'}.",
+                "joined",
+            )
         )
     if left_out:
         said = []
@@ -1543,7 +1581,7 @@ def cut_wall(
                 f"{what}, even joined to a tile beside {them}, so {it} "
                 f"{'are' if many else 'is'} left out."
             )
-        warnings.append(" ".join(said))
+        warnings.append(rt.WallNotice(" ".join(said), "omitted"))
     if parted and made:
         # A part of an outline in parts that holds no piece (requested
         # 2026-12-08), named by where it is, as the sheet names the parts.

@@ -862,8 +862,7 @@ def test_the_page_lists_the_rails_a_size_at_a_time_and_says_why_some_are_flat() 
     assert out["wall"]["hint"].startswith("Each tile hangs on a short rail of its own")
     assert out["wall"]["designHint"].endswith(" Each tile hangs on a short rail of its own.")
     why = out["wall"]["why"]
-    assert why and why.startswith("A cleat on this rail needs tiles at least ")
-    assert " flat for now." in why
+    assert why == f"{sum(size['count'] for size in flat)} tiles will print without a groove."
     grid = out["grid"]
     assert grid is not None
     assert len(grid["backs"]) == len(sizes)
@@ -1849,8 +1848,7 @@ def test_the_page_lists_each_rail_of_a_smooth_wall_and_says_why_the_rest_are_fla
     assert "whole row" not in out["hint"]
     note = out["note"]
     assert note["shown"] is True
-    assert note["words"].startswith(f"Only {len(pieces)} of these tiles print standing on an")
-    assert "flat for now" in note["words"]
+    assert note["words"] == f"{flat} tiles will print without a groove."
     rails = out["rails"]
     assert rails["shown"] is True
     assert rails["hint"].startswith("Each tile that hangs has a short rail of its own")
@@ -2024,11 +2022,12 @@ def test_the_ring_stays_where_it_can_be_taken_hold_of_when_the_wall_changes() ->
     before = out["before"]
     reach = before["point"][2] * before["wall"][0]
     corner = far(before["point"], before["wall"])
-    assert corner - 20 <= reach <= corner
+    # The handle stays eight screen pixels inside this 300-pixel-wide view.
+    assert corner - reach == pytest.approx(8 * before["wall"][0] / 300)
     lower = out["lower"]
     assert lower["wall"][1] == pytest.approx(120)
     reach = lower["point"][2] * lower["wall"][0]
-    assert far(lower["point"], lower["wall"]) - 20 <= reach <= far(lower["point"], lower["wall"])
+    assert far(lower["point"], lower["wall"]) - reach == pytest.approx(8 * lower["wall"][0] / 300)
     assert lower["asked"] == lower["point"]
     typed = out["typed"]
     assert typed["point"][2] * typed["wall"][0] == pytest.approx(2000)

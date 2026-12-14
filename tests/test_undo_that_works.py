@@ -630,18 +630,14 @@ def test_defect_2_reset_in_both_modes_is_one_undoable_step_with_no_dialog() -> N
     assert draw_reset.index("commitPendingDrawEdit();") < draw_reset.index("suspend(")
     assert "drawStateWriter?.flush();" in draw_reset
     assert "confirm(" not in draw_reset
-    # Only startup and the built-in sample on an untouched preview can
-    # establish a new baseline. Reset and opening a real file must not.
-    sample = WEAVE.split("async tryVase(", 1)[1].split("model: () =>", 1)[0]
-    guard = "if (S.file || S.restoreAwaitingModel || weaveHistory?.state().length > 1) return;"
-    assert sample.index(guard) < sample.index("editSurface(") < sample.index("setMeshFile(file)")
-    assert "if (initialFields) weaveHistory?.seed(weaveHistoryEntry());" in sample
+    # Only startup establishes the baseline. Opening a form and resetting
+    # its settings must both stay reversible.
     assert "weaveHistory?.seed(weaveHistoryEntry(weaveSettingsSnapshot()));" in WEAVE
-    assert WEAVE.count("weaveHistory?.seed(") == 2
+    assert WEAVE.count("weaveHistory?.seed(") == 1
     assert APP.count("drawHistory?.seed(") == 1
 
 
-def test_preview_sample_cannot_erase_an_edit_or_the_undo_step_that_restores_it() -> None:
+def test_opening_shape_maker_then_cancelling_preserves_an_edit_and_its_undo_step() -> None:
     from test_shape_maker_page import _run
 
     out = _run("""
@@ -652,7 +648,8 @@ def test_preview_sample_cannot_erase_an_edit_or_the_undo_step_that_restores_it()
       await settle(1000);
       weaveMode.commitPending();
       out.before = state();
-      await api.tryVase(file(star), {shape:"triangle", amplitude:0.4});
+      // The rig gets the draft but, as with Cancel, never calls its apply function.
+      await open("#weaveEmptyShapeMaker");
       await settle(1000);
       out.after = state();
       click("#weaveResetButton");

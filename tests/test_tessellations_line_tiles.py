@@ -805,7 +805,7 @@ def test_a_plan_warns_the_same_with_its_picture_or_without_it(
     # coil holds, so each wall also counts the tiles that may sag
     # (requested 2026-12-07), with its picture or without it.
     own = ["lean", "breaks"] if design == "line" else []
-    made = ["wall"] * (len(drawn["warnings"]) - 1 - len(own))
+    made = ["backing"] if design == "cleat" else []
     assert drawn["warning_kinds"] == [*made, "sag", *own]
     assert [tile["name"] for tile in drawn["sag"]] == ["r01c01"]
     assert bare["sag"] == drawn["sag"]

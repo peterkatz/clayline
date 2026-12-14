@@ -1282,8 +1282,8 @@
               <h2>Wall</h2>
               <p class="section-copy">The size of the whole piece on the wall, after firing.</p>
               <div class="control-grid two-up">
-                <label class="field" title="How wide the finished piece is on the wall, after firing, from the outer edge of the first tile to the outer edge of the last. A loaded relief keeps its proportions, so its height follows. A blank relief takes any width."><span>Width (mm)</span><input id="tessWallWidth" type="number" value="600" min="20" step="1" data-unit="mm"></label>
-                <label class="field" title="How tall the finished piece is on the wall, after firing, from the bottom edge of the bottom row to the top edge of the top row. A loaded relief keeps its proportions, so its width follows. A blank relief takes any height."><span>Height (mm)</span><input id="tessWallHeight" type="number" min="20" step="1" data-unit="mm"></label>
+                <label class="field" title="How wide the finished piece is on the wall, after firing, from the outer edge of the first tile to the outer edge of the last. A loaded relief keeps its proportions, so its height follows. A blank relief takes any width."><span>Width (mm)</span><input id="tessWallWidth" type="number" value="914.4" min="20" step="0.1" data-unit="mm"></label>
+                <label class="field" title="How tall the finished piece is on the wall, after firing, from the bottom edge of the bottom row to the top edge of the top row. A loaded relief keeps its proportions, so its width follows. A blank relief takes any height."><span>Height (mm)</span><input id="tessWallHeight" type="number" min="20" step="0.1" data-unit="mm"></label>
                 <label class="field" id="tessReliefDepthField" for="tessReliefDepth" title="How far the highest point of the relief stands above its lowest, after firing. It starts in proportion to the sculpture. A shallower relief keeps more of its steep edges."><span>Relief depth (mm) <button type="button" class="follow-chip" id="tessReliefDepthFollow" aria-pressed="true" title="Clayline's starting depth, in proportion to the sculpture. Type a depth to take over; click to follow again.">auto</button></span><input id="tessReliefDepth" type="number" min="0" step="0.5" data-unit="mm"></label>
                 <label class="field" title="How much your clay shrinks from wet to fired, as a percentage. Every tile is printed that much larger, so the fired wall comes out at the size above."><span>Clay shrinkage (%)</span><input id="tessShrinkage" type="number" value="0" min="0" max="49.9" step="0.1"></label>
               </div>
@@ -1346,7 +1346,7 @@
               </div>
               <div class="control-grid two-up">
                 <label class="field" title="How many tiles sit side by side along the wall."><span>Across</span><input id="tessColumns" type="number" value="6" min="1" max="200" step="1"></label>
-                <label class="field" title="How many rows of tiles the wall has, bottom to top."><span>Up</span><input id="tessRows" type="number" value="3" min="1" max="200" step="1"></label>
+                <label class="field" title="How many rows of tiles the wall has, bottom to top."><span>Up</span><input id="tessRows" type="number" value="4" min="1" max="200" step="1"></label>
                 <label class="field" title="The width of one tile after firing, or of the biggest tiles when they come in steps or change size smoothly. Type a width and the wall grows or shrinks to fit the same number of tiles across. A loaded relief keeps its proportions, so its height follows."><span>Tile width (mm)</span><input id="tessTileWidth" type="number" min="1" step="1" data-unit="mm"></label>
                 <label class="field" title="The height of one tile after firing, or of the biggest tiles when they come in steps or change size smoothly. Type a height and the wall grows or shrinks to fit the same number of rows. A loaded relief keeps its proportions, so its width follows."><span>Tile height (mm)</span><input id="tessTileHeight" type="number" min="1" step="1" data-unit="mm"></label>
                 <label class="field" title="The space left between neighbouring tiles on the wall, after firing."><span>Gap between tiles (mm)</span><input id="tessJoint" type="number" value="3" min="0" max="50" step="0.5" data-unit="mm"></label>
@@ -1380,7 +1380,7 @@
                   <label class="field" id="tessPointUpField" for="tessPointUp" title="Where the biggest tiles go: how far the point is up from the wall's bottom edge, after firing. Drag the dot on the wall, or type a distance."><span>Point up (mm)</span><input id="tessPointUp" type="number" min="0" step="1" data-unit="mm"></label>
                   <label class="field" id="tessRingField" for="tessRing" title="How far out from the chosen place the tiles go from the biggest to the smallest, after firing: where the smallest tiles start in steps, or where tiles are small again when they change size smoothly. Drag the dashed circle round a dot, or the dashed line round a place, on the wall, or type a distance. It may reach past the wall."><span>Reach (mm)</span><input id="tessRing" type="number" min="1" step="1" data-unit="mm"></label>
                   <label class="field" id="tessSizesField" for="tessSizes" title="How many sizes of tile the wall has, the biggest included. Each size is a quarter of the one before: half as wide and half as tall."><span>Sizes <button type="button" class="follow-chip" id="tessSizesFollow" aria-pressed="true" title="The most sizes whose smallest tiles still print, up to 4. Type a number to take over; click to follow again.">auto</button></span><input id="tessSizes" type="number" min="1" max="4" step="1"></label>
-                  <label class="field" id="tessSmallestField" for="tessSmallest" title="The width of the smallest tiles, after firing: the size tiles come back to beyond the Reach. Across and Up under Tiles set the biggest tiles, in the places." hidden><span>Smallest tile (mm) <button type="button" class="follow-chip" id="tessSmallestFollow" aria-pressed="true" title="Half as wide as the biggest tiles. Type a width to take over; click to follow again.">auto</button></span><input id="tessSmallest" type="number" min="1" step="1" data-unit="mm"></label>
+                  <label class="field" id="tessSmallestField" for="tessSmallest" title="The target width beyond the dashed line. The wall shape and available space determine how small the whole tiles get." hidden><span>Target minimum (mm) <button type="button" class="follow-chip" id="tessSmallestFollow" aria-pressed="true" title="Auto fits the smallest tiles to the wall and coil width. Type a width to set it yourself.">auto</button></span><input id="tessSmallest" type="number" min="1" step="0.1" data-unit="mm"></label>
                 </div>
               </div>
             </div>
@@ -1402,7 +1402,7 @@
               <p class="field-hint" id="tessDesignStandOff" aria-live="polite" hidden></p>
               <!-- The folded heading's line, kept by tessellations.js and read by studio-controls.js. -->
               <span id="tessDesignSummary" hidden></span>
-              <p class="field-hint tess-caution" id="tessDesignMadeFlat" role="status" hidden>These tiles are flat for now.</p>
+              <p class="field-hint" id="tessDesignMadeFlat" role="status" hidden></p>
               <div class="tess-hanger-size" id="tessHangerSize">
                 <div class="scope-subhead tess-hanger-heading"><span id="tessHangerHeading">Cleat size</span></div>
                 <p class="field-hint tess-rail-hint">The wooden rail, measured as it sits on the wall.</p>
@@ -1441,7 +1441,7 @@
                 <label class="tess-bracket-check" id="tessBracketsRow" title="Two short upright walls, one at each end of the tile, laid in the same line as its face. They help the tile stand while it prints. Once the tile is firm, wire them off."><input id="tessBrackets" type="checkbox" checked><span>Brackets to wire off</span></label>
                 <label class="field" id="tessBracketLengthField" title="How far each bracket runs straight back from the face, after firing. Longer brackets stand steadier and take more clay to wire off."><span>Bracket length (mm)</span><input id="tessBracketLength" type="number" value="30" min="5" max="150" step="1" data-unit="mm"></label>
               </div>
-              <p class="field-hint tess-caution" id="tessShrinkageCaution" role="status" hidden>With shrinkage at 0 the hook on the back fires too small for the rail. Save a test bar beside Clay shrinkage under Wall, or type your clay's shrinkage.</p>
+              <p class="field-hint" id="tessShrinkageCaution" hidden>If your clay shrinks, enter its shrinkage so the fired groove fits the rail. <button type="button" id="tessCheckShrinkage" class="wall-link">Set clay shrinkage</button></p>
               <div class="control-grid">
                 <label class="field" id="tessBodyDepthField" for="tessBodyDepth" title="How far the plain face stands off the wall, after firing. The relief stands above it; Weaves and Images move it in and out. It starts at the least that prints: the face's coil beside the back's; a coil further out on a flat tile with its edge closed or something inside, so there is room for it; and two on a flat wall cut to an outline, so the narrow tips of its cut tiles have room for a ring of clay."><span>Tile depth (mm) <button type="button" class="follow-chip" id="tessBodyDepthFollow" aria-pressed="true" title="The least that prints. Type a depth to take over; click to follow again.">auto</button></span><input id="tessBodyDepth" type="number" min="1" step="0.5" data-unit="mm"></label>
                 <label class="field" id="tessStandOutField" for="tessStandOut" title="The most the wall may stand out from the wall it hangs on, after firing, at the furthest point of any tile's face. Left blank, it stands out as far as its Weaves and Images ask. Typed, the wall's Weaves and Images are pressed in proportion, on this wall only, so the furthest point fits; their Amplitudes keep the numbers you set, and Mesh Mode's are not changed."><span>Stands out at most (mm)</span><input id="tessStandOut" type="number" min="0" step="0.5" data-unit="mm" placeholder="as set"></label>
@@ -1698,6 +1698,7 @@
           <p class="field-hint" id="tessTileEdge" aria-live="polite"></p>
           <p class="field-hint" id="tessTileClay" aria-live="polite" hidden title="This tile's wet clay, at 1.8 g per cm³, and how long it prints. The clay pushed out before it starts is not counted."></p>
           <p class="field-hint tess-tile-sag-note" id="tessTileSag" aria-live="polite" hidden></p>
+          <p class="field-hint" id="tessTileBacking" hidden></p>
           <p class="field-hint" id="tessTileGroup" aria-live="polite" hidden title="Tiles that are the same share one print file, marked with its letter on the wall and the sheet. Print it once for each of them."></p>
           <!-- Each of the wall's Weaves and Images, on or off for this tile
                alone (requested 2026-12-09). -->
@@ -1718,6 +1719,7 @@
           <div class="subheading"><h3>Warnings</h3><span id="tessWarningScope">about this wall</span></div>
           <div class="warning-list" id="tessWarningList"></div>
         </section>
+        <p class="field-hint" id="tessJoinedNote" hidden></p>
         <section class="tess-rail-heights" id="tessRailSection" hidden>
           <div class="subheading"><h3>Rails</h3><span>top edge of each</span></div>
           <p class="field-hint" id="tessRailHint">Measured up from the bottom edge of the bottom row of tiles, after firing.</p>

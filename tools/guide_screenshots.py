@@ -175,12 +175,53 @@ def blank(page: Page) -> None:
     settled(page)
 
 
+def mesh_start(page: Page) -> None:
+    page.click("#weaveModeButton")
+    shot(page, "weave-empty")
+
+
+def edge_rails(page: Page) -> None:
+    blank(page)
+    page.get_by_role("radio", name="Oval", exact=True).check()
+    settled(page)
+    page.get_by_role("tab", name="Tiles", exact=True).click()
+    page.get_by_role("group", name="Tile shape").get_by_text("Fish scales").click()
+    settled(page)
+    number(page, "#tessRows", 6)
+    page.locator("#tessRows").blur()
+    settled(page)
+    page.get_by_role("button", name="Back", exact=True).click()
+    page.get_by_role("button", name="Show tiles", exact=True).click()
+    shot(page, "tessellations-edge-rails", 1400)
+
+
+def sizing(page: Page) -> None:
+    blank(page)
+    page.get_by_role("radio", name="Oval", exact=True).check()
+    settled(page)
+    page.get_by_role("tab", name="Tiles", exact=True).click()
+    page.get_by_role("group", name="Tile shape").get_by_text("Hexagons").click()
+    settled(page)
+    page.get_by_role("button", name="Backing & hanging").click()
+    page.locator('input[name="tessDesign"][value="flat"] + span').click()
+    settled(page)
+    page.locator('input[name="tessTileSizes"][value="smooth"] + span').click()
+    page.wait_for_selector("#tessWallGrid", state="visible")
+    bounds = page.locator("#tessWallGrid").bounding_box()
+    assert bounds
+    page.mouse.click(bounds["x"] + bounds["width"] * 0.42, bounds["y"] + bounds["height"] * 0.5)
+    page.wait_for_function(f"() => !!{WALL}.state().plan?.facts?.smallest_fired", timeout=60_000)
+    settled(page)
+    page.locator("#tessSmallest").scroll_into_view_if_needed()
+    shot(page, "tessellations-smooth", 1000)
+
+
 def wall(page: Page) -> None:
     blank(page)
     page.get_by_role("radio", name="Oval", exact=True).check()
     settled(page)
     image(page, "97-swallow-flight")
-    page.evaluate(f"() => {API}.images.edit({{amplitude:1.5}})")
+    page.evaluate(f"() => {API}.images.edit({{amplitude:5.0}})")
     page.evaluate(f"() => {API}.images.fitWall()")
     settled(page)
     shot(page, "tessellations-wall", 1000)
@@ -213,7 +254,7 @@ def tile(page: Page) -> None:
 
 def pattern(page: Page) -> None:
     blank(page)
-    edit(page, shape="sine", amplitude=1.9, wavelength=28, twist=0.024)
+    edit(page, shape="sine", amplitude=3.6, wavelength=28, twist=0.024)
     settled(page)
     page.click("#weaveEditorButton")
     page.click('[data-a="repeat"]')
@@ -277,10 +318,13 @@ def demo() -> None:
 
 EXAMPLES = {
     "draw": draw,
+    "mesh-start": mesh_start,
     "shape": shape,
     "cone": cone,
     "images": images,
     "wall": wall,
+    "edge-rails": edge_rails,
+    "sizing": sizing,
     "tile": tile,
     "pattern": pattern,
     "gallery": gallery,

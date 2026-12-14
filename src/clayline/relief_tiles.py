@@ -44,6 +44,18 @@ from clayline.size_fields import GrowField
 
 FloatArray = np.ndarray
 
+
+class WallNotice(str):
+    """Tag a note at its source. Printed sheets and saved facts still get plain text."""
+
+    kind: str
+
+    def __new__(cls, words: str, kind: str = "wall") -> WallNotice:
+        result = super().__new__(cls, words)
+        result.kind = kind
+        return result
+
+
 # How a tile hangs: a French cleat, a square ledge on a plain strip, or a flat
 # back (requested 2026-12-06: more than one kind of hanger).  A one-line tile
 # is a single open line of clay along the tile's face on every layer, laid
@@ -270,6 +282,24 @@ class TileJob:
     # 1 where nothing was pressed.  Worked out, never sent.
     stand_out_mm: float | None = None
     pressed: float = 1.0
+    # New Smooth layouts can fit the smallest tiles to the actual outline.
+    # Older projects with no explicit width keep their original grid.
+    smooth_fit: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class EdgeChannel:
+    """The span covered by a rail on a cropped tile, in printed mm.
+
+    A channel can clear a rail even where it no longer has both lips. The
+    last layers may need to slope away from the wall as the edge runs out.
+    """
+
+    left: float
+    right: float
+    taper_at: float | None
+    refill_at: float
+    supported: bool
 
 
 @dataclass(frozen=True)
@@ -300,6 +330,10 @@ class Tile:
     # slanted side of its own (clayline.graded_shapes).  None for every other
     # tile, standing on ``edge`` as a quarter turn.
     angle: float | None = None
+    # Uniform shaped rows can slide their rail within the shared straight
+    # band. These are results of the outline cut, never project settings.
+    rail_shift: float = 0.0
+    edge_channel: EdgeChannel | None = None
 
     @property
     def box(self) -> tuple[float, float, float, float]:
@@ -411,6 +445,7 @@ class WallPlan:
     gaps_gone: tuple[int, ...] = ()
     # Every gap point each tile left out holds, by its place in the job's list.
     gap_held: tuple[tuple[int, ...], ...] = ()
+    smooth_smallest_mm: float | None = None
 
     @property
     def ok(self) -> bool:
@@ -1192,6 +1227,10 @@ def _plan_asked(relief: Relief, job: TileJob) -> WallPlan:
     # Places that are exactly one dot are the wall of one point, planned as
     # it always was (requested 2026-12-08).
     job = size_fields.normal(job)
+    if job.smooth_fit and job.smallest_mm is None and is_smooth(job):
+        from clayline.smooth_tiles import fit_smallest
+
+        return fit_smallest(relief, job)
     longer = flat_for_hanger(job)
     if longer is None:
         return _plan_wall(relief, job)
@@ -1552,9 +1591,9 @@ def _plan_wall(relief: Relief, job: TileJob) -> WallPlan:
             # A wall cut by an outline or by openings names its part tiles
             # too short for the groove once they are cut (below), but for one
             # whose tiles were cut to its outline as they were laid.
-            warnings.extend(notes)
+            warnings.extend(WallNotice(note, "partial") for note in notes)
         if back is None:
-            warnings.append(why)
+            warnings.append(WallNotice(why, "backing"))
             job = replace(job, design="flat")
         elif graded and shaped is not None and not own_steps:
             # Tiles in steps each hang on a short rail of their own, as wide as
@@ -1604,7 +1643,7 @@ def _plan_wall(relief: Relief, job: TileJob) -> WallPlan:
                     )
 
                 if not cut_now:
-                    warnings.append(graded_flat(shaped.tiles))
+                    warnings.append(WallNotice(graded_flat(shaped.tiles), "partial"))
                 else:
                     # Counted once the outline has cut the tiles, so the
                     # count is of the tiles the wall has (requested 2026-12-07).
@@ -1854,7 +1893,7 @@ def _plan_wall(relief: Relief, job: TileJob) -> WallPlan:
             if graded_flat_later is not None and any(
                 tile.size and backs[tile.size] is None for tile in shaped.tiles
             ):
-                warnings.append(graded_flat_later(shaped.tiles))
+                warnings.append(WallNotice(graded_flat_later(shaped.tiles), "partial"))
             warnings.extend(said)
             take_gaps()
             # The part tiles too short for the groove are named once the
@@ -1993,6 +2032,9 @@ def _plan_wall(relief: Relief, job: TileJob) -> WallPlan:
         plan = replace(
             plan, tiles=wall_outlines.restand(plan, (bed_x - BED_MARGIN_MM, bounds.max_z))
         )
+        from clayline import edge_rails
+
+        plan = edge_rails.fit(plan)
         # The part tiles at the outline too short for the groove, once each
         # row's rail is placed (requested 2026-12-07 and 2026-12-08).
         note = wall_outlines.flat_note(
@@ -2008,7 +2050,7 @@ def _plan_wall(relief: Relief, job: TileJob) -> WallPlan:
                 plan, lambda tile: wall_outlines.keeps_groove(plan, tile)
             )
         if note:
-            plan = replace(plan, warnings=(*warnings, note, *later))
+            plan = replace(plan, warnings=(*warnings, WallNotice(note, "partial"), *later))
     asks_steps = "same" in job.weave_lays or "same" in job.image_lays or bool(job.tile_settings)
     if asks_steps and not smooth and not plan.problems:
         from clayline.same_pattern import lattice_of
@@ -3495,6 +3537,16 @@ def wall_facts(plan: WallPlan) -> dict[str, Any]:
             shorts = short_hooks(plan)
             if shorts:
                 facts["rail"]["short_hooks"] = shorts
+            if any(t.edge_channel is not None for t in plan.tiles):
+                from clayline.wall_outlines import keeps_groove
+
+                # A rail can pass through a short corner without supporting
+                # the whole piece. Never present clearance alone as support.
+                rail = facts["rail"]
+                rail["no_groove"] = [t.name for t in plan.tiles if not keeps_groove(plan, t)]
+                rail["partial_support"] = [
+                    t.name for t in plan.tiles if t.edge_channel and not t.edge_channel.supported
+                ]
     if is_graded(job):
         # Said for tiles in steps only (requested 2026-12-07), so every other
         # wall says what it said.  ``tile_fired`` stays the biggest tile.
@@ -3648,6 +3700,10 @@ def tallest_rail(plan: WallPlan) -> float | None:
     # slope below its top; a coil of clay above and below at the least.
     below_hook = hook.need - 2.0 * coil - hook.opening
     most = [(height - 2.0 * coil - hook.slack - below_hook) / grow for height in heights]
+    if banded and most and any(t.edge_channel is not None for t in plan.tiles):
+        from clayline import edge_rails
+
+        return edge_rails.tallest(plan, min(most))
     parts = []
     for tile in plan.tiles:
         if tile.cut_from is None:
@@ -3885,6 +3941,19 @@ def _short_hooks(rail: Mapping[str, Any]) -> str:
     names = list(rail.get("short_hooks", ()))
     if not names:
         return ""
+    if "partial_support" in rail:
+        partial = rail["partial_support"]
+        note = ""
+        if partial:
+            note = (
+                f"<p>Provide separate support for {escape(_and(partial))}. "
+                "The rail passes behind these tiles, but the remaining hook is too short "
+                "to rely on alone.</p>"
+            )
+        return (
+            f"<p>The outline shortens the grooves on {escape(_and(names))}. "
+            "Check each fit before installing the wall.</p>" + note
+        )
     if len(names) == 1:
         return (
             f"<p>Part tile {escape(names[0])} hangs by a hook shorter than it is wide: "

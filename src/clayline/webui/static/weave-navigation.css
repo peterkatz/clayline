@@ -150,6 +150,15 @@
   color: #fff;
   background: #80391f;
 }
+/* The empty bed is for choosing a form. Keep the sidebar available for
+ * people setting up artwork in advance, including a restored print file. */
+.preview-studio:has(
+  #weaveWorkspace:not([hidden]) #weaveEmptyState:not([hidden]),
+  #tessellationsWorkspace:not([hidden]) #tessEmptyState:not([hidden])
+) .app-header :is(#weaveEditorButton, #imageEditorButton),
+#weaveWorkspace:has(#weaveEmptyState:not([hidden])) .weave-preview-toolbar .preview-actions {
+  display: none;
+}
 .preview-studio .unit-switch {
   border-radius: 6px;
   padding: 2px;
@@ -407,42 +416,4 @@
   stroke: var(--clay);
   fill: none;
   stroke-width: 1.5;
-}
-.studio-seam {
-  max-width: 490px;
-  padding: 24px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  color: var(--ink);
-  background: var(--paper);
-  box-shadow: 0 12px 60px #422d1921;
-}
-.studio-seam::backdrop {
-  background: #30281942;
-}
-.studio-seam h2 {
-  font: 500 24px/1.15 var(--studio-title);
-  margin: 0;
-}
-.studio-seam p {
-  color: var(--muted);
-  font-size: 14px;
-  line-height: 1.5;
-  margin: 12px 0 20px;
-}
-.studio-seam form {
-  display: flex;
-  gap: 8px;
-  justify-content: flex-end;
-}
-.studio-seam button {
-  font: 500 13px var(--studio-type);
-  padding: 8px 10px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: transparent;
-  color: var(--clay-dark);
-}
-.studio-seam button:hover {
-  background: var(--paper-deep);
 }

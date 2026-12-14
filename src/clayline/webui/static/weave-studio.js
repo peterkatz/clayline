@@ -1,9 +1,8 @@
 "use strict";
 (() => {
-  const meshMode = window.claylineWeaveMode,
-    wallMode = window.claylineTessellations,
+  const wallMode = window.claylineTessellations,
     app = window.claylineDesktop;
-  const api = meshMode.surface,
+  const api = window.claylineWeaveMode.surface,
     pictures = api.images,
     tiles = wallMode.surface,
     drawing = window.claylineSurfaceDrawing;
@@ -107,44 +106,6 @@
   const units = window.claylineUnits;
   const lengthText = (mm) => show(units.fromMm(mm)) + " " + units.label();
 
-  function radius(t) {
-    return (
-      34 +
-      26 * Math.pow(Math.max(0, Math.sin(Math.PI * (0.84 * t + 0.039))), 1.13) -
-      22.7 / (1 + Math.exp(-(t - 0.79) * 19)) +
-      5.8 * Math.pow(t, 18)
-    );
-  }
-
-  // Revolve the reference profile into a closed, consistently wound solid.
-  // This ordinary OBJ travels with a saved project, just like an imported mesh.
-  function studioVase() {
-    const N = 128,
-      M = 56,
-      H = 150,
-      rows = ["o Sway"];
-    for (let j = 0; j <= M; j++) {
-      const t = j / M,
-        r = radius(t);
-      for (let i = 0; i < N; i++) {
-        const a = (2 * Math.PI * i) / N;
-        rows.push("v " + [r * Math.cos(a), r * Math.sin(a), H * t].map((x) => x.toFixed(5)).join(" "));
-      }
-    }
-    for (let j = 0; j < M; j++) {
-      for (let i = 0; i < N; i++) {
-        const a = j * N + i + 1,
-          b = j * N + ((i + 1) % N) + 1;
-        rows.push("f " + [a, b, b + N].join(" "), "f " + [a, b + N, a + N].join(" "));
-      }
-    }
-    const top = M * N + 1;
-    for (let i = 1; i < N - 1; i++) {
-      rows.push("f " + [1, i + 2, i + 1].join(" "), "f " + [top, top + i, top + i + 1].join(" "));
-    }
-    return new File([rows.join("\n") + "\n"], "Sway.obj", { type: "model/obj" });
-  }
-
   const symbols = {
     images: "M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM3 16l5-5 5 5 3-3 5 5M17 9a1.5 1.5 0 1 1-3 0a1.5 1.5 0 1 1 3 0",
     invert: "M2 12H22 M6 9L12 2L18 9 M6 15L12 22L18 15Z M6 9H18",
@@ -243,8 +204,7 @@
     stagedKey = null,
     lastPaint = null;
   let lastSurface = "",
-    activeFile = "",
-    opening = false;
+    activeFile = "";
   let images = false, adding = false, joins = false, uploading = false, session = 0;
   const art = window.claylineImageStudio({ api: pictures, $, button, ic, esc, range, infoRow, lengthText });
   const kind = () => images ? "images" : "weaves";
@@ -579,7 +539,6 @@
         button("load", "") +
         button("openProject", "Open project…") +
         button("shapeMaker", "Shape Maker…") +
-        button("example", "Try Sway") +
         button("gallery", "Drawing gallery…") +
         '</div><button type="button" id="studioSave" title="Save project…" aria-label="Save project…">Save</button></div>',
     );
@@ -630,8 +589,6 @@
           return app.openProject();
         case "shapeMaker":
           return el("weaveShapeMaker").click();
-        case "example":
-          return sample();
         case "gallery":
           return app.openGallery();
       }
@@ -640,7 +597,6 @@
     for (const id of Object.values(saveIds)) {
       observeSave.observe(el(id), { attributes: true, attributeFilter: ["disabled", "title"] });
     }
-    el("weaveModeButton").addEventListener("click", guardSeam, true);
     function launcher(button, name, id) {
       const label = "Edit " + name + "…";
       button.innerHTML = ic(name.toLowerCase()) + "<span><span class='editVerb'>Edit </span>" + name + "…</span>";
@@ -676,14 +632,6 @@
       block.hidden = true;
       block.inert = true;
     }
-    const sampleButton = document.createElement("button");
-    sampleButton.type = "button";
-    sampleButton.id = "trySway";
-    sampleButton.textContent = "Try Sway";
-    sampleButton.className = "secondary-button";
-    sampleButton.addEventListener("click", () => sample());
-    el("weaveEmptyOpenProjectButton").after(sampleButton);
-
     // Match each original reset button's availability. Both share the
     // document camera, including when Clayline is inspecting a job.
     symbols.focusClay = "M4 10a6 6 0 1 0 12 0a6 6 0 1 0-12 0M15 15l6 6M7 10h6m-3-3v6";
@@ -729,9 +677,6 @@
   function updateSave() {
     const source = el(saveIds[app.currentMode()]);
     el("studioSave").disabled = source.disabled;
-    if (el("trySway")) el("trySway").hidden = !!api.model().name || api.model().waiting;
-    el("studioMenu").querySelector('[data-a="example"]').hidden =
-      app.currentMode() !== "weave" || !!api.model().name || api.model().waiting;
     el("studioSave").title = source.disabled ? source.title : "Save project…";
   }
   function updateNavigation() {
@@ -751,42 +696,6 @@
     updateSave();
   }
 
-  // A linear fade can run up a wall but cannot wrap a closed ring.
-  // Ask before switching jobs. Never silently rewrite the wall pattern.
-  function guardSeam(event) {
-    if (app.currentMode() !== "tessellations" || api.model().open || !api.model().name) return;
-    const patterns = api.patterns();
-    const affected = patterns.entries.flatMap((entry, i) => {
-      const value = readWeave(entry, i, patterns);
-      return value.on && oneWay(value) ? [i] : [];
-    });
-    if (!affected.length) return;
-    event.preventDefault();
-    event.stopImmediatePropagation();
-    const ask = document.createElement("dialog");
-    ask.className = "studio-seam";
-    ask.setAttribute("aria-labelledby", "studioSeamTitle");
-    ask.innerHTML =
-      '<h2 id="studioSeamTitle">Match the depth at the seam</h2><p>A one-way fade can’t meet itself around a closed form. Choose how to adapt ' +
-      (affected.length === 1 ? "weave " : "weaves ") +
-      affected.map((i) => i + 1).join(", ") +
-      " for Mesh Mode. The wall shares these changes.</p>" +
-      '<form method="dialog"><button value="stay" autofocus>Stay on wall</button><button value="up">Keep vertical</button><button value="loop">Repeat around form</button></form>';
-    document.body.append(ask);
-    ask.addEventListener(
-      "close",
-      () => {
-        ask.remove();
-        if (!["up", "loop"].includes(ask.returnValue) || app.currentMode() !== "tessellations") return;
-        const fields = ask.returnValue === "loop" ? { swell_mode: "cyclic" } : { swell_axis: "up" };
-        api.edit(affected.map((index) => ({ index, fields })));
-        tiles.commit();
-        meshMode.activate();
-      },
-      { once: true },
-    );
-    ask.showModal();
-  }
   function modeChanged(mode) {
     if (!navigationReady) return;
     if (focused() && sourceMode !== mode) finishEditor();
@@ -1488,7 +1397,7 @@
         : model.mesh
           ? "Slice to see your " + singular().toLowerCase() + "."
           : "";
-    $("fileAction").hidden = !!name;
+    $("fileAction").hidden = !!name || (!wall && !flat);
     $("fileAction").textContent = wall ? "Open relief…" : "Open model…";
     $("editorTarget").textContent =
       (wall ? "Tessellations" : "Mesh Mode") + (name ? "  ·  " + name : "");
@@ -1579,7 +1488,6 @@
       else if (model.busy) progress = "Checking the print file…";
       else if (response.classList.contains("is-warning")) progress = response.textContent;
     } else if (model.busy) progress = el("weaveLoadingLabel").textContent;
-    else if (opening) progress = "Preparing Sway…";
     const warnings = Number(el("weaveWarningBadge").textContent) || 0;
     if (!wall && model.trace && !model.busy && warnings)
       inspect.textContent = "Inspect path (" + warnings + ")";
@@ -1678,12 +1586,11 @@
           ? ""
           : wall.name
             ? button("done", "Check wall settings", null, "inspect")
-            : button("blank", "Try a tile wall")
-        : model.busy || opening
+            : button("blank", "New blank wall")
+        : model.busy
           ? ""
-          : '<h2 class="serif">Start with a form</h2><p>Open your own model or try the Sway vase.</p>' +
-            button("load", "Open model…") +
-            button("example", "Try Sway");
+          : '<h2 class="serif">Start with a form</h2><p>Open a model to preview your ' +
+            (images ? "images" : "weaves") + " on it.</p>" + button("load", "Open model…");
     }
     documentInfo();
     schedule(fast);
@@ -1849,18 +1756,6 @@
     window.dispatchEvent(new Event("resize"));
   }
 
-  async function sample() {
-    if (opening || api.model().name) return;
-    opening = true;
-    try {
-      const fresh = !api.model().waiting && meshMode.historyState()?.length <= 1;
-      await api.tryVase(studioVase(), fresh ? recipe(looks[3][1]) : null);
-    } finally {
-      opening = false;
-      notify();
-    }
-  }
-
   function promptAxis() {
     const r = $("right");
     $("pending")?.remove();
@@ -1927,7 +1822,6 @@
       app.open();
       return;
     }
-    if (k === "example") return sample();
     if (k === "inspect") {
       if (!wall && model.mesh && !model.slice) {
         await api.slice();
@@ -1991,7 +1885,7 @@
     let jump = false;
     switch (k) {
       case "blank":
-        tiles.example();
+        el("tessEmptyBlankButton").click();
         jump = true;
         break;
       case "pattern":

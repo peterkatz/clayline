@@ -153,11 +153,8 @@
   // The shapes laid on a grid of their own cells when they change size
   // smoothly (requested 2026-12-08).
   const LATTICE_SHAPES = ["hexagon", "triangle", "diamond"];
-  // The smallest tile a wall starts with, as a share of the biggest's width:
-  // half, or four fifths for the shapes on a grid of their own, whose sides
-  // already lean most of what the clay holds (clayline.smooth_tiles.smallest_share).
+  // Grid proportions from projects saved before fitted Smooth sizing.
   const smallestShare = (job) => (LATTICE_SHAPES.includes(job.shape) ? 0.8 : 0.5);
-  const shareWords = (job) => (smallestShare(job) === 0.5 ? "half" : "four fifths");
   // The grid a plan of one of those shapes was laid on, while the job is
   // still the one it was planned for; null otherwise.
   const smoothGrid = (plan) => {
@@ -181,9 +178,6 @@
   // outlines; clayline.relief_tiles.grades and smooths).
   const grades = (job) => GRADED_SHAPES.includes(job.shape);
   const smooths = (job) => SMOOTH_SHAPES.includes(job.shape) && !wideDiamonds(job);
-  // Why Up the tile is greyed on shapes that hang by their band.
-  const RAIL_UP_BAND = "These tiles hang by the band their layers share, and the groove sits at "
-    + "the band's top so every layer holds it. Rectangles and bricks take a height of your own.";
   // The Rails list on a wall of tiles in steps, whose tiles each hang on a
   // short rail of their own (requested 2026-12-07).
   const RAIL_PIECES_HINT = "Each tile hangs on a short rail of its own, as long as the tile is wide. "
@@ -383,8 +377,6 @@
   const plannedSmooth = (facts) => Boolean(facts) && facts.tile_sizes === "smooth";
   const plannedPointed = (facts) => plannedInSteps(facts) || plannedSmooth(facts);
   // The title of a warning that a hanger was left off these tiles.
-  const MADE_FLAT = "Made flat";
-  const ABOUT_WALL = "About this wall";
   // The titles of what a one-line tile's pattern does to its line (requested 2026-12-07).
   const LINE_LEAN = "Line steps past the lean";
   const LINE_BREAKS = "Line breaks between layers";
@@ -535,7 +527,6 @@
     noRelief: $("#tessFileSummary").textContent,
     noFacts: $("#tessReliefFacts").textContent,
     cleatHint: $("#tessDesignHint").textContent,
-    caution: $("#tessShrinkageCaution").textContent,
     shrinkageHint: $("#tessShrinkageHint").textContent,
     barHint: $("#tessBarHint").textContent,
     footnote: $("#tessSaveFootnote").textContent,
@@ -547,9 +538,7 @@
     tileHint: $("#tessTileHint").textContent,
     errorTitle: $("#tessErrorTitle").textContent,
     patternOff: $("#tessPatternHint").textContent,
-    madeFlat: $("#tessDesignMadeFlat").textContent,
     railHint: $("#tessRailHint").textContent,
-    railUpTitle: $("#tessRailUpField").title,
     filesCopy: $('section[data-section="files"] .section-copy').textContent,
     printFilesHint: $("#tessPrintFilesHint").textContent,
   };
@@ -734,9 +723,10 @@
       chip: "#tessSmallestFollow",
       key: "smallest_mm",
       fact: (facts) => facts.smallest_fired,
-      own: (job) => `Your own width. Click to go back to ${shareWords(job)} as wide as the biggest tiles.`,
-      follows: (job) => `${shareWords(job)[0].toUpperCase()}${shareWords(job).slice(1)} as wide as the biggest `
-        + "tiles. Type a width to take over; click to follow again.",
+      own: () => "Click to fit the smallest tiles to this wall again.",
+      follows: (job) => job.smooth_fit
+        ? "Auto fits the smallest tiles to the wall and coil width. Type a width to set it yourself."
+        : "This wall uses its original sizing. Click Auto to fit the smallest tiles again.",
     },
     {
       // Up the tile (requested 2026-12-08): on auto it shows the whole
@@ -908,6 +898,7 @@
   let slide = null;
   let pinched = 0;
   let gridPlan = null;
+  let showBacking = false;
   let hoverMark = null;
   let chosenMark = null;
   const drawn = {};
@@ -994,7 +985,7 @@
   }
 
   const length = (mm, places = 0) => `${amount(mm, places)} ${units().label()}`;
-  const size = (pair) => `${amount(pair[0])} × ${amount(pair[1])} ${units().label()}`;
+  const size = (pair, places = 0) => `${amount(pair[0], places)} × ${amount(pair[1], places)} ${units().label()}`;
   const count = (number, word) => `${number.toLocaleString("en-US")} ${word}${number === 1 ? "" : "s"}`;
   // How many tiles the potter left out (requested 2026-12-08), and the
   // tiles counted with them: "16 tiles (2 left out)".
@@ -1076,9 +1067,9 @@
       return number === null ? otherwise : number;
     };
     return {
-      wall_width_mm: held("#tessWallWidth", 600),
+      wall_width_mm: held("#tessWallWidth", 914.4),
       columns: held("#tessColumns", 6),
-      rows: held("#tessRows", 3),
+      rows: held("#tessRows", 4),
       design: checked("tessDesign") || "cleat",
       joint_mm: held("#tessJoint", 3),
       shrinkage_percent: held("#tessShrinkage", 0),
@@ -1134,6 +1125,7 @@
       // The smallest tile when they change size smoothly, fired, left to
       // follow half the biggest.
       smallest_mm: null,
+      smooth_fit: false,
       // The wall's own Inside for its print files, kept apart from a pot's in
       // Mesh Mode (requested 2026-12-08): no bottom, hollow, no supports and
       // no vase mode until the wall asks.
@@ -1188,6 +1180,7 @@
   // (requested 2026-12-07).
   function sentJob() {
     const job = { ...S.job };
+    if (job.tile_sizes !== "smooth" || !job.smooth_fit) delete job.smooth_fit;
     // Alternate goes only while it is on and offered, so every other wall is
     // asked for exactly as before (requested 2026-12-08).
     if (!alternating(job)) delete job.alternate;
@@ -1430,6 +1423,7 @@
       },
     },
     smallest_mm: { read: numberOrNone },
+    smooth_fit: { read: onOrOff },
     bottom_layers: { read: anyNumber },
     interior: { read: oneOf(INTERIORS) },
     roof_layers: { read: anyNumber },
@@ -1891,18 +1885,12 @@
     hide("#tessHangerNeeds", !needs);
     hide("#tessRailFields", !hanger);
     hide("#tessRailClearanceField", !hanger);
-    // Up the tile, beside the rail's boxes, with what a height typed there
-    // cannot do said right under it (requested 2026-12-08). Hexagons, fish
-    // scales and wide diamonds hang by the band their layers share, and
-    // tiles that change size smoothly by their own band, so the box is
-    // greyed for them with that reason.
-    hide("#tessRailUpField", !hanger);
+    // Only offer a height when the user can actually set it. Shaped rows
+    // can have different rail heights, listed in Rail positions.
     const upRead = hanger && railUpRead(S.job);
+    hide("#tessRailUpField", !upRead);
     const upBox = $("#tessRailUp");
     if (upBox.disabled === upRead) upBox.disabled = !upRead;
-    const upField = $("#tessRailUpField");
-    const upTitle = upRead ? MARKUP.railUpTitle : RAIL_UP_BAND;
-    if (upField.title !== upTitle) upField.title = upTitle;
     const upNote = upRead ? railUpNote() : "";
     say("#tessRailUpNote", upNote);
     hide("#tessRailUpNote", !upNote);
@@ -1920,13 +1908,12 @@
         : ` Each tile hangs on a short ${wood} of its own.`);
     }
     say("#tessDesignHint", hint);
-    // Why the hanger is off, said right under the choice (requested 2026-12-07),
-    // and on a wall of tiles in steps why its smaller tiles are flat.
-    const said = (S.plan && Array.isArray(S.plan.warnings) ? S.plan.warnings : [])
-      .find((warning) => hanger && warning.includes(design) && warning.includes(" flat for now")) || "";
-    if (flat) say("#tessDesignMadeFlat", said || MARKUP.madeFlat);
-    else if (said) say("#tessDesignMadeFlat", said);
-    hide("#tessDesignMadeFlat", !(flat || said));
+    // Report what will print here. The inspector holds the reason and actions.
+    const missing = hanger && S.plan?.facts?.design_asked === design && S.plan?.backing?.missing?.length;
+    const status = flat ? "All tiles will print with flat backs."
+      : missing ? `${count(missing, "tile")} will print without a groove.` : "";
+    say("#tessDesignMadeFlat", status);
+    hide("#tessDesignMadeFlat", !status);
     hide("#tessShrinkageCaution", !(hanger && !flat && S.job.shrinkage_percent === 0));
     showEdges(hanger);
     showAlternate();
@@ -2172,6 +2159,7 @@
   // Every change to a setting comes through here. What stood under the Save
   // button, and a file that could not be read, are about the wall before it.
   function changed(atOnce) {
+    showBacking = false;
     S.touched = true;
     S.note = null;
     S.refusal = "";
@@ -2383,7 +2371,9 @@
   function followAgain(depth) {
     // The chip takes the box back, whatever was being typed in it.
     if (typingIn === depth.box) typingIn = "";
-    if (S.job[depth.key] === null) {
+    const refit = depth.key === "smallest_mm" && !S.job.smooth_fit;
+    if (refit) S.job.smooth_fit = true;
+    if (!refit && S.job[depth.key] === null) {
       showFollowing();
       return;
     }
@@ -2547,6 +2537,9 @@
   // wall is set and as tall as it is asked for, or half as wide, with the rows
   // that leave its tiles nearest to square, and with Weaves and Images on:
   // they are what it is for. The wall is asked for by whoever started it.
+  // A blank wall starts at 36 × 24 inches. A picture brings its own proportions.
+  const blankHeight = (width) => width * 2 / 3;
+
   function startBlank(height) {
     const wall = wallSize();
     dropPlan();
@@ -2569,7 +2562,7 @@
     outlineFollowsRelief();
     S.blankHeight = Number.isFinite(height) && height > 0
       ? clamp(height, WALL_LEAST, WALL_MOST)
-      : S.job.wall_width_mm / 2;
+      : blankHeight(S.job.wall_width_mm);
     S.job.relief_depth_mm = null;
     S.followed.relief_depth_mm = null;
     S.plan = null;
@@ -3385,6 +3378,11 @@
         if (Array.isArray(tile.back_mm) && tile.back_mm.length >= 2 && tile.back_mm.every(isPoint)) {
           kept.back_mm = tile.back_mm.map(([up, out]) => [up, out]);
         }
+        const sections = tile.back_sections_mm;
+        if (Array.isArray(sections) && sections.length > 1 && sections.every((line, k) => (
+          Array.isArray(line) && Number.isFinite(line[0]) && (!k || line[0] > sections[k - 1][0])
+          && Array.isArray(line[1]) && line[1].length >= 2 && line[1].every(isPoint)
+        ))) kept.back_sections_mm = sections;
         // A tile in steps says how many times it was split, for its own
         // size's back (requested 2026-12-07).
         if (Number.isInteger(tile.size) && tile.size >= 0) kept.size = tile.size;
@@ -3506,10 +3504,12 @@
     }
     // The tiles that may sag are red in 3D too (requested 2026-12-07).
     const sagging = S.plan && S.plan.ok ? S.plan.sag : [];
-    const key = sagging.map((tile) => `${tile.row},${tile.column}`).join(" ");
+    const support = showBacking && S.plan?.ok ? backingTiles(S.plan) : [];
+    const key = [sagging, support].map((tiles) =>
+      tiles.map((tile) => `${tile.row},${tile.column}`).join(" ")).join("|");
     if (viewer && typeof viewer.tint === "function" && key !== viewerTinted) {
       try {
-        viewer.tint(sagging.map((tile) => ({ row: tile.row, column: tile.column })));
+        viewer.tint(sagging.map((tile) => ({ row: tile.row, column: tile.column })), support);
         viewerTinted = key;
       } catch {
         // The wall stays drawn in its own clay.
@@ -3576,6 +3576,11 @@
     const moved = { ...tile, x_mm: tile.x_mm - x, y_mm: tile.y_mm - y };
     if (tile.outline_mm) moved.outline_mm = tile.outline_mm.map(([u, v]) => [u - x, v - y]);
     if (tile.back_mm) moved.back_mm = tile.back_mm.map(([up, out]) => [up - y, out]);
+    if (tile.back_sections_mm) {
+      moved.back_sections_mm = tile.back_sections_mm.map(([u, line]) => [
+        u - x, line.map(([up, out]) => [up - y, out]),
+      ]);
+    }
     return moved;
   }
 
@@ -4069,6 +4074,7 @@
       problems,
       warnings: told,
       warningKinds: toldKinds,
+      backing: sent.backing || {},
       facts,
       names: Array.isArray(sent.names) ? sent.names : [],
       // Each tile's outline on the wall, fired, when the tiles are not a grid:
@@ -4984,20 +4990,118 @@
     if (note.textContent !== words) note.textContent = words;
   }
 
+  function backingTiles(plan) {
+    const { missing = [], partial = [] } = plan.backing || {};
+    const names = new Set([...missing, ...partial]);
+    return names.size ? (plan.tiles || []).filter((tile) => names.has(tile.name)) : [];
+  }
+
+  function revealWallBox(pane, selector) {
+    const box = $(selector);
+    if (window.claylineWallStudio) window.claylineWallStudio.show(pane, box);
+    else box.focus?.();
+  }
+
+  // Reuse the normal controls so history, dirty state and output update
+  // together. A suggestion never changes the job until it is chosen.
+  function warningAction(action) {
+    const box = $("#tessRows");
+    if (action === "highlight") {
+      showBacking = !showBacking;
+      if (showBacking && S.look === "outline") $(LOOK_TABS.wall).click();
+      render();
+      $("#tessWarningList [aria-pressed]")?.focus?.({ preventScroll: true });
+    } else if (action === "shrinkage") {
+      revealWallBox("wall", "#tessShrinkage");
+    } else if (action === "rail") {
+      revealWallBox("tiles", "#tessRailHeight");
+    } else if (action === "flat") {
+      $('input[name="tessDesign"][value="flat"]').click();
+    } else if (action === "uniform") {
+      $('input[name="tessTileSizes"][value="same"]').click();
+    } else if (action === "depth") {
+      $("#tessBodyDepthFollow").click();
+    } else if (action === "rows" && S.plan?.backing?.action === "rows") {
+      const rows = S.plan.backing.rows;
+      if (!Number.isInteger(rows) || rows <= 0 || rows >= S.job.rows) return;
+      box.value = String(rows);
+      box.dispatchEvent(new Event("change", { bubbles: true }));
+      revealWallBox("tiles", "#tessRows");
+    }
+  }
+
+  function backingWarning(plan) {
+    const { action, rows } = plan.backing || {};
+    const facts = plan.facts;
+    const job = plan.request.job;
+    const design = facts.design_asked === "cleat" ? "Cleat" : "Ledge";
+    const needs = facts.hanger_needs || {};
+    let why;
+    if (job.body_depth_mm != null && job.body_depth_mm < needs.tile_depth_fired) {
+      why = `The groove needs a tile at least ${atLeast(needs.tile_depth_fired)} deep.`;
+    } else if (job.tile_sizes === "smooth") {
+      why = "The varying shapes leave too little room for a level groove.";
+    } else if (needs.point_flat_fired) {
+      why = `Each diamond needs a straight side at least ${atLeast(needs.point_flat_fired)} long.`;
+    } else if (needs.tile_height_fired > facts.tile_fired?.[1]) {
+      why = `This rail needs tiles at least ${atLeast(needs.tile_height_fired)} tall. `
+        + `These are ${length(facts.tile_fired[1], 1)} tall.`;
+    } else {
+      why = "The rail and groove need more space on the back of each tile.";
+    }
+    const labels = { rows: `Use ${rows} ${rows === 1 ? "row" : "rows"}`, uniform: "Use uniform tiles",
+      depth: "Use automatic depth" };
+    const actions = [labels[action] ? [action, labels[action]] : ["rail", "Edit rail size"],
+      ["flat", "Keep flat backs"]];
+    return [`${design} won’t fit`, `${why} The backs will print flat.`, actions];
+  }
+
   // What the potter should know before printing a wall that can be made.
   function warnings() {
     const plan = S.plan;
     const relief = S.relief;
-    const job = plan.request.job;
     const facts = plan.facts || {};
-    const built = typeof facts.design === "string" ? facts.design : job.design;
+    const built = typeof facts.design === "string" ? facts.design : plan.request.job.design;
     const found = [];
-    // The tile maker's own, first: a hanger it left off is the one to read.
-    const flat = typeof facts.design_asked === "string" && facts.design_asked !== built;
+    const flat = HANGERS.includes(facts.design_asked) && facts.design_asked !== built;
+    const { missing = [], partial = [] } = plan.backing || {};
+    if (flat) found.push(backingWarning(plan));
+    if (missing.length || partial.length) {
+      const total = missing.length + partial.length;
+      const through = partial.length;
+      const why = [];
+      if (missing.length) why.push(missing.length === 1
+        ? "One tile has no room for a level groove."
+        : `${missing.length} tiles have no room for a level groove.`);
+      if (through) why.push(missing.length
+        ? `The rail passes through ${through} more, with only a short hook on each.`
+        : "The rail passes through these tiles, but only part of each hook fits.");
+      const actions = [["highlight", showBacking ? "Hide highlights" : "Show tiles", showBacking]];
+      if (plan.backing.action === "rows") {
+        why.push(`With ${plan.backing.rows} rows, every tile fits this rail.`);
+        actions.push(["rows", `Use ${plan.backing.rows} rows`]);
+      }
+      found.push([`${count(total, "tile")} ${total === 1 ? "needs" : "need"} extra support`, why.join(" "), actions]);
+    }
     plan.warnings.forEach((words, index) => {
       const kind = (plan.warningKinds || [])[index];
-      const titles = { lean: LINE_LEAN, breaks: LINE_BREAKS, sag: MAY_SAG };
-      const title = titles[kind] || (flat ? MADE_FLAT : ABOUT_WALL);
+      if ((flat && (kind === "backing" || index === 0)) || (kind === "joined" && facts.joined?.length)) return;
+      if (kind === "partial" && missing.length) return;
+      if (kind === "omitted" && facts.left_out?.length) {
+        found.push([`${count(facts.left_out.length, "edge piece")} left out`,
+          "These pieces are too small or uneven to print. Adjust the tile size or outline."]);
+        return;
+      }
+      if (kind === "corner" && facts.level_tops) return;
+      if (kind === "level" && facts.level_tops) {
+        const tops = facts.level_tops;
+        found.push(["Wider gaps at corners", `Printing level tops on ${count(tops.count, "tile")} `
+          + `adds up to ${length(tops.gap_fired, 1)} to a corner gap.`]);
+        return;
+      }
+      const titles = { lean: LINE_LEAN, breaks: LINE_BREAKS, sag: MAY_SAG, partial: "Some tiles have flat backs",
+        omitted: "Pieces left out", corner: "Trimmed corners", level: "Wider gaps at corners" };
+      const title = titles[kind] || "Wall layout";
       found.push([title, words]);
     });
     if (plan.eased && plan.eased.most_mm > 0.5) {
@@ -5007,17 +5111,13 @@
         + `can lean, so those edges print as slopes, up to ${length(plan.eased.most_mm, 1)} from the `
         + "sculpture. A shallower relief keeps more of its edges."]);
     }
-    // Only a tile built with a hook on its back has one to fire too small.
-    if (HANGERS.includes(built) && job.shrinkage_percent === 0) {
-      found.push(["Shrinkage is 0", MARKUP.caution]);
-    }
     if (relief.kind === "mesh" && relief.flat_back === false) {
       found.push(["No flat back", NO_FLAT_BACK]);
     }
     return found;
   }
 
-  function warningItem([title, words]) {
+  function warningItem([title, words, actions = []]) {
     const item = document.createElement("article");
     item.className = "warning-item tess-warning";
     item.dataset.severity = "warning";
@@ -5027,6 +5127,20 @@
     const body = document.createElement("div");
     body.className = "warning-row-body";
     body.append(line("strong", title), line("p", words));
+    if (actions.length) {
+      const links = document.createElement("div");
+      links.className = "tess-warning-actions";
+      for (const [action, label, pressed] of actions) {
+        const button = line("button", label);
+        button.type = "button";
+        button.className = "wall-link";
+        button.dataset.fix = action;
+        if (pressed !== undefined) button.setAttribute("aria-pressed", String(pressed));
+        button.addEventListener("click", () => warningAction(action));
+        links.append(button);
+      }
+      body.append(links);
+    }
     item.append(mark, body);
     return item;
   }
@@ -5092,7 +5206,7 @@
     say("#tessFileSummary", named);
     let onWall = "";
     if (facts) {
-      onWall = `${size(facts.wall_fired)} on the wall`;
+      onWall = `${size(facts.wall_fired, 1)} on the wall`;
       // A blank relief has no sculpture to give a depth for.
       if (!blank) onWall += ` · relief ${length(facts.relief_depth_fired)} deep`;
     }
@@ -5222,8 +5336,8 @@
       say("#tessStatTiles", facts.tiles.toLocaleString("en-US")
         + (leftOutCount(facts) ? ` (${leftOutCount(facts)} left out)` : ""));
       say("#tessStatLayers", facts.layers.toLocaleString("en-US"));
-      say("#tessStatWallFired", size(facts.wall_fired));
-      say("#tessStatWallPrinted", size(facts.wall_printed));
+      say("#tessStatWallFired", size(facts.wall_fired, 1));
+      say("#tessStatWallPrinted", size(facts.wall_printed, 1));
       say("#tessStatTileFired", size(facts.tile_fired));
       say("#tessStatTilePrinted", size(facts.tile_printed));
       say("#tessStatRelief", length(facts.relief_depth_fired));
@@ -5308,6 +5422,13 @@
     const sagging = sagOf(S.plan, tile);
     say("#tessTileSag", sagging ? sagging.says : "");
     hide("#tessTileSag", !sagging);
+    const support = tile && !left ? S.plan?.backing : null;
+    const backingNote = support?.missing?.includes(tile.name)
+      ? "No groove on this tile. It needs separate support."
+      : support?.partial?.includes(tile.name)
+        ? "The rail passes through this tile. Its short hook needs extra support." : "";
+    say("#tessTileBacking", backingNote);
+    hide("#tessTileBacking", !backingNote);
     // A tile that shares its print file says so (requested 2026-12-08).
     const group = tile && !left && layNow() ? groupOf(S.plan, tile.name) : null;
     let grouped = "";
@@ -5332,6 +5453,10 @@
     hide("#tessWarningSection", !found.length);
     say("#tessWarningBadge", String(found.length));
     list("#tessWarningList", found, warningItem);
+    const joined = wall && facts.joined?.length && plan.warningKinds.includes("joined") && facts.joined.length;
+    say("#tessJoinedNote", joined ? `${count(joined, "small edge piece")} `
+      + (joined === 1 ? "prints with its neighbor." : "print with neighboring tiles.") : "");
+    hide("#tessJoinedNote", !joined);
 
     // One rail carries a row, so the list has one line a row, bottom row first.
     // Tiles in steps each hang on a short rail of their own (requested
@@ -5434,6 +5559,8 @@
       if (enlarged) zoomTo(zoom.scale, [0, 0]);
     }
     markTiles();
+    const support = $("#tessWallGrid .tess-tile-support");
+    if (support) support.setAttribute("visibility", showBacking ? "visible" : "hidden");
     drawGrowPoint();
     drawTurns();
     showLayerHint();
@@ -5570,15 +5697,25 @@
     const dragging = pointDrag || shapeDrag;
     const live = dragging && dragging.live ? dragging.live : null;
     if (live && live.tiles.length) {
-      const d = live.tiles.map((outline) => outline
-        .map(([u, v], index) => `${index ? "L" : "M"}${at(u)} ${at(tall - v)}`).join("") + "Z").join("");
-      marks.push(shape("path", { class: "tess-grow-live", d }));
-    }
-    if (live && live.cut && live.cut.length) {
-      // Where the tiles are laid smaller and cut to fit, a lighter tone.
-      const d = live.cut.map((outline) => outline
-        .map(([u, v], index) => `${index ? "L" : "M"}${at(u)} ${at(tall - v)}`).join("") + "Z").join("");
-      marks.push(shape("path", { class: "tess-grow-live-cut", d }));
+      const lines = shape("g", {});
+      lines.append(shape("path", { class: "tess-grow-live", d: partsPath(live.tiles, tall) }));
+      if (live.cut?.length) {
+        lines.append(shape("path", { class: "tess-grow-live-cut", d: partsPath(live.cut, tall) }));
+      }
+      if (plan.outline || plan.holes?.length) {
+        // Only the preview grid is clipped. Keep the dot and Reach draggable
+        // even when they cross an opening or extend beyond the outline.
+        const mask = shape("mask", { id: "tessGrowMask", maskUnits: "userSpaceOnUse",
+          x: 0, y: 0, width: wide, height: tall });
+        const edge = plan.outline ? partsPath(plan.outline.parts, tall) : `M0 0H${at(wide)}V${at(tall)}H0Z`;
+        mask.append(shape("path", { fill: "white", d: edge }));
+        for (const hole of plan.holes || []) {
+          mask.append(shape("path", { fill: "black", d: partsPath([hole.points_mm], tall) }));
+        }
+        marks.push(mask);
+        lines.setAttribute("mask", "url(#tessGrowMask)");
+      }
+      marks.push(lines);
     }
     const sizes = inSteps(S.job) ? stepsCount(plan) : 1;
     const smooth = inSmooth(S.job);
@@ -7594,6 +7731,8 @@
     // The openings, and each tile left out dashed and still picked
     // (requested 2026-12-08).
     drawing.append(...openingsOver(plan, tall));
+    const support = backingTiles(plan).map((tile) => outlinePath(tile, tall)).join("");
+    if (support) drawing.append(shape("path", { class: "tess-tile-support", d: support }));
     const sagging = plan.sag.map((tile) => shapedTile(plan, tile)).filter(Boolean)
       .map((tile) => outlinePath(tile, tall)).join("");
     if (sagging) drawing.append(shape("path", { class: "tess-tile-sag", d: sagging }));
@@ -8478,6 +8617,8 @@
       test_bar: copyOf(bar),
       weave: mesh.wallSnapshot(),
     };
+    // Keep walls that don't need a fitted Smooth grid readable in older apps.
+    if (settings.job.tile_sizes !== "smooth" || !settings.job.smooth_fit) delete settings.job.smooth_fit;
     // A wall that uses a wave setting added after 0.25.4 is the next version
     // (requested 2026-12-10), so an older Clayline refuses it as newer.
     const codec = window.ClaylineProjectFile;
@@ -10725,14 +10866,15 @@
   function relive(drag) {
     const plan = S.plan;
     if (!plan || !plan.facts) return;
-    // The page lays the whole grid, not the outline's cut: on a wall an
-    // outline cuts, the tiles and their count wait for the plan.
-    if ((S.job.outline || "rectangle") !== "rectangle") {
-      drag.live = null;
-      return;
-    }
     const grid = inSteps(S.job) ? stepsBig(plan) : smoothGrid(plan);
-    drag.live = liveTiles(S.job, plan.facts.wall_fired, stepsCount(plan), grid);
+    // Drag on the exact pitch the planner chose, until it refits on release.
+    const job = S.job.smooth_fit && S.job.smallest_mm == null && plan.facts.smallest_fired > 0
+      ? { ...S.job, smallest_mm: plan.facts.smallest_fired } : S.job;
+    drag.live = liveTiles(job, plan.facts.wall_fired, stepsCount(plan), grid);
+    if (drag.live && !drag.live.over && (plan.outline || plan.holes?.length || gapTilesOf(plan).length)) {
+      // Edge pieces can split or join once the planner has cut the grid.
+      drag.live.words = "Release to fit the edge tiles and update the count.";
+    }
   }
 
   // The distance from a spot on the wall, fired mm, out to a closed line it
@@ -11343,6 +11485,7 @@
       $(selector).addEventListener("input", () => settingTyped(selector, key, false));
       $(selector).addEventListener("change", () => settingTyped(selector, key, true));
     });
+    $("#tessCheckShrinkage").addEventListener("click", () => warningAction("shrinkage"));
     $("#tessWallHeight").addEventListener("input", () => heightTyped(false));
     $("#tessWallHeight").addEventListener("change", () => heightTyped(true));
     // Stands out at most: blank is as the Weaves and Images ask.
@@ -11561,6 +11704,7 @@
         heldLayout = remaining;
       }
       S.job.tile_sizes = radio.value;
+      S.job.smooth_fit = radio.value === "smooth";
       if (radio.value === "same") {
         S.job.grow_fields = null;
         S.job.sizes = null;
@@ -11597,6 +11741,7 @@
     $("#tessResetButton").addEventListener("click", () => {
       heldLayout = {};
       S.job = { ...S.start };
+      if (isBlank()) S.blankHeight = blankHeight(S.job.wall_width_mm);
       S.outlineFor = null;
       S.outlinePicked = null;
       S.outlineNote = "";
@@ -12116,7 +12261,7 @@
   // Retain choices made unavailable by a shape only for this wall's edit
   // history. Nothing dormant enters a request, project, estimate or print.
   let heldLayout = {};
-  const sizeKeys = ["tile_sizes", "grow_fields", "sizes", "smallest_mm"];
+  const sizeKeys = ["tile_sizes", "grow_fields", "sizes", "smallest_mm", "smooth_fit"];
   const canSize = (job, mode) => mode === "steps" ? grades(job) : mode === "smooth" ? smooths(job) : true;
   const automaticRows = (job) => triangles(job) || Boolean(SHAPE_EDGES[job.shape]);
 
@@ -12160,7 +12305,7 @@
       delete held.sizing;
     } else if (!canSize(job, job.tile_sizes)) {
       held.sizing = Object.fromEntries(sizeKeys.map((key) => [key, job[key]]));
-      Object.assign(job, { tile_sizes: "same", grow_fields: null, sizes: null, smallest_mm: null });
+      Object.assign(job, { tile_sizes: "same", grow_fields: null, sizes: null, smallest_mm: null, smooth_fit: false });
     }
     if (S.job.tile_sizes !== job.tile_sizes) {
       const places = placesOf(held.sizing || job).length;
@@ -12250,20 +12395,6 @@
     clearSelection,
     look: pickLook,
     commit: () => recordStep(true),
-    example(shape = "rectangle") {
-      if (S.relief || S.reading || S.saving) return;
-      recordStep(true);
-      wallArrives(null);
-      const hex = shape === "hexagon";
-      // A fresh example uses the same printer and its own surface.
-      S.job = { ...S.start, shape: hex ? "hexagon" : "rectangle", columns: 4,
-        design: "flat", stand_on: "left", wall_width_mm: hex ? 356 : 240 };
-      clearWallArtwork();
-      startBlank(hex ? 238 : 180);
-      showAll();
-      askSoon(true);
-      recordStep(true);
-    },
     countLayers(choice, kind = "weaves") {
       const radio = $('input[name="' + TERM_LAYS[kind].skipName + '"][value="' + choice + '"]');
       if (radio && !radio.disabled) radio.click();

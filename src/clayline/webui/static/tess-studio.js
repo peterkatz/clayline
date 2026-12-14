@@ -538,11 +538,6 @@
     clear.title = "Clear tile selection";
     clear.setAttribute("aria-label", clear.title);
     clear.dataset.wall = "deselect";
-    const link = add(find(".tess-inspection"), "div", "wallQuickFix");
-    el("tessWarningSection").after(link);
-    link.innerHTML =
-      button("back", "Review backing " + icon(art.next, 15), "wall-link") +
-      button("layout", "Adjust tile size " + icon(art.next, 15), "wall-link");
     const details = add(
       find(".tess-inspection"),
       "details",
@@ -604,15 +599,6 @@
       "Choose a blank wall or bring in a relief, image or saved project.";
     const actions = empty.querySelector(".empty-actions");
     actions.prepend(el("tessEmptyBlankButton"));
-    const example = add(
-      empty,
-      "button",
-      "wallTryHex",
-      "Try a hexagon wall " + icon(art.arrow, 16),
-      "wall-link",
-    );
-    example.title = "Start with 13 plain tiles";
-    example.dataset.wall = "hexExample";
     const artCanvas = add(empty, "canvas", "wallStudy");
     artCanvas.setAttribute("aria-hidden", "true");
     empty.prepend(artCanvas);
@@ -867,7 +853,6 @@
     hide("wallSupportsNote", !el("tessSupports").disabled || s.design === "line" || !s.patternOn);
     hide("wallRails", el("tessRailSection").hidden);
     hide("wallSummary", !s.ready);
-    hide("wallQuickFix", el("tessDesignMadeFlat").hidden || !s.ready);
     hide("wallOwnership", !selected);
     set(
       "wallOwnership",
@@ -901,7 +886,7 @@
     set(
       "wallBackStatus",
       madeFlat
-        ? "Flat for now"
+        ? "Flat · " + s.design + " won’t fit"
         : { flat: "Flat", cleat: "Cleat", ledge: "Ledge", line: "One line" }[s.design] || "",
     );
     const count = patterns.entries.filter(
@@ -1005,13 +990,6 @@
         window.dispatchEvent(new Event("resize"));
         break;
       }
-      case "hexExample":
-        if (!wall.studio().source) {
-          wall.example("hexagon");
-          wall.look("3d");
-          go("tiles");
-        }
-        break;
       case "outline":
         wall.look("outline");
         break;

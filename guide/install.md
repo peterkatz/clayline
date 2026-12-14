@@ -32,9 +32,8 @@ Coming from a version before 0.16.0, update by hand this one time:
 
 Your saved projects and source files stay where you saved them. Open a project to bring back its design and settings. Images and effect fades are available in Clayline 0.10.0 and later. Supports are available in 0.14.0 and later; use the current version when opening a project or print file that contains them.
 
-Version **0.27.0** adds [Shape Maker](weave.md#shape-maker), dedicated
-[weave and image editors](weave.md#surface-editors) and
-[per-tile surfaces](tessellations.md#one-tile).
+Version **0.27.1** improves [tile sizing](tessellations.md#05-tile-sizes)
+and [cleat grooves at curved edges](tessellations.md#06-tile-design).
 See [What’s new](whats-new.md) for the full list.
 
 ## The studio at a glance

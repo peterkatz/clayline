@@ -412,6 +412,56 @@ def test_oval_trims_the_groove_and_face_at_the_same_edge(tmp_path: Path, design:
             assert lip[0] == 0
 
 
+@pytest.mark.parametrize(("shape", "rows"), [("fish_scale", 6), ("fish_scale", 7), ("hexagon", 5)])
+def test_oval_edge_grooves_leave_the_rail_clear(tmp_path: Path, shape: str, rows: int) -> None:
+    """Look through each cut end, including the hook that stops before the wood."""
+    body = {
+        "blank": {"height_mm": 609.6},
+        "job": {
+            "wall_width_mm": 914.4,
+            "columns": 6,
+            "rows": rows,
+            "shape": shape,
+            "coil_mm": 4.125,
+            "layer_mm": 1.2375,
+            "outline": "oval",
+            "design": "cleat",
+        },
+    }
+    answers = _asked(tw.Tessellations(), {"oval": body})
+    answer = answers["oval"]
+    pieces = answer["rail"]["pieces"]
+    assert len(pieces) == rows
+    assert pieces[rows // 2]["width_mm"] > 885
+    assert all(2 * r["left_mm"] + r["width_mm"] == pytest.approx(914.4, abs=3) for r in pieces)
+    probes = {}
+    for at, tile in enumerate(answer["tiles"]):
+        if "back_sections_mm" not in tile:
+            continue
+        rail = pieces[tile["row"]]
+        left = max(rail["left_mm"], tile["x_mm"])
+        right = min(rail["left_mm"] + rail["width_mm"], tile["x_mm"] + tile["w_mm"])
+        probes[at] = [
+            [x, rail["top_mm"] - below]
+            for x in np.linspace(left + 0.25, right - 0.25, 5)
+            for below in (4, 15, 29, 37.9)
+        ]
+    assert len(probes) >= 10
+    (tmp_path / "answers.json").write_text(json.dumps(answers))
+    (tmp_path / "probes.json").write_text(json.dumps({"oval": probes}))
+    drawn = _node(
+        _DRAW,
+        str(STATIC / "tess-view3d.js"),
+        str(tmp_path / "answers.json"),
+        str(tmp_path / "probes.json"),
+    )["oval"]
+    for tile, solid in zip(answer["tiles"], drawn["tiles"], strict=True):
+        assert solid["open"] == solid["flat"] == solid["backward"] == 0, tile["name"]
+        assert solid["faceArea"] == pytest.approx(abs(_area(tile["outline_mm"])), abs=0.01)
+        for hits in solid["alone"]:
+            assert len(hits) >= 2 and hits[-2] >= 19 - 1e-4, (tile["name"], hits)
+
+
 # ---------------------------------------------------------------------------
 # Each grooved piece's print file.
 

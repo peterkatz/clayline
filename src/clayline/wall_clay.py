@@ -526,7 +526,7 @@ class ClayCounter:
             # of a tile that changes size smoothly on an upright edge
             # (requested 2026-12-07).  A batch is one outline on one edge, so
             # one back serves it.
-            back = level_backs(plan, tiles[0], low, high)
+            back = level_backs(plan, tiles[0], low, high, levels)
         across = coil * (1.0 - settings.overlap)
         flow = np.ones_like(eased)
         sampled = False

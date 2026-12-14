@@ -2,6 +2,24 @@
 
 What changed in each release of Clayline, newest first. Dates are release dates.
 
+## 0.27.1 — 2026-12-14
+
+### Fit the rail to the edges
+
+- A curved edge can trim the end of a hook while leaving room for the rail. Clayline now keeps the groove where the rail fits, lines it up with its neighbors and shows the cut in the 3D back view.
+- Choose **Show tiles** to find pieces that need extra support. Select one to see whether it has a short hook or no groove. When a different row count fits the rail, you can apply it directly from the warning.
+- New blank walls start at **914.4 × 609.6 mm** (36 × 24 inches). Saved wall dimensions stay as you set them.
+
+### See the change in tile size
+
+- **Tiles → Size variation → Smooth** now checks a range of tile sizes against the outline and coil width. Drag a dot or its dashed circle to see the grid move inside the outline. Release to see the final cuts and tile count.
+- Older walls keep their original sizing. Click **Auto** beside **Target minimum** to fit them again, or type your own width.
+
+### Start with your own work
+
+- Mesh Mode opens with the tools for creating or importing a form. **Sway** stays in the Weaves editor with the other starting points.
+- Switching between a wall and a form preserves each one's fade settings.
+
 ## 0.27.0 — 2026-12-13
 
 ### Start with a shape

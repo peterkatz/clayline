@@ -146,7 +146,10 @@
           }
           // A tile at risk stays red even while it is selected.
           outgoingLight = stoneware(l);
-          if (tileMark > 1.5) {
+          if (tileMark > 3.5) {
+            vec3 teal = vec3(.015+.075*l,.13+.36*l,.125+.335*l);
+            outgoingLight = tileMark>4.5 ? teal+vec3(.09,.13,.13) : teal;
+          } else if (tileMark > 1.5) {
             vec3 red = vec3(.51+.52*l, .038+.24*l, .026+.19*l);
             outgoingLight = tileMark>2.5 ? red+vec3(.12,.095,.05) : red;
           } else if (tileMark>.5) {

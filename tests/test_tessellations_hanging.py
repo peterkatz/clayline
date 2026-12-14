@@ -436,9 +436,8 @@ def test_shapes_hung_by_their_band_lay_the_groove_as_far_as_it_reaches(shape: st
     # Hexagons and fish scales cut by an outline go through the same rule:
     # a piece hangs by as much of the groove as its layers reach, and a short
     # hook is named for adhesive.  Each row's rail stops short of the outline
-    # too, so none runs behind a part tile with a flat back.  A piece whose
-    # layers lose only the hook prints as close to the clay below as a whole
-    # tile of the wall does.
+    # too, so none runs behind a part tile with a flat back. At a corner
+    # the lip, hook or both can run out. Check each type against the coil below.
     import shapely
     from test_tessellations_risk import furthest_from_the_coil_below
 
@@ -452,7 +451,9 @@ def test_shapes_hung_by_their_band_lay_the_groove_as_far_as_it_reaches(shape: st
         for tile in plan.tiles
         if tile.cut_from is not None and wo.piece_groove(plan, tile) is None
     ]
-    assert flat_backed
+    # At this size the rail can now continue into every cut end. The
+    # narrower six-row example below still has two pieces outside the wood.
+    assert not flat_backed
     for row, (top, spans) in enumerate(
         zip(rail["top_edges_fired"], rail["runs_fired"], strict=True)
     ):
@@ -477,14 +478,69 @@ def test_shapes_hung_by_their_band_lay_the_groove_as_far_as_it_reaches(shape: st
     assert shorts and rail["short_hooks"] == [tile.name for tile in shorts]
     look = rt.wall_look(plan)
     sheet = rt.tile_sheet_html(plan, look, b"")
-    adhesive = sheet[: sheet.index("dab of adhesive")].rsplit("<p>", 1)[1]
-    assert all(tile.name in adhesive for tile in shorts)
+    shortened = sheet.split("The outline shortens the grooves on ", 1)[1].split("</p>", 1)[0]
+    assert all(tile.name in shortened for tile in shorts)
     limit = tile_sag.sag_limit(plan.job.coil_mm, None)
-    hook_only = [tile for tile in shorts if runs_out(plan, tile) == (False, True)]
-    assert hook_only
-    made, warnings, _support = print_file(plan, hook_only[0])
-    assert furthest_from_the_coil_below(made) < limit, hook_only[0].name
-    assert warnings == 0, hook_only[0].name
+    by_cut = {runs_out(plan, tile): tile for tile in shorts}
+    assert any(hook for _lip, hook in by_cut) and any(lip for lip, _hook in by_cut)
+    for piece in by_cut.values():
+        made, warnings, _support = print_file(plan, piece)
+        assert furthest_from_the_coil_below(made) < limit, piece.name
+        assert warnings == 0, piece.name
+
+
+def test_oval_fish_scales_keep_clearance_past_the_last_full_hook() -> None:
+    from test_tessellations_risk import furthest_from_the_coil_below
+
+    from clayline import tile_sag
+
+    plan = wall(
+        2 / 3,
+        wall_width_mm=914.4,
+        rows=6,
+        outline="oval",
+        shape="fish_scale",
+        coil_mm=4.125,
+        layer_mm=1.2375,
+    )
+    rail = rt.wall_facts(plan)["rail"]
+    assert len(plan.tiles) == 33 and len(kept(plan)) == 31
+    assert rail["no_groove"] == ["r02c01", "r02c07"]
+    assert rail["partial_support"] == ["r01c02", "r01c05", "r06c03", "r06c05"]
+    assert all(len(spans) == 1 for spans in rail["runs_fired"])
+    ((start, length),) = rail["runs_fired"][2]
+    assert 0 < start < 10 and 895 < length < 898
+    assert 2 * start + length == pytest.approx(plan.wall_w)
+    for tile in plan.tiles:
+        if tile.name not in ("r03c01", "r03c06"):
+            continue
+        assert tile.edge_channel and tile.edge_channel.supported
+        assert tile.edge_channel.taper_at is not None
+        made, warnings, _support = print_file(plan, tile)
+        assert warnings == 0
+        assert furthest_from_the_coil_below(made) < tile_sag.sag_limit(plan.job.coil_mm, None)
+    sheet = rt.tile_sheet_html(plan, rt.wall_look(plan), b"")
+    assert "Provide separate support for r01c02, r01c05, r06c03 and r06c05" in sheet
+
+
+def test_joined_edge_pieces_keep_one_balanced_run_on_each_row() -> None:
+    plan = wall(
+        2 / 3,
+        wall_width_mm=914.4,
+        rows=7,
+        outline="oval",
+        shape="fish_scale",
+        coil_mm=4.125,
+        layer_mm=1.2375,
+    )
+    rail = rt.wall_facts(plan)["rail"]
+    assert len(plan.tiles) == 35
+    assert rail["no_groove"] == ["r01c02", "r01c05"]
+    for spans in rail["runs_fired"]:
+        ((start, length),) = spans
+        assert 2 * start + length == pytest.approx(plan.wall_w, abs=1.0)
+    bottom = {t.name: t.edge for t in plan.tiles if t.row == 0}
+    assert bottom["r01c03"] == "right" and bottom["r01c04"] == "left"
 
 
 def test_the_3d_view_draws_each_rows_rail_cut_short_of_the_outline() -> None:
@@ -901,6 +957,5 @@ def test_the_page_has_up_the_tile_beside_the_rail_with_the_reason_under_it() -> 
     assert again["chip"] == "auto" and again["sent"] is None
     assert again["up"] == pytest.approx(auto["up"])
     hexagon = out["hexagon"]
-    assert hexagon["shown"] and not hexagon["usable"]
-    assert "band their layers share" in hexagon["title"]
+    assert not hexagon["shown"] and not hexagon["usable"]
     assert not out["flat"]["shown"]

@@ -1668,6 +1668,8 @@ def predicted_groups(plan: Any) -> list[list[str]]:
             round(u, 4),
             round(v, 4),
             seat(tile.row),
+            tile.rail_shift,
+            tile.edge_channel,
             relief_of(left, bottom, width, height),
         )
         found.setdefault(key, []).append(tile.name)
