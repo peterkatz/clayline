@@ -1,195 +1,239 @@
 # Draw in Clay
 
-From a line drawing to a printed tile or open lacework. This is the mode Clayline opens in.
+A line on the screen becomes a coil of clay. Print the drawing once for a single layer, or repeat it to build up a tile.
 
-![Draw in Clay after slicing the gallery's Petal flower: the workflow on the left, the plan in the middle, Before you print on the right](images/petal-flower-sliced.png)
+## Make the flower tile {#flower-tile}
+
+1. Choose **Draw in Clay → 02 Design → Browse the gallery**.
+2. Open **Hand-Tile Tracings** and select **petal-flower.svg**.
+3. In **03 Passes**, leave the count at **1** for the first preview.
+4. Click **Slice job**. Switch to **3D toolpath** and press Play to follow the nozzle.
+
+![The Petal flower drawing in the centre of the bed after slicing](images/petal-flower-sliced.png)
+
+Now change **Passes** to **3** and slice again. Look at the edge of the tile in 3D to see how the layers stack.
 
 <div class="cl-pair" markdown>
 
 <figure markdown>
 
-![The Petal flower tile fresh off the printer: a rosette inside a border of rings](images/prints/rosette-tile-greenware.jpg)
+![A freshly printed flower tile with a border of clay rings](images/prints/rosette-tile-greenware.jpg)
 
-<figcaption>That drawing fresh off the printer: Petal flower, from the gallery's Hand-Tile Tracings folder, built up in stacked passes.</figcaption>
+<figcaption>The flower tile fresh off the printer</figcaption>
 </figure>
 
 <figure markdown>
 
-![The same drawing after glaze firing, a red rosette inside pale rings](images/prints/rosette-tile-glazed.jpg)
+![The same tile with a red flower and pale rings after glaze firing](images/prints/rosette-tile-glazed.jpg)
 
-<figcaption>The same tile after glaze firing. Every line in the drawing became one coil of clay.</figcaption>
+<figcaption>The same tile after glazing and firing</figcaption>
 </figure>
 
 </div>
 
 ## How Clayline reads a drawing
 
-Every line you give Clayline becomes the centre of a coil of clay. That one idea decides how to draw:
+The nozzle follows the centre of each line. A thick stroke and a hairline print the same width. The width comes from the nozzle and the clay.
 
-- **Lines print as you drew them, and shapes become lines.** A filled shape, text or a traced logo gets lines made from what it shows when you add it, and you see them before anything prints. **Use original** on its pass puts your file back. To fill an area with coil, draw its outline and use **Fill** in Draw (below): Clayline lays the fill lines for you.
-- **Line weight doesn't matter.** A hairline and a fat stroke print the same coil. The coil width comes from the nozzle, not the drawing.
-- **Draw in millimetres, at real size.** The gallery tiles are 152.4 mm square. You can resize a design after loading it, but drawing at real size keeps you honest about what the nozzle can do.
-- **Touching shapes join.** Where two lines meet, or two closed rings touch, Clayline prints straight through the joint as one stroke. Draw joins as real overlaps or gaps under about 0.8 mm. A gap of exactly 1 mm sits right on the edge of the join tolerance and may go either way.
-- **Don't leave a loop floating.** A ring that touches nothing is a separate piece after firing.
-- **Keep curves gentle.** A curve tighter than about twice the nozzle opening smears into a blob. Keep a few millimetres clear of the bed edge.
-
-You can draw in any vector app and save as SVG, or draw straight onto the bed in Clayline.
+- **Draw at the size you plan to print.** Use millimetres when exporting an SVG. You can resize it later in **03 Passes**.
+- **Connect the parts you want to keep together.** A loose ring will be a separate piece. Overlap line ends or check the distance in **05 Path → Join ends that nearly touch**.
+- **Leave room for the nozzle.** As a starting point, make bends at least twice the nozzle opening and leave a few millimetres around the edge of the bed.
+- **Check solid areas.** Clayline can make lines from filled shapes and lettering in an SVG. If you want to pack the interior with clay, draw the outline and use **Fill**.
 
 ### Drawing inside Clayline
 
-Press **New drawing** under 02 Design, or **Start a drawing** in the empty preview. The bed becomes a drawing surface at coil width.
+Choose **02 Design → New drawing** or **Start a drawing** in the empty preview.
 
-- Tap a point, then the next, for a straight line that keeps chaining. **Enter** or **Esc** ends the line; tap the first point to close a loop.
-- Drag on empty bed to draw freehand. It settles into editable points when you let go.
-- Pull any line and it bends into an arc under your cursor. Drag a point to move it; **Option-click** a line to add a point; **Delete** removes what's under the cursor.
-- **Rings**, **Box**, and **Polygon** drag a shape onto the bed. **Shape & repeat** opens mirroring, repeats, and corner rounding.
-- **Hold Space to move or resize a whole shape.** While you drag a ring, box, or polygon out, hold Space: the shape keeps the size it has and follows your cursor, so you can put it where you want it. Let Space go and you're sizing again, and the whole thing is still one step to undo. Hold Space over anything already on the bed and a frame appears around it with a grip at each corner. Drag inside the frame to move it, drag a corner to resize it. A ring stays a circle and a polygon stays even-sided however you pull; hold shift to keep a box or a line at its proportions. A bend you pulled into a line is still that bend afterwards. Space over empty bed drags the view, as it always has.
-- **Fill** lays coil inside a closed area, the way a cup bottom is filled, so you don't have to draw every line yourself. Pick **Concentric** or **Straight rows** from the **Fill** button and click inside the area, or rest the pointer in it and press **F**: Concentric, then Straight rows, then empty. An area counts as closed whenever lines wall it in, including the pockets where a line crosses itself. If it isn't closed, Clayline says so and rings the open ends.
-    - **Concentric** follows the area's own edge inward as one connected coil: a round area fills with rings, a triangle with nested triangles.
-    - **Straight rows** lay back and forth as one coil where the shape allows. On stacked passes the rows cross, like a cup bottom.
-    - While you draw, a filled area is only shaded: hatching for Straight rows, nested outlines for Concentric. The real coil appears when you slice.
-    - Move or reshape the lines around a fill and it follows. If you open a gap, the fill waits with a dashed ring and doesn't print until the gap is closed again.
-    - **Delete** over a filled area, or **Clear** from the Fill button, takes the fill out. A fill prints just before the lines of its pass and runs straight into them when they start close by; otherwise the nozzle lifts once.
-- **Reference** places a photo under the drawing to trace. Drag it to move, a corner to resize, the handle above to turn it. It never prints.
+| To do this | Try this |
+| --- | --- |
+| Draw straight lines | Click each corner. Click the first point to close the loop. Press Enter or Esc to finish an open line. |
+| Draw freehand | Drag on the empty bed. Release to edit the points. |
+| Bend a line | Drag the line itself. Drag a point to move it or Option-click a line to add a point. |
+| Remove a point or line | Put the pointer over it and press Delete. |
+| Add a regular shape | Choose **Rings**, **Box** or **Polygon**, then drag on the bed. |
+| Mirror or repeat a shape | Open **Shape & repeat**. You can round corners here too. |
+| Trace a photo | Choose **Reference**. Drag the photo to move it, a corner to resize it or the top handle to rotate it. The photo stays out of the print. |
 
-Nothing plans while you draw. Press **Done**, then **Slice job**.
+#### Move or resize a shape
+
+Hold **Space** over the shape. Drag inside the frame to move it or drag a corner to resize it. Rings stay round and polygons keep equal sides. Hold **Shift** to keep a box or line in proportion.
+
+You can also hold Space while drawing a new shape. Move it into place, then release Space to keep sizing it. Over the empty bed, Space lets you pan the view.
+
+#### Fill a closed area
+
+Choose **Fill** and click inside the area. Or point at it and press **F** to cycle through the two fills and back to empty.
+
+- **Concentric** follows the outline inward. A circle fills with rings and a triangle with smaller triangles.
+- **Straight rows** goes back and forth. On stacked passes, the next layer crosses the previous one.
+
+A pocket formed by crossing lines can hold a fill too. The shading shows which area you chose. Click **Done → Slice job** to see the actual coils.
+
+The fill moves with its outline. If you open a gap, the fill gets a dashed border and won’t print until you close the gap. To remove the fill, point at it and press **Delete** or choose **Fill → Clear**.
+
+Clayline prints the fill before the lines in that pass. When the first line is close enough, the nozzle goes straight into it. Otherwise, it lifts once to move there.
 
 ## The workflow, top to bottom
 
 ### 01 Printer
 
-Choose your printer. **Clay flow** scales how much clay is pushed per millimetre: above 1.00 lays a fatter coil, below it a leaner one. **Start charge** is the push of clay the printer makes over the bed centre before the first line. Leave it blank for the printer's normal amount, type a smaller number, or type 0 to skip it. **Start** chooses how the print begins: from that pile, or with a lead-in ring laid round the piece first. See [Printing](printing.md) for how these work together at the start of a print.
+Choose [your printer](install.md#choose-your-printer). **Clay flow** sets how much clay comes out along each line. Leave **Start charge** blank for the printer’s usual amount. Choose **Start** to change where the first clay lands. [How to use a lead-in ring](printing.md#when-to-use-a-lead-in-ring)
 
 ### 02 Design
 
-Drop one or more SVG files on the box, or click it to choose them. Each file becomes one pass, in the order you add them. The line under the box tells you the file's size and that its placement lives in Passes.
+Drop an SVG into the box or click to open a file. If you add several drawings, each gets its own row in **Passes**. They print in the order you add them.
 
-A file with filled shapes, text or a placed picture gets lines made from what it shows. The middle of the window shows them over a faded copy of your drawing before anything prints. If there is something to know, such as small gaps filling in, its row in Passes says so and offers the next step. **Use original** puts your file back, and your file on disk is never changed.
+Clayline shows any lines it generated over a faded copy of the original. Look at the note in **Passes** for details that were changed or skipped. Choose **Use original** to keep only the original lines. **Make lines again** restores the conversion. The file on your Mac stays unchanged.
 
-**Browse the gallery** opens the example drawings that come with Clayline: 98 tiles sorted into folders by tradition, from Celtic knots and Japanese waves to Victorian ornament and a small zoo. They're the quickest way to see what the printer does with different kinds of line before you draw your own, and every one of them is yours to resize, repeat, and print. **File → Open from Gallery…** goes to the same place.
+**Browse the gallery** and **File → Open from Gallery…** both open the 98 example drawings. The regular file picker remembers the last folder you used.
+
+<div class="cl-gallery" markdown>
+
+![Celtic triquetra](assets/gallery/celtic-triquetra.svg)
+
+![Rosette](assets/gallery/rosette.svg)
+
+![Flower of life](assets/gallery/flower-of-life.svg)
+
+![Alhambra lattice](assets/gallery/alhambra-lattice.svg)
+
+![Petal flower](assets/gallery/petal-flower-155mm.svg)
+
+![Moorish lattice](assets/gallery/moorish-lattice.svg)
+
+</div>
 
 <figure class="cl-photo" markdown>
 
-![A wall piece in the shape of a flag, made of dozens of small glazed tiles with rosette, star and lattice drawings](images/prints/tile-flag.jpg)
+![A flag made of small glazed tiles with different patterns](images/prints/tile-flag.jpg)
 
-<figcaption>Dozens of small tiles, each printed from its own drawing, glazed and set into one wall piece.</figcaption>
+<figcaption>Each tile in this flag started as a separate drawing.</figcaption>
 </figure>
-
-Until you've opened a drawing from a folder of your own, choosing files starts in the gallery too. After that it starts in your own folder, wherever you last opened a drawing, and the gallery button always takes you back.
 
 ### 03 Passes
 
-Each row is one pass through a design, and each pass prints once. Pass 1 is the bottom tier; every row after it builds upward.
+The first pass prints on the bed. Each pass after that prints one layer higher, even if it’s a different drawing. For two separate tiles, make two print files.
 
-Each row holds the design's name and **Passes**, which sets how many times the design prints, one pass on top of the other, which is how a flat drawing becomes a tile with height: type 60 for 60 tiers. A job prints up to 100 passes. **Repeat pass** adds the same design as a row of its own just above, to move or turn separately. **Edit drawing** opens it on the bed, and **Save SVG…** writes that one pass back out as a drawing file. Drag the grip at the left of a row, or use the arrows, to change the print order: earlier rows print first.
+- **Passes** repeats the drawing in that row. For example, a row with 3 passes followed by a row with 2 makes 5 layers. A job can have up to 100 passes.
+- **Repeat pass** adds a separate copy you can move or turn independently.
+- Drag the grip on the left or use the arrows to change the order.
+- **Edit drawing** opens the drawing on the bed. **Save SVG…** saves that drawing on its own.
+- **Pause between passes** adds a wait after every pass except the last. Enter the number of seconds.
 
-Passes are always tiers. Even when two rows hold different designs, the second prints one layer height above the first, so a job with three rows finishes three layers tall. To print two separate tiles, slice them as two jobs.
+![The Petal flower drawing positioned on the bed before slicing](images/petal-flower-loaded.png)
 
-Once designs are loaded, a **Bed map** shows where every pass sits on the printer bed and whether it fits, checked live before you slice. Click a shape, or its row, and a box under the map sizes and places it: drag the shape to move it, the circle to turn it, the square to resize, or type the numbers.
+Select the drawing on the **Bed map** or click its row. Drag the drawing to move it, the circle to rotate it or the square to resize it. Check that the whole drawing fits on the bed.
 
-| Setting | What it does |
-|---|---|
-| **Width**, **Height** | The shape's size. Type one and the other follows, so it keeps its proportions. A single straight line has just **Size**. |
-| **Left/right**, **Front/back** | How far the shape sits from the middle of the bed. Above 0 is to the right, or toward the back. |
-| **Turn** | How far the shape is turned, in degrees. |
-| **Re-center** | Puts the shape back on the middle of the bed. |
- **Pause between passes** adds a timed pause after every pass except the last, for a look or a canvas change.
-
-![The Petal flower loaded and placed, before slicing](images/petal-flower-loaded.png)
+| Setting | What it changes |
+| --- | --- |
+| **Width**, **Height** | Change either to resize the drawing proportionally. A single straight line has one **Size** setting. |
+| **Left/right**, **Front/back** | Distance from the bed centre. Positive values move right or toward the back. |
+| **Turn** | Angle in degrees. |
+| **Re-center** | Returns the drawing to the middle of the bed. |
 
 ### 04 Layers
 
-This section sets the physical coil and how each pass rises from the bed.
-
-| Setting | What it does |
-|---|---|
-| **Nozzle opening** | The nozzle you actually fitted. The sizes listed come from the chosen printer. The coil width follows it. |
-| **Layer height** | How far the nozzle rises each pass. Starts at 30% of the nozzle (a 5 mm nozzle gives 1.5 mm) and follows the nozzle until you type your own value. Click **AUTO** to follow again. |
-| **Calibrated / Drape** | Calibrated: the nozzle rides at layer height and steps up precisely each pass. Drape: the nozzle rides high above the work and the coil falls onto the canvas. |
-| **Work surface above Z zero** | How high the surface you print on sits above the printer's own zero, if you print on a board, canvas, or slab. Added to every height in the file. 0 means printing straight on the bed. |
-| **First layer height** | The nozzle height for the very first pass only, which sets how hard the first coil is pressed onto the bed. Never changes the spacing of later passes. |
-| **Nozzle height above canvas** | Drape mode only. How high the nozzle rides above the canvas while the coil falls. The verified setup uses 20 mm. |
-| **Raise nozzle each pass** | Drape mode only. How much the nozzle rises after each pass. 0 keeps it fixed while the stack grows up toward it. |
+For stacked tiles, use **Calibrated**. For loose loops like the knot below, choose **Drape**. The nozzle rides higher and the clay falls onto the canvas.
 
 <figure class="cl-photo" markdown>
 
-![The gallery's Endless knot printed in Drape: loose round coils crossing as open lacework](images/prints/endless-knot-draped.jpg)
+![Loops of clay crossing one another in the Endless knot drawing](images/prints/endless-knot-draped.jpg)
 
-<figcaption>Drape, on the gallery's Endless knot: the coil fell from a raised nozzle and kept its round section, crossing itself in open loops.</figcaption>
+<figcaption>The gallery’s Endless knot printed in Drape mode</figcaption>
 </figure>
 
-The readout under these settings tells you what your numbers mean in clay: how much clay goes into each millimetre of line, how much the coil is squashed, how far apart side-by-side lines sit, and how much free coil there is before it squashes. Its last line is a verdict on the squash:
+| Setting | What to enter |
+| --- | --- |
+| **Nozzle opening** | The diameter of the nozzle fitted to the printer. |
+| **Layer height** | The rise between passes. **AUTO** starts at 30% of the nozzle diameter, or 1.5 mm for a 5 mm nozzle. |
+| **Work surface above Z zero** | Height of the top of the board, canvas or slab above the printer’s zero. |
+| **First layer height** | Gap above the work surface on the first pass only. |
+| **Nozzle height above canvas** | In Drape, the height the clay falls from. The example used 20 mm. |
+| **Raise nozzle each pass** | In Drape, how far the nozzle rises between passes. At 0, the piece grows closer to the nozzle. |
 
-- **Welds solidly.** The passes will bond.
-- **Lightly pressed.** Fine for open work, weak for stacked relief.
-- **Barely pressed.** Passes will peel apart as they dry. Lower the layer height, or measure the coil: a real coil is wider than its nozzle.
-- **Pressed very hard.** The nozzle may plough through what it just laid. Raise the layer height.
+Under **Advanced**, choose **Measured** for coil width if you’ve [measured a test line](calibration.md#1-coil-width).
 
-Watch this line whenever you change the nozzle, the layer height, or the coil width.
+#### Check how hard the layers press together
 
-Three switches shape how passes build on each other:
+The readout estimates line spacing and how much each coil flattens. Check it after changing the nozzle, layer height or coil width.
 
-- **Alternate direction each pass** runs every other pass backwards, so any lopsidedness in the flow doesn't pile up on one side. It turns on by itself when you add a second pass.
-- **Seamless spiral** climbs continuously around each closed loop instead of stepping up pass by pass, so a tall form has no seam where layers meet. Needs Calibrated mode and every stroke closed into a loop, and no filled areas.
-- **Settle into valleys** lets the nozzle sink where the design crosses open gaps in earlier passes, laying clay on what is really there instead of bridging air. It only sinks where the nozzle fits.
+| Readout | What to look for |
+| --- | --- |
+| **Welds solidly** | The coils should have enough contact to bond. Check a test print as it dries. |
+| **Lightly pressed** | Good for open work. Check the joins if you’re stacking layers. |
+| **Barely pressed** | The layers may separate. Measure the coil or lower the layer height. |
+| **Pressed very hard** | If the nozzle drags through the clay, try a higher layer height. |
 
-Under **Advanced**, **Measured coil width** is where a calibration result goes: if a laid test line comes out wider or narrower than the nozzle, choose Measured and enter the real width.
+#### Change how the layers stack
+
+- **Alternate direction each pass** reverses every other pass to distribute uneven flow. It turns on when you add a second pass.
+- **Seamless spiral** makes the nozzle rise continuously. It needs **Calibrated**, closed loops and no filled areas.
+- **Settle into valleys** lowers the nozzle into gaps in the previous layer where it fits.
 
 ### 05 Path
 
-How closely the path follows the drawing and joins its lines.
-
-| Setting | What it does |
-|---|---|
-| **Follow curves within** | How closely curves are traced, in millimetres. Under a clay coil anything finer than 0.1 mm is invisible; coarser values make lighter files. |
-| **Join ends that nearly touch** | Line ends within this distance count as the same point, so slightly rough hand-drawn corners still join into one stroke. Starts at 0.25 mm. |
-| **Side-by-side join** | How deeply two coils that run next to each other press into one another, as a percentage of the coil width. 20% of a 5 mm coil is 1 mm. |
-| **Draw touching rings in one stroke** | Where closed rings touch, the stroke hops across the touching point and keeps flowing. A grid of tangent rings prints as one stroke with no travels. |
-| **Protect the thread** | Adds extra clay where the thread starts, finishes, crosses clay, or bridges a gap, by slowing the nozzle there so the extruder keeps its normal pace. Off, +50%, or +100%. |
+| Setting | When to use it |
+| --- | --- |
+| **Follow curves within** | Decrease the distance for a closer fit to the drawing. Increase it for a smaller file. |
+| **Join ends that nearly touch** | Line ends within this distance join into one stroke. The starting value is 0.25 mm. |
+| **Side-by-side join** | Set the overlap between neighbouring coils. A 20% join on a 5 mm coil gives 1 mm of overlap. |
+| **Draw touching rings in one stroke** | Keep the clay flowing where closed rings touch. Check **Travels** after slicing. |
+| **Protect the thread** | Slow the nozzle at starts, ends, crossings and gaps to lay down extra clay. Choose Off, +50% or +100%. |
 
 ### 06 Character
 
-A gentle hand-made rhythm, off by default. **Hand ripple · flow** pulses how much clay flows so the coil swells and thins like a hand-rolled one. **Hand ripple · height** waves the nozzle height for a hand-made surface. **Ripple length** sets how long each wave is.
+To vary the thickness of the line, raise **Hand ripple · flow**. To make the nozzle rise and fall, raise **Hand ripple · height**. **Ripple length** controls the distance between peaks. Both effects start off.
 
 ### Slice job
 
-Builds the toolpath, checks it, and draws both previews. Nothing prints from here. The button tells you which mode and how many passes it's about to build.
+Click **Slice job** to calculate the print path and update both previews. You can still change the drawing and slice again.
 
 ### Saving your project
 
-**Save project…** under 02 Design, or **File → Save Project…** (Command-S), writes the whole job to one file: every pass, the drawing inside it, any photo you placed to trace, and every setting from the nozzle to the hand ripple in the line. **Open project…**, or **File → Open Project…** (Shift-Command-O), brings it all back as you left it, on this Mac or another. If the job was sliced when you saved it, Clayline slices it again so the preview is waiting for you. **File → Open Recent** lists the ten newest projects you opened or saved, and models, drawings and print files you opened; choose one to open it again. Once there are more than ten, **Show All Recent Files…**, just above Clear Menu, lists every file Clayline remembers, with a search. Clear Menu asks first when it would forget more than ten. You can also drop a saved project on the box under 02 Design.
+Choose **File → Save Project…** (Command-S) to keep all the passes, drawings, reference photos and settings in one file. Open it with **File → Open Project…** (Shift-Command-O), drop it into **02 Design** or choose **File → Open Recent**. **Show All Recent Files…** searches beyond the ten most recent items.
 
-A print file is not a project. It holds the finished path for the machine, not the drawings you would go on editing, so keep the project beside it. **File → Export G-code…** (Shift-Command-E) is the one that writes a print file. **File → Export Mesh…** writes the sliced coils themselves as an OBJ, the same object the slice window shows, for a render or another program; it is not a print file either.
+If the project was sliced when you saved it, Clayline recalculates the preview when you open it.
+
+- **File → Export G-code…** (Shift-Command-E) saves the file for the printer.
+- **File → Export Mesh…** saves an OBJ of the sliced coils for another 3D app.
 
 ## Reading the result
 
-![The 3D toolpath of the Petal flower after slicing, with the scrubber below it](images/petal-flower-3d.png)
+![Petal flower in 3D with the playback slider below it](images/petal-flower-3d.png)
 
-**2D plan** shows the bed from above with every pass laid out. **3D toolpath** shows every printed move at its real height; drag to orbit, scroll to zoom. The **Draw / Sliced** switch flips between your editable drawing and the checked path from the last slice.
+Use **2D plan** to check placement. Switch to **3D toolpath** to see the height of each pass. Drag to turn the view and scroll to zoom. **Draw** shows your editable lines. **Sliced** shows the last calculated path.
 
-The **scrubber** under the preview walks through the print move by move. Press play to animate the nozzle, drag the handle to jump anywhere, or use the arrow keys: one move at a time, Shift-arrow for one stroke, Page Up and Page Down for one pass. The readout above it always tells you the move number, where the nozzle is, whether clay is flowing, which pass and which file that move came from. The numbered chips isolate a single pass, which matters in drape mode where every pass shares one nominal height.
+Press Play or drag the slider below the preview. The readout shows the nozzle position, whether clay is flowing, and the source pass and file.
 
-**Before you print**, on the right, is the inspection. Passes, strokes, travels, print time, clay volume, wet weight, and the finished height. **Construction** counts how lines meet: fuse points are the welds that hold a tile together while it dries; laps are where lines run over each other. Trust Construction; question **Warnings**. Anything worth a look is listed there, grouped by cause, and **Show me** jumps the preview to the spot. A design in this guide's screenshots, for example, has two lines running closer than the coil can separate.
+| To inspect | Use |
+| --- | --- |
+| One move at a time | Arrow keys |
+| One stroke at a time | Shift and an arrow key |
+| One pass at a time | Page Up or Page Down |
+| Just one pass | The numbered button for that pass |
+| An exact range of moves | **From** and **To**, counting from 1 |
 
-**Download G-code** saves the checked file. The line under it confirms the file passed Clayline's check and names it, so you can tell files apart later.
+**Before you print** estimates time, wet weight, clay volume and stack height. Under **Construction**, a fuse point is where lines join. A lap is where one line crosses another. Click **Show me** beside a warning to see the location.
+
+When you’re ready, choose **Download G-code**. [Check the start of the print](printing.md#before-you-print) before you transfer the file.
 
 ### Warnings you may see
 
-| Warning | What it means |
-|---|---|
-| **A shape was skipped** | This shape has no line of its own, so it was left out. |
-| **No physical size in the file** | The drawing declared no units, so one drawing unit was taken as one millimetre. Check the size in Passes. |
-| **Lines run too close together** | Two separate lines sit closer than about 60% of the coil width and will smear into one. Space them out or let them touch fully. |
-| **Curve too tight for the nozzle** | A bend sharper than the nozzle can follow cleanly. **Round this corner** in the drawing tools fixes it in one click. |
-| **A line ends in the open** | A free coil end cracks while drying. Close the loop or anchor the end on another line. |
-| **Line crosses over another** | The clay stacks double height there, and in Calibrated mode the nozzle can strike it on a later pass. In Drape mode the coil simply drapes over, and this is only noted. |
-| **Outside the printable area** | Part of the job falls off the bed. The Bed map shows where. |
-| **Line above open space** | A line sits over a gap in the tier below it. Settle into valleys can help. |
-| **A fill is waiting** | The area this fill was set in isn't closed any more, so it was left out. Close the gap and it comes back. |
-| **Area too narrow to fill** | There isn't room for a fill coil inside the line. It prints empty. |
-| **An area prints empty** | The fill couldn't be laid without running outside its area or over coil already laid. Try the other pattern, or split the area with a line. |
-| **A fill was too short to print** / **A fill will print thin** | A very small area gives a coil too short for the printer to get going. Make the area bigger or leave it empty. |
+| Message | What to check |
+| --- | --- |
+| **A shape was skipped** | Look for a shape with no printable line. |
+| **No physical size in the file** | Clayline used 1 mm per drawing unit. Check the size in **Passes**. |
+| **Lines run too close together** | Lines closer than about 60% of the coil width can merge. Separate them or join them deliberately. |
+| **Curve too tight for the nozzle** | Try **Round this corner** in the drawing tools. |
+| **A line ends in the open** | Close the loop or connect the free end to another line. |
+| **Line crosses over another** | A crossing is two coils high. Check the next pass in Calibrated mode. In Drape, crossings are common. |
+| **Outside the printable area** | Check the **Bed map** and move or shrink the drawing. |
+| **Line above open space** | Check the gap in the previous layer. Try **Settle into valleys**. |
+| **A fill is waiting** | Close the gap in the outline to bring back the fill. |
+| **Area too narrow to fill** | Widen the area or leave it empty. |
+| **An area prints empty** | Try the other fill pattern or divide the area with a line. |
+| **A fill was too short to print** or **A fill will print thin** | Enlarge the area so the printer has room to start the line. |
 
 ### Opening panels and typing slider values
 
-Click a numbered section header to open or close its accordion; several can stay open together. Closing a section keeps its settings. The number beside a slider is editable: Enter or leaving the field applies it, Escape cancels, and an invalid value leaves the last valid setting in place. This includes drawing Smooth and reference Fade. The preview scrubber accepts exact one-based From and To move numbers.
+Click a numbered heading to open or close it. Closing the panel keeps its settings. To enter an exact value, click the number beside a slider. Press Enter or click elsewhere to apply. Press Escape to cancel. If the value is invalid, Clayline keeps the previous setting.

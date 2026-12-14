@@ -1,23 +1,32 @@
 # Calibration
 
-Clayline's starting numbers are reasonable, not measured. Your clay, your pressure, and your speed decide the real ones. Three measurements get you most of the way.
+Try a single line or one pass of a gallery tile with your usual clay, pressure and speed. Change one setting at a time and print the same test again. It’s much easier to spot a difference that way.
 
 ## 1. Coil width
 
-Print a single pass of a simple design, a straight line or a gallery tile at one pass, at your usual pressure and speed. Measure the laid coil with calipers in a few places.
+Measure the line of clay in a few places with callipers. Clayline assumes a 5 mm nozzle lays a 5 mm line. If yours lays a 6 mm line, enter **6 mm** as the coil width. Leave the nozzle size at **5 mm**.
 
-If it's wider or narrower than the nozzle opening, tell Clayline. In Draw in Clay, open **Advanced** under 04 Layers, choose **Measured**, and enter the width. In Mesh Mode, enter it as **Coil width** under Advanced in 01 Printer. The side-by-side spacing, the join depth, and the clay estimate all follow from this number.
+- In **Draw in Clay**, open **04 Layers → Advanced** and choose **Measured**.
+- In **Mesh Mode**, open **01 Printer → Advanced → Coil width**.
+
+Clayline uses this measurement to space the lines, calculate how much they overlap and estimate clay use.
 
 ## 2. Clay flow
 
-If the coil looks starved (thin, broken, ragged edges) raise **Clay flow** under Printer, the first section of the workflow, above 1.00. If it piles up and smears, lower it. Change it a little at a time, 0.05 or 0.10, and reprint the same test.
+Start at **1.00** in **01 Printer → Clay flow**. If the coil is thin or breaks up, try **1.05**. If clay piles up or smears, try **0.95**. Print again before changing anything else.
 
-Clay flow only changes how much clay is pushed per millimetre of line. It doesn't change the spacing of lines, so a design that was drawn for a 5 mm coil stays laid out for a 5 mm coil.
+**Clay flow** changes the amount of clay per millimetre of travel along a line. The spacing between lines stays the same.
 
 ## 3. First layer
 
-Print the first pass only and look at it. A coil that's smeared flat and dragged means the first layer is too low: raise **First layer height**, or if you're printing on a board or canvas, set **Work surface above Z zero** first. A coil that sits up round and doesn't grip means it's too high.
+If you print on a board, canvas or slab, set [Work surface above Z zero](printing.md#the-four-first-layer-settings) first. Then look at the first pass.
+
+| What you see | What to try |
+| --- | --- |
+| The nozzle drags through a flattened line. | Raise **First layer height** a little. |
+| The coil stays round and comes loose. | Lower **First layer height** a little. |
+| The coil grips the surface and holds its shape. | Keep this setting for the next test. |
 
 ## Layer height
 
-Clayline starts layer height at 30% of the nozzle. Once the coil width is measured and the flow looks right, this is the number to adjust for how tall each pass builds. Lower gives a tighter, stronger wall; higher builds faster and shows more coil.
+Once the first pass looks good, stack a few layers. The starting height is 30% of the nozzle diameter, or **1.5 mm** for a **5 mm** nozzle. A lower setting presses the layers closer together. A higher setting makes the individual coils more visible.

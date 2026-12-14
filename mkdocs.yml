@@ -1,6 +1,6 @@
 site_name: Clayline Toolpath Studio
 site_url: https://peterkatz.github.io/clayline/
-site_description: Drawings and 3D models in. Print files for clay paste printers out.
+site_description: Clayline is a free Mac app for 3D printing with clay. Design pots and tiles, preview each layer and save the G-code for your printer.
 docs_dir: guide
 site_dir: build/site
 copyright: Copyright &copy; 2026 Pete Katz. Released under the GNU General Public License, version 3.
@@ -45,7 +45,6 @@ nav:
   - Printing: printing.md
   - Calibration: calibration.md
   - Troubleshooting: troubleshooting.md
-  - Safety: safety.md
   - Glossary: glossary.md
   - What's new: whats-new.md
 

@@ -1,69 +1,63 @@
 # Glossary
 
-Words as Clayline uses them, in the order you're likely to meet them.
+## Files and previews
 
-**Coil, bead.** The rope of clay the nozzle lays down. Its width starts equal to the nozzle opening. If a test line comes out wider or narrower, you can enter the measured width.
+| Term | Meaning |
+| --- | --- |
+| Clayline project | A **.clayline** file you can reopen to change the design or settings. |
+| G-code | The print file. It contains commands for the printer, including nozzle moves and how much clay to push out. |
+| SVG | A drawing made of lines and shapes. Illustrator, Inkscape and Affinity Designer can save this format. |
+| Mesh | The surface of a 3D model. Clayline opens STL, OBJ, PLY and 3MF files. |
+| Slice | Calculate the path for each layer of a print. |
+| Toolpath | The route the nozzle follows. |
+| Before you print | The panel that shows print time, clay use, travel moves and warnings after slicing. |
 
-**Pass.** One run through a design. In Draw in Clay, each row in the Passes list prints once, and repeating a pass builds the piece up one tier at a time.
+## Clay and layers
 
-**Layer height.** How far the nozzle rises for each pass. Clayline starts it at 30% of the nozzle opening, so a 5 mm nozzle gives 1.5 mm layers.
+| Term | Meaning |
+| --- | --- |
+| Coil or bead | A line of clay laid down by the nozzle. [Measure its width](calibration.md#1-coil-width) to get the spacing right. |
+| Clay flow | How much clay comes out per millimetre of line. **1.00** is the starting amount. **1.10** adds 10%. |
+| Work surface above Z zero | Distance from the printer’s zero height to the top of the surface you’re printing on. |
+| First layer height | Gap between the nozzle and the work surface on the first pass. |
+| Layer height | Distance the nozzle rises between layers. A 5 mm nozzle starts with 1.5 mm layers. |
+| Squish | How much a coil flattens as it lands. |
+| Side-by-side join | How much two neighbouring coils overlap. A 20% join on a 5 mm coil is 1 mm. |
+| Start charge | Clay pushed out before the first line to prime the nozzle. |
+| E | The printer’s extrusion measurement. The PotterBot 10 XL normally starts with a charge of 3000 E. |
+| Lead-in ring | A loop around the piece that feeds into the first line. It gives the clay time to start flowing. |
 
-**First layer height.** The nozzle height for the very first pass only. It sets how hard the first coil is pressed onto the bed and never changes the spacing of later passes.
+## Draw in Clay
 
-**Work surface above Z zero.** How high the surface you print on sits above the printer's own zero, when you print on a board, canvas, or slab. Every height in the file is raised by this amount.
+| Term | Meaning |
+| --- | --- |
+| Pass | One run through a drawing. Repeat a pass to build height. |
+| Calibrated | The nozzle follows the set layer height as it lays each coil. |
+| Drape | The nozzle rides higher and lets clay fall in loose loops. |
+| Stroke | A continuous line of clay, from the first drop to the next lift. |
+| Travel | A move between strokes. Clay normally stops flowing for the move. In Mesh Mode you can choose **Keep clay flowing on crossings**. |
+| Join or weld | Two nearby line ends meet at one point so the nozzle can continue without lifting. |
+| Draw touching rings in one stroke | The nozzle moves between rings at the points where they touch. |
 
-**Squish.** How much the coil is flattened as it's laid. The Layers readout shows it for your current nozzle and heights.
+## Mesh Mode
 
-**Calibrated.** The nozzle rides at layer height and steps up precisely each pass. The default mode.
+| Term | Meaning |
+| --- | --- |
+| Shape Maker | The editor where you choose the shape from above (the footprint) and draw the side of the pot (the profile). |
+| Twist | How far the footprint turns between the base and the rim. |
+| Ring | One horizontal slice through a wall. |
+| Seam | Where a new layer starts. **Chained** groups the starts, **Scatter** spreads them out and **Pinned** fixes their position. |
+| Vase mode | One continuous coil climbs the wall without a seam between layers. |
+| Weave | A repeating wave that moves the nozzle in and out to make ridges and grooves. |
+| Depth or amplitude | How far a weave or image pushes the wall in and out. |
+| Spacing or wavelength | Distance from the top of one ridge to the next. |
+| Base layer shift | How far the wave moves each layer. Zero lines the ridges up. Half a cycle puts each ridge over a groove. |
+| Wave skew | Narrows one part of a wave and widens the other. Zero keeps the original shape. |
 
-**Drape.** The nozzle rides high above the work and the coil falls onto the canvas. The open lacework technique.
+## Tessellations
 
-**Stroke.** One continuous run of clay without lifting. Clayline joins your lines into as few strokes as it can.
-
-**Travel.** A move between one stroke and the next, where the nozzle lifts and crosses. No clay flows on it, except in Mesh Mode with **Keep clay flowing on crossings** on. Fewer is better: every travel is a place where the thread breaks.
-
-**Join, weld.** Where two line ends close together are treated as the same point, so a slightly rough hand-drawn corner still prints as one stroke.
-
-**Draw touching rings in one stroke.** Where closed rings touch, the stroke hops across the touching point and keeps flowing. A grid of tangent rings prints as one continuous stroke with no travels.
-
-**Side-by-side join.** How deeply two coils that run next to each other press into one another, as a percentage of the coil width. 20% of a 5 mm coil is 1 mm.
-
-**Clay flow.** A multiplier on how much clay is pushed per millimetre of line. Above 1.00 lays a fatter coil, below it a leaner one.
-
-**Start charge.** The push of clay the printer makes over the centre of the bed before printing, so the barrel is under pressure when the first line starts. Measured in the printer's own units, called E.
-
-**Lead-in ring.** A loop of clay laid on the bed around the piece before its first line and run straight into it, so the clay is flowing at full pressure when the piece starts. Chosen under **Start** (a new job in Mesh Mode starts with it) and laid only where the piece starts on its outside edge; the start charge is then pushed where the ring begins instead of over the bed centre.
-
-**E.** The printer's unit for how far the extruder has pushed. The PotterBot's normal start charge is 3000 E.
-
-**Print file, G-code.** The text file the printer reads: one line per move. Clayline writes it, you take it to the machine.
-
-**SVG.** The file type for drawings from apps such as Illustrator, Inkscape, or Affinity Designer. Clayline prints the lines in it, and makes lines from its filled shapes and text.
-
-**Mesh, 3D model.** The surface of a solid form. Make one in **Shape Maker** or open an STL, OBJ, PLY or 3MF. Mesh Mode cuts it into rings.
-
-**Shape Maker.** The form editor inside Mesh Mode. Combine a footprint with a wall profile, then drag the profile points to reshape the vessel.
-
-**Ring.** One horizontal slice of the model's wall. Each ring becomes one layer of coil.
-
-**Seam.** The point on a ring where a layer starts. Chained keeps starts near each other; Scatter spreads them out; Pinned holds them in one place.
-
-**Vase mode.** The wall climbs in one continuous coil with no layer seams at all.
-
-**Depth (amplitude).** How far a weave or image moves the wall in and out from the original form.
-
-**Spacing (wavelength).** The distance from one wave crest to the next.
-
-**Base layer shift.** How far a wave advances from one layer to the next. Zero aligns crests into ribs. Half a cycle staggers them.
-
-**Twist.** In Shape Maker, the angle through which the footprint turns from base to rim.
-
-**Wave skew.** Changes which part of the wave is narrower. Zero keeps the original curve.
-
-**Relief.** A sculpture that stands out from a flat back, made to hang on a wall. In Tessellations, the form Clayline cuts into tiles.
-
-**Cleat.** A wooden rail fixed level to the wall, its top edge cut at 45°. A cleat tile has a groove along its back that hooks over it, and one rail carries a whole row of tiles.
-
-**Shrinkage.** How much your clay shrinks from wet to fired, as a percentage. Tessellations prints every tile that much larger, so the fired wall comes out at the size you asked for.
-
-**Before you print.** The inspection panel on the right. Print time, clay volume, wet weight, strokes, travels, and everything worth a look, grouped by cause.
+| Term | Meaning |
+| --- | --- |
+| Relief | A raised design on a flat background. Clayline can divide one relief among many tiles. |
+| Cleat | A wall rail with a sloping top edge. A groove on the back of a tile hooks over it. |
+| Shrinkage | How much a piece gets smaller from wet clay to fired clay. Enter the measured percentage so Clayline can enlarge each tile before printing. |
