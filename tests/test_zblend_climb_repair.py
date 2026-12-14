@@ -514,6 +514,11 @@ def test_the_maintainers_tumbler_is_repaired_rather_than_refused(
 ) -> None:
     """The real job this was reported on: eased and built, never a dead end."""
 
+    # Recreate the old short XY step as well as the old rounding rules.
+    # Easing tight bends moves the limiting step and the original refusal
+    # no longer occurs. The ordinary-path test in test_zblend_slope_rounding
+    # exercises this same mesh with both protections enabled.
+    monkeypatch.setattr("clayline.weave_zblend._ease_weave_turns", lambda *_: False)
     _solver_allowance_off(monkeypatch)
     result = maintainers_tumbler_result()
 

@@ -540,7 +540,14 @@ class _Band:
     step: float
 
 
-def _band(plan: rt.WallPlan, tiles: list[rt.Tile], levels: FloatArray, reach: float) -> _Band:
+def _band(
+    plan: rt.WallPlan,
+    tiles: list[rt.Tile],
+    levels: FloatArray,
+    reach: float,
+    *,
+    preview: bool = False,
+) -> _Band:
     """:func:`clayline.relief_tiles._band` for tiles of one outline: the relief read
     on one fixed grid over the box, each level held past its own chord at its
     end values, then eased for the lean (plan, section 3, items 3 to 6)."""
@@ -555,6 +562,13 @@ def _band(plan: rt.WallPlan, tiles: list[rt.Tile], levels: FloatArray, reach: fl
     spans = max(2, math.ceil(run / 1.0))
     fine = 2 * spans + 1
     dx = run / (fine - 1)
+    along = half + np.arange(spans + 1) * 2.0 * dx
+    if preview and plan.relief_depth == 0.0:
+        # A blank face is level at every sample, including past a chord's
+        # ends. Rolling the coil under it just subtracts its radius and
+        # easing leaves it unchanged. Patterns are still laid below.
+        centre = np.full((len(levels), len(tiles), len(along)), max(plan.body - half, plan.floor))
+        return _Band(along, centre, centre, low, high, 2.0 * dx)
     pad = math.ceil(2.0 * job.coil_mm / dx)
     up = half + np.arange(-pad, fine + pad) * dx
     across = np.empty((len(levels), len(tiles), len(up)))
@@ -566,7 +580,6 @@ def _band(plan: rt.WallPlan, tiles: list[rt.Tile], levels: FloatArray, reach: fl
     )
     centre = rt._coil_centre(face, dx, half)[:, :, pad : pad + fine : 2]
     centre = np.maximum(centre, plan.floor)
-    along = half + np.arange(spans + 1) * 2.0 * dx
     for level in range(len(levels)):
         before = along < low[level] - 1e-9
         after = along > high[level] + 1e-9
@@ -955,7 +968,8 @@ def laid_pieces(
     from clayline.same_pattern import frame_wall, piece_shift, tile_patterns
 
     handed: dict[str, Any] = {
-        "patterns": tile_patterns(plan, [tile.name for tile in batch], pattern)
+        "patterns": tile_patterns(plan, [tile.name for tile in batch], pattern),
+        "project_across": [tile.angle is not None for tile in batch],
     }
     if plan.laying.lifts:
         handed["face_lifts"] = [plan.laying.lifts.get(tile.name, 0.0) for tile in batch]
@@ -1022,7 +1036,7 @@ def shaped_look(
         rise = printed_rise(plan, first)
         layers = max(1, round(rise / job.layer_mm))
         levels = (np.arange(layers) + 0.5) * job.layer_mm
-        band = _band(plan, batch, levels, reach)
+        band = _band(plan, batch, levels, reach, preview=True)
         inside = (band.along[None, :] >= band.low[:, None] - 1e-9) & (
             band.along[None, :] <= band.high[:, None] + 1e-9
         )
@@ -1219,7 +1233,7 @@ def shaped_part(plan: rt.WallPlan, u: FloatArray, v: FloatArray, pattern: Any | 
         # reads it.
         cut, printed = rt.print_levels(rise, layers, job.layer_mm)
         levels = printed - 0.5 * job.layer_mm
-        band = _band(plan, mine, cut, reach)
+        band = _band(plan, mine, cut, reach, preview=True)
         eased = band.eased
         if pattern is not None:
             from clayline.wall_pattern import wall_field

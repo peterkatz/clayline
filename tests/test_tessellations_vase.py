@@ -27,6 +27,7 @@ from typing import Any
 
 import numpy as np
 import pytest
+import shapely
 from fastapi.testclient import TestClient
 from PIL import Image
 from test_tessellations_api import EXPORT, MESH_MODE_ASKS, RAW, follow
@@ -215,23 +216,36 @@ def assert_one_climbing_line(
     if top is not None:
         # The top layer is the one nearest the tile's own top.
         assert abs(points[-1, 2] - top) <= LAYER / 2.0 + 1e-6
-    # The wall climbs all the way round.  Level are only the floors of a
-    # bottom, the turns under its top layer, and the last lap round the top,
-    # where the clay may also stop a little early.
-    base = LAYER * max(1, bottom_layers) + 1e-6
+    # The first climbing lap starts on a level perimeter, even on an
+    # open-bottom tile. With a floor it sits on that floor's top layer.
+    base = LAYER * max(1, bottom_layers)
+    perimeter = np.flatnonzero(np.asarray(notes) == "weave base perimeter")
+    assert len(perimeter) >= 3
+    assert np.all(points[perimeter, 2] == base)
+    # A prime ramp can split moves at the start. The closing segment can
+    # already carry the wall's note, at the same height as the perimeter.
+    seam = np.searchsorted(points[:, 2], base, side="right") - 1
+    assert perimeter[-1] <= seam <= perimeter[-1] + 1
+    edge = points[perimeter[0] : seam + 1, :2]
+    assert np.linalg.norm(edge[0] - edge[-1]) <= COIL / 2.0
+    # Check support for the entire transition, including the part less
+    # than a layer up which the ordinary lap-below measurement cannot see.
+    climbing = points[(points[:, 2] > base) & (points[:, 2] <= base + LAYER), :2]
+    assert len(climbing) > 0
+    separation = shapely.distance(shapely.LineString(edge), shapely.points(climbing))
+    assert separation.max() <= COIL / 2.0, separation.max()
     for index, (rise, note) in enumerate(zip(rises, notes[1:], strict=True), start=1):
         if points[index, 2] == points[-1, 2]:
             continue
         if note.startswith("bottom "):
             assert bottom_layers and points[index, 2] <= base
+        elif note == "weave base perimeter":
+            assert points[index, 2] == base
         else:
             # The wall, its clay ramping up at the start with no ring to do it.
             assert note in ("weave z-blend wall", "prime ramp"), note
             assert rise > 0.0 or points[index, 2] <= base, (index, points[index])
-    # And every lap stands on the one under it, by half a coil at the most.
-    # The lap that climbs off a bottom of two or more layers stands on the
-    # level turn under it, as on every Vase mode form, tile or not (checked
-    # 2026-12-07 on a plain cylinder), so it is left out here.
+    # The remaining laps stand on the one under each, by half a coil at most.
     gaps = lap_below_gaps(points, LAYER)
     if bottom_layers >= 2:
         above = points[:, 2][points[:, 2] >= points[0, 2] + LAYER - 1e-9]
@@ -918,12 +932,13 @@ def test_mesh_mode_winds_a_wall_tile_with_or_without_its_weaves_and_images(
 # ------------------------------------------------- forms that are not wall tiles
 
 
-# A small Vase mode cone, woven and plain, as it printed before plain wall
-# tiles could print in Vase mode (worked out 2026-12-07, before the change).
-# The release stamp is set aside: every other byte is the same.
+# A small Vase mode cone, woven with an open bottom and plain with two
+# floors. Both now close a level perimeter and taper the first climb's clay
+# (2026-12-14). The climbing path and all moves above that lap are unchanged.
+# The release stamp is set aside, with every other byte pinned.
 VASE_FORM_SHA256 = {
-    "woven": "df1d13eb6cc5db36977cc6eeea0e7c217f8fa1ecc23a784a04389cf2d1ad7b5d",
-    "plain": "2211f79217d88747ce988627026f76e3e7c0b36b88ea1b9204b424f8fb50f621",
+    "woven": "64986f5653cf4334316f9c5e8b88b0950e918306dd04b78a259b72a988f08e95",
+    "plain": "fd7a052e192293e0846cb2eb02b61ec63fb9a49d9d3163c9f759184747533cdd",
 }
 
 

@@ -17,6 +17,8 @@ import numpy as np
 from clayline import emit_core
 from clayline.emit_core import coordinate_rounding_allowance
 from clayline.wave import (
+    design_phase,
+    design_swell,
     effect_fade_scale,
     evaluate_curve,
     evaluate_wave,
@@ -308,6 +310,7 @@ class ZBlendPath:
     form_id: str
     revolutions: tuple[ZBlendRevolution, ...]
     top_follow: TopFollowPlan | None = None
+    eased_turns: bool = False
 
     def __post_init__(self) -> None:
         if not self.form_id.strip():
@@ -804,6 +807,8 @@ def _seeded_cursor(first: Ring, settings: WeaveSettings, source_layer_offset: in
     """
 
     layer = float(first.provenance.layer_index + source_layer_offset)
+    if first.wall is None and settings.rotate_design and settings.rotate_deg:
+        return float(design_phase(first, settings, 0.0, layer))
     # Twist's turn there, with Twirl's when it is set (requested 2026-12-10).
     cursor = layer_twist(first, settings, layer)
     if settings.rotate_deg != 0.0:
@@ -822,6 +827,8 @@ class _ExtraLap:
     """One printed extra weave over one lap: its count, start, climb and rhythm."""
 
     weave: Pattern
+    ring: Ring
+    rim: bool
     wave_count: int
     phase_start: float
     pattern_active: bool
@@ -831,8 +838,6 @@ class _ExtraLap:
     line_count: int
     # Its Twist over the lap, and its climb when turned (_lap_climb).
     climb: float
-    # Where a held weave's count starts on the lap's ring (phase_offset).
-    offset: float = 0.0
 
 
 def _extra_lap(
@@ -864,6 +869,8 @@ def _extra_lap(
         active = previous_active = True
     return _ExtraLap(
         weave=weave,
+        ring=ring,
+        rim=target is None,
         wave_count=_closed_wave_count(ring, weave.settings),
         phase_start=phase_start,
         pattern_active=active,
@@ -872,7 +879,6 @@ def _extra_lap(
         line_index=line_index,
         line_count=pattern_line_count,
         climb=_lap_climb(ring, target, weave.settings, line_index),
-        offset=phase_offset(ring, weave.settings),
     )
 
 
@@ -895,14 +901,10 @@ def _extra_lap_samples(
     """
 
     settings = lap.weave.settings
-    if shapes_phase(settings):
-        # Leaned or stretched (requested 2026-12-10), as Weave 1's lap is.
-        phases = lap_phases(
-            settings, lap.phase_start, u, lap.wave_count, lap.climb, offset=lap.offset
-        )
-        if settings.wave_lean != 0.0:
-            phases = lean_phase(settings, phases)
-    else:
+    phases = _shaped_lap(
+        settings, lap.ring, lap.phase_start, u, lap.wave_count, lap.climb, rim=lap.rim
+    )
+    if phases is None:
         phases = lap.phase_start + u * (lap.wave_count + lap.climb)
     extrusion_phases = phases + settings.extrusion_phase_offset
     values = np.asarray(evaluate_wave(lap.weave, phases), dtype=np.float64)
@@ -948,6 +950,9 @@ def _lap_depth(
     weave's are :func:`ring_curvature_scales`, unchanged."""
 
     depth, flow = ring_curvature_scales(ring, settings, up=False)
+    if settings.swell_mode and settings.rotate_design and settings.rotate_deg and ring.wall is None:
+        swell = design_swell(ring, settings, ring.u, climbed + lap.source_layer_start)
+        return np.asarray(depth, dtype=np.float64) * swell, flow
     if settings.swell_mode is None or settings.swell_axis != "up":
         return depth, flow
     return np.asarray(depth, dtype=np.float64) * swell_layer_scale(lap, settings, climbed), flow
@@ -1123,6 +1128,9 @@ def build_zblend_path(
             pattern_line_count=pattern_line_count,
             hold_outline_layers=hold_outline_layers,
         )
+        # A shorter XY step at a tight bend also changes the available
+        # climb. Solve for the same eased contour that the printer follows.
+        _ease_weave_turns(raw_revolutions, rings, pattern)
         top_follow_scale = _top_follow_support_scale(
             tuple(raw_revolutions),
             layer_height=sliced.layer_height,
@@ -1199,6 +1207,9 @@ def build_zblend_path(
             )
         )
 
+    # The top-follow plan needs the corrected XY contour on its original
+    # sample grid. Ordinary spirals can wait until the sharp knots are in.
+    eased_turns = follow_top and _ease_weave_turns(revolutions, rings, pattern)
     top_follow_plan = (
         _top_follow_plan(
             sliced,
@@ -1221,12 +1232,117 @@ def build_zblend_path(
         form_id=sliced.id,
         revolutions=tuple(revolutions),
         top_follow=top_follow_plan,
+        eased_turns=eased_turns,
     )
-    if any(revolution.points[0].push is not None for revolution in revolutions):
+    sharpened = any(revolution.points[0].push is not None for revolution in revolutions)
+    if sharpened:
         # Only a lap with a sharpened weave kept its push: corners last, once
         # every other pass has read the laps sample by sample.
         path = _with_sharp_corners(path, pattern)
+    if not follow_top or sharpened:
+        laps = list(path.revolutions)
+        if _ease_weave_turns(laps, rings, pattern):
+            return replace(path, revolutions=tuple(laps), eased_turns=True)
     return path
+
+
+def _normal_convergence(ring: Ring) -> np.ndarray:
+    """Signed curvature bounds at both ends of each edge, including the join.
+
+    For edge e and change in unit normal dn, an offset d advances along
+    the edge by a fraction 1 + d * dot(e, dn) / dot(e, e). At zero the
+    neighboring normals meet. Beyond that, a crease can double back.
+    """
+    edges = np.diff(ring.points, axis=0)
+    normals = np.diff(ring.outward_normals, axis=0)
+    lengths2 = np.einsum("ij,ij->i", edges, edges)
+    k = np.divide(
+        np.einsum("ij,ij->i", edges, normals),
+        lengths2,
+        out=np.zeros_like(lengths2),
+        where=lengths2 > 1e-16,
+    )
+    # Estimate a radius only on a resolved arc. On either side of an
+    # isolated polygon corner the normal jumps but the face is straight.
+    # Using that jump as curvature would round off deliberate facets and
+    # change the wall with the sampling interval.
+    tangents = edges / np.sqrt(np.maximum(lengths2, 1e-16))[:, None]
+    previous = np.roll(tangents, 1, axis=0)
+    turn = previous[:, 0] * tangents[:, 1] - previous[:, 1] * tangents[:, 0]
+    sense = np.where(abs(turn) > 1e-6, np.sign(turn), 0)
+    arc = (sense != 0) & (sense == np.roll(sense, 1)) & (sense == np.roll(sense, -1))
+    before = np.roll(k, 1)
+    bounds = np.column_stack((np.maximum(before, k), np.minimum(before, k)))
+    bounds[~arc] = 0
+    return np.vstack((bounds, bounds[0]))
+
+
+def _ease_weave_turns(
+    laps: list[ZBlendRevolution], rings: tuple[Ring, ...], pattern: Pattern
+) -> bool:
+    """Replace laps that fold into a bend and report whether any changed.
+
+    Read the finished laps, including sharp knots between samples. Scale
+    all active weaves together only where their sum folds into a bend.
+    The same ring supplies both copies of a shared endpoint. Phase, clay
+    flow, images and the rise of the spiral stay as drawn.
+    """
+    one, extras = printed_weaves(pattern)
+    if not any(
+        view.settings.amplitude and any(p.value for p in view.wave) for view in (one, *extras)
+    ):
+        return False
+    # Leave room for the wave and radius to change between samples.
+    # On tapered and scanned bends margins up to 15% still let edges cross.
+    limit = 0.82
+    changed = False
+    previous = _normal_convergence(rings[0])
+    for index, lap in enumerate(laps):
+        source = rings[index]
+        target = source if lap.is_level_rim else rings[index + 1]
+        following = previous if lap.is_level_rim else _normal_convergence(target)
+        blend = (_outline_blend(source.u) if lap.holds_source_outline else source.u)[:, None]
+        bounds = (1 - blend) * previous + blend * following
+        previous = following
+        if not np.any(bounds):
+            continue
+        points = lap.points
+        xy = np.asarray([(p.x, p.y) for p in points])
+        base = (1 - blend) * source.points + blend * target.points
+        normals = (1 - blend) * source.outward_normals + blend * target.outward_normals
+        normals /= np.linalg.norm(normals, axis=1)[:, None]
+        if len(points) != len(source.u):
+            u = np.asarray([p.revolution_u for p in points])
+            base, normals, bounds = (
+                np.column_stack([np.interp(u, source.u, column) for column in values.T])
+                for values in (base, normals, bounds)
+            )
+        if pattern.images:
+            base += normals * np.asarray([p.image_displacement for p in points])[:, None]
+        shift = xy - base
+        depth = np.einsum("ij,ij->i", shift, normals)
+        convergence = -depth * np.where(depth < 0, bounds[:, 0], bounds[:, 1])
+        affected = np.flatnonzero(convergence > limit)
+        if not len(affected):
+            continue
+        eased = list(points)
+        for i in affected:
+            p = points[i]
+            factor = float(limit / convergence[i])
+            x, y = base[i] + factor * shift[i]
+            eased[i] = replace(
+                p,
+                x=float(x),
+                y=float(y),
+                amplitude_scale=p.amplitude_scale * factor,
+                extra_weaves=tuple(
+                    replace(extra, amplitude_scale=extra.amplitude_scale * factor)
+                    for extra in p.extra_weaves
+                ),
+            )
+        laps[index] = replace(lap, points=tuple(eased))
+        changed = True
+    return changed
 
 
 def _track_rings(sliced: SlicedForm, crown_layer_index: int | None) -> tuple[Ring, ...]:
@@ -1278,23 +1394,112 @@ def level_turn_xy(sliced: SlicedForm, revolution: ZBlendRevolution) -> np.ndarra
     return points - blend[:, None] * lean
 
 
-def floor_line_xy(sliced: SlicedForm, path: ZBlendPath, layer_index: int) -> np.ndarray:
-    """The wall line a Vase-mode base floor on ``layer_index`` is filled inside, as (x, y) points.
+@dataclass(frozen=True, slots=True)
+class VaseFloor:
+    """Floor boundary and, at the change from level to spiral, its closing pass."""
 
-    A turn standing on something flat — the bed, or a level turn under it — has
-    nothing under its climb but this floor, so the floor reaches out under the
-    turn's own line as laid, lean and all: on a foot that flares, a floor
-    stopped where the turn starts leaves its far side over nothing (Pete's
-    report, 2026-11-11).  A turn standing on a climbing turn stands on that
-    turn, and the floor meets it at its own layer's height
-    (:func:`level_turn_xy`).  The print and the drag preview both take this
-    line, so the preview draws the floor that prints.
+    xy: np.ndarray
+    perimeter_flow: np.ndarray | None = None
+    rise_factors: np.ndarray | None = None
+
+
+def vase_floor(
+    sliced: SlicedForm, path: ZBlendPath, layer_index: int, pattern: Pattern | None = None
+) -> VaseFloor:
+    """Use the same floor, closing perimeter and rise for the preview and print.
+
+    Above a level turn the first climbing coil would end TWO layers above
+    its support. Close the top floor at its own height before climbing.
+    At the start of the climb the two lines coincide. By the end they are
+    a full layer apart, so the rising pass needs only the fraction of clay
+    that fits above the perimeter, averaged over each arriving segment.
     """
 
     revolution = path.revolutions[layer_index]
-    if layer_index == 0 or path.revolutions[layer_index - 1].is_level_base:
-        return np.asarray([(point.x, point.y) for point in revolution.points], dtype=np.float64)
-    return level_turn_xy(sliced, revolution)
+    if layer_index > 0 and not path.revolutions[layer_index - 1].is_level_base:
+        return VaseFloor(level_turn_xy(sliced, revolution))
+    if (
+        revolution.is_level_base
+        or revolution.is_level_rim
+        or revolution.is_crown
+        or (layer_index == 0 and pattern is None)
+    ):
+        return VaseFloor(np.asarray([(p.x, p.y) for p in revolution.points]))
+
+    # Keep both neighbours' sharp corners, even when the weave inserts
+    # different samples on each lap. At u=0 follow the climbing turn. At
+    # u=1 meet the end of the lower turn, directly below the same seam.
+    # This keeps even a flaring foot within one lap's sideways step.
+    def samples(lap: ZBlendRevolution) -> np.ndarray:
+        return np.asarray([(p.x, p.y, p.extrusion_multiplier) for p in lap.points])
+
+    tile = False
+    if layer_index:
+        lower = path.revolutions[layer_index - 1]
+        below = np.asarray([p.revolution_u for p in lower.points])
+        base = samples(lower)
+    else:
+        # On the bed there is no previous turn. Use the closed first slice
+        # with its own pattern, even for an open-bottom vase. A single
+        # perimeter leaves the opening intact.
+        ring = sliced.layers[0].rings[0]
+        assert pattern is not None
+        first = revolution.points[0]
+        # A tile's seam can be on its plain back. Sample the entire face
+        # at the first layer, with the same rhythm as _with_wall_face.
+        tile = ring.wall is not None
+        if tile:
+            _, extras = printed_weaves(pattern)
+            pattern = replace(pattern, settings=replace(pattern.settings, z_blend=False))
+            count = len(sliced.layers)
+            depth = _layered_rhythm_scale(pattern.settings, 0, count)
+            extra_depths = tuple(_layered_rhythm_scale(p.settings, 0, count) for p in extras)
+        else:
+            depth = first.pattern_scale
+            extra_depths = tuple(p.pattern_scale for p in first.extra_weaves)
+        foot = modulate_ring(
+            ring,
+            pattern,
+            layer_coordinate=sliced.source_layer_start,
+            pattern_scale=depth,
+            profile_scale=profile_amplitude_scale(
+                ring.z, ring.z, sliced.layers[-1].z, pattern.settings
+            ),
+            extra_pattern_scales=extra_depths,
+            spiral=not tile,
+            include_corners=False,
+        )
+        below = ring.u
+        base = np.column_stack((foot.points, foot.extrusion_multiplier))
+    above = np.asarray([p.revolution_u for p in revolution.points])
+    u = np.union1d(below, above)
+
+    def resample(values: np.ndarray, positions: np.ndarray) -> np.ndarray:
+        return np.column_stack([np.interp(u, positions, v) for v in values.T])
+
+    top = resample(samples(revolution), above)
+    bottom = resample(base, below)
+    delta = bottom - top
+    # Don't pull the support back inside a flared foot. Keep it within
+    # half a bead of the climbing line, allowing for the actual step at
+    # the seam, where the end of the perimeter has to meet its start.
+    sideways = np.linalg.norm(delta[:, :2], axis=1)
+    reach = max(sliced.bead_width / 2, sideways[-1])
+    weight = np.minimum(u, reach / np.maximum(reach, sideways))
+    perimeter = bottom if tile else top + weight[:, None] * delta
+    perimeter[0] = top[0]
+    perimeter[-1] = perimeter[0]
+    flow = perimeter[:, 2].copy()
+    flow[1:-1] = 0.5 * (flow[:-2] + flow[1:-1])
+    return VaseFloor(perimeter[:, :2], flow, 0.5 * (above[:-1] + above[1:]))
+
+
+def floor_line_xy(
+    sliced: SlicedForm, path: ZBlendPath, layer_index: int, pattern: Pattern | None = None
+) -> np.ndarray:
+    """The wall line the floor is filled inside, including its closing perimeter."""
+
+    return vase_floor(sliced, path, layer_index, pattern).xy
 
 
 def _with_level_base(
@@ -1932,7 +2137,7 @@ def _level_rim_revolution(
         extra_laps, rim_u, tuple(extra_fades), tuple(extra_lobes)
     )
     sharpened = _lap_sharpened(pattern, extra_laps)
-    shaped = _shaped_lap(pattern.settings, top, phase_start, rim_u, wave_count, climb)
+    shaped = _shaped_lap(pattern.settings, top, phase_start, rim_u, wave_count, climb, rim=True)
     points: list[ZBlendPoint] = []
     layer = top.provenance.layer_index
     for index, u_value in enumerate(top.u):
@@ -2033,6 +2238,8 @@ def _shaped_lap(
     u: np.ndarray,
     wave_count: int,
     climb: float,
+    *,
+    rim: bool = False,
 ) -> np.ndarray | None:
     """A leaned or stretched weave's phase at every sample of one lap; None otherwise.
 
@@ -2044,9 +2251,19 @@ def _shaped_lap(
 
     if not shapes_phase(settings):
         return None
-    phases = lap_phases(
-        settings, phase_start, u, wave_count, climb, offset=phase_offset(ring, settings)
-    )
+    if ring.wall is None and settings.rotate_design and settings.rotate_deg:
+        layer = ring.provenance.layer_index + ring.source_layer_start
+        phases = design_phase(ring, settings, u, layer if rim else layer + u)
+        # Carry the accumulated whole turns. If the next ring is a different
+        # size, distribute its change of registration over this lap.
+        phases += phase_start - phases[0]
+        end = phase_start + (wave_count + climb)
+        phases += u * (end - phases[-1])
+        phases[0], phases[-1] = phase_start, end
+    else:
+        phases = lap_phases(
+            settings, phase_start, u, wave_count, climb, offset=phase_offset(ring, settings)
+        )
     return lean_phase(settings, phases) if settings.wave_lean != 0.0 else phases
 
 
@@ -2580,6 +2797,13 @@ def _lap_climb(source: Ring, target: Ring | None, settings: WeaveSettings, layer
     the same count for both rings, one layer apart.
     """
 
+    if source.wall is None and settings.rotate_design and settings.rotate_deg:
+        if target is None:
+            return 0.0
+        at = source.provenance.layer_index + source.source_layer_start
+        return float(
+            design_phase(target, settings, 0.0, at + 1) - design_phase(source, settings, 0.0, at)
+        )
     if settings.twirl_mode is not None:
         # Twirl's gain over the lap, counted up the whole form as the layered
         # print counts it (requested 2026-12-10).
@@ -2700,6 +2924,7 @@ def _assert_continuous_boundary(
 
 __all__ = [
     "TopFollowPlan",
+    "VaseFloor",
     "ZBlendExtraWeave",
     "ZBlendGeometryError",
     "ZBlendPath",
@@ -2710,5 +2935,6 @@ __all__ = [
     "level_turn_xy",
     "profile_silhouette_shapes",
     "top_follow_rounding_slope",
+    "vase_floor",
     "zblend_disabled_hint",
 ]

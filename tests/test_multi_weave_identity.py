@@ -32,6 +32,14 @@ over nothing on a foot that flares), and on the cylinder that path places its
 samples a little differently round the same circle, so the floor inside it is
 spiralled again; cylinder-ridge-boost-vase-bottom's G-code hash was retaken,
 and nothing else moved.
+
+On 2026-12-14 Vase mode gained a level perimeter under the first rising
+turn to close the gap at the foot. The seven vase G-code hashes and the
+vase drag and settle responses now include that perimeter and the reduced
+flow where the climb overlaps it. The two-layer cylinder's top floor also
+follows the new boundary. Against the previous build, every original wall
+coordinate and every flow value after the first rise matched. All restore
+capsules and pattern hashes stay pinned to their original values.
 """
 
 from __future__ import annotations
@@ -295,7 +303,7 @@ GCODE_DIGESTS: dict[str, dict[str, str]] = {
         "pattern": "8858fc8ad7c095ad9b3afceedfb44a8ff1e73ba796937a927018a575fb9d9eda",
     },
     "cone-height-fade-vase": {
-        "gcode": "19c5791c66418e254cb7151e2ddbaaa7224e1f4f40f1fbddf672db6eb8b0c40d",
+        "gcode": "12d94c6514a31fea6d7476acdd43f0cd774c5d432f34a12c5c7ddcaaeeb40d35",
         "capsule": "47e03114082b38134f46de8f817ff5d11a72df6137d20cc29ba683545db32159",
         "pattern": "6a3b1f3a6c6d11e8b439ed3c9e0cb5ab05786f173380c54ee1d040f1839fc60c",
     },
@@ -323,7 +331,7 @@ GCODE_DIGESTS: dict[str, dict[str, str]] = {
         "pattern": "d409ebb92121d4e19879cd832afba2357676939c398973a9462b7543a82afc0a",
     },
     "cylinder-ridge-boost-vase-bottom": {
-        "gcode": "2a3a780f30351b9bb6648a81771d28f9bf607a172ecaaf1e5f3b6acf4fca201c",
+        "gcode": "3aea6e060f95b12ca4689da78e8e1b4c029b9e00a97bde54a6d1b819d55499e2",
         "capsule": "2b40ebfea632011983e0de7d18735421ea64f28f8bb23711a22c8ba7647332a6",
         "pattern": "960554fe6a45725f9a2aea0a462234b441dd78dbe3126a90aecb04db6940089a",
     },
@@ -338,7 +346,7 @@ GCODE_DIGESTS: dict[str, dict[str, str]] = {
         "pattern": "f87013b618dcb036084dc82827ad0a0b7f79eaa37df83b339b7ac326e30b31db",
     },
     "cylinder-skip-layers-vase": {
-        "gcode": "5cdf3e9dfad0b7ca26e5b4bcda9003a6e3db66d01d14d4507d82db58028ba905",
+        "gcode": "9b8acf98df0b2c9477400b2f3761bb98a07793fdab8fc3036e779a076b547e0c",
         "capsule": "d3fe03dcbbec2f3ebcfbcefa4339243af5e00255e70538cd0ac74e800bc18b41",
         "pattern": "7326362a072be19df9d5810accf4eee2d6f9ad6867f21c368aa70a9e0c026eb5",
     },
@@ -353,12 +361,12 @@ GCODE_DIGESTS: dict[str, dict[str, str]] = {
         "pattern": "98bdd57d780801d3b0b4bba33233532ae38cfa1282905435d9bb454bf2c513f1",
     },
     "lobed-clay-along-the-wall-skip-layers-vase": {
-        "gcode": "c15bdf9e871e244fe424ea69bfbc0813a3bde8bd271bbc995ae71d8df55bc328",
+        "gcode": "50e911b1ad3a89e9e9be98189804ad018cd019439b564f4bb82cd0b91903ee91",
         "capsule": "12234f3e1a27d81ab41f0184c492819c6c0f943faa5154cb4d77fa8a55c29ddb",
         "pattern": "c0180ebc90ef88755f2ed66345d1e971493744e3a8d0b0e3a8cf198b29654e82",
     },
     "lobed-clay-along-the-wall-vase": {
-        "gcode": "d55e47a38a3e2d934e472f0caf3fadf29db23a833e5d1cb9895db583800827f9",
+        "gcode": "b89fe4d139a769f0ba1c8c0a9df86ead99c6c10a3c393fa588fd73f767bbb24d",
         "capsule": "91b00b2cda2b93054365b4c9b6199025900e0dc16d3d9d886fcbfd8b47d8b088",
         "pattern": "087a36287304456dfb82f471d6476a3e1bfe205260a4d10e761fbc937d08775c",
     },
@@ -368,12 +376,12 @@ GCODE_DIGESTS: dict[str, dict[str, str]] = {
         "pattern": "7aded93947fbd1812ffe93ed324b53d3634a7f725ef60cf72b3ee32d1d7fc8aa",
     },
     "lobed-wave-depth-vase": {
-        "gcode": "2fb7764bd758bf1e44e3e90c6bc980dd308ed3bcf285552e6dc478d8a017de31",
+        "gcode": "8ab46d79953c69dafb2c0edfe0b522ca85039d46f1da1c7dfcba91ad441c94ed",
         "capsule": "971341a390cc16781805b2e8522a5ac2fc61bd0c79baca9a08c45fb0ef798d31",
         "pattern": "4e1e01f7e8edceb7ac42d1c4083265fdd7a43d8afdf5937ce1c72f6f32143cc7",
     },
     "prongs-ridge-boost-vase-top-follow": {
-        "gcode": "2a46ac0624e72f0aad8165db5825fd073acbb9ed77c81def66602bd58696191b",
+        "gcode": "cd5df047994be3454f9f3becaa85bf05f12c136efb14155399ed70044b3ef9c1",
         "capsule": "ece66ea26fbaa4c590925a568114d711b7e7e46b8bc822000d7b42e121fdddfd",
         "pattern": "1dc3429317a878913c40769e33942c7b8b3e8eed9918df4318e2587d2cb3cd73",
     },
@@ -516,11 +524,11 @@ STUDIO_DIGESTS: dict[str, str] = {
     "pattern_payload": "17100301f6f746e27502a52d94d3dab68e676f95a22e9beabe5f20cbc9e21b72",
     "pattern_payload_vase": "334c8c704459a97c510a3614077303ccd48e9338a65904ec3637d052ea578e75",
     "drag": "ade13bf7c9998f15262fd6a8971c2be5160e4ccd4da35b692f98c1b53b6c78fa",
-    "drag_vase": "1f5bf0fff226be544bdcbeb7ddbb36ab3bb44fe0fb902e078932da291a492dcb",
+    "drag_vase": "2aeae883204c6be5caea0dcc028fefaaea5b3f99471225538e6a989919d0b9c1",
     "settle_safe_offer": "d5592da574ae2d25873ca2eb4d1a0c0e727834703ea48312c2a7cab1ec130764",
     # The same 2026-12-08 change: the warning's worst offset is now 7.688 mm,
     # from the nearest clay below, not 15.977 mm; nothing else moved.
-    "settle_safe_offer_vase": "267dc76a0dd5ee744e925cf7267706586a8c6a7f28d203151ee33bb2225b923b",
+    "settle_safe_offer_vase": "45b11163dfdb6140e9053029c96cb3d5710d37eab84c48cae148e3f3b6e29e35",
     "settle_settings_snapshot": "e5c6d1e01e3c3b50adff6e151beb51067d67e2ce4f31fc09f7b157c39cad33fd",
 }
 

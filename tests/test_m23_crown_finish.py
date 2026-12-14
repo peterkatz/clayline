@@ -388,7 +388,21 @@ def test_vanilla_tumbler_zblend_has_no_horizontal_band_through_real_route() -> N
                 if move.comment is not None and move.comment.startswith("bottom 3 of 3")
             ]
             assert final_bottom_indices
-            terminal_run = stream.moves[max(final_bottom_indices) + 1 :]
+            # The alternating floor ends inside the piece. The nozzle
+            # lifts once to reach the wall, then prints it in one run.
+            last = max(final_bottom_indices)
+            departure = stream.moves[last]
+            lift, traverse, approach = stream.moves[last + 1 : last + 4]
+            assert (lift.kind, traverse.kind, approach.kind) == (
+                MoveKind.TRAVEL_LIFT,
+                MoveKind.TRAVEL_XY,
+                MoveKind.TRAVEL_APPROACH,
+            )
+            assert (lift.x, lift.y) == (departure.x, departure.y)
+            assert lift.z == traverse.z > departure.z
+            assert (approach.x, approach.y) == (traverse.x, traverse.y)
+            assert approach.z == departure.z == pytest.approx(3 * 1.05)
+            terminal_run = stream.moves[last + 4 :]
             assert terminal_run
             assert all(
                 move.kind is MoveKind.PRINT and move.comment == "weave top-follow wall"

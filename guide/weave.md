@@ -65,6 +65,8 @@ Click a numbered heading to open or close that section. Closing a section keeps 
 
 To enter an exact value, click the number beside a slider. Press Enter or click elsewhere to apply it. Escape cancels. If a number falls outside the allowed range, the previous value stays in place. Switch between **mm** and **in** in the toolbar.
 
+In **Weaves** and **Images**, you can type a larger value than the slider shows for spacing, depth or picture size. The slider expands to include it.
+
 ## The workflow, top to bottom
 
 ### 01 Printer
@@ -128,7 +130,7 @@ Check the note under the model’s name for holes, tilt and contact with the bed
 If you have the **.clayline** project, open that to edit the original model and textures. If all you have is G-code, drop it into **02 Form**.
 
 - **A Clayline print file** restores its settings. If the bed is empty, Clayline tries to reconstruct the printed surface. The pattern is already in that surface, so the weaves switch off. Choose the original model under the name to change the layer height or rework the pattern.
-- **A print with separate pieces or a continuous spiral** may need the original model. Clayline shows its name when available.
+- **A print with separate pieces or a continuous spiral** may need the original model. Clayline shows its name when available. When you reopen an older vase with its model, Clayline recalculates the path with the current [base transition](#how-the-bottom-prints). Keep the original G-code if you need the exact earlier path.
 - **A file from another slicer** uses the outer wall of each layer to rebuild the surface. Check the summary for skipped fill, extra perimeters and skirts.
 
 ### 03 Wall
@@ -139,6 +141,8 @@ For a continuous coil, choose **Vase mode · spiral rise**. Two more options app
 
 - **Z-blend** follows an uneven rim. Faded sections of the model show parts the coil can’t reach.
 - **Finish with a level rim** fades out the wave and finishes with one flat turn.
+
+On tight, rounded bends, a deep weave can turn the nozzle back on itself. In Vase mode, Clayline automatically reduces the depth at those spots. The rest of the pattern keeps its original depth.
 
 ### Editing surfaces {#surface-editors}
 
@@ -159,11 +163,13 @@ Select **Clay flow** and drag a point on the graph up for more clay or down for 
 
 ![Hex Truchet on a flower vase with Ridge boost and a combined flow scale](images/edit-images-flow.png)
 
-After slicing, **Shade by flow** shows how all active weaves and images affect the flow together. Dark brown marks the lowest flow, orange the middle and pale cream the highest. The scale below the form gives the actual multipliers. While **Updating flow…** appears, the colours show the last preview. Switching the colours off only changes the preview.
+After slicing, **Shade by flow** shows how all active weaves and images affect the flow together. An even pattern keeps the usual clay finish, even when Clayline adds clay to the first layer or reduces flow at the start of a spiral.
+
+When the flow varies, dark brown marks the lowest flow, orange the middle and pale cream the highest. The scale below the form gives the actual multipliers. While **Updating flow…** appears, the colours show the last preview. Switching the colours off only changes the preview.
 
 #### Skip layers and fade a pattern
 
-Open **Skip & fade**. The strip reads from bottom to top. A plain layer still prints. It just leaves out the selected effect.
+Open **Skip & fade**. On a vessel the strip reads from bottom to top. For tiled walls, see [Line up skips and fades](tessellations.md#line-up-skips-and-fades). A plain layer still prints. It just leaves out the selected effect.
 
 - For four patterned layers followed by one plain layer, turn on **Skip layers** and set **Pattern on** to **4** and **Pattern off** to **1**.
 - For a continuous pattern, set **Pattern off** to **0**. You can still leave a margin with **Start plain** and **End plain**.
@@ -175,7 +181,9 @@ Open **Skip & fade**. The strip reads from bottom to top. A plain layer still pr
 
 To get the ribs on the [star vase](#shape-maker), choose **Edit Weaves… → Wave**. Select **Sine** in **Edit shape & points**. Set **Depth** to **1.1 mm**, **Spacing** to **26 mm** and **Base layer shift** to **−0.018 cycles**. Turn on **Keep wave count through tapers**.
 
-Try **Sway** under **Starting points** for bending ridges, or choose **Textures from prints** for a pattern based on a printed piece. **Add weave** lets you layer a second pattern over the first.
+Try **Sway** under **Starting points** for bending ridges. **Add weave** lets you layer a second pattern over the first.
+
+To emphasise the lobes of a star or flower, choose **Wave → Follow the form → Edge Boost**. It makes the selected weave about 60% deeper on lobes and 33% shallower in coves. The wave shape, spacing and clay flow stay the same. Choose **Reset to even depth** to clear both adjustments.
 
 <figure class="cl-photo cl-photo--tall" markdown>
 
@@ -193,14 +201,18 @@ In **Wave → Edit shape & points**, drag the points to draw one repeat or try *
 | **Depth** | Increase it for more pronounced ridges. Start small on tight curves. |
 | **Vary depth** | Make ridges shallower in bands or around a layer. |
 | **Follow the form** | Change depth separately on outward and inward curves. |
-| **Spacing** | Set the distance between repeats. **Auto** follows coil width. |
+| **Spacing** | Set the distance between repeats. **Auto** sets it to 3.5 times the coil width. |
 | **Vary spacing** | Stretch or compress part of the pattern around each layer. |
 | **Keep wave count through tapers** | Bring the ridges closer together at a narrow neck. |
-| **Base layer shift** | Set 0 for straight ribs or half a cycle to stagger them. |
+| **Base layer shift** | Slide each layer by a fraction of a repeat. Half a cycle staggers the ridges. |
 | **Curve the ridges** | Vary the shift as the wall rises. |
-| **Rotate pattern** | Turn the whole pattern around the piece. |
+| **Rotate pattern** | Turn the design about the centre of the unwrapped surface. The shift, bends, spacing variations and depth bands turn together. A closed form fits whole repeats around the piece. |
+
+Click the value beside **Base layer shift** or **Rotate pattern** to open **Shift & rotation**. Both lead to the same controls. Choose **Sway** and try **90°** in **Unwrapped** to see the bends turn with the ridges. Older projects keep their original ridge angle until you change **Rotate pattern**.
 
 **Ripple** has three bands where the ridges get 85% shallower. The preset drops from 2.35 mm to about 0.35 mm in those bands. For even ridges, choose **Wave → Vary depth → Off**. To keep the bands, adjust **Shallow bands** and **Depth reduction**.
+
+The **Spacing** slider reaches at least one full wrap around the widest sliced layer. You can type a larger value. A closed layer fits whole repeats so the seam joins. An upright wave stays at one repeat once there’s no room for two.
 
 Use **Unwrapped** to see a flat sample at the widest layer. Switch to **Form** to check the neck and rim.
 
@@ -211,7 +223,7 @@ Try wrapping a pattern around a flower vase.
 1. In Shape Maker, choose **Flower** and **Vase**. Set **Twist** to **15°** and click **Done**.
 2. Choose **Edit Images… → Browse images…** and search for **51 Hex Truchet**.
 3. Choose **Repeat** and set **Pattern size** to **45 mm**, **Rotate** to **17°** and **Depth** to **0.85 mm**.
-4. Choose **Done → Slice form**. Click **Frame piece** to see the texture up close.
+4. Choose **Done**, then click **Frame piece** to see the texture up close.
 
 ![Hex Truchet wrapped around a flower-shaped vase](images/clayline-images-vase.png)
 
@@ -234,12 +246,12 @@ Light areas push the wall out. Dark areas pull it in. Middle grey leaves the sha
 | A repeating pattern | Choose **Repeat → Fit to size**. **Pattern size** is the target width of one copy at the widest ring. |
 | One copy around the whole pot | Choose **Repeat → Set copies**. Set **Rotate** to **0°** and **Copies around** to **1**. Adjust **Repeat height** separately. |
 | One motif on the front | Choose **Place once**. Set **Width** with **Keep proportions** on, or turn it off to set the height yourself. |
-| A larger or smaller stamp | Under **Place once**, use **Scale both**. It keeps the centre in place. |
+| A larger or smaller stamp | Under **Place once**, adjust **Width** with **Keep proportions** on. If it’s off, use **Scale both** to resize the stamp about its centre. |
 | A deeper texture | Increase **Depth**. The picture stays the same size. |
 
 For a repeat, Clayline fits a whole number of copies around the widest ring. If it measures 240 mm around and you ask for a 50 mm square, you get five 48 mm squares. Nearby settings can look identical when they fit the same number of copies. At the neck, the copies squeeze closer together.
 
-After slicing, the **Pattern size** slider reaches at least one full wrap around the form. For a larger target, type the width in the number box.
+After slicing, the **Pattern size** slider reaches at least one full wrap around the form. For a larger target, type the width in the number box. Under **Set copies**, the slider takes the size of the piece and coil width into account. You can type up to **4,096** copies, though details smaller than the coil may disappear in the print.
 
 Use **Around**, **Up** and **Rotate** to position the picture. Turn the pot to check narrow areas. **Skew** slants a stamp and **Edge feather** softens its border. **Flip left/right**, **Flip up/down** and **Invert** change the orientation or relief.
 
@@ -270,6 +282,8 @@ The floor follows the weave at the edge of the wall. For a tight inward curve, C
 - **Fill overlap** controls how tightly adjacent coils sit in the bottom, a solid interior or the dense layers of infill.
 - **Alternate bottom direction** lays crossing rows above the first layer. The nozzle lifts between layers.
 - With that option off, Clayline tries to print the floor in one stroke. One layer goes in, the next comes out and the last ends at the wall. In **Vase mode**, the lower turns stay level until the top layer of the base, where the wall starts to climb.
+
+In **Vase mode**, Clayline closes a level loop before the spiral climbs. The next turn starts with just a little clay and gradually reaches full flow as the gap opens. With zero bottom layers, the loop leaves the centre open.
 
 A continuous floor needs a single base without holes. Scattered seams, an uneven path through the base or a split top with **Z-blend** can require separate passes. Where a connection would cut across fresh clay, the nozzle lifts.
 
@@ -315,7 +329,9 @@ Look at the preview where a model splits into separate parts, such as the points
 
 ### Slice form
 
-Click **Slice form** after changing the model. Once the rings are ready, editing a weave or image updates the final path automatically.
+Opening **Edit Weaves…** or **Edit Images…** slices the form automatically if needed. Both editors reuse the same rings until the model or slice settings change. To check a form without opening an editor, click **Slice form** in Mesh Mode.
+
+As you edit, **Surface preview** can show the decorated walls while Clayline calculates the full path, including the floor. Wait for the path check to finish before exporting.
 
 ### Saving your project
 
@@ -337,4 +353,4 @@ The header shows the file name, layer count and whether the path is ready. Choos
 
 Use the droplet for clay flow, **Frame piece** for a closer look or the file view to follow the G-code as you move through the print.
 
-**Before you print** lists layers, waves, strokes, travels, estimated time, clay volume, wet weight, height and warnings. **Download G-code** saves the path you’re looking at. [Check the first layer and printer settings](printing.md#before-you-print) before starting the print.
+**Before you print** lists layers, strokes, travels, estimated time, clay volume, wet weight, height and warnings. For a rotated design, the summary shows the **Rotation** angle in place of the wave count. **Download G-code** saves the path you’re looking at. [Check the first layer and printer settings](printing.md#before-you-print) before starting the print.

@@ -13,6 +13,7 @@ def test_image_sliders_reach_a_full_wrap_and_printed_wall() -> None:
           range(label, key, lo, hi) { slider[key] = hi; return ""; },
         }).panel;
         const image = {placement: "repeat", repeat_size_mode: "proportional",
+          width_mm: 480, height_mm: 215,
           source_id: "51-hex-truchet", size: {width: 1, height: 1}, rotation_deg: 0};
         const cone = {wide: 557.6, tall: 246};
         const wall = {wide: 914.4, tall: 609.6};
@@ -20,7 +21,13 @@ def test_image_sliders_reach_a_full_wrap_and_printed_wall() -> None:
         out.wrap = slider.pattern_size_mm;
         panel({...image, repeat_size_mode: "manual"}, null, cone);
         out.repeatHeight = slider.height_mm;
-        panel({...image, placement: "once"}, {}, wall);
+        out.copies = slider.repeats;
+        out.meshDepth = slider.depth;
+        panel({...image, repeat_size_mode: "manual"}, {}, {...wall, bead: 2.5});
+        out.wallCopies = slider.repeats;
+        panel({...image, placement: "once"}, {depthGuide: 36.5}, wall);
+        out.wallDepth = slider.depth;
+        out.feather = slider.feather_mm;
         out.wall = [slider.width_mm, slider.height_mm];
         panel({...image, rotation_deg: 90, size: {width: 2, height: 1}}, null, cone);
         out.rotated = slider.pattern_size_mm;
@@ -31,6 +38,11 @@ def test_image_sliders_reach_a_full_wrap_and_printed_wall() -> None:
     )
     assert result["wrap"] >= 557.6
     assert result["repeatHeight"] >= 246
+    assert result["copies"] == 112
+    assert result["meshDepth"] == 15
+    assert result["wallCopies"] == 366
+    assert result["wallDepth"] == 36.5
+    assert result["feather"] == 107.5
     assert result["wall"][0] >= 914.4 and result["wall"][1] >= 609.6
     assert result["rotated"] >= 2 * 557.6
     assert result["locked"] >= 2 * 609.6

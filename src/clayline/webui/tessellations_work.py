@@ -166,14 +166,6 @@ _SKIP_LAYERS_MIXED = (
     "Skip layers counts each tile's own layers. These tiles print on different edges "
     "or to different heights, so the skipped layers don't line up from tile to tile."
 )
-# Skip layers and fades counted along the wall (requested 2026-12-10) count
-# from the wall's edge, the way the layers stack.  A piece standing at its own
-# angle has layers that cross the wall's, so it keeps its own count, and the
-# potter is told.
-_SKIP_ALONG_ANGLED = (
-    "Skip layers and fades run along the wall, but the pieces standing at their own "
-    "angle count their own layers, so their bands don't line up with the rest."
-)
 # The tile maker's own sentences about a model all open this way and are
 # already in a potter's words.  What its file reader raises names parsers and
 # temporary paths, and never reaches the page.
@@ -723,6 +715,38 @@ def _supported_rows(job: relief_tiles.TileJob, aspect: float) -> int | None:
     return None
 
 
+def _shorter_rail(plan: relief_tiles.WallPlan, current: int) -> dict[str, Any] | None:
+    """Compare a compact rail against the very same Smooth print chords.
+
+    Keep the selected clearance and hanger type. Use a little more than
+    the minimum cleat thickness and allow two coil widths of flat face
+    behind the bevel. This is a geometric comparison for the editor.
+    """
+    from clayline.shaped_hangers import _groove
+
+    job = plan.job
+    if (
+        not relief_tiles.is_smooth(job)
+        or not plan.tiles
+        or plan.holes
+        or job.outline != "rectangle"
+    ):
+        return None
+    asked = dataclasses.replace(job, design=plan.design_asked)
+    if asked.design != "cleat" or relief_tiles.hangs_by_a_notch(asked):
+        return None
+    coil = plan.fired(job.coil_mm)
+    thick = min(asked.rail_thickness_mm, math.ceil(2.75 * coil))
+    height = math.ceil(thick + 2 * coil)
+    if height >= asked.rail_height_mm:
+        return None
+    compact = dataclasses.replace(asked, rail_thickness_mm=thick, rail_height_mm=height)
+    fits = sum(_groove(compact, tile, plan.grow) is not None for tile in plan.tiles)
+    if fits <= current:
+        return None
+    return {"thickness_mm": thick, "height_mm": height, "fits": fits}
+
+
 def _backing_options(plan: relief_tiles.WallPlan, facts: dict[str, Any]) -> dict[str, Any]:
     """Identify actual pieces on the wall and offer only a layout we can build."""
 
@@ -743,7 +767,9 @@ def _backing_options(plan: relief_tiles.WallPlan, facts: dict[str, Any]) -> dict
         else:
             missing = []
         partial = rail.get("partial_support", [])
-        result = {"missing": missing, "partial": partial}
+        result: dict[str, Any] = {"missing": missing, "partial": partial}
+        if missing and (shorter := _shorter_rail(plan, len(plan.tiles) - len(missing))):
+            result["shorter_rail"] = shorter
         if (
             (missing or partial)
             and job.tile_sizes == "same"
@@ -775,6 +801,8 @@ def _backing_options(plan: relief_tiles.WallPlan, facts: dict[str, Any]) -> dict
         "tile_depth_fired", 0
     )
     original = dataclasses.replace(job, design=plan.design_asked)
+    if not auto_depth and (shorter := _shorter_rail(plan, 0)):
+        return {"shorter_rail": shorter}
     if auto_depth:
         choices = [("depth", dataclasses.replace(original, body_depth_mm=None))]
     elif job.tile_sizes != "same":
@@ -1771,7 +1799,7 @@ def _skip_layers_mixed(plan: relief_tiles.WallPlan, pattern: Any) -> bool:
         return False
     weave_one, extras = printed_weaves(pattern)
     # A weave whose Skip layers run along the wall (requested 2026-12-10)
-    # lines up whatever edge each tile stands on: _skip_along_angled.
+    # reads the same bands on angled pieces too.
     if not any(
         weave.settings.wave_on
         and weave.settings.layer_skip_enabled
@@ -1794,24 +1822,6 @@ def _skip_layers_mixed(plan: relief_tiles.WallPlan, pattern: Any) -> bool:
             relief_tiles.TURNED_EDGE[job.stand_on],
         }
     return len(kinds) > 1
-
-
-def _skip_along_angled(plan: relief_tiles.WallPlan, pattern: Any) -> bool:
-    """Whether a Weave or an Image counts its Skip layers and fades along the
-    wall (requested 2026-12-10) on a wall with pieces standing at their own
-    angle, whose layers cross the wall's and keep their own count."""
-
-    from clayline.wave import printed_weaves
-
-    if not any(
-        tile.angle is not None and abs(math.remainder(float(tile.angle), 90.0)) > 1e-6
-        for tile in plan.tiles
-    ):
-        return False
-    weave_one, extras = printed_weaves(pattern)
-    return any(
-        weave.settings.wave_on and weave.settings.wall_rhythm for weave in (weave_one, *extras)
-    ) or any(image.enabled and image.wall_rhythm for image in pattern.images)
 
 
 # The lines beside Alternate the edge it stands on (requested 2026-12-08;
@@ -1920,6 +1930,8 @@ class Tessellations:
         # the whole wall and it never stand in for each other.
         self._part_asked = 0
         self._drawing = threading.Lock()
+        self._layout_lock = threading.Lock()
+        self._last_layout: tuple[relief_tiles.TileJob, relief_tiles.WallPlan] | None = None
 
     # ------------------------------------------------------------- the relief
 
@@ -1989,8 +2001,30 @@ class Tessellations:
         relief, plan, problems, pattern, _laid = self._planned_laid(payload)
         return relief, plan, problems, pattern
 
+    def _preview_layout(
+        self, relief: relief_tiles.Relief, job: relief_tiles.TileJob
+    ) -> relief_tiles.WallPlan:
+        """Share one blank wall layout between its picture and its numbers.
+
+        Key on the entire requested job (including measured pattern depth)
+        before the planner can adjust it. A blank relief varies only by
+        aspect. Skip jobs with mutable dictionaries or per-tile artwork.
+        Each request still lays its own pattern on the unadorned plan.
+        """
+
+        if relief.source != "blank" or any((job.tile_settings, job.outline_shapes, job.openings)):
+            return relief_tiles.plan_wall(relief, job)
+        with self._layout_lock:
+            if self._last_layout is not None:
+                previous, plan = self._last_layout
+                if previous == job and plan.relief.aspect == relief.aspect:
+                    return plan
+            plan = relief_tiles.plan_wall(relief, job)
+            self._last_layout = job, plan
+            return plan
+
     def _planned_laid(
-        self, payload: dict[str, Any]
+        self, payload: dict[str, Any], *, preview: bool = False
     ) -> tuple[
         relief_tiles.Relief,
         relief_tiles.WallPlan | None,
@@ -2035,11 +2069,22 @@ class Tessellations:
                 image_skips=(),
             )
         elif relief_tiles.is_smooth(job):
-            # Every tile its own size: nothing repeats, so every Weave and
-            # Image runs across the wall, and its Skip layers and fades count
-            # on each tile.  A tile's own settings still hold.
+            # Smooth tiles can stand at different angles. Read their bands
+            # in the same frame as the artwork, including on older projects
+            # where the page never sent a choice for skips and fades.
+            def bands(kind: str, terms: tuple[Any, ...]) -> tuple[str, ...]:
+                own = job.tile_settings or {}
+                if not own and not any(same_pattern.counts_layers(t) for t in terms):
+                    return ()
+                count = max([len(terms), *(len(tile.get(kind, ())) for tile in own.values())])
+                return ("wall",) * count
+
             job = dataclasses.replace(
-                job, weave_lays=(), image_lays=(), weave_skips=(), image_skips=()
+                job,
+                weave_lays=(),
+                image_lays=(),
+                weave_skips=bands("weaves", (pattern.settings, *pattern.extra_weaves)),
+                image_skips=bands("images", pattern.images),
             )
         if job.vase:
             # Vase mode climbs in one line with no layers to count along the
@@ -2071,7 +2116,11 @@ class Tessellations:
             inward, outward = _swing(relief, job, pattern, cell)
             job = dataclasses.replace(job, swing_in_mm=inward, swing_out_mm=outward)
         try:
-            plan = relief_tiles.plan_wall(relief, job)
+            plan = (
+                self._preview_layout(relief, job)
+                if preview
+                else relief_tiles.plan_wall(relief, job)
+            )
             if cell is not None and plan.lay != cell.lay:
                 # The steps moved with the depth: nudged and measured again on
                 # the wall as it is.
@@ -2108,7 +2157,7 @@ class Tessellations:
             self._asked += 1
             asked = self._asked
         payload = _object(payload)
-        relief, plan, problems, pattern, laid = self._planned_laid(payload)
+        relief, plan, problems, pattern, laid = self._planned_laid(payload, preview=True)
         answer: dict[str, Any] = {
             "schema": "clayline.ui.tessellations-plan.v1",
             "ok": not problems,
@@ -2271,10 +2320,6 @@ class Tessellations:
                     answer["warnings"].append(_SKIP_LAYERS_MIXED)
                     answer["warning_kinds"].append("wall")
                     answer["facts"]["warnings"].append(_SKIP_LAYERS_MIXED)
-                if _skip_along_angled(plan, pattern):
-                    answer["warnings"].append(_SKIP_ALONG_ANGLED)
-                    answer["warning_kinds"].append("wall")
-                    answer["facts"]["warnings"].append(_SKIP_ALONG_ANGLED)
             # How far a coil may sit from the coil below, as Mesh Mode's own
             # check reads the Weaves and Images sent, laid or not.
             limit = tile_sag.sag_limit(job.coil_mm, pattern if pattern is not None else sized)
@@ -2604,7 +2649,7 @@ class Tessellations:
             else:
                 self._part_asked += 1
                 asked = self._part_asked
-        _relief, plan, problems, pattern = self._planned(payload)
+        _relief, plan, problems, pattern, _laid = self._planned_laid(payload, preview=True)
         answer: dict[str, Any] = {
             "schema": "clayline.ui.tessellations-surface.v1",
             "ok": not problems,
@@ -2699,8 +2744,8 @@ class Tessellations:
                 # 2026-12-07): [up, out] from the wall's bottom edge and the
                 # wall, fired, from the piece's bottom edge to its top; flat
                 # on the wall for a piece with no groove.  So does a tile that
-                # changes size smoothly: only those on an upright edge have a
-                # groove.  A wall of rectangles all one size or in steps has
+                # changes size smoothly, wherever its print chords hold a
+                # level groove. A wall of rectangles all one size or in steps has
                 # no such key.
                 for listed, tile in zip(answer["tiles"], plan.tiles, strict=True):
                     back = piece_back(plan, tile)

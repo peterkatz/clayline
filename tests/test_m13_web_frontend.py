@@ -357,10 +357,7 @@ def test_flow_shaping_edits_default_to_color_without_fighting_a_manual_choice() 
     sync = _function("syncFlowControls", "function activeWorkBounds")
     assert "S.flowColorAutoArmed =" not in sync
     assert "S.flowColorUserOverride =" not in sync
-    assert (
-        "Every part of this path lays the same amount of clay, so there is nothing to color."
-        in sync
-    )
+    assert "The pattern has even flow." in sync
     assert "const active = flowColorRequested();" in sync
     assert "legend.hidden = !active;" in sync
 

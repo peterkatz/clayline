@@ -250,8 +250,12 @@ def test_on_a_foot_that_flares_the_first_climbing_turn_stands_on_the_top_floor(
     floor = LineString([(move.x, move.y) for move in _layer_moves(result, 2, bottom=True)])
     turn = [move for move in _layer_moves(result, 2, bottom=False)]
     assert max(move.z for move in turn) > sliced.layers[2].z + 0.5 * sliced.layer_height
-    worst = max(floor.distance(Point(move.x, move.y)) for move in turn)
-    assert worst <= half + 0.5
+    level = sliced.layers[2].z
+    edge = [(m.x, m.y) for m in turn if m.z == level]
+    perimeter = LineString(edge)
+    assert perimeter.is_closed
+    assert max(floor.distance(Point(p)) for p in edge) <= half + 0.5
+    assert max(perimeter.distance(Point(m.x, m.y)) for m in turn if m.z > level) <= half + 1e-6
     # The level turns keep the climbing path round, so each steps out from the
     # one under it as the climbing turns do.
     climbing = build_zblend_path(sliced, _pattern(bottom_layers=3, bottom_alternate=True))

@@ -59,28 +59,35 @@ window.claylineImageStudio = function ({ api, $, button, ic, esc, range, infoRow
     return '<label class="toggle"><input type="checkbox" id="art-' + field + '" data-art="' + field + '" ' +
       (checked ? "checked" : "") + ">" + text + "</label>";
   }
-  function panel(w, wall, { wide, tall: height }) {
+  // Leave room for cropping small pieces. A rotated repeat can run the
+  // short side of a wide picture around the form.
+  const reach = (mm) => Math.max(300, Math.ceil(mm / 10) * 10);
+  function fit(w, wide) {
+    const aspect = w.size?.width / w.size?.height || 1;
+    const across = wide * Math.max(1, aspect * Math.abs(Math.sin((w.rotation_deg || 0) * Math.PI / 180)));
+    const feather = Math.max(20, Math.min(w.width_mm, w.laidHeight || w.height_mm) / 2);
+    return { aspect, pattern_size_mm: reach(across), feather_mm: feather };
+  }
+  function panel(w, wall, { wide, tall: height, bead = 5 }) {
     const once = w.placement === "once";
     const auto = w.repeat_size_mode === "proportional";
     const locked = once && w.keep_proportions;
-    // A slider should reach a full wrap or the full height of the piece.
-    // Leave room for cropping small pieces. The number boxes can go further.
-    const reach = (mm) => Math.max(300, Math.ceil(mm / 10) * 10);
-    const aspect = w.size?.width / w.size?.height || 1;
+    const { aspect, pattern_size_mm, feather_mm } = fit(w, wide);
     const width = locked ? Math.max(wide, height * aspect) : wide;
-    // A rotated repeat can run the short side of a wide picture around the form.
-    const across = wide * Math.max(1, aspect * Math.abs(Math.sin((w.rotation_deg || 0) * Math.PI / 180)));
+    // Offer at least one copy per coil across the surface. The engine
+    // accepts up to 4096 through the number box on any size piece.
+    const copies = Math.min(4096, Math.max(48, Math.ceil(wide / bead)));
     const size = once ? range("Width", "width_mm", 0.1, reach(width), 0.1, "mm") +
         toggle("keep_proportions", "Keep proportions", locked) +
         (locked
           ? '<p id="artHeight" class="hint"></p>'
           : range("Height", "height_mm", 0.1, reach(height), 0.1, "mm") +
-            range("Scale both", "scale", 25, 400, 1, "%"))
+            range("Scale both", "scale", 1, 400, 1, "%"))
       : '<div class="tabs sizing">' +
         button("sizing:proportional", "Fit to size", auto) +
         button("sizing:manual", "Set copies", !auto) + "</div>" +
-        (auto ? range("Pattern size", "pattern_size_mm", 0.1, reach(across), 0.1, "mm")
-              : range(wall ? "Copies across" : "Copies around", "repeats", 1, 48, 1) +
+        (auto ? range("Pattern size", "pattern_size_mm", 0.1, pattern_size_mm, 0.1, "mm")
+              : range(wall ? "Copies across" : "Copies around", "repeats", 1, copies, 1) +
                 range("Repeat height", "height_mm", 0.1, reach(height), 0.1, "mm")) +
         '<p class="hint" id="artFit"></p>';
     return (
@@ -88,7 +95,7 @@ window.claylineImageStudio = function ({ api, $, button, ic, esc, range, infoRow
       '<div><strong title="' + esc(title(w)) + '">' + esc(title(w)) + '</strong><small>' +
       (w.uploaded ? "Uploaded artwork" : "Catalogue depth map") + "</small></div>" +
       button("upload", "From file…", null, "text", "Replace from file…") + "</div>" +
-      range("Depth", "depth", 0, 6, 0.05, "mm") +
+      range("Depth", "depth", 0, wall?.depthGuide ?? 15, 0.05, "mm") +
       '<div class="artTransforms">' +
       button("mirror:flip_x", "Flip left/right", !!w.flip_x, "", "Flip left to right") +
       button("mirror:flip_y", "Flip up/down", !!w.flip_y, "", "Flip up and down") +
@@ -104,7 +111,7 @@ window.claylineImageStudio = function ({ api, $, button, ic, esc, range, infoRow
       range("Up", "offset_height_mm", wall ? -height / 2 : -height, wall ? height / 2 : height, 0.5, "mm") +
       range("Rotate", "rotation_deg", -180, 180, 1, "°") +
       (once ? range("Skew", "skew_deg", -60, 60, 1, "°") +
-        range("Edge feather", "feather_mm", 0, 20, 0.1, "mm") : "") +
+        range("Edge feather", "feather_mm", 0, feather_mm, 0.1, "mm") : "") +
       infoRow("follow", "Follow the form", w.lobes || w.coves ? "On" : "Off", w.lobes || w.coves) +
       "</div>"
     );
@@ -142,5 +149,5 @@ window.claylineImageStudio = function ({ api, $, button, ic, esc, range, infoRow
         ctx.drawImage(image, port ? col * x : (canvas.width - x) / 2, port ? row * y : (canvas.height - y) / 2, x, y);
     }
   }
-  return { starters, selection, rail, layer, empty, panel, update, paint };
+  return { starters, selection, rail, layer, empty, panel, update, paint, fit };
 };

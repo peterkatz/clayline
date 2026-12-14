@@ -94,9 +94,50 @@
     };
     return ease(layer + 0.5 - start, r.fadeIn) * ease(end - layer - 0.5, r.fadeOut);
   }
+  // Same centred coordinates and whole-repeat fitting as _DesignFrame in
+  // wave.py. Fit only along a closed wrap. The vertical axis stays free.
+  function turnedDesign(w, perimeter, height, rings, closed) {
+    const c = cos(rad(w.turn)), s = sin(rad(w.turn)), aspect = perimeter / height;
+    const fit = (n) => closed ? Math.sign(n) * round(abs(n)) : n;
+    const waves = closed ? max(1, round(perimeter / w.space)) : perimeter / w.space;
+    const mean = w.twirl === 1 || w.twirl === 2 ? bend(w, 1) : 0;
+    const shift = rings * (w.shift + mean);
+    const count = fit(waves * c - shift * s * aspect);
+    const rise = waves * s / aspect + shift * c;
+    const coordinate = (around, repeats) => {
+      const along = fit((around ? c : -s * aspect) * repeats) / repeats;
+      const up = around ? s / aspect : c;
+      return (x, y) => 0.5 + x * along + y * up;
+    };
+    const spacing = coordinate(true, w.stretch === 3 ? w.wideN : 1);
+    const curve = coordinate(false, w.twirl === 3 ? w.bendN : 1);
+    const depth = coordinate(w.axis, w.swell === 3 ? w.softN : 0.5);
+    return (u, t) => {
+      const x = u - 0.5, y = t - 0.5;
+      let phase = 0.5 * (waves + shift) + x * count + y * rise;
+      if (w.stretch) {
+        const at = spacing(x, y);
+        phase += waves * (stretch(w, at) - at);
+      }
+      if (w.twirl) {
+        const at = frac(curve(x, y));
+        phase += rings * (bend(w, at) - mean * at);
+      }
+      let scale = 1;
+      if (w.swell) {
+        const at = depth(x, y);
+        scale = swell(w, w.swell === 3 ? frac(at) : closed ? 1 - abs(2 * frac(at / 2) - 1) : at);
+      }
+      return scale * wave(w, phase);
+    };
+  }
   function pattern(w, perimeter, height, rings, closed = true) {
+    const design = w.rotateDesign && w.turn && turnedDesign(w, perimeter, height, rings, closed);
     const projected = (perimeter * cos(rad(w.turn))) / w.space;
-    const count = closed ? round(projected) : projected;
+    // Match settings_wave_count: only a turned weave can round to zero
+    // on a closed ring. An open contour never rounds its wave count.
+    const count = !closed ? projected
+      : w.turn ? Math.sign(projected) * round(abs(projected)) : max(1, round(projected));
     const rise = (height * sin(rad(w.turn))) / w.space;
     const r = w.rhythm;
     const banded = r && (r.enabled || r.fadeIn || r.fadeOut);
@@ -107,6 +148,7 @@
         if (layer !== lastLayer) strength = layerStrength(r, layer, rings);
         lastLayer = layer;
       }
+      if (design) return w.depth * strength * design(u, t);
       return w.depth * strength * swell(w, w.axis ? u : t) *
         wave(w, count * stretch(w, u) + rings * (w.shift * t + bend(w, t)) + t * rise);
     };
@@ -248,8 +290,12 @@
     }
     return { wide: wide || TAU * 60, tall: layers ? layers * layer : 150, layers: layers || 100, layer };
   }
-  function contours(slice, weaves, dims) {
+  function contours(slice, weaves, dims, quick) {
     const paths = [];
+    // While dragging, sample fewer points along dense rings. Keep every
+    // layer, both ends of an open path, and the original arc lengths.
+    const count = quick ? slice.rings.reduce((n, r) => n + r.points.length, 0) : 0;
+    const stride = max(1, Math.ceil(count / 30000));
     for (const ring of slice.rings) {
       const pts = ring.points,
         N = pts.length;
@@ -267,11 +313,12 @@
       if (!(l > 0)) continue;
       const sign = (area < 0 ? -1 : 1) * (ring.hole ? -1 : 1);
       const effects = weaves.map((w) =>
-        pattern(w, w.hold ? dims.wide : l, dims.tall, dims.layers, closed),
+        pattern(w, closed && w.hold ? dims.wide : l, dims.tall, dims.layers, closed),
       );
       const t = ring.layer / dims.layers,
         points = [];
-      for (let i = 0; i < N; i++) {
+      const step = min(stride, max(1, floor(N / 24)));
+      for (let i = 0; i < N; i = i === N - 1 ? N : min(i + step, N - 1)) {
         const p = pts[i],
           a = pts[i === 0 ? (closed ? N - 1 : 0) : i - 1],
           b = pts[i + 1 < N ? i + 1 : closed ? 0 : i];
@@ -295,6 +342,16 @@
     let current = null,
       prev = trace.meta?.start || trace.moves[0];
     for (const p of trace.moves) {
+      // A sampled trace carries stroke IDs instead of travel moves. Begin
+      // each ring at its own first point, including on multi-piece forms.
+      if (trace.meta?.transient) {
+        if (!current || current[0][5] !== p[5]) {
+          current = [];
+          paths.push(current);
+        }
+        current.push(p);
+        continue;
+      }
       // The lead-in is visible in Inspect path. It is not part of the form.
       if (p[3] === 1 && p[9] !== "lead_in") {
         if (!current) {
@@ -317,11 +374,11 @@
 
   // Flat-sided, softly rounded clay coils. Each cross-section stays upright,
   // even when a bead climbs or follows a rim. Limit GPU work on large slices.
-  function coilGeometry(paths, bead, layer, flowRange) {
+  function coilGeometry(paths, bead, layer, flowRange, quick) {
     const count = paths.reduce((n, path) => n + path.length, 0);
     if (!count) return null;
     const stride = max(1, Math.ceil(count / 155000));
-    const sides = count > 90000 ? 8 : 12;
+    const sides = quick || count > 90000 ? 8 : 12;
     const kept = paths.map((p) =>
       stride === 1 ? p : p.filter((v, i) => i === 0 || i === p.length - 1 || i % stride === 0),
     );
@@ -418,7 +475,7 @@
     scene.add(new THREE.HemisphereLight(0xffffff, 0xe5d5ba, 0.85));
     const sun = new THREE.DirectionalLight(0xffffff, 0.5);
     scene.add(sun);
-    let source = null, wasPlain = false, pitch = 0, object = null;
+    let source = null, wasPlain = false, wasQuick = false, pitch = 0, object = null;
     const size = new THREE.Vector3(), center = new THREE.Vector3();
     const right = new THREE.Vector3(), up = new THREE.Vector3();
 
@@ -452,15 +509,16 @@
       return group;
     }
 
-    function buildForm({ model, trace, plain, weaves, dims }) {
+    function buildForm({ model, trace, plain, weaves, dims }, quick) {
       let geometry;
       if (model.slice) {
-        const paths = trace && !plain ? deposits(trace) : contours(model.slice, plain ? [] : weaves, dims);
+        const paths = trace && !plain ? deposits(trace) : contours(model.slice, plain ? [] : weaves, dims, quick);
         geometry = coilGeometry(
           paths,
           trace?.meta?.bead_width || model.slice.meta?.bead_width || model.bead,
           trace?.meta?.layer_height || model.slice.meta?.layer_height || model.layer,
           trace && model.flowRange,
+          quick,
         );
       } else if (model.mesh) geometry = meshGeometry(model.mesh);
       if (!geometry) return null;
@@ -471,10 +529,11 @@
 
     function paint(view, cameraState, fast = false) {
       const { model, plain, key, grid } = view;
+      const quick = !!(fast && model.slice && !grid && !plain && !view.trace);
       material.uniforms.showFlow.value = !!view.showFlow;
-      if (key !== source || plain !== wasPlain || pitch !== model.layer) {
+      if (key !== source || plain !== wasPlain || pitch !== model.layer || (!quick && wasQuick)) {
         clear();
-        object = grid ? buildWall(grid, plain, model.layer) : buildForm(view);
+        object = grid ? buildWall(grid, plain, model.layer) : buildForm(view, quick);
         if (!object) return;
         const box = new THREE.Box3().setFromObject(object);
         if (box.isEmpty()) { clear(); return; }
@@ -485,6 +544,7 @@
         material.uniforms.tall.value = max(size.z, 1);
         scene.add(object);
         source = key;
+        wasQuick = quick;
         wasPlain = plain;
         pitch = model.layer;
       }
@@ -539,5 +599,5 @@
       },
     };
   }
-  window.claylineSurfaceDrawing = Object.freeze({ createViewer, dimensions, swatch, wall, wave, table, layerStrength });
+  window.claylineSurfaceDrawing = Object.freeze({ createViewer, dimensions, swatch, wall, wave, table, layerStrength, pattern });
 })();

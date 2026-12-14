@@ -1113,9 +1113,14 @@
           // and trim the back to it instead of drawing the whole tile box.
           const cut = outlineOf(tile);
           rowsOf = cut ? shapedRows(cut) : notchedRows(tile);
-          if (cut) {
-            rowsOf.cutBack = own.full;
-            rowsOf.cost += 2 * (cut.ring.length + own.full.length);
+          // A notch at a tip can split the outline above or below the
+          // groove. Keep the back on the part spanning its entire height.
+          const part = cut ? rowsOf : rowsOf?.parts.find(({ shape }) => (
+            shape.low < own.groove[0][0] && shape.high > own.groove.at(-1)[0]
+          ));
+          if (part) {
+            part.cutBack = own.full;
+            rowsOf.cost += 2 * (part.shape.ring.length + own.full.length);
           }
         }
       } else if (own) {

@@ -61,8 +61,14 @@ def test_public_zblend_is_one_lint_clean_run_with_a_constant_z_level_rim() -> No
     assert np.all(np.diff(z) >= 0.0)
     assert rim_indices and rim_indices == list(range(rim_indices[0], len(prints)))
     assert len({prints[index].z for index in rim_indices}) == 1
-    assert result.emission.lint_report.stats.first_layer_z is not None
-    assert result.emission.lint_report.stats.first_layer_z > sliced.layers[0].z
+    # The first deposited bead closes a level perimeter on the bed, even
+    # without a filled floor. The climbing coil starts at that same seam.
+    assert result.emission.lint_report.stats.first_layer_z == sliced.layers[0].z
+    first_rise = int(np.flatnonzero(z > sliced.layers[0].z)[0])
+    assert first_rise > 2
+    assert np.all(z[:first_rise] == sliced.layers[0].z)
+    seam = prints[first_rise - 1]
+    assert (seam.x, seam.y) == (prints[0].x, prints[0].y)
 
 
 def test_bottoms_share_wall_layers_and_keep_structural_flow_and_labels() -> None:
@@ -261,9 +267,10 @@ def test_multiple_bottom_islands_are_ordered_layer_first() -> None:
 # it be how a bottom is laid, not a switch beside the old order), and
 # 2026-12-03 when its first and third floor layers came to be laid as one
 # smooth spiral (asked 2026-12-03); the middle one, pinched by its wall,
-# keeps its rings.
+# keeps its rings. Recaptured 2026-12-14 when the top floor began meeting
+# a closed level perimeter before the first rising lap.
 LOBED_ZBLEND_BOTTOM3_BODY_SHA256 = (
-    "718dd6dcd9719c4ce3259106c94d59a56fef08253a57ef8e4a7d9398732203d4"
+    "524325843f4507b7ec92b5c2817e42627ac0ffb353f6461a3a5cda067a7e394b"
 )
 
 
@@ -346,9 +353,11 @@ def test_a_zblend_bottom_proves_its_junction_without_splitting_the_coil() -> Non
     ((plan, left, right),) = proved
     assert (plan.region_ordinal, plan.outer_island_index) == (0, 0)
     assert plan.spiral.bottom_layer_index == 2
+    assert right.comment == "weave base perimeter"
+    assert left.z == right.z == sliced.layers[2].z
     step = float(np.hypot(right.x - left.x, right.y - left.y))
-    assert round(step, 4) == 5.142
-    assert step <= 2.0 * sliced.bead_width
+    assert round(step, 4) == 3.9526
+    assert step <= sliced.bead_width
 
     # The last bottom layer still absorbs every remaining revolution in that
     # ONE run: only the fill-to-first-wall junction was proved, and no

@@ -81,10 +81,11 @@ def test_zblend_first_deposit_drives_header_and_retains_first_layer_physics() ->
     deposited = tuple(event for event in _motion(result) if event.extrude)
     first = deposited[0]
 
-    # The first path coordinate establishes position and deposits nothing.  A
-    # z-blend header must therefore describe the first actual rising-Z deposit.
+    # The first coordinate establishes position without laying clay. The
+    # first deposit now closes the level perimeter before the spiral rises.
     assert stream_prints[0].z == sliced.layers[0].z
-    assert first.point.z > sliced.layers[0].z
+    assert first.point.z == sliced.layers[0].z
+    assert (first.point.x, first.point.y) != (stream_prints[0].x, stream_prints[0].y)
     assert result.emission.lint_report.stats.first_layer_z == pytest.approx(first.point.z, abs=5e-7)
     assert _header_float(result.emission.gcode, "first_layer_z_mm") == pytest.approx(
         first.point.z, abs=5e-7
@@ -92,7 +93,18 @@ def test_zblend_first_deposit_drives_header_and_retains_first_layer_physics() ->
     assert first.layer == 0
     assert first.feed_mm_s == result.profile.first_layer_speed()
     first_layer_moves = tuple(move for move in stream_prints if move.layer_index == 0)
-    assert {move.flow_multiplier for move in first_layer_moves} == {1.1}
+    change = next(i for i, m in enumerate(first_layer_moves) if m.z > first.point.z)
+    perimeter = first_layer_moves[:change]
+    assert (perimeter[0].x, perimeter[0].y) == (perimeter[-1].x, perimeter[-1].y)
+    assert {m.z for m in perimeter} == {first.point.z}
+    assert {m.flow_multiplier for m in perimeter} == {1.1}
+    # The initial layer's boost also applies to the reduced volume between
+    # that perimeter and the spiral. Measure the space from the actual Zs.
+    for before, after in pairwise(first_layer_moves[change - 1 :]):
+        assert before.z < after.z < sliced.layers[1].z
+        gap = 0.5 * (before.z + after.z) - first.point.z
+        expected = 1.1 * gap / sliced.layer_height
+        assert after.flow_multiplier == pytest.approx(expected, rel=0, abs=1e-12)
     assert {move.feed_mm_s for move in first_layer_moves} == {result.profile.first_layer_speed()}
     assert _header_float(result.emission.gcode, "parameter.first_layer_flow_factor") == 1.1
     assert _header_float(result.emission.gcode, "speed_first_layer_mm_s") == (

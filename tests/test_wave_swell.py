@@ -241,6 +241,54 @@ def test_a_wall_tile_swells_up_and_across_the_wall(settings: dict[str, Any]) -> 
     assert build_zblend_path(sliced, vase).revolutions
 
 
+@pytest.mark.parametrize("edge", ["smooth", "bottom", "left"])
+def test_swell_across_follows_the_wall_on_each_printed_layer(
+    edge: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import test_wall_pattern as tiles
+    from test_tessellations_smooth_shapes import start_wall
+
+    from clayline import relief_tiles, wall_pattern
+
+    room = {"swing_in_mm": 2.0, "swing_out_mm": 2.0}
+    if edge == "smooth":
+        plan = start_wall(shape="hexagon", design="flat", **room)
+        tile = next(t for t in plan.tiles if 1 < t.angle % 90 < 89)
+        row, column = tile.row, tile.column
+    else:
+        plan = tiles.wall(stand_on=edge, **room)
+        row, column = 0, 1
+    pattern = _sine(**UP["cyclic"], rotate_deg=65)
+    sliced = tiles.sliced_tile(plan, row, column)
+    for layer in sliced.layers[3:-3:7]:
+        (ring,) = layer.rings
+        face = ring.wall
+        if edge == "left":
+            number, count = face.wall_layer()
+            position = np.full(len(ring.u), (number + 0.5) / count)
+        else:
+            assert np.ptp(face.across_each_mm) > 0.0
+            position = face.across_each_mm / face.wall_w
+        expected = swell_factor(pattern.settings, position)
+        actual = modulate_ring(ring, pattern)
+        np.testing.assert_allclose(actual.amplitude_scale, expected, atol=1e-14, rtol=0)
+        depth = pattern.settings.amplitude * expected * evaluate_wave(pattern, actual.wave_phase)
+        np.testing.assert_allclose(actual.points, ring.points + depth[:, None] * face.push)
+
+    # The rapid preview must give the full per-layer calculation at every
+    # sample, including batches containing upright and slanted pieces.
+    with monkeypatch.context() as patch:
+
+        def unexpected(*args: Any, **kwargs: Any) -> None:
+            pytest.fail("a slanted tile with Swell should still be batched")
+
+        patch.setattr(wall_pattern, "modulate_ring", unexpected)
+        fast = relief_tiles.wall_look(plan, max_cells=80000, pattern=pattern)
+    monkeypatch.setattr(wall_pattern, "_preview_depth", lambda *args: False)
+    layered = relief_tiles.wall_look(plan, max_cells=80000, pattern=pattern)
+    np.testing.assert_array_equal(fast["surface"], layered["surface"])
+
+
 # --- the preview, the corners and the wall measure -------------------------
 
 

@@ -47,9 +47,7 @@
   const LEDGE_HINT = "A square notch along the back hooks over a plain wooden strip with square edges. "
     + "One strip carries a whole row.";
   const FLAT_HINT = "A flat back with nothing on it, ready for a magnet or a hanger. Each tile hangs on its own.";
-  // A hanger's hint ends by saying what one rail or strip carries. In steps
-  // each tile hangs on one of its own, and changing size smoothly only the
-  // tiles standing on an upright edge do (requested 2026-12-07).
+  // With changing sizes each tile that can take a groove has its own rail.
   const WHOLE_ROW = / One (rail|strip) carries a whole row\.$/;
   const OWN_RAIL = { cleat: "rail", ledge: "strip" };
   const LINE_HINT = "One coil thick, laid back and forth in one unbroken line. "
@@ -182,8 +180,8 @@
   // short rail of their own (requested 2026-12-07).
   const RAIL_PIECES_HINT = "Each tile hangs on a short rail of its own, as long as the tile is wide. "
     + "The sheet says where each one goes.";
-  const RAIL_OWN_HINT = "Each tile that hangs has a short rail of its own, as long as the tile is wide, "
-    + "measured from the wall's bottom and left edges.";
+  const RAIL_OWN_HINT = "Each tile with a groove has its own short, level rail. "
+    + "Positions are measured from the wall's bottom and left edges.";
   // Why In steps or Smoothly is greyed for a shape, and what brings it back.
   const STEPS_BACK = " Choose rectangles, bricks, triangles or hexagons to use In steps.";
   const SMOOTH_BACK = " Choose any other shape to use Smoothly.";
@@ -337,7 +335,21 @@
     const skips = job[kind === "weaves" ? "weave_skips" : "image_skips"];
     return Array.isArray(skips) ? skips : [];
   };
-  const skipOf = (job, kind, index) => (skipsOf(job, kind)[index] === "wall" ? "wall" : "tile");
+  // Keep the user's choices on the job. Smooth sizing and Vase mode override
+  // them only while active, including when the job is saved and reopened.
+  const skipOf = (job, kind, index) => !job.vase && (inSmooth(job) || skipsOf(job, kind)[index] === "wall")
+    ? "wall" : "tile";
+  // A tile may have extra layers of its own, including layers added in Mesh Mode.
+  function smoothSkips(pattern, tiles = []) {
+    const all = (kind) => Array(tiles.reduce((count, tile) =>
+      Math.max(count, tile?.[kind]?.length || 0), termCount(pattern, kind))).fill("wall");
+    return { weaves: all("weaves"), images: all("images") };
+  }
+  function setSmoothSkips(job, pattern) {
+    const skips = smoothSkips(pattern, Object.values(job.tile_settings || {}));
+    job.weave_skips = skips.weaves;
+    job.image_skips = skips.images;
+  }
   // A Weave's or an Image's own settings in a pattern's JSON, Weave 1 first.
   const termSettings = (pattern, kind, index) => {
     if (!pattern) return null;
@@ -353,8 +365,8 @@
       || Number(own.fade_in_layers) > 0 || Number(own.fade_out_layers) > 0);
   };
   // Why the Skip layers and fades choice is greyed, or nothing.
-  const skipGreyed = (job) => (inSmooth(job) ? SKIP_SMOOTH : job.vase ? SKIP_VASE : "");
-  // Whether any Weave or Image that counts layers counts them along the wall.
+  const skipGreyed = (job) => (job.vase ? SKIP_VASE : inSmooth(job) ? SKIP_SMOOTH : "");
+  // Whether a wall with a choice has any active Along the wall settings.
   const countedAlong = (job, pattern) => !skipGreyed(job) && Boolean(pattern)
     && ["weaves", "images"].some((kind) => skipsOf(job, kind)
       .some((skip, index) => skip === "wall" && countsLayers(pattern, kind, index)));
@@ -437,7 +449,7 @@
   // 2026-12-10): on each tile, from the edge it stands on, or along the whole
   // wall, from the wall's edge (clayline.same_pattern.SKIPS).
   const SKIPS = ["tile", "wall"];
-  const SKIP_SMOOTH = "Smoothly makes every tile its own size, so Skip layers and fades count on each tile.";
+  const SKIP_SMOOTH = "With smooth tile sizes, skips and fades continue across the joints, even on angled tiles.";
   const SKIP_VASE = "Vase mode climbs in one line, so Skip layers and fades count on each tile.";
   const SKIP_OWN_FILES = "Every tile then comes out different, so each has its own print file.";
   // What a tile's own settings may change of a Weave, as a pattern's JSON
@@ -449,7 +461,7 @@
     "amplitude", "wavelength", "twist", "extrusion_phase_offset", "follow_lobes", "follow_coves",
     "layer_skip_enabled", "layer_skip_start", "layer_skip_on", "layer_skip_off", "layer_skip_end",
     "fade_in_layers", "fade_out_layers", "flow_lobes", "flow_coves", "wavelength_follows_nozzle",
-    "wave_on", "hold_wave_count", "rotate_deg", "wave_sharp", "wave_lean",
+    "wave_on", "hold_wave_count", "rotate_deg", "rotate_design", "wave_sharp", "wave_lean",
     "stretch_mode", "stretch_ratio", "stretch_repeats",
     "swell_mode", "swell_axis", "swell_amount", "swell_repeats",
     "twirl_mode", "twirl_amount", "twirl_repeats",
@@ -858,6 +870,7 @@
   let planTimer = 0;
   let planAbort = null;
   let planAsked = "";
+  let planDeferred = false;
   let saveTimer = 0;
   // The 3D view is asked on its own turn, so the wall's plan and it never
   // stand in for each other.
@@ -1195,19 +1208,18 @@
       delete job.weave_lays;
       delete job.image_lays;
     }
-    // How each one's Skip layers and fades count goes only while some one
-    // counts them along the wall, so every other wall is asked for exactly
-    // as before (requested 2026-12-10).
-    if (countedAlong(job, S.pattern)) {
+    const own = S.pattern ? tileSettingsOf(job) : null;
+    if (own) job.tile_settings = JSON.parse(JSON.stringify(own));
+    else delete job.tile_settings;
+    if (S.pattern && inSmooth(job) && !job.vase) {
+      setSmoothSkips(job, S.pattern);
+    } else if (countedAlong(job, S.pattern)) {
       job.weave_skips = [...skipsOf(job, "weaves")];
       job.image_skips = [...skipsOf(job, "images")];
     } else {
       delete job.weave_skips;
       delete job.image_skips;
     }
-    const own = S.pattern ? tileSettingsOf(job) : null;
-    if (own) job.tile_settings = JSON.parse(JSON.stringify(own));
-    else delete job.tile_settings;
     // The places go as they are, and a wall of exactly one dot sends it as
     // its point too, the way it always went (requested 2026-12-08).
     const places = placesOf(job);
@@ -1904,7 +1916,7 @@
     if (hanger && placesOf(S.job).length && pointed(S.job) && WHOLE_ROW.test(hint)) {
       const wood = OWN_RAIL[design];
       hint = hint.replace(WHOLE_ROW, inSmooth(S.job)
-        ? ` Only tiles standing on an upright edge hang, each on a short ${wood} of its own.`
+        ? ` Each tile with room for a level groove hangs on its own short ${wood}.`
         : ` Each tile hangs on a short ${wood} of its own.`);
     }
     say("#tessDesignHint", hint);
@@ -2824,6 +2836,9 @@
   function lookAtPattern(atOnce) {
     if (!S.patternOn) return;
     if (readPattern(true)) changed(atOnce);
+    // A slider's release often repeats its last input. Send that pending
+    // value now instead of leaving it on the typing timer.
+    else if (atOnce && (planTimer || surfaceTimer)) askSoon(true);
     else render();
   }
 
@@ -3129,7 +3144,7 @@
     // its layers. Reading the previous surface now would prune the incoming
     // per-tile placement, skips and local edits. landWall plans once it's ready.
     if (landing) return;
-    if (readPattern() || printerNew || tileNew) {
+    if (readPattern() || printerNew || tileNew || planDeferred) {
       changed(true);
     } else {
       askSurfaceSoon(true);
@@ -3180,13 +3195,7 @@
     return wallOnly(planRequest());
   }
 
-  // What the wall's plan and its 3D view are both sent, so the two show the
-  // same wall: the same relief, job and pattern. Only the picture flag can
-  // differ, and the 3D route reads none, so it is always sent as true. The
-  // plan asks for the flat picture only while it can be seen: while 3D shows,
-  // the plan is asked for its numbers alone (requested 2026-12-07), and the
-  // picture is asked for on the way back to Wall.
-  const wallAsk = (picture = true) => ({ ...planRequest(), picture });
+  // The plan asks for the flat picture only while that tab is selected.
   const pictureWanted = () => !threeShowing();
 
   // A request as one line, to tell two apart. Its Weaves and Images go in as
@@ -3204,6 +3213,7 @@
     if (planAbort) planAbort.abort();
     planAbort = null;
     planAsked = "";
+    planDeferred = false;
     S.working = false;
   }
 
@@ -3227,11 +3237,18 @@
 
   // The 3D view is asked for only while it is on screen.
   const threeShowing = () => S.showing && S.look === "3d";
+  const editingWall = () => S.showing && window.claylineSurfaceEditor?.wallVisible?.();
 
   // The 3D view is asked for at the same moments as the wall's plan, with
   // the same pause after typing, and only while it is showing.
   function askSurfaceSoon(atOnce) {
-    if ((!threeShowing() && !window.claylineSurfaceEditor?.wallVisible?.()) || !S.relief || S.reading) return;
+    if (!S.relief || S.reading) return;
+    if (!threeShowing() && !editingWall()) {
+      // A result from an editor that just closed must never be cached as
+      // the answer to a subsequent edit made in the flat wall view.
+      if (surfaceAsked && surfaceAsked !== keyOf(surfaceRequest())) dropSurface();
+      return;
+    }
     const wanted = keyOf(surfaceRequest());
     if (S.surface && S.surface.asked === wanted) {
       // The 3D view on screen already answers these settings.
@@ -3253,40 +3270,42 @@
     const turn = surfaceTurn;
     const controller = new AbortController();
     surfaceAbort = controller;
-    surfaceAsked = keyOf(surfaceRequest());
+    const request = surfaceRequest();
+    surfaceAsked = keyOf(request);
     let answer = null;
     let failure = null;
     try {
-      answer = await withRelief(async () => (
-        answerOf(await send("/surface", { ...surfaceRequest(), picture: true }, controller.signal))
-      ));
+      answer = await withRelief(async () => {
+        // A re-upload may replace the relief id. The rest of the request
+        // belongs to this exact edit, even if the controls have moved on.
+        if (request.relief_id) request.relief_id = S.relief.relief_id;
+        return answerOf(await send("/surface", { ...request, picture: true }, controller.signal));
+      });
     } catch (error) {
       failure = error;
     }
     if (turn !== surfaceTurn) return;
-    // An answer overtaken by a newer ask from elsewhere changes nothing on
-    // screen. It is asked for again, once.
+    // Retry once. After that show a failed preview, never the last grid
+    // with the "updating" indicator removed.
     if (!failure && answer && answer.overtaken === true) {
       if (again) {
         askSurface(false);
         return;
       }
-      surfaceAbort = null;
-      surfaceAsked = "";
-      S.surfaceWorking = false;
-      render();
-      return;
+      failure = true;
     }
     surfaceAbort = null;
     surfaceAsked = "";
     S.surfaceWorking = false;
-    const request = surfaceRequest();
     // Any failure of the 3D view is said in the one plain sentence about it:
     // the wall itself is the flat picture's to judge.
     S.surface = failure
       ? { kind: "failed", problems: [], words: NO_SURFACE, request, asked: "" }
       : surfaceFrom(answer, request);
-    if (S.surface.kind === "grid") S.grid = S.surface.grid;
+    S.grid = S.surface.kind === "grid" ? S.surface.grid : null;
+    // Repeating tiles need the planner's placement decisions in the editor.
+    // Smooth layouts have no repeats. Finish their print checks on close.
+    if (planDeferred && !inSmooth(S.job)) askPlan();
     render();
   }
 
@@ -4004,6 +4023,14 @@
     }
     dropPlan();
     S.working = true;
+    // A plan computes clay, print time and sag, even without a picture.
+    // It shares the drawing lock with the editor's grid. Let the grid go
+    // first and keep Save and Open tile disabled until the full check lands.
+    if (editingWall() && (S.surfaceWorking || inSmooth(S.job))) {
+      planDeferred = true;
+      render();
+      return;
+    }
     planAsked = wanted;
     if (atOnce) askPlan();
     else planTimer = window.setTimeout(askPlan, TYPING_PAUSE_MS);
@@ -4011,17 +4038,20 @@
   }
 
   async function askPlan(again = true) {
+    planDeferred = false;
     planTimer = 0;
     const turn = planTurn;
     const controller = new AbortController();
     planAbort = controller;
-    planAsked = keyOf(planRequest());
+    const request = planRequest();
+    planAsked = keyOf(request);
     let answer = null;
     let failure = null;
     try {
-      answer = await withRelief(async () => (
-        answerOf(await send("/plan", wallAsk(pictureWanted()), controller.signal))
-      ));
+      answer = await withRelief(async () => {
+        if (request.relief_id) request.relief_id = S.relief.relief_id;
+        return answerOf(await send("/plan", { ...request, picture: pictureWanted() }, controller.signal));
+      });
     } catch (error) {
       failure = error;
     }
@@ -4036,7 +4066,6 @@
     planAbort = null;
     planAsked = "";
     S.working = false;
-    const request = planRequest();
     S.plan = failure
       ? { ...planFrom(null, request), problems: [sentenceOf(failure, NO_WALL)], asked: "" }
       : planFrom(answer, request);
@@ -4897,7 +4926,7 @@
     if (!$(ids.skip)) return;
     hide(ids.skip, !countsLayers(S.pattern, kind, index));
     const why = skipGreyed(S.job);
-    const shown = why ? "tile" : skipOf(S.job, kind, index);
+    const shown = skipOf(S.job, kind, index);
     $$('input[name="' + ids.skipName + '"]').forEach((radio) => {
       const greyed = Boolean(why);
       if (radio.disabled !== greyed) radio.disabled = greyed;
@@ -4990,7 +5019,26 @@
     if (note.textContent !== words) note.textContent = words;
   }
 
+  // Smooth tiles can each have a different amount of room for the same
+  // level groove. An entirely flat fallback has no individual missing list.
+  function smoothRailFit(plan) {
+    const facts = plan?.facts;
+    if (!plannedSmooth(facts) || !HANGERS.includes(facts.design_asked) || !facts.tiles) return null;
+    const { missing = [], partial = [] } = plan.backing || {};
+    const total = facts.tiles;
+    const fits = facts.design === "flat" ? 0 : total - missing.length - partial.length;
+    return fits < total ? { fits, total } : null;
+  }
+
+  function shorterRail(plan, fit) {
+    const rail = plan?.backing?.shorter_rail;
+    if (!fit || !rail || !Number.isInteger(rail.fits) || rail.fits <= fit.fits || rail.fits > fit.total) return null;
+    return [rail.thickness_mm, rail.height_mm].every((n) => Number.isFinite(n) && n > 0)
+      && rail.height_mm < plan.request.job.rail_height_mm ? rail : null;
+  }
+
   function backingTiles(plan) {
+    if (smoothRailFit(plan)?.fits === 0) return plan.tiles || [];
     const { missing = [], partial = [] } = plan.backing || {};
     const names = new Set([...missing, ...partial]);
     return names.size ? (plan.tiles || []).filter((tile) => names.has(tile.name)) : [];
@@ -5015,6 +5063,17 @@
       revealWallBox("wall", "#tessShrinkage");
     } else if (action === "rail") {
       revealWallBox("tiles", "#tessRailHeight");
+    } else if (action === "shorter-rail") {
+      if (S.working || !S.plan?.ok) return;
+      const rail = shorterRail(S.plan, smoothRailFit(S.plan));
+      if (!rail) return;
+      // Commit the two dimensions as one edit, without round-tripping
+      // through the rounded inch values displayed in the boxes.
+      S.job.rail_thickness_mm = rail.thickness_mm;
+      S.job.rail_height_mm = rail.height_mm;
+      showAll();
+      changed(true);
+      wallChangedSoon(true);
     } else if (action === "flat") {
       $('input[name="tessDesign"][value="flat"]').click();
     } else if (action === "uniform") {
@@ -5030,17 +5089,38 @@
     }
   }
 
-  function backingWarning(plan) {
+  function backingWarning(plan, fit) {
     const { action, rows } = plan.backing || {};
     const facts = plan.facts;
     const job = plan.request.job;
     const design = facts.design_asked === "cleat" ? "Cleat" : "Ledge";
     const needs = facts.hanger_needs || {};
+    const labels = { rows: `Use ${rows} ${rows === 1 ? "row" : "rows"}`, uniform: "Use uniform tiles",
+      depth: "Use automatic depth" };
+    const shallow = job.body_depth_mm != null && job.body_depth_mm < needs.tile_depth_fired;
+    if (fit) {
+      const { fits, total } = fit;
+      const missing = total - fits;
+      const rail = shorterRail(plan, fit);
+      const actions = [["highlight", showBacking ? "Hide highlights" : "Show tiles", showBacking]];
+      const why = [`A level groove needs at least ${atLeast(needs.tile_height_fired)} of clear height after firing.`];
+      if (shallow) why.push(`The tiles also need to be at least ${atLeast(needs.tile_depth_fired)} deep.`);
+      why.push(`${count(missing, "tile")} ${missing === 1 ? "needs" : "need"} separate support.`);
+      if (rail) {
+        const dimensions = size([rail.thickness_mm, rail.height_mm], 2);
+        why.push(`A smaller rail would fit ${rail.fits} of ${total} tiles. Use matching hardware.`);
+        actions.push(["shorter-rail", `Use ${dimensions} rail`]);
+      } else if (!shallow) {
+        why.push("Try larger tiles or a shorter rail.");
+      }
+      actions.push(["rail", "Edit rail size"]);
+      if (labels[action]) actions.push([action, labels[action]]);
+      if (facts.design === "flat") actions.push(["flat", "Keep flat backs"]);
+      return [`${design} fits ${fits} of ${total} tiles`, why.join(" "), actions];
+    }
     let why;
-    if (job.body_depth_mm != null && job.body_depth_mm < needs.tile_depth_fired) {
+    if (shallow) {
       why = `The groove needs a tile at least ${atLeast(needs.tile_depth_fired)} deep.`;
-    } else if (job.tile_sizes === "smooth") {
-      why = "The varying shapes leave too little room for a level groove.";
     } else if (needs.point_flat_fired) {
       why = `Each diamond needs a straight side at least ${atLeast(needs.point_flat_fired)} long.`;
     } else if (needs.tile_height_fired > facts.tile_fired?.[1]) {
@@ -5049,8 +5129,6 @@
     } else {
       why = "The rail and groove need more space on the back of each tile.";
     }
-    const labels = { rows: `Use ${rows} ${rows === 1 ? "row" : "rows"}`, uniform: "Use uniform tiles",
-      depth: "Use automatic depth" };
     const actions = [labels[action] ? [action, labels[action]] : ["rail", "Edit rail size"],
       ["flat", "Keep flat backs"]];
     return [`${design} won’t fit`, `${why} The backs will print flat.`, actions];
@@ -5065,8 +5143,9 @@
     const found = [];
     const flat = HANGERS.includes(facts.design_asked) && facts.design_asked !== built;
     const { missing = [], partial = [] } = plan.backing || {};
-    if (flat) found.push(backingWarning(plan));
-    if (missing.length || partial.length) {
+    const fit = smoothRailFit(plan);
+    if (flat || fit) found.push(backingWarning(plan, fit));
+    if (!fit && (missing.length || partial.length)) {
       const total = missing.length + partial.length;
       const through = partial.length;
       const why = [];
@@ -5086,7 +5165,7 @@
     plan.warnings.forEach((words, index) => {
       const kind = (plan.warningKinds || [])[index];
       if ((flat && (kind === "backing" || index === 0)) || (kind === "joined" && facts.joined?.length)) return;
-      if (kind === "partial" && missing.length) return;
+      if (kind === "partial" && (fit || missing.length)) return;
       if (kind === "omitted" && facts.left_out?.length) {
         found.push([`${count(facts.left_out.length, "edge piece")} left out`,
           "These pieces are too small or uneven to print. Adjust the tile size or outline."]);
@@ -5423,7 +5502,7 @@
     say("#tessTileSag", sagging ? sagging.says : "");
     hide("#tessTileSag", !sagging);
     const support = tile && !left ? S.plan?.backing : null;
-    const backingNote = support?.missing?.includes(tile.name)
+    const backingNote = support && (support.missing?.includes(tile.name) || smoothRailFit(S.plan)?.fits === 0)
       ? "No groove on this tile. It needs separate support."
       : support?.partial?.includes(tile.name)
         ? "The rail passes through this tile. Its short hook needs extra support." : "";
@@ -5465,9 +5544,7 @@
     // no rail, and its line says so (requested 2026-12-07).
     let rails = [];
     const pieces = wall && facts.rail && Array.isArray(facts.rail.pieces) && Array.isArray(facts.sizes);
-    // Tiles that change size smoothly: only those standing on an upright edge
-    // hang, each on a rail of its own, and the list names each of them
-    // (requested 2026-12-07).
+    // Smooth walls list the level rail that fits each supported tile.
     const ownRails = wall && facts.rail && Array.isArray(facts.rail.pieces)
       && Number.isInteger(facts.rail.flat_tiles);
     if (ownRails) {
@@ -5512,6 +5589,9 @@
     list("#tessRailList", rails, (words) => line("li", words));
 
     // The wall is drawn last, so nothing above waits on it.
+    // The editor has its own renderer. Build the main wall only when it
+    // can be seen, including on return from the editor.
+    if (editingWall()) return;
     if (wall) drawWall(plan);
     if (shows === "solid") {
       drawSolid();
@@ -8129,6 +8209,7 @@
       const own = ownChanges(base, now, lays);
       request.job.tile_settings = own ? { [name]: own } : null;
       request.pattern = base;
+      if (inSmooth(request.job) && !request.job.vase) setSmoothSkips(request.job, base);
       return {
         key: JSON.stringify(request),
         draw: (signal) => tileFile({ request }, { name, row, column }, "obj", signal),
@@ -8144,14 +8225,7 @@
       // Where the tile lies on the wall's steps and each Weave's and Image's
       // choice for it, from the plan, or on a wall laid all across it from
       // what came with the tile (requested 2026-12-08 and 2026-12-09).
-      const handed = tileHandOver(plan, tile.name)
-        || (lay && (plan.pattern || (window.claylineWallStudio && S.pattern))
-          ? { ...copied(lay), ...tileLaysNow(tile.name) } : null);
-      // Each one's Skip layers and fades as the wall counts them now
-      // (requested 2026-12-10).
-      const skips = handed ? tileSkipsNow() : null;
-      if (handed && skips) handed.skips = skips;
-      else if (handed) delete handed.skips;
+      const handed = tileHandOver(plan, tile.name, lay);
       const opened = Boolean(mesh) && mesh.openWallTile(file, {
         name: tile.name,
         ...(window.claylineWallStudio ? { source: tileSource(tile) } : {}),
@@ -8171,7 +8245,7 @@
         // The wall's two steps, where the tile lies on them and each Weave's
         // and Image's choice for it, so Mesh Mode shows each choice and lays
         // them as the print files do (requested 2026-12-08 and 2026-12-09).
-        // A wall with no steps (Smoothly) hands over none.
+        // A smooth wall can hand over the layer count without repeat steps.
         ...(handed ? { lay: handed } : {}),
         // The tile's own settings, which Mesh Mode shows and hands back
         // with whatever is changed there (requested 2026-12-09). A tile with
@@ -9319,7 +9393,10 @@
     const away = !S.showing;
     const landed = look && Boolean(before)
       && (before.ground !== wallHistory.ground || !sameStep(before.relief, reliefFacing()));
-    if ((away && !landed) || wallHistory.busy || S.reading || dragging() || (!look && typingNow())) {
+    // A queued save can land just after the first movement of a surface
+    // slider. Its release already commits the entire drag as one step.
+    if ((away && !landed) || wallHistory.busy || S.reading || dragging()
+        || (!look && (typingNow() || window.claylineSurfaceEditor?.isAdjusting?.()))) {
       return false;
     }
     let next = null;
@@ -11916,6 +11993,11 @@
           .filter((k) => !sameSurfaceValue(k, a[k], b[k]));
         const linked = kind === "images" ? ["name", "source_id", "data_base64"] : ["name", "wave", "seed"];
         if (keys.some((key) => linked.includes(key))) keys.push(...linked);
+        // A tile can differ in just the angle or just the rotation mode.
+        // Turning the wall replaces both halves of that one setting.
+        if (kind === "weaves" && (keys.includes("rotate_deg") || keys.includes("rotate_design"))) {
+          keys.push("rotate_deg", "rotate_design");
+        }
         clearTileFields(kind, index, keys);
       });
     }
@@ -12117,10 +12199,21 @@
 
   // What Mesh Mode is handed with a tile of a wall laid tile by tile, from
   // the plan on screen, with the tile's choices as they stand, or null.
-  function tileHandOver(plan, name) {
-    if (!plan || !plan.lay || !plan.lay.steps) return null;
-    const own = plan.lay.tiles && plan.lay.tiles[name];
-    return { ...(own && own.wall_lay ? copied(own.wall_lay) : { ...plan.lay.steps }), ...tileLaysNow(name) };
+  function tileHandOver(plan, name, fromTile) {
+    // Smooth tiles have no repeat steps. Carry the wall count alone,
+    // even if the first fade is added after the tile reaches Mesh Mode.
+    if (inSmooth(S.job)) {
+      return S.pattern && !S.job.vase ? { skips: smoothSkips(S.pattern, [ownOf(name)]) } : null;
+    }
+    const steps = plan.lay?.steps
+      ? plan.lay.tiles?.[name]?.wall_lay || plan.lay.steps
+      : (plan.pattern || (window.claylineWallStudio && S.pattern)) && fromTile;
+    if (!steps) return null;
+    const handed = { ...copied(steps), ...tileLaysNow(name) };
+    const skips = tileSkipsNow();
+    if (skips) handed.skips = skips;
+    else delete handed.skips;
+    return handed;
   }
 
   // How each one's Skip layers and fades count, as a tile is handed to Mesh
@@ -12338,6 +12431,7 @@
     return {
       shape: job.shape, rows: job.rows, columns: job.columns, sizing: job.tile_sizes,
       stand: job.stand_on, design: job.design, backing: ready ? plan.facts?.design : null,
+      railFit: ready ? smoothRailFit(plan) : null,
       outline: job.outline, fileType: S.fileType, printFiles: S.printFiles,
       patternOn: S.patternOn, patterned: Boolean(S.patternOn && S.pattern),
       customized: Object.keys(job.tile_settings || {}).length,
@@ -12346,7 +12440,7 @@
       pickSolid: canPickSolid(),
       selected: S.selected?.name, own: Boolean(S.selected && ownOf(S.selected.name)),
       source: S.relief?.name, blank: isBlank(), showing: S.showing, look: S.look,
-      busy: S.reading || S.working, saving: Boolean(S.saving),
+      busy: S.reading || S.working, deferred: planDeferred, saving: Boolean(S.saving),
       ready: !!ready, error: S.refusal || (!ready && !S.working && plan?.problems?.[0]),
       placements: lay ? { weaves: lay.weaves, images: lay.images } : null,
       requested: [...laysOf(job, "weaves")],
@@ -12365,22 +12459,23 @@
   }
 
   function editorWall(kind = "weaves") {
-    const { shape, columns, rows, wall_width_mm, joint_mm, design, stand_on } = S.job;
-    const height = wallHeight();
+    const { shape, columns, rows, design, stand_on } = S.job;
     const current = !S.working && !S.reading && S.plan;
+    const error = current?.problems?.[0] || S.refusal;
     return {
       name: previewWallName(), size: wallSize(), columns, rows, shape, design, stand_on,
-      triangleRows: height && triangleRows(wall_width_mm, height, columns, joint_mm),
-      flatBack: HANGERS.includes(design), patternOn: S.patternOn, smooth: inSmooth(S.job),
+      // Retain the last guide during a drag while the next plan is in flight.
+      depthGuide: amplitudeMost?.[kind]?.[shownTerms()[kind]] ?? null,
+      patternOn: S.patternOn, smooth: inSmooth(S.job),
       supports: Boolean(S.job.supports) && design !== "line",
-      reading: S.reading, busy: S.reading || S.working || S.surfaceWorking,
+      reading: S.reading, busy: S.reading || S.surfaceWorking,
       saving: S.saving, blank: isBlank(), requested: [...laysOf(S.job, kind)],
-      skip: skipGreyed(S.job) ? "tile" : skipOf(S.job, kind, shownTerms()[kind]),
+      skip: skipOf(S.job, kind, shownTerms()[kind]),
       skipReason: skipGreyed(S.job),
       decisions: current ? layNow()?.[kind] : null,
-      facts: current?.facts, error: current?.problems?.[0] || S.refusal,
-      grid: !S.reading && S.surface?.kind === "grid" ? S.surface.grid : null,
-      problem: S.surfaceWorking ? "" : S.surface?.words,
+      facts: current?.facts, error,
+      grid: !error && !S.reading && S.surface?.kind === "grid" ? S.surface.grid : null,
+      problem: S.surfaceWorking ? "" : S.surface?.problems?.[0] || S.surface?.words,
     };
   }
 
@@ -12389,6 +12484,12 @@
     copyMeshSurface,
     drop: take,
     refresh: () => askSurfaceSoon(true),
+    closed() {
+      if (!S.showing) return;
+      if (!threeShowing() && surfaceTimer) dropSurface();
+      if (planDeferred) askPlan();
+      render();
+    },
     layout: editorLayout,
     describeLayout: (value, key) => planLayout(value, key)?.changes ?? [],
     studio: wallStudioState,
@@ -12416,6 +12517,7 @@
   window.claylineTessellations = Object.freeze({
     surface: surfaceEditor,
     applyOwn,
+    smoothSkips,
     open,
     saveAll,
     explain,

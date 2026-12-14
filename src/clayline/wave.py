@@ -21,6 +21,7 @@ import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
 from clayline.weave_models import (
+    _WALL_LAYER_TIE,
     DEFAULT_NOZZLE_CLEARANCE_MM,
     MAX_EXTRA_WEAVES,
     TOO_MANY_EXTRA_WEAVES,
@@ -99,6 +100,7 @@ _OPTIONAL_SETTINGS_KEYS = {
     "hold_wave_count",
     # Rotate (requested 2026-12-07): written only when the weave is turned.
     "rotate_deg",
+    "rotate_design",
     # Sharpness (requested 2026-12-10): written only above 0.
     "wave_sharp",
     # Lean (requested 2026-12-10): written only when not 0.
@@ -151,6 +153,7 @@ _OPTIONAL_EXTRA_WEAVE_SETTINGS_KEYS = _EXTRA_WEAVE_SKIP_KEYS | {
     "wave_on",
     "hold_wave_count",
     "rotate_deg",
+    "rotate_design",
     "wave_sharp",
     "wave_lean",
     "stretch_mode",
@@ -537,6 +540,8 @@ def unheld_wave_count(ring: Ring, settings: WeaveSettings) -> int | float:
 
     if settings.rotate_deg == 0.0:
         return ring_wave_count(ring, settings.wavelength)
+    if settings.rotate_design and ring.wall is None:
+        return _design_frame(ring, settings, held=False).count()
     return turned_wave_count(ring.circumference, settings, closed=ring.closed)
 
 
@@ -740,6 +745,9 @@ def settings_wave_count(ring: Ring, settings: WeaveSettings) -> int | float:
         # face lays it (ring_phase); the layer's own count only shifts that
         # height, so it is left out.
         wall = term_wall(ring.wall, settings.wall_cell)
+        if settings.rotate_design:
+            x, y = _wall_design_at(ring, wall, settings, ring.u)
+            return float(np.ptp(y / wavelength + x * (settings.twist / wall.layer_mm)))
         across = wall.layer_offset if wall.layer_offset_each is None else wall.layer_offset_each
         return float(np.ptp(wall_turned_height(wall, across, settings.rotate_deg))) / wavelength
     if not settings.hold_wave_count or not ring.closed:
@@ -753,9 +761,108 @@ def settings_wave_count(ring: Ring, settings: WeaveSettings) -> int | float:
             "widest ring of its part recorded (hold_circumference is None)"
         )
     if settings.rotate_deg != 0.0:
+        if settings.rotate_design:
+            return _design_frame(ring, settings, held=True).count()
         # A turned weave holds the count it fits at the widest ring, turned.
         return turned_wave_count(ring.hold_circumference, settings, closed=True)
     return max(1, math.floor(ring.hold_circumference / wavelength + 0.5))
+
+
+@dataclass(frozen=True, slots=True)
+class _DesignFrame:
+    """Inverse rotation on the unwrapped pot, in fractions of its width and height.
+
+    A closed ring must gain a whole number of wave cycles from left to right.
+    Fit that horizontal projection only, keeping the centre fixed. Each periodic
+    variation has its own period, so its projection needs the same treatment.
+    The vertical projection is unconstrained. See weave-surface.js for the swatch.
+    """
+
+    closed: bool
+    layers: float
+    aspect: float
+    cosine: float
+    sine: float
+    waves: float
+    shift: float
+    mean_bend: float
+
+    def fit(self, cycles: float) -> int | float:
+        if not self.closed:
+            return cycles
+        whole = math.floor(abs(cycles) + 0.5)
+        return -whole if cycles < 0 else whole
+
+    def count(self) -> int | float:
+        return self.fit(self.waves * self.cosine - self.shift * self.sine * self.aspect)
+
+    def coordinate(self, dx: Any, dy: Any, around: bool, repeats: float) -> Any:
+        along = self.cosine if around else -self.sine * self.aspect
+        up = self.sine / self.aspect if around else self.cosine
+        return 0.5 + dx * (self.fit(along * repeats) / repeats) + dy * up
+
+
+def _design_frame(ring: Ring, settings: WeaveSettings, *, held: bool) -> _DesignFrame:
+    length = ring.hold_circumference if held and ring.closed else ring.circumference
+    if length is None:
+        raise ValueError("a held weave needs the widest circumference of its form")
+    if ring.layer_mm <= 0:
+        raise ValueError("a turned weave needs the layer height its pot is sliced at")
+    layers = twirl_layers(ring)
+    angle = math.radians(settings.rotate_deg)
+    waves = length / settings.wavelength
+    if ring.closed:
+        waves = max(1, math.floor(waves + 0.5))
+    # Separate the net drift of a progressive bend from its periodic remainder.
+    mean = twirl_mean(settings) if settings.twirl_mode in ("linear", "log") else 0.0
+    return _DesignFrame(
+        ring.closed,
+        layers,
+        length / (layers * ring.layer_mm),
+        math.cos(angle),
+        math.sin(angle),
+        waves,
+        layers * (settings.twist + mean),
+        mean,
+    )
+
+
+def design_phase(ring: Ring, settings: WeaveSettings, u: Any, layer: Any) -> FloatArray:
+    """Turn the complete pattern about its centre, before the final crest lean."""
+
+    frame = _design_frame(ring, settings, held=settings.hold_wave_count)
+    dx = np.asarray(u, dtype=np.float64) - phase_offset(ring, settings) - 0.5
+    dy = np.asarray(layer, dtype=np.float64) / frame.layers - 0.5
+    rise = frame.waves * frame.sine / frame.aspect + frame.shift * frame.cosine
+    phase = 0.5 * (frame.waves + frame.shift) + dx * frame.count() + dy * rise
+    if settings.stretch_mode:
+        repeats = settings.stretch_repeats if settings.stretch_mode == "cyclic" else 1
+        x = frame.coordinate(dx, dy, True, repeats)
+        phase = phase + frame.waves * (stretch_turns(settings, x) - x)
+    if settings.twirl_mode:
+        repeats = settings.twirl_repeats if settings.twirl_mode == "cyclic" else 1
+        y = frame.coordinate(dx, dy, False, repeats) % 1.0
+        phase = phase + frame.layers * (_twirl_integral(settings, y) - frame.mean_bend * y)
+    return np.asarray(phase, dtype=np.float64)
+
+
+def design_swell(ring: Ring, settings: WeaveSettings, u: Any, layer: Any) -> FloatArray:
+    """Depth bands follow the same turn as the ridges, including on a spiral."""
+
+    frame = _design_frame(ring, settings, held=settings.hold_wave_count)
+    dx = np.asarray(u, dtype=np.float64) - phase_offset(ring, settings) - 0.5
+    dy = np.asarray(layer, dtype=np.float64) / frame.layers - 0.5
+    around = settings.swell_axis == "round"
+    if settings.swell_mode == "cyclic":
+        at = frame.coordinate(dx, dy, around, settings.swell_repeats) % 1.0
+    else:
+        if ring.closed and around:
+            raise ValueError(SWELL_SEAM_REFUSAL)
+        # Mirror a gradual fade beyond either edge so it meets on a closed form.
+        at = frame.coordinate(dx, dy, around, 0.5)
+        if ring.closed:
+            at = 1.0 - np.abs(at % 2.0 - 1.0)
+    return swell_factor(settings, at)
 
 
 def shapes_phase(settings: WeaveSettings) -> bool:
@@ -765,7 +872,11 @@ def shapes_phase(settings: WeaveSettings) -> bool:
     everywhere its phase is made.
     """
 
-    return settings.wave_lean != 0.0 or settings.stretch_mode is not None
+    return (
+        settings.wave_lean != 0.0
+        or settings.stretch_mode is not None
+        or (settings.rotate_design and settings.rotate_deg != 0.0)
+    )
 
 
 def stretch_fraction(settings: WeaveSettings, t: Any) -> FloatArray:
@@ -1005,6 +1116,11 @@ def shaped_phase(
         raise ValueError("wavelength must be finite and positive")
     wall = term_wall(ring.wall, settings.wall_cell)
     if wall is not None:
+        if settings.rotate_design and settings.rotate_deg:
+            x, y = _wall_design_at(ring, wall, settings, u)
+            return wall_design_phase(
+                settings, x, y, wall.wall_w, wall.wall_h, wall.layer_mm, lean=lean
+            )
         same = u is ring.u
 
         def at(values: Any) -> FloatArray:
@@ -1029,6 +1145,8 @@ def shaped_phase(
                 phase = phase + u * (
                     settings.twist + lap_twirl(ring, settings, offset + layer, wall)
                 )
+    elif settings.rotate_design and settings.rotate_deg:
+        phase = design_phase(ring, settings, u, layer + u if spiral else layer)
     else:
         count = float(settings_wave_count(ring, settings))
         start = phase_offset(ring, settings)
@@ -1072,6 +1190,78 @@ def longest_wavelength(settings: WeaveSettings) -> float:
         return settings.wavelength
     fine = np.linspace(0.0, 1.0, 2049)
     return settings.wavelength / float(np.min(stretch_rate(settings, fine)))
+
+
+def wall_design_xy(
+    angle: float, across: Any, up: Any, width: float, height: float
+) -> tuple[Any, Any]:
+    """Read a wall sample in the weave's frame, turned about the wall or repeat cell centre."""
+
+    radians = math.radians(angle)
+    c, s = math.cos(radians), math.sin(radians)
+    dx, dy = across - 0.5 * width, up - 0.5 * height
+    return 0.5 * width + dx * c + dy * s, 0.5 * height + dy * c - dx * s
+
+
+def _wall_design_at(ring: Ring, wall: WallFace, settings: WeaveSettings, u: Any) -> tuple[Any, Any]:
+    if wall.layer_mm <= 0.0:
+        raise ValueError("a turned weave needs the layer height its wall tile is laid at")
+    up = wall.along_mm if u is ring.u else np.interp(u, ring.u, wall.along_mm)
+    across = wall.across_each_mm
+    if across is not None and u is not ring.u:
+        across = np.interp(u, ring.u, across)
+    return wall_design_xy(
+        settings.rotate_deg,
+        wall.across_mm if across is None else across,
+        up,
+        wall.wall_w,
+        wall.wall_h,
+    )
+
+
+def wall_design_twirl(settings: WeaveSettings, layers: Any, count: float) -> Any:
+    """The turned pattern can reach beyond either side of its original frame."""
+
+    # Carry a whole run's gain through each repeated run. A cyclic bend
+    # returns to zero, including where rotation reads left of zero.
+    period = max(1.0, count)
+    if settings.twirl_mode == "cyclic":
+        return twirl_turns(settings, np.remainder(layers, period), period)
+    whole, rest = np.divmod(layers, period)
+    return twirl_turns(settings, rest, period) + whole * period * twirl_mean(settings)
+
+
+def wall_design_phase(
+    settings: WeaveSettings,
+    x: Any,
+    y: Any,
+    width: float,
+    height: float,
+    layer_mm: float,
+    *,
+    lean: bool = True,
+) -> FloatArray:
+    """Phase in turned wall coordinates, shared by print, preview and depth bounds."""
+
+    if settings.stretch_mode is None:
+        run = y / settings.wavelength
+    else:
+        run = height / settings.wavelength * stretch_turns(settings, y / height)
+    # The first printed coil is centred half a layer in, where Shift starts.
+    layers = x / layer_mm - 0.5
+    phase = run + layers * settings.twist
+    if settings.twirl_mode is not None:
+        phase = phase + wall_design_twirl(settings, layers, width / layer_mm)
+    return lean_phase(settings, phase) if lean and settings.wave_lean else phase
+
+
+def wall_design_swell(
+    settings: WeaveSettings, x: Any, y: Any, width: float, height: float
+) -> FloatArray:
+    """A repeating depth variation continues through the corners of the turned design."""
+
+    at = x / width if settings.swell_axis == "up" else y / height
+    return swell_factor(settings, at % 1.0 if settings.swell_mode == "cyclic" else at)
 
 
 def _turned_height(wall: WallFace, along: Any, layers_across: Any, rotate_deg: float) -> FloatArray:
@@ -1143,6 +1333,7 @@ def modulate_ring(
     pattern_scale: float = 1.0,
     extra_pattern_scales: Sequence[float] | None = None,
     spiral: bool = False,
+    include_corners: bool = True,
 ) -> ModulatedRing:
     """Displace a ring only along its supplied local in-plane normals.
 
@@ -1153,6 +1344,8 @@ def modulate_ring(
     :func:`printed_weaves` order (None: every extra weave at full).
     ``spiral`` sets every weave at vase mode's spiral phase, for the stand-in
     rings its checks read (:func:`spiral_stand_ins`).
+    A sampler that only reads the existing points can set ``include_corners``
+    to False to skip finding the toolpath's extra points between them.
     """
 
     if not math.isfinite(profile_scale) or profile_scale < 0.0:
@@ -1164,16 +1357,21 @@ def modulate_ring(
     if ring.tip_scale != 1.0:
         pattern_scale *= ring.tip_scale
         extra_scales = tuple(scale * ring.tip_scale for scale in extra_scales)
-    if not pattern.settings.z_blend and (
-        pattern.settings.fade_in_layers or pattern.settings.fade_out_layers
+    bands = wall_band_scale(ring, pattern.settings)
+    extra_bands = tuple(wall_band_scale(ring, view.settings) for view in extras)
+    if (
+        bands is None
+        and not pattern.settings.z_blend
+        and (pattern.settings.fade_in_layers or pattern.settings.fade_out_layers)
     ):
         pattern_scale *= _ring_fade(ring, pattern.settings)
     extra_scales = tuple(
         scale * _ring_fade(ring, view.settings)
-        if not pattern.settings.z_blend
+        if mask is None
+        and not pattern.settings.z_blend
         and (view.settings.fade_in_layers or view.settings.fade_out_layers)
         else scale
-        for view, scale in zip(extras, extra_scales, strict=True)
+        for view, scale, mask in zip(extras, extra_scales, extra_bands, strict=True)
     )
     phase = ring_phase(ring, pattern.settings, layer_coordinate=layer_coordinate, spiral=spiral)
     wave_values = np.asarray(evaluate_wave(weave_one, phase), dtype=np.float64)
@@ -1181,10 +1379,12 @@ def modulate_ring(
     # its Clay along the wall is silent (:func:`printed_weaves`).  On, these
     # are the pattern's own settings.
     amplitude_scale, curvature_flow_scale = ring_curvature_scales(ring, weave_one.settings)
+    if bands is not None:
+        amplitude_scale = amplitude_scale * bands
     # Every ring but a wall tile's moves along its own outward normals, the
     # very array it always did.
     normals = pattern_push(ring)
-    if not reads_depth(pattern.settings):
+    if bands is None and not reads_depth(pattern.settings):
         # This is intentionally the pre-W13 arithmetic expression.  Existing
         # v1 patterns must retain bit-exact geometry and G-code.
         points = ring.points + (
@@ -1206,7 +1406,7 @@ def modulate_ring(
     extra_phases: list[FloatArray] = []
     extra_amplitude_scales: list[FloatArray] = []
     extra_flow_scales: list[FloatArray] = []
-    for view, scale in zip(extras, extra_scales, strict=True):
+    for view, scale, mask in zip(extras, extra_scales, extra_bands, strict=True):
         # Each extra weave rides the form's own normals, never Weave 1's
         # displaced wall, with its own count, twist, Wave depth and Clay
         # along the wall.
@@ -1215,7 +1415,9 @@ def modulate_ring(
         )
         extra_values = np.asarray(evaluate_wave(view, extra_phase), dtype=np.float64)
         extra_amplitude_scale, extra_flow_scale = ring_curvature_scales(ring, view.settings)
-        if not reads_depth(view.settings):
+        if mask is not None:
+            extra_amplitude_scale = extra_amplitude_scale * mask
+        if mask is None and not reads_depth(view.settings):
             points += (
                 view.settings.amplitude
                 * profile_scale
@@ -1248,23 +1450,24 @@ def modulate_ring(
         points[-1] = points[0]
         wave_values[-1] = wave_values[0]
     corner_points: tuple[tuple[int, float, float, float], ...] = ()
-    if weave_one.settings.wave_sharp != 0.0 or any(
-        view.settings.wave_sharp != 0.0 for view in extras
+    if include_corners and (
+        weave_one.settings.wave_sharp != 0.0
+        or any(view.settings.wave_sharp != 0.0 for view in extras)
     ):
         # Only a sharpened weave has corners to keep; a smooth job never gets here.
         sharpened = []
         if weave_one.settings.wave_sharp != 0.0:
             reach = pattern.settings.amplitude * profile_scale * pattern_scale
-            if reads_depth(pattern.settings):
+            if bands is not None or reads_depth(pattern.settings):
                 reach = reach * amplitude_scale
             sharpened.append((weave_one, phase, reach))
-        for view, scale, extra_phase, extra_amplitude_scale in zip(
-            extras, extra_scales, extra_phases, extra_amplitude_scales, strict=True
+        for view, scale, extra_phase, extra_amplitude_scale, mask in zip(
+            extras, extra_scales, extra_phases, extra_amplitude_scales, extra_bands, strict=True
         ):
             if view.settings.wave_sharp == 0.0:
                 continue
             reach = view.settings.amplitude * profile_scale * scale
-            if reads_depth(view.settings):
+            if mask is not None or reads_depth(view.settings):
                 reach = reach * extra_amplitude_scale
             sharpened.append((view, extra_phase, reach))
         corner_points = sharp_corner_points(points, normals, sharpened)
@@ -1274,7 +1477,9 @@ def modulate_ring(
     )
     if weave_one.settings.flow_lobes != 1.0 or weave_one.settings.flow_coves != 1.0:
         extrusion_multiplier *= curvature_flow_scale
-    if pattern_scale != 1.0:
+    if bands is not None:
+        extrusion_multiplier = 1.0 + pattern_scale * bands * (extrusion_multiplier - 1.0)
+    elif pattern_scale != 1.0:
         extrusion_multiplier = 1.0 + pattern_scale * (extrusion_multiplier - 1.0)
     extra_extrusion_phases = tuple(
         extra_phase + view.settings.extrusion_phase_offset
@@ -1299,12 +1504,15 @@ def modulate_ring(
             )
             # For naming only, never summed: the swell or thinning the track
             # asks for, and what this weave's Clay along the wall does to it.
-            track_part = extra_scales[index] * (clay - 1.0)
+            scale = extra_scales[index]
+            if extra_bands[index] is not None:
+                scale = scale * extra_bands[index]
+            track_part = scale * (clay - 1.0)
             wall_part: FloatArray | None = None
             if has_wall_clay(extras[index]):
-                wall_part = extra_scales[index] * clay * (extra_flow_scales[index] - 1.0)
+                wall_part = scale * clay * (extra_flow_scales[index] - 1.0)
                 clay = clay * extra_flow_scales[index]
-            term = extra_scales[index] * (clay - 1.0)
+            term = scale * (clay - 1.0)
             extra_flow += term
             terms.append((index, term, track_part, wall_part))
         unheld = extrusion_multiplier + extra_flow
@@ -1604,8 +1812,8 @@ def counted_layer(
     for one whose Skip layers and fades run along a Tessellations wall
     (``wall_rhythm``, requested 2026-12-10), the wall's own layer and count
     (:meth:`WallFace.wall_layer`).  Always the face at its place on the wall,
-    never its pattern cell.  Vase mode climbs with no layers to count from
-    the wall, and a tile at its own angle keeps its own count."""
+    never its pattern cell. A layer crossing several bands is handled
+    separately by wall_band_scale. Vase mode retains its own count."""
 
     if not settings.wall_rhythm or settings.z_blend or ring.wall is None:
         return layer_index, layer_count
@@ -1621,8 +1829,56 @@ def layer_skip_scale(
 
     if not settings.layer_skip_enabled:
         return 1.0
+    if _crosses_bands(ring, settings):
+        # Never switch off a whole layer that can cross several active bands.
+        return 1.0
     index, count = counted_layer(ring, settings, layer_index, layer_count)
     return 1.0 if pattern_layer_is_active(settings, index, count) else 0.0
+
+
+def _crosses_bands(ring: Ring, settings: WeaveSettings) -> bool:
+    wall = ring.wall
+    return (
+        settings.wall_rhythm
+        and not settings.z_blend
+        and wall is not None
+        and wall.layer_mm > 0
+        and wall.across_each_mm is not None
+        and (wall.project_across or wall.wall_layer() is None)
+    )
+
+
+def wall_band_scale(ring: Ring, settings: WeaveSettings) -> FloatArray | None:
+    """Read skip and fade bands at each sample of a sloping print layer.
+
+    One band is a layer wide in the assembled wall. Use the same boundary
+    tolerance and coil centres as WallFace.wall_layer on upright tiles.
+    None keeps the existing whole-layer calculation for other rings.
+    """
+
+    if not _crosses_bands(ring, settings):
+        return None
+    wall = ring.wall
+    assert wall is not None and wall.across_each_mm is not None
+    return wall_band_values(settings, wall.across_each_mm, wall.wall_w, wall.layer_mm)
+
+
+def wall_band_values(
+    settings: WeaveSettings, across: FloatArray, width: float, layer: float
+) -> FloatArray:
+    """The same wall bands for the preview grid and the sliced tile."""
+
+    count = max(1, round(width / layer))
+    index = np.clip(np.floor(across / layer + _WALL_LAYER_TIE), 0, count - 1)
+    scale = effect_fade_scale(settings, index + 0.5, count)
+    if settings.layer_skip_enabled:
+        start = settings.layer_skip_start
+        take = (index >= start) & (index < count - settings.layer_skip_end)
+        if settings.layer_skip_off:
+            period = settings.layer_skip_on + settings.layer_skip_off
+            take &= (index - start) % period < settings.layer_skip_on
+        scale *= take
+    return scale
 
 
 def _ring_fade(ring: Ring, settings: WeaveSettings) -> float:
@@ -1723,6 +1979,9 @@ def swell_round_scale(ring: Ring, settings: WeaveSettings, u: Any) -> FloatArray
     u = np.asarray(u, dtype=np.float64)
     wall = term_wall(ring.wall, settings.wall_cell)
     if wall is not None:
+        if settings.rotate_design and settings.rotate_deg:
+            x, y = _wall_design_at(ring, wall, settings, u)
+            return wall_design_swell(settings, x, y, wall.wall_w, wall.wall_h)
         along = wall.along_mm if u is ring.u else np.interp(u, ring.u, wall.along_mm)
         return swell_factor(settings, np.asarray(along, dtype=np.float64) / wall.wall_h)
     if ring.closed and settings.swell_mode != "cyclic":
@@ -1745,7 +2004,8 @@ def swell_layer_scale(ring: Ring, settings: WeaveSettings, position: Any) -> Any
     (Ring.source_layer_start and source_layer_total), read at the fraction
     of a layer where Vase mode's spiral is; on a Tessellations wall it runs
     across the whole wall, or across the pattern cell for a weave laid the
-    same on every tile (WallFace.wall_layer).  It multiplies with Skip layers
+    same on every tile. A layer crossing the wall has a different position
+    at each sample, handled by ring_curvature_scales. It multiplies with Skip layers
     and the fades wherever they are read (requested 2026-12-10).
     """
 
@@ -1858,18 +2118,20 @@ def image_ring_fields(
         settings = image.settings
         count = max(layer_count or ring.layer_count, ring.provenance.layer_index + 1)
         active = np.asarray(position, dtype=np.float64)
-        if (
+        use_wall = (
             settings.wall_rhythm
             and wall is not None
             and own_samples
             and layer_position is None
             and not continuous
-        ):
+        )
+        bands = wall_band_scale(ring, settings) if use_wall else None
+        if use_wall and bands is None:
             # Its Skip layers and fades run along the wall (requested
             # 2026-12-10): this layer counted from the wall's edge.
             index, count = counted_layer(ring, settings, ring.provenance.layer_index, count)
             active = np.asarray(index + 0.5, dtype=np.float64)
-        if settings.layer_skip_enabled:
+        if bands is None and settings.layer_skip_enabled:
             if continuous:
                 index = min(ring.provenance.layer_index, count - 1)
                 current = pattern_layer_is_active(settings, index, count)
@@ -1884,7 +2146,7 @@ def image_ring_fields(
                 ).reshape(indices.shape)
         else:
             rhythm = 1.0
-        scale = rhythm * effect_fade_scale(settings, active, count)
+        scale = bands if bands is not None else rhythm * effect_fade_scale(settings, active, count)
         here_u, here_height = u, height
         here_round = ring.circumference if circumference_mm is None else circumference_mm
         here_reference = reference_mm
@@ -2002,13 +2264,27 @@ def ring_curvature_scales(
     if settings.swell_mode is None or (not up and settings.swell_axis == "up"):
         return scales
     depth, flow = scales
-    if settings.swell_axis == "round":
+    if ring.wall is None and settings.rotate_design and settings.rotate_deg:
+        if not up:
+            return scales
+        swell = design_swell(
+            ring, settings, ring.u, ring.provenance.layer_index + ring.source_layer_start + 0.5
+        )
+    elif settings.swell_axis == "round":
         swell = swell_round_scale(ring, settings, ring.u)
     else:
-        # Up the layers: this layer's own place, at its middle, as Skip
-        # layers and the fades read a layer; Vase mode's laps blend from one
-        # layer's to the next as they climb.
-        swell = swell_layer_scale(ring, settings, ring.provenance.layer_index + 0.5)
+        wall = term_wall(ring.wall, settings.wall_cell)
+        across = None if wall is None else wall.across_each_mm
+        if wall is not None and settings.rotate_design and settings.rotate_deg:
+            x, y = _wall_design_at(ring, wall, settings, ring.u)
+            swell = wall_design_swell(settings, x, y, wall.wall_w, wall.wall_h)
+        elif wall is not None and across is not None and np.ptp(across) > 0.0:
+            # A turned or slanted tile crosses the wall within one layer.
+            # Its own layer number would restart Swell at each tile's edge.
+            swell = swell_factor(settings, across / wall.wall_w)
+        else:
+            # On an upright tile preserve the original coil-middle count.
+            swell = swell_layer_scale(ring, settings, ring.provenance.layer_index + 0.5)
     swelled = _readonly_vector(np.asarray(depth, dtype=np.float64) * swell, label="curvature_scale")
     return swelled, flow
 
@@ -3115,6 +3391,8 @@ def _phase_shaping_payload(settings: Any) -> dict[str, Any]:
     """
 
     payload: dict[str, Any] = {}
+    if settings.rotate_design and settings.rotate_deg:
+        payload["rotate_design"] = True
     if settings.wave_lean != 0.0:
         payload["wave_lean"] = float(settings.wave_lean)
     if settings.stretch_mode is not None:
@@ -3137,6 +3415,8 @@ def _phase_shaping_from(settings: dict[str, Any], label: str) -> dict[str, Any]:
     """One weave's Lean and Stretch read back; Stretch is all three keys or none."""
 
     found: dict[str, Any] = {}
+    if "rotate_design" in settings:
+        found["rotate_design"] = _strict_bool(settings["rotate_design"], f"{label}.rotate_design")
     if "wave_lean" in settings:
         found["wave_lean"] = _strict_number(settings["wave_lean"], f"{label}.wave_lean")
     present = [key for key in _STRETCH_KEYS if key in settings]

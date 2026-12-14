@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 import math
 from base64 import b64decode, b64encode
+from collections import OrderedDict
 from dataclasses import fields, replace
 from itertools import pairwise
 from pathlib import Path
@@ -932,6 +933,9 @@ def test_a_floor_the_cover_proof_cannot_measure_is_refused_and_never_an_error(
     def gives_up(*_args: object, **_options: object) -> float:
         raise GEOSException("TopologyException: side location conflict")
 
+    # Exercise the failing proof even after a normal build of the same floor.
+    # Its deliberately different result must not outlive the patched proof.
+    monkeypatch.setattr(weave_bottom, "_OUTLINE_SPIRALS", OrderedDict())
     monkeypatch.setattr("clayline.weave_fill._measured_seam_shortfall", gives_up)
     with pytest.raises(FillError, match="would be left with bare floor along the seam"):
         fill_region(

@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 
 from clayline.emit import (
     DEFAULT_WET_DENSITY_G_CM3,
+    EmissionMotion,
     EmissionSettings,
     PreparedEmission,
     emit_gcode_with_motion_lines,
@@ -54,7 +55,12 @@ from clayline.weave_restore_codec import (
     encode_restore_capsule,
     pattern_header_projection,
 )
-from clayline.weave_zblend import ZBlendPath, build_zblend_path, top_follow_rounding_slope
+from clayline.weave_zblend import (
+    ZBlendPath,
+    build_zblend_path,
+    top_follow_rounding_slope,
+    vase_floor,
+)
 from clayline.work_cancel import check_cancelled
 
 if TYPE_CHECKING:
@@ -1450,6 +1456,71 @@ def _support_target_score(result: WeaveResult) -> tuple[int, float, float, float
     )
 
 
+def _check_vase_start(job: PreparedWeaveResult) -> None:
+    """Check the actual level deposits under the first rise before allowing export.
+
+    Walk back from the seam, matching the entire planned perimeter in order.
+    This permits extra points from priming and detours to lay a floor or a
+    support, but a missing arc, an elevated pass or a travel cannot stand in
+    for the supporting clay. Tiles can be translated to centre them on the bed.
+    """
+
+    path = job.zblend_path
+    if path is None:
+        return
+    layer = path.level_base_count
+    lap = path.revolutions[layer]
+    if lap.is_level_rim or lap.is_crown:
+        return
+    level = job.sliced.layers[layer].z
+    tolerance = 2e-6
+    deposits = []
+    previous = job.prepared.initial_point
+    for event in job.prepared.events:
+        if not isinstance(event, EmissionMotion):
+            continue
+        start, previous = previous, event.point
+        if event.layer != layer:
+            deposits.clear()
+            continue
+        metadata = dict(event.source_move.metadata)
+        if "vase_rise_flow" in metadata:
+            break
+        if (
+            not event.extrude
+            or event.area_mm2 <= 0
+            or start is None
+            or abs(start.z - level) > tolerance
+            or abs(event.point.z - level) > tolerance
+        ):
+            deposits.clear()
+            continue
+        if not deposits:
+            deposits.append(start)
+        deposits.append(event.point)
+        if not metadata.get("vase_base_end"):
+            continue
+        # Support routes can leave the seam before the climb starts.
+        # Check the pass at its own endpoint, before any such detour.
+        xy = vase_floor(job.sliced, path, layer, job.pattern).xy
+        dx = event.point.x - xy[-1, 0]
+        dy = event.point.y - xy[-1, 1]
+        if job.sliced.layers[layer].rings[0].wall is None and math.hypot(dx, dy) > tolerance:
+            continue
+        i = len(xy) - 1
+        for point in reversed(deposits):
+            while (
+                i >= 0 and math.hypot(point.x - dx - xy[i, 0], point.y - dy - xy[i, 1]) <= tolerance
+            ):
+                i -= 1
+            if i < 0:
+                return
+    raise WeaveWorkflowError(
+        f"The spiral on layer {layer + 1} is missing a complete level perimeter under it. "
+        "Nothing was exported. Switch off Vase mode to use separate layers."
+    )
+
+
 def _finalize_once(prepared_result: PreparedWeaveResult) -> WeaveResult:
     """Finalize one attempt; raise :class:`_ClimbRejected` when only climb refused it."""
 
@@ -1537,6 +1608,7 @@ def _finalize_once(prepared_result: PreparedWeaveResult) -> WeaveResult:
                 support_analysis,
                 draft=prepared_result,
             )
+    _check_vase_start(prepared_result)
     gcode, motion_line_numbers = emit_gcode_with_motion_lines(
         stream, profile, settings=settings, prepared=prepared
     )

@@ -284,6 +284,12 @@ def test_the_job_that_was_refused_builds_at_both_reaches_it_was_refused_at(
 
     result = maintainers_tumbler_result(reach)
 
+    path = result.zblend_path
+    assert path is not None and path.eased_turns
+    assert path.top_follow is not None
+    assert path.top_follow.supported == tuple(
+        (point.x, point.y, point.z) for point in path.revolutions[-1].points
+    )
     assert result.climb_repair is None
     limit = reach * LAYER_HEIGHT / BEAD_WIDTH
     assert _steepest_written_rim_step(result.emission.gcode) <= limit

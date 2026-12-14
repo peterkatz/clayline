@@ -97,6 +97,7 @@ _SETTING_KEYS = (
     "hold_wave_count",
     # Weave 1's Rotate (requested 2026-12-07), likewise.
     "rotate_deg",
+    "rotate_design",
     # Weave 1's Sharpness (requested 2026-12-10), likewise.
     "wave_sharp",
     # Weave 1's Lean, likewise.  Stretch rides only in the pattern itself,
@@ -171,6 +172,7 @@ def resolve_pattern(payload: dict[str, Any]) -> Pattern:
             "stack_pieces",
             "wave_on",
             "hold_wave_count",
+            "rotate_design",
         }:
             if not isinstance(value, bool):
                 raise ValueError(f"{key} must be a boolean")
@@ -753,6 +755,13 @@ def wavelength_readout(sliced: SlicedForm, pattern: Pattern) -> dict[str, Any]:
         # Said only where some layer does not close on itself: there Swell
         # round the layer need not be Cyclic (requested 2026-12-10).
         readout = {**readout, "layers_open": True}
+    if settings.rotate_design and settings.rotate_deg and all(ring.wall is None for ring in walls):
+        # The horizontal count is a signed projection. It can vanish while
+        # ridges and depth bands still cross the form.
+        return {
+            **readout,
+            "label": f"Rotation {settings.rotate_deg:g}° · {settings.wavelength:g} mm base spacing",
+        }
     if settings.stretch_mode is None:
         return readout
     waves = float(readout["widest"]["waves"])
@@ -1415,9 +1424,15 @@ def unrolled_pattern_payload(
             )
         keep = max(0, max(1, layer_count) - len(crown_rows))
         rows = rows[:keep] + crown_rows[-max(1, layer_count) :]
-    if pattern.images or any(
-        view.settings.fade_in_layers or view.settings.fade_out_layers
-        for view in pattern.weave_views()
+    if (
+        pattern.images
+        or (zblend_path is not None and zblend_path.eased_turns)
+        or any(
+            view.settings.fade_in_layers
+            or view.settings.fade_out_layers
+            or (zblend_path is not None and view.settings.rotate_design)
+            for view in pattern.weave_views()
+        )
     ):
         _refresh_surface_effect_rows(sliced, pattern, rows, rings_by_layer, zblend_path)
     return {
@@ -1434,7 +1449,7 @@ def _refresh_surface_effect_rows(
     rings_by_layer: dict[int, Ring],
     zblend_path: ZBlendPath | None,
 ) -> None:
-    """Draw Images and fades from the same samples that drive the print path."""
+    """Draw images, fades and eased bends from the same samples that drive the print path."""
 
     from clayline.weave_analysis import weave_rhythm
 
@@ -1830,6 +1845,7 @@ def drag_trace_payload(
     zblend_path: ZBlendPath | None = None,
     flow_multiplier: float = 1.0,
     rim_start: bool = False,
+    surface_only: bool = False,
 ) -> dict[str, Any]:
     """Build a transient trace from the exact core modulation arrays.
 
@@ -1839,6 +1855,10 @@ def drag_trace_payload(
     anything deposited inside the wall — a bottom, or a filled interior — comes
     from that feature's own builder rather than a preview approximation of it;
     only serialization is uniformly decimated.
+
+    The surface editors can request just the decorated shell of a hollow
+    form while the full path is pending. Skip the floor infill in that
+    display only. The base turns still use the original pattern settings.
 
     A bottom is filled inside its own wall as laid, as it prints, and a base
     that takes turns (rim to centre, then centre to rim) puts its wall turn before its floor
@@ -1866,7 +1886,7 @@ def drag_trace_payload(
         wall_floor_region,
     )
     from clayline.weave_interior import build_interior_strokes
-    from clayline.weave_zblend import build_zblend_path, floor_line_xy, profile_silhouette_shapes
+    from clayline.weave_zblend import build_zblend_path, profile_silhouette_shapes, vase_floor
 
     # Each tuple is (XYZ array, layer array, provenance label).  Arrays stay
     # vectorized through modulation; Python rows are allocated only after the
@@ -1879,9 +1899,12 @@ def drag_trace_payload(
     bottom_paths: dict[
         int, list[tuple[FloatArray, np.ndarray[Any, Any], np.ndarray[Any, Any], str]]
     ] = {}
+    count = pattern.settings.bottom_layers
+    if surface_only and pattern.settings.interior == "hollow" and not pattern.settings.stack_pieces:
+        count = 0
     bottom_plan = build_bottom_plan(
         sliced,
-        bottom_layers=pattern.settings.bottom_layers,
+        bottom_layers=count,
         overlap_fraction=pattern.settings.overlap_fraction,
         bottom_alternate=pattern.settings.bottom_alternate,
     )
@@ -1900,6 +1923,7 @@ def drag_trace_payload(
         int, list[tuple[FloatArray, np.ndarray[Any, Any], np.ndarray[Any, Any], str]]
     ] = {}
     wall_islands: dict[int, list[int]] = {}
+    rise: tuple[np.ndarray, int, np.ndarray] | None = None
     profile_shapes = (
         profile_silhouette_shapes(sliced, pattern)[0] if pattern.settings.profile_blend else {}
     )
@@ -1930,17 +1954,11 @@ def drag_trace_payload(
                     blended.revolutions[: pattern.settings.bottom_layers]
                 )
             )
-            for index, revolution in enumerate(
-                blended.revolutions[: pattern.settings.bottom_layers]
-            ):
-                rings = sliced.layers[revolution.source_layer_index].rings
-                if len(rings) == 1:
-                    # The line the print fills this floor inside, so the drag
-                    # draws the floor that prints.
-                    floor_walls[index] = {
-                        rings[0].provenance.island_index: floor_line_xy(sliced, blended, index)
-                    }
         for source_layer_index, points, level in point_groups:
+            floor = vase_floor(sliced, blended, source_layer_index, pattern)
+            rings = sliced.layers[source_layer_index].rings
+            if source_layer_index < count and len(rings) == 1:
+                floor_walls[source_layer_index] = {rings[0].provenance.island_index: floor.xy}
             xyz = np.asarray(
                 [(point.x, point.y, point.z) for point in points],
                 dtype=np.float64,
@@ -1960,6 +1978,16 @@ def drag_trace_payload(
                 [point.extrusion_multiplier for point in points],
                 dtype=np.float64,
             )
+            if floor.perimeter_flow is not None and floor.rise_factors is not None:
+                start = len(floor.xy)
+                perimeter = np.column_stack((floor.xy, np.full(start, xyz[0, 2])))
+                xyz = np.concatenate((perimeter, xyz[1:]))
+                layers = np.concatenate((np.full(start, source_layer_index), layers[1:]))
+                flow = np.concatenate((floor.perimeter_flow, flow[1:]))
+                factors = floor.rise_factors[: len(flow) - start]
+                climbing = flow[start : start + len(factors)]
+                rise = flow, start, climbing.copy()
+                climbing *= factors
             wall_paths.setdefault(source_layer_index, []).append(
                 (xyz, layers, flow, "weave z-blend wall")
             )
@@ -2071,7 +2099,7 @@ def drag_trace_payload(
     # stack fills it: a layered wall's line is its modulated ring, a Vase-mode
     # turn's is that turn at its own layer's height.
     if not pattern.settings.z_blend:
-        for layer_index in range(pattern.settings.bottom_layers):
+        for layer_index in range(count):
             floor_walls[layer_index] = {
                 island: xyz[:, :2]
                 for (xyz, _layers, _flow, _label), island in zip(
@@ -2080,13 +2108,12 @@ def drag_trace_payload(
                     strict=True,
                 )
             }
+
     # A base that takes turns lays its wall turn first on the layers laid rim
     # to centre: the top base layer runs centre to rim, and the rest alternate
     # down from it.  Each floor is then the one spiral the form stack lays:
     # rim to centre beside where its wall ends, or centre to rim toward where
     # its wall starts.
-    count = pattern.settings.bottom_layers
-
     def laid_as_one_coil() -> bool:
         """Whether the form stack's own routes would lay this base taking turns."""
 
@@ -2308,10 +2335,24 @@ def drag_trace_payload(
         raise ValueError("Weave drag preview has no printable centerline points")
     budgets = _path_budgets([len(xyz) for xyz, _, _, _ in paths], max_points)
     moves: list[list[Any]] = []
+    rise_meta = {}
     source_name = sliced.source_path.stem
     paired = zip(paths, budgets, strict=True)
     for stroke_index, ((xyz, layers, flow, _label), budget) in enumerate(paired):
         indices = _uniform_indices(len(xyz), budget)
+        if rise is not None and flow is rise[0]:
+            _, start, pattern_flow = rise
+            first, stop = np.searchsorted(indices, [start, start + len(pattern_flow)])
+            if first < stop:
+                drawn = pattern_flow[np.asarray(indices[first:stop]) - start]
+                rise_meta["vase_rise_flow"] = [
+                    [
+                        len(moves) + int(first),
+                        len(moves) + int(stop),
+                        float(drawn.min()),
+                        float(drawn.max()),
+                    ]
+                ]
         for index in indices:
             point = xyz[index]
             moves.append(
@@ -2347,6 +2388,7 @@ def drag_trace_payload(
             "display_point_count": len(moves),
             "display_decimated": len(moves) < source_count,
             "transient": True,
+            **rise_meta,
         },
     }
 

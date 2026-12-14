@@ -195,7 +195,7 @@ def test_skip_layers_counted_along_the_wall_run_on_from_tile_to_tile(wall: str) 
             assert layers > 20
 
 
-def test_skip_layers_along_the_wall_say_which_pieces_keep_their_own_count(
+def test_skip_layers_along_the_wall_do_not_restart_on_angled_tiles(
     client: TestClient,
 ) -> None:
     # Triangles print on different edges, but counted along the wall the
@@ -206,13 +206,13 @@ def test_skip_layers_along_the_wall_say_which_pieces_keep_their_own_count(
     assert plan["ok"] is True, plan["problems"]
     assert WARNED not in plan["warnings"]
     # Hexagons in steps leave some pieces standing at their own angle near
-    # the oval: those keep their own count, and the potter is told.
+    # the oval. Their layers can cross multiple wall bands.
     hexagons = copy.deepcopy(HEXAGONS)
     hexagons["job"]["weave_skips"] = ["wall"]
     plan = client.post(PLAN, json={**hexagons, "pattern": weave(**BANDS), "picture": False}).json()
     assert plan["ok"] is True, plan["problems"]
-    assert ALONG_WARNED in plan["warnings"]
-    assert plan["warning_kinds"][plan["warnings"].index(ALONG_WARNED)] == "wall"
+    assert ALONG_WARNED not in plan["warnings"]
+    assert WARNED not in plan["warnings"]
     # Counted on each tile, as every wall before was: no word of it.
     hexagons["job"]["weave_skips"] = ["tile"]
     plan = client.post(PLAN, json={**hexagons, "pattern": weave(**BANDS), "picture": False}).json()

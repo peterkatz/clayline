@@ -356,6 +356,9 @@ class WallFace:
     # marked ``wall_cell`` reads it; every other reads this face.  None off
     # such a wall.
     cell: WallFace | None = field(default=None, repr=False, compare=False)
+    # Tiles stood at their own angles share one wall-wide X axis, even
+    # when one of their edges happens to be exactly horizontal.
+    project_across: bool = False
 
     def __post_init__(self) -> None:
         along = _readonly_float_vector(self.along_mm, label="wall-face height")
@@ -405,8 +408,8 @@ class WallFace:
         Read from the place of the layer's coil middle, which the print and
         the picture of the wall share, so both count every layer alike.  A
         layer exactly on a whole layer's line counts as the layer above it,
-        whatever the last digits say.  None on a tile standing at its own
-        angle, whose layers cross the wall's: it keeps its own count.
+        whatever the last digits say. None when a single print layer
+        crosses multiple bands and must be sampled point by point.
         """
 
         layer = self.layer_mm
@@ -417,7 +420,9 @@ class WallFace:
         if each is None or (len(each) and float(np.ptp(each)) <= flat):
             place = self.across_mm if each is None or not len(each) else float(each.mean())
             size = self.wall_w
-        elif len(self.along_mm) and float(np.ptp(self.along_mm)) <= flat:
+        elif (
+            not self.project_across and len(self.along_mm) and float(np.ptp(self.along_mm)) <= flat
+        ):
             place = float(self.along_mm.mean())
             size = self.wall_h
         else:
@@ -945,6 +950,8 @@ class WeaveSettings:
     # the frozen default and writes nothing, so every pattern saved before
     # keeps its bytes.
     rotate_deg: float = 0.0
+    # Older designs turned only the base wave. New edits turn the whole motif.
+    rotate_design: bool = False
     # Sharpness (requested 2026-12-10): 0 is the smooth curve through the
     # wave's points, 1 straight lines from point to point with a corner at
     # each, and between them a blend of the two (clayline.wave._curve).  Only
@@ -1039,6 +1046,8 @@ class WeaveSettings:
             )
         if not isinstance(self.wave_on, bool):
             raise ValueError("wave_on must be a boolean")
+        if not isinstance(self.rotate_design, bool):
+            raise ValueError("rotate_design must be a boolean")
         if not isinstance(self.hold_wave_count, bool):
             raise ValueError("hold_wave_count must be a boolean")
         if isinstance(self.bottom_layers, bool) or not isinstance(self.bottom_layers, int):
@@ -1376,6 +1385,8 @@ class ExtraWeave:
     hold_wave_count: bool = False
     # Rotate, this weave's own (requested 2026-12-07); zero writes nothing.
     rotate_deg: float = 0.0
+    # Older designs turned only the base wave. New edits turn the whole motif.
+    rotate_design: bool = False
     # Sharpness, this weave's own (requested 2026-12-10); zero writes nothing.
     wave_sharp: float = 0.0
     # Lean and Stretch, this weave's own (requested 2026-12-10).
@@ -1402,6 +1413,8 @@ class ExtraWeave:
     def __post_init__(self) -> None:
         if not isinstance(self.wavelength_follows_nozzle, bool):
             raise ValueError("an extra weave's wavelength_follows_nozzle must be true or false")
+        if not isinstance(self.rotate_design, bool):
+            raise ValueError("rotate_design must be a boolean")
         if not isinstance(self.hold_wave_count, bool):
             raise ValueError("an extra weave's hold_wave_count must be true or false")
         # Checked as a throwaway single-weave pattern on a default wall, so an
@@ -1440,6 +1453,7 @@ class ExtraWeave:
                 wavelength=self.wavelength,
                 twist=self.twist,
                 rotate_deg=self.rotate_deg,
+                rotate_design=self.rotate_design,
                 wave_sharp=self.wave_sharp,
                 wave_lean=self.wave_lean,
                 stretch_mode=self.stretch_mode,

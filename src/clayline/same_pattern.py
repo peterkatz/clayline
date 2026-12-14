@@ -298,12 +298,17 @@ STEPPED_IMAGE = (
 
 
 def _gradient(
-    wavelength: float, rotate: float, twist: float, layer_mm: float
+    wavelength: float, rotate: float, twist: float, layer_mm: float, *, design: bool = False
 ) -> tuple[float, float]:
     """A weave's waves per millimetre up the wall and across it."""
 
     turn = math.radians(rotate)
     up = math.cos(turn) / wavelength
+    if design:
+        return (
+            up + math.sin(turn) * twist / layer_mm,
+            -math.sin(turn) / wavelength + math.cos(turn) * twist / layer_mm,
+        )
     across = -math.sin(turn) / wavelength + twist / layer_mm
     return up, across
 
@@ -314,16 +319,30 @@ def _counts(gradient: tuple[float, float], lattice: Lattice) -> tuple[float, flo
 
 
 def _solved(
-    counts: tuple[int, int], twist: float, layer_mm: float, lattice: Lattice, level: bool
+    counts: tuple[int, int],
+    twist: float,
+    layer_mm: float,
+    lattice: Lattice,
+    level: bool,
+    design_angle: float | None = None,
 ) -> tuple[float, float, float] | None:
-    """The weave that crosses each step a whole number of times, Twist kept,
-    or None where those counts give no wave."""
+    """The weave that crosses each step a whole number of times, or None
+    where those counts give no wave."""
 
     first, second = counts
     if first == 0 and second == 0:
         return None
     across = first / lattice.across
     up = (second - across * lattice.shift) / lattice.up
+    if design_angle is not None:
+        # Keep the rotated axes fixed, including the axes of the variations.
+        # The whole-wave fit determines both spacing and layer shift in them.
+        angle = math.radians(design_angle)
+        c, s = math.cos(angle), math.sin(angle)
+        rate = up * c - across * s
+        if rate <= 1e-12:
+            return None
+        return 1.0 / rate, design_angle, (up * s + across * c) * layer_mm
     if level:
         # Unturned, the waves run up the wall and Twist alone steps them
         # across it: Twist is the number nudged.
@@ -354,19 +373,38 @@ def _repeat_refusal(settings: Any, lattice: Lattice, angle: float) -> str | None
     A quarter turn on a square cell works, as do many cyclic fits.
     """
 
-    if settings.twirl_mode is not None and not _rows_line_up(lattice):
-        return TWIRLED_WEAVE
+    design = settings.rotate_design and angle != 0.0
+    radians = math.radians(angle)
+
+    def repeats(across: bool, turns: int) -> bool:
+        c, s = math.cos(radians), math.sin(radians)
+        if across:
+            scale = turns / lattice.across
+            gradient = s * scale, c * scale
+        else:
+            scale = turns / lattice.up
+            gradient = c * scale, -s * scale
+        steps = _counts(gradient, lattice)
+        return all(abs(step - round(step)) <= _SAME_NUMBER for step in steps)
+
+    if settings.twirl_mode is not None:
+        if design:
+            turns = settings.twirl_repeats if settings.twirl_mode == "cyclic" else 1
+            if not repeats(True, turns):
+                return TURNED_CURVES
+        elif not _rows_line_up(lattice):
+            return TWIRLED_WEAVE
     if settings.stretch_mode is not None:
         turns = settings.stretch_repeats if settings.stretch_mode == "cyclic" else 1
-        radians = math.radians(angle)
-        scale = turns / lattice.up
-        steps = _counts((math.cos(radians) * scale, -math.sin(radians) * scale), lattice)
-        if any(abs(step - round(step)) > _SAME_NUMBER for step in steps):
+        if not repeats(False, turns):
             return STRETCHED_WEAVE
     if settings.swell_mode is not None:
         if settings.swell_mode != "cyclic":
             return FADING_WEAVE
-        if settings.swell_axis == "up":
+        if design:
+            if not repeats(settings.swell_axis == "up", settings.swell_repeats):
+                return TURNED_SWELL
+        elif settings.swell_axis == "up":
             # This Swell runs across the wall. Offset rows must move it
             # by whole periods too. Two cycles can span a half-brick shift.
             steps_across = settings.swell_repeats * lattice.shift / lattice.across
@@ -376,10 +414,17 @@ def _repeat_refusal(settings: Any, lattice: Lattice, angle: float) -> str | None
 
 
 def _nudged_numbers(
-    wavelength: float, rotate: float, twist: float, layer_mm: float, lattice: Lattice
+    wavelength: float,
+    rotate: float,
+    twist: float,
+    layer_mm: float,
+    lattice: Lattice,
+    *,
+    design: bool = False,
 ) -> tuple[tuple[float, float, float], tuple[float, float, float] | None]:
     level = rotate == 0.0
-    first, second = _counts(_gradient(wavelength, rotate, twist, layer_mm), lattice)
+    design_angle = rotate if design else None
+    first, second = _counts(_gradient(wavelength, rotate, twist, layer_mm, design=design), lattice)
     tried: list[tuple[float, tuple[int, int]]] = []
     for a in range(math.floor(first) - 1, math.ceil(first) + 2):
         for b in range(math.floor(second) - 1, math.ceil(second) + 2):
@@ -387,7 +432,7 @@ def _nudged_numbers(
     tried.sort()
     best = None
     for _distance, counts in tried:
-        found = _solved(counts, twist, layer_mm, lattice, level)
+        found = _solved(counts, twist, layer_mm, lattice, level, design_angle)
         if found is not None:
             best = (counts, found)
             break
@@ -401,16 +446,18 @@ def _nudged_numbers(
             flipped[index] = (
                 math.ceil(count) if counts[index] == math.floor(count) else math.floor(count)
             )
-            other = _solved((flipped[0], flipped[1]), twist, layer_mm, lattice, level)
+            other = _solved((flipped[0], flipped[1]), twist, layer_mm, lattice, level, design_angle)
             if other is not None:
                 break
     return found, other
 
 
-def _ridges(now: tuple[float, float, float], layer_mm: float) -> tuple[float, float]:
+def _ridges(
+    now: tuple[float, float, float], layer_mm: float, *, design: bool = False
+) -> tuple[float, float]:
     """How far apart a weave's waves are on the wall and its ridges' angle."""
 
-    up, across = _gradient(*now, layer_mm)
+    up, across = _gradient(*now, layer_mm, design=design)
     spacing = 1.0 / max(math.hypot(up, across), 1e-12)
     angle = math.degrees(math.atan2(-across, up))
     if angle <= -90.0:
@@ -434,9 +481,10 @@ def nudge(
     across the wall (requested 2026-12-09).  Each weave laid the same on every
     tile has its ridges cross each step some number of times, from its
     wavelength, Rotate and Twist; each count is rounded to the nearest whole
-    number in one step, which gives the new wavelength and Rotate, Twist kept
-    as typed.  Never to no wave at all.  An unturned weave keeps level: its
-    Twist is the number nudged.  A repeated Image fits whole copies across
+    number in one step. A weave that turns the whole design keeps Rotate
+    and fits its wavelength and Twist, preserving the axes of its variations.
+    An unturned weave keeps level. Older turned weaves fit their wavelength
+    and Rotate, keeping Twist as typed. A repeated Image fits whole copies across
     each step and up it.  Weaves and Images whose counts are whole already
     keep their numbers to the last bit.  Each one laid the same on every tile
     is marked ``wall_cell``, so it reads every tile's face in its pattern cell;
@@ -463,15 +511,20 @@ def nudge(
         view = views[index] if index < len(views) else pattern
         alone = replace(view, extra_weaves=(), images=())
         refusal = None
+        design = view.settings.rotate_design and rotate != 0.0
         if same:
             if view.settings.twirl_mode is None:
-                now, other = _nudged_numbers(wavelength, rotate, twist, layer_mm, lattice)
+                now, other = _nudged_numbers(
+                    wavelength, rotate, twist, layer_mm, lattice, design=design
+                )
             else:
                 # Twirl turns the waves on by its own share across each step
                 # (requested 2026-12-10): the step's whole turn is Twist's and
                 # Twirl's together, so the nudge counts both and gives Twist.
                 bend = twirl_mean(view.settings)
-                now, other = _nudged_numbers(wavelength, rotate, twist + bend, layer_mm, lattice)
+                now, other = _nudged_numbers(
+                    wavelength, rotate, twist + bend, layer_mm, lattice, design=design
+                )
                 now = (now[0], now[1], now[2] - bend)
                 if other is not None:
                     other = (other[0], other[1], other[2] - bend)
@@ -484,7 +537,7 @@ def nudge(
                 same = False
         if not same:
             now, other = was, None
-        spacing, angle = _ridges(now, layer_mm)
+        spacing, angle = _ridges(now, layer_mm, design=design)
         return WeaveNudge(
             weave=index + 1,
             lays=bool(on and lays_anything(alone)),
@@ -1689,6 +1742,11 @@ TWIRLED_WEAVE = (
     "On rows set this far along, a weave with Twirl can't repeat tile by tile, so it runs "
     "across the wall. Twirl at Off brings it back."
 )
+TURNED_CURVES = (
+    "At this angle, Twirl would leave mismatched ridges at the joints. "
+    "The weave runs across the wall."
+)
+TURNED_SWELL = "The rotated Swell would change depth at the joints. The weave runs across the wall."
 STRETCHED_WEAVE = (
     "Stretch and this rotation would leave mismatched ridges at the joints. "
     "The weave runs across the wall."

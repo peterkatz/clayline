@@ -22,6 +22,8 @@ use the same immutable points without creating an alternate toolpath.
 from __future__ import annotations
 
 import math
+import threading
+from collections import OrderedDict
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 
@@ -296,6 +298,42 @@ def build_bottom_plan(
     return BottomPlan(strokes=tuple(paths))
 
 
+# Drag and settle both start with the same unadorned outline before seating
+# the floor against the current wall. Retain at most 4 MiB of outline and
+# point data, never the source mesh, slice or wall-dependent placement.
+_OUTLINE_SPIRALS: OrderedDict[tuple[bytes, float, float, int], FloatArray] = OrderedDict()
+_OUTLINE_LOCK = threading.Lock()
+_OUTLINE_LIMIT = 8
+_OUTLINE_ENTRY_BYTES = 512 * 1024
+
+
+def _outline_spiral(
+    polygon: Polygon,
+    bead_width: float,
+    overlap_fraction: float,
+    region_ordinal: int,
+    build: Callable[[], tuple[FloatArray, ...]],
+) -> tuple[FloatArray, ...]:
+    # Exact coordinates in their original order, including the seam. Rebuild
+    # the stroke's Z, label and provenance for this layer even on a hit.
+    outline = polygon.wkb
+    key = (outline, bead_width, overlap_fraction, region_ordinal)
+    with _OUTLINE_LOCK:
+        if key in _OUTLINE_SPIRALS:
+            _OUTLINE_SPIRALS.move_to_end(key)
+            return (_OUTLINE_SPIRALS[key],)
+    # No lock around geometry work. Only a successful, immutable spiral
+    # enters the cache. A refused fill still follows the usual lobe fallback.
+    (points,) = build()
+    if len(outline) + points.nbytes <= _OUTLINE_ENTRY_BYTES:
+        with _OUTLINE_LOCK:
+            _OUTLINE_SPIRALS[key] = points
+            _OUTLINE_SPIRALS.move_to_end(key)
+            if len(_OUTLINE_SPIRALS) > _OUTLINE_LIMIT:
+                _OUTLINE_SPIRALS.popitem(last=False)
+    return (points,)
+
+
 def _region_strokes(
     sliced: SlicedForm,
     polygon: Polygon,
@@ -358,10 +396,19 @@ def _region_strokes(
             rounded=rounded,
         )
 
+    def whole() -> tuple[FloatArray, ...]:
+        return ending_at_the_rim(polygon, fill(polygon))
+
     # (points, the lobe it fills or None for the whole region, laid before the main lobe)
     laid: list[tuple[FloatArray, Polygon | None, bool]]
     try:
-        laid = [(points, None, False) for points in ending_at_the_rim(polygon, fill(polygon))]
+        if fill_kind == "spiral" and lobes and not rounded and not polygon.interiors:
+            strokes = _outline_spiral(
+                polygon, sliced.bead_width, overlap_fraction, region_ordinal, whole
+            )
+        else:
+            strokes = whole()
+        laid = [(points, None, False) for points in strokes]
     except FillError:
         if not lobes:
             raise

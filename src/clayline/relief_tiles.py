@@ -1526,10 +1526,7 @@ def _plan_wall(relief: Relief, job: TileJob) -> WallPlan:
         from clayline.shaped_hangers import shaped_hanger, takes_hanger
 
         if smooth and shaped is not None:
-            # Tiles that change size smoothly each stand at their own angle:
-            # those on an upright edge hang on a short rail of their own and
-            # the rest are flat (requested 2026-12-07; docs/plan-shaped-tiles.md,
-            # section 9.3).
+            # Each tile has its own angle. Fit the groove in wall coordinates.
             from clayline.shaped_hangers import smooth_hanger
 
             back, why, notes = smooth_hanger(job, shaped, grow, tile_h)
@@ -2532,7 +2529,13 @@ def _ease_lean(centre: FloatArray, radius: float, step: float) -> FloatArray:
 
 
 def _band(
-    plan: WallPlan, row: int, lefts: FloatArray, levels: FloatArray, radius: float
+    plan: WallPlan,
+    row: int,
+    lefts: FloatArray,
+    levels: FloatArray,
+    radius: float,
+    *,
+    preview: bool = False,
 ) -> tuple[FloatArray, FloatArray, FloatArray]:
     """The coil's middle across one row of tiles.
 
@@ -2550,6 +2553,12 @@ def _band(
     spans = max(2, math.ceil(run / 1.0))
     fine = 2 * spans + 1
     dx = run / (fine - 1)
+    along = half + np.arange(spans + 1) * 2.0 * dx
+    if preview and plan.relief_depth == 0.0:
+        # As for shaped tiles, a blank wall needs neither sampling nor
+        # lean correction. Its coil is a radius under the flat face.
+        centre = np.full((len(levels), len(lefts), len(along)), max(plan.body - half, plan.floor))
+        return along, centre, centre
     pad = math.ceil(2.0 * job.coil_mm / dx)
     up = plan.tile_bottom(row) + half + np.arange(-pad, fine + pad) * dx
     across = lefts[None, :] + levels[:, None]
@@ -2559,7 +2568,7 @@ def _band(
     centre = _coil_centre(face, dx, half)[:, :, pad : pad + fine : 2]
     centre = np.maximum(centre, plan.floor)
     eased = _ease_lean(centre, radius, 2.0 * dx)
-    return half + np.arange(spans + 1) * 2.0 * dx, centre, eased
+    return along, centre, eased
 
 
 # ------------------------------------------------------------- building tiles
@@ -3343,8 +3352,8 @@ def wall_facts(plan: WallPlan) -> dict[str, Any]:
             # (requested 2026-12-07), so the list has every piece.
             rail["pieces"] = rail_pieces(plan)
         elif (is_smooth(job) or _cut_to_fit(job)) and plan.tiles:
-            # So does each tile that changes size smoothly and stands on an
-            # upright edge; the rest are flat, and the sheet counts them
+            # So does each Smooth tile that fits a level groove; the rest
+            # are flat, and the sheet counts them
             # (requested 2026-12-07).  So does each tile of every other shape
             # in steps whose band holds the groove (requested 2026-12-08).
             rail["pieces"] = rail_pieces(plan)
@@ -3776,13 +3785,13 @@ def _tallest_placed(plan: WallPlan, highest: float) -> float:
 def rail_pieces(plan: WallPlan) -> list[dict[str, Any]]:
     """Each short rail on a cleat or ledge wall of tiles in steps, or of tiles
     that change size smoothly, fired: one behind every tile that hangs, as
-    long as the tile is wide and at its own height (requested 2026-12-07).
+    long as the groove allows and at its own height (requested 2026-12-07).
     The tile's name, where the rail's left end is from the wall's left edge,
     how long it is, and where its top edge is up from the wall's bottom edge;
     the bottom one first, each height from the left.  Empty on every other
     wall."""
 
-    from clayline.shaped_hangers import own_rail_top
+    from clayline.shaped_hangers import own_rail_top, smooth_rail
 
     smooth = is_smooth(plan.job)
     cut_to_fit = _cut_to_fit(plan.job)
@@ -3811,7 +3820,10 @@ def rail_pieces(plan: WallPlan) -> list[dict[str, Any]]:
             if run is not None:
                 left, width = run[0], run[1] - run[0]
         if smooth:
-            top = own_rail_top(plan, tile)
+            fitted = smooth_rail(plan, tile)
+            if fitted is None:
+                continue
+            left, width, top = fitted
         elif cut_to_fit:
             # Every other shape in steps hangs by its band, a cut piece by
             # its whole tile's (requested 2026-12-08).
@@ -3993,15 +4005,15 @@ def _rail_words(facts: Mapping[str, Any], wood: str) -> tuple[str, str]:
             "the bottom row of tiles:</p>",
         )
     if "flat_tiles" in facts["rail"]:
-        # Tiles that change size smoothly: only those standing on an upright
-        # edge hang (requested 2026-12-07).
         hung = len(facts["rail"]["pieces"])
         flat = int(facts["rail"]["flat_tiles"])
         carries = (
-            f"{hung:,} tiles hang, each on a short {wood} of its own, as long as the tile is wide."
+            f"{hung:,} tiles hang, each on a short {wood} of its own."
             if hung > 1
-            else f"One tile hangs, on a short {wood} of its own, as long as it is wide."
+            else f"One tile hangs on a short {wood} of its own."
         )
+        if facts.get("tile_sizes") == "smooth":
+            carries += " Cut each to the length listed so it fits inside the groove."
         if flat:
             carries += (
                 f" The other {flat:,} {'have flat backs' if flat > 1 else 'has a flat back'}, "
@@ -6011,7 +6023,7 @@ def _look(
     if clay is not None:
         clay.start(plan, levels, lefts)
     for band in range(job.rows):
-        up, designed, eased = _band(plan, band, lefts, levels, reach)
+        up, designed, eased = _band(plan, band, lefts, levels, reach, preview=True)
         change = np.abs(eased - designed)
         moved = max(moved, float(change.max()))
         moved_cells += int((change > 0.5).sum())
@@ -6695,7 +6707,7 @@ def _part_look(
     reach = _LEAN_MARGIN * job.lean_coils * job.coil_mm
     for band in (int(each) for each in np.unique(row[in_tile_v])):
         rows_here = np.flatnonzero((row == band) & in_tile_v)
-        up, _designed, eased = _band(plan, band, lefts, cut, reach)
+        up, _designed, eased = _band(plan, band, lefts, cut, reach, preview=True)
         if pattern is not None:
             # Laid tile by tile as :func:`_look` and the print files lay them
             # (requested 2026-12-09): each tile's own pattern, and its pattern

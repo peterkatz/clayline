@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 from test_tessellations_api import MESH_MODE_ASKS
-from test_tessellations_page import _run
+from test_tessellations_page import _THREE_D, _run
 from test_tessellations_same_pattern import (
     WALL_PAGE,
     mesh_mode_prints,
@@ -232,6 +232,198 @@ def test_only_decorated_tile_on_a_plain_wall_keeps_its_own_layers() -> None:
     (key,) = result["own"]
     assert result["drawn"]["tiles"][key]["own"]
     assert result["own"] == result["unchanged"]
+
+
+def test_smooth_editor_prioritizes_the_grid_and_checks_the_final_wall_on_close() -> None:
+    result = _run(
+        STUDIO
+        + WALL_PAGE
+        + _THREE_D
+        + """
+          click('input[name="tessTileSizes"][value="smooth"]');
+          wall.setPlaces([{kind:"point", x:0.5, y:0.5, reach:0.33}]);
+          await settle(1000);
+          let open = true;
+          window.claylineSurfaceEditor = {
+            wallVisible: () => open, isOpen: () => open, notify() {},
+          };
+          const editor = wall.surface;
+          const close = () => { open = false; editor.closed(); };
+          editor.refresh();
+          await settle(1000);
+          const before = jobs().length;
+          const seen = () => {
+            const {busy, grid, problem} = editor.read();
+            return {busy, grid: grid?.number ?? null, problem, asks: asks.length,
+                    plans: jobs().length - before, save: usable("#tessSaveAllButton"),
+                    value: asks.at(-1).pattern.settings.wavelength};
+          };
+          out.start = seen();
+          for (const wavelength of [5, 30, 90]) api.edit([{fields:{wavelength}}], true);
+          await settle(100);
+          out.drag = seen();
+          api.edit([{fields:{wavelength:90}}]);
+          editor.commit();
+          await settle(1000);
+          out.committed = seen();
+          wall.undo();
+          await settle(1000);
+          out.undo = seen();
+          wall.redo();
+          await settle(1000);
+          out.redo = seen();
+          answerWith = [{ok:false, problems:["Too deep for this wall."]}];
+          await edit({wavelength:120});
+          out.invalid = seen();
+          answerWith = null;
+          hold(SURFACE);
+          await edit({wavelength:160});
+          out.pending = seen();
+          close();
+          await settle(1000);
+          out.closed = {...seen(), final:bodies(PLAN).at(-1).pattern.settings.wavelength};
+          // A late reply must not be cached under a change in the 2D view.
+          await edit({wavelength:220});
+          await release();
+          open = true;
+          editor.refresh();
+          await settle(1000);
+          out.reopened = seen();
+        """,
+        studio_controls=True,
+    )
+    start, drag, committed = result["start"], result["drag"], result["committed"]
+    assert start["grid"] and not start["busy"]
+    assert drag["asks"] == start["asks"] and drag["busy"]
+    assert committed["asks"] == start["asks"] + 1 and committed["grid"] != start["grid"]
+    assert committed["value"] == 90 and not committed["busy"] and not committed["save"]
+    assert result["undo"]["value"] == start["value"]
+    assert result["redo"]["value"] == 90 and result["redo"]["grid"] != committed["grid"]
+    invalid = result["invalid"]
+    assert not invalid["busy"] and not invalid["grid"]
+    assert invalid["problem"] == "Too deep for this wall."
+    assert result["pending"]["plans"] == 0 and result["pending"]["busy"]
+    closed = result["closed"]
+    assert closed["plans"] == 1 and closed["save"] and closed["final"] == 160
+    reopened = result["reopened"]
+    assert reopened["asks"] == closed["asks"] + 1 and reopened["value"] == 220
+    assert reopened["grid"] and not reopened["busy"]
+
+
+def test_repeat_checks_follow_the_editor_grid_without_rebuilding_the_hidden_wall() -> None:
+    result = _run(
+        STUDIO
+        + WALL_PAGE
+        + _THREE_D
+        + """
+          await edit({shape:"sine", amplitude:0.75});
+          const painted = [];
+          window.claylineTessView3d = {
+            open: () => ({show(grid) { painted.push(grid.number); }}),
+          };
+          click("#tess3dTab");
+          await settle(1000);
+          const before = jobs().length;
+          let open = true;
+          window.claylineSurfaceEditor = {wallVisible: () => open};
+          const editor = wall.surface;
+          const seen = () => ({
+            painted: painted.slice(), grid: editor.read().grid?.number,
+            decision: editor.read().decisions?.[0]?.choice, plans: jobs().length - before,
+            busy: editor.read().busy, save: usable("#tessSaveAllButton"),
+          });
+          out.start = seen();
+          hold(SURFACE);
+          editor.place("same");
+          await settle(1000);
+          out.waiting = seen();
+          hold(PLAN);
+          await release();
+          await settle(1000);
+          out.preview = seen();
+          await release();
+          await settle(1000);
+          out.checked = seen();
+          open = false;
+          editor.closed();
+          await settle(1000);
+          out.closed = seen();
+        """,
+        studio_controls=True,
+    )
+    first = result["start"]["grid"]
+    assert result["waiting"]["busy"] and result["waiting"]["plans"] == 0
+    preview = result["preview"]
+    assert not preview["busy"] and not preview["save"] and preview["grid"] != first
+    assert preview["plans"] == 1 and preview["painted"] == [first]
+    assert result["checked"]["decision"] == "same" and result["checked"]["painted"] == [first]
+    assert result["closed"]["painted"] == [first, preview["grid"]]
+    assert result["closed"]["plans"] == 1 and result["closed"]["save"]
+
+
+def test_smooth_skip_and_fade_follows_the_wall_through_mesh_mode() -> None:
+    result = _run(
+        STUDIO
+        + WALL_PAGE
+        + """
+          await edit({shape:"sine", amplitude:0.8, layer_skip_enabled:true});
+          await api.images.choose("01-slipstream",true);
+          api.images.edit({amplitude:0.35, fade_in_layers:3});
+          await settle(1000);
+          wall.surface.countLayers("wall", "weaves");
+          wall.surface.countLayers("wall", "images");
+          wall.surface.countLayers("tile", "images");
+          await settle(1000);
+          const seen = () => ({
+            counts: ["weaves","images"].map(kind => wall.surface.read(kind).skip),
+            reason: wall.surface.read("images").skipReason,
+            sent: [sentKey("weave_skips"), sentKey("image_skips")],
+          });
+          out.normal = seen();
+          click('input[name="tessTileSizes"][value="smooth"]');
+          wall.setPlaces([{kind:"point", x:0.5, y:0.5, reach:0.33}]);
+          await settle(1000);
+          out.smooth = seen();
+          const plan = wall.state().plan;
+          const [x,y] = plan.tiles[0].label_mm;
+          const [wide,tall] = plan.facts.wall_fired;
+          point("click", x * 300 / wide, (1 - y / tall) * 150);
+          await settle(300);
+          await openTile();
+          out.handed = handed[0].lay;
+          out.repeat = meshRow().shown;
+          api.add();
+          await edit({shape:"triangle", amplitude:0.2, fade_out_layers:2});
+          out.wallCounts = api.model().tileWallCounts;
+          click("#weaveSettleButton");
+          await settle(8000);
+          out.tile = bodies("/api/weave/modulate").at(-1).wall_lay;
+          await switchMode("tessellations");
+          out.local = seen();
+          toggle("#weaveZBlend", true);
+          await settle(1000);
+          out.vase = seen();
+          toggle("#weaveZBlend", false);
+          click('input[name="tessTileSizes"][value="same"]');
+          await settle(1000);
+          out.back = seen();
+        """,
+        studio_controls=True,
+    )
+    assert result["normal"] == result["back"]
+    assert result["normal"]["counts"] == ["wall", "tile"]
+    assert result["normal"]["sent"] == [["wall"], ["tile"]]
+    assert result["smooth"]["counts"] == ["wall", "wall"]
+    assert "continue across the joints" in result["smooth"]["reason"]
+    assert result["smooth"]["sent"] == [["wall"], ["wall"]]
+    assert not result["repeat"]
+    assert result["wallCounts"] == {"weaves": True, "images": True}
+    assert result["handed"] == {"skips": {"weaves": ["wall"], "images": ["wall"]}}
+    assert result["tile"] == {"skips": {"weaves": ["wall", "wall"], "images": ["wall"]}}
+    assert result["local"]["sent"] == [["wall", "wall"], ["wall"]]
+    assert result["vase"]["counts"] == ["tile", "tile"]
+    assert result["vase"]["sent"] == [None, None]
+    assert "Vase mode" in result["vase"]["reason"]
 
 
 def test_single_tile_layers_print_without_changing_a_neighbor(tmp_path: Path) -> None:

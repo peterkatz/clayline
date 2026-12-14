@@ -30,16 +30,10 @@ for it (:func:`flat_for_hanger`).
 Tall diamonds keep flat backs: their layers run across the wall, so a groove
 along the back would have no clay under it.
 
-Tiles that change size smoothly (requested 2026-12-07, plan section 9.3) each
-stand at their own angle.  Those standing on an upright edge, the tiles level
-with the point and part tiles cut by the wall's own side, have upright layers
-too, so each one's groove is laid in its own band as a hexagon's is, and when
-that band is tall enough it hangs on a short rail of its own
-(:func:`smooth_hanger`, :func:`own_rail_top`).  On every wall tried only the
-tiles level with the point were: part tiles at the sides elsewhere have top
-and bottom edges that close in, leaving no height every layer shares.  Every
-other tile prints on an edge that leans, where no groove along its layers
-can run level on the wall: it has a flat back, and a warning counts them.
+Tiles that change size smoothly stand at their own angle. A sloping layer
+can still carry a level groove when the groove fits every chord and the
+shift between layers stays within the lean limit. Its rail fits inside the
+common span of the groove, which can be shorter than the tile's width.
 
 Every length here is printed, in wall millimetres from the wall's bottom left.
 """
@@ -47,7 +41,8 @@ Every length here is printed, in wall millimetres from the wall's bottom left.
 from __future__ import annotations
 
 import math
-from dataclasses import replace
+from dataclasses import dataclass, replace
+from functools import lru_cache
 
 import numpy as np
 
@@ -104,13 +99,76 @@ def grooves_in_band(job: rt.TileJob) -> bool:
     return takes_hanger(job) or rt.is_smooth(job)
 
 
-def _groove(job: rt.TileJob, tile: rt.Tile, grow: float) -> rt._Back | None:
-    """The hanger's back laid in a tile's band, up the band from its bottom;
-    None when the band is too short for it, or when the tile stands at its own
-    angle on an edge that is not upright, so no groove along its layers runs
-    level on the wall.  A piece the wall's outline cut has its whole tile's,
-    when every layer of it holds that (clayline.wall_outlines)."""
+@dataclass(frozen=True)
+class _Band:
+    """The rectangle shared by the printed chords, in wall coordinates."""
 
+    bottom: float
+    top: float
+    left: float
+    right: float
+
+
+@lru_cache(maxsize=256)
+def _projected_band(tile: rt.Tile, coil: float) -> _Band | None:
+    """Level room through the entire printed piece, independent of rail size.
+
+    The chord ends vary linearly between corners. Include the final level
+    the mesh actually keeps, since a short tip is left off the print.
+    Cache only the outline and four dimensions across hardware edits.
+    """
+    from clayline.smooth_tiles import _one_chord, level_top
+    from clayline.wall_outlines import balance_across
+
+    printed = st._outline_in_print(tile)
+    if not _one_chord(printed) or not _one_chord(np.asarray(tile.outline)):
+        return None
+    kept = level_top(printed, st._LEAST_FLAT_COILS * coil)
+    if kept <= 0.0:
+        return None
+    levels = np.unique(np.clip(printed[:, 1], 0.0, kept))
+    a, b = st.chords(printed, levels)
+    c, s, start, bed = st._turn_frame(tile)
+    ox, oy = start * c + bed * s, start * s - bed * c
+    y0, y1 = oy + a * s - levels * c, oy + b * s - levels * c
+    bottom = float(np.minimum(y0, y1).max())
+    top = float(np.maximum(y0, y1).min())
+    if top <= bottom:
+        return None
+    # At wall height y a bed level z crosses x = ox + ((y-oy)c + z)/s.
+    # Keep the wood within both sloping ends at every height. As for cut
+    # pieces the support must reach under the balance point for four coils.
+    ends = [ox + (y - oy) * c / s for y in (bottom, top)]
+    left = max(ends) + min(0.0, kept / s)
+    right = min(ends) + max(0.0, kept / s)
+    if right - left < 4 * coil or not left <= balance_across(tile.outline) <= right:
+        return None
+    return _Band(bottom, top, left, right)
+
+
+def _smooth_band(job: rt.TileJob, tile: rt.Tile, grow: float) -> _Band | None:
+    """Preserve an existing upright groove and fit others to the printed chords."""
+    if tile.edge not in rt.HANGER_EDGES or tile.angle is None or tile.cut_from is not None:
+        return None
+    if tile.angle in _UPRIGHT:
+        low, high = band(tile)
+        if high - low >= rt._hook(job, grow).need - 1e-9:
+            left, _, width, _ = tile.box
+            return _Band(low, high, left, left + width)
+    from clayline.wall_pattern import _turn
+
+    c, s = _turn(tile.angle)
+    if not s or abs(c / s) * job.layer_mm > st.lean_reach(job) + 1e-9:
+        return None
+    return _projected_band(tile, job.coil_mm)
+
+
+def _groove(job: rt.TileJob, tile: rt.Tile, grow: float) -> rt._Back | None:
+    """The hanger's back in its own band, or None where it does not fit."""
+
+    if rt.is_smooth(job):
+        room = _smooth_band(job, tile, grow)
+        return None if room is None else rt._hanger(job, room.top - room.bottom, grow)[0]
     if tile.angle is not None and tile.angle not in _UPRIGHT:
         return None
     if tile.cut_from is not None:
@@ -150,7 +208,12 @@ def groove_on_wall(job: rt.TileJob, tile: rt.Tile, grow: float) -> FloatArray | 
     points = back.points.copy()
     # A cut piece's groove sits where its whole tile's does, so the rail
     # behind the row lines up (requested 2026-12-07).
-    points[:, 0] += band(_whole(job, tile))[0]
+    if rt.is_smooth(job):
+        room = _smooth_band(job, tile, grow)
+        assert room is not None
+        points[:, 0] += room.bottom
+    else:
+        points[:, 0] += band(_whole(job, tile))[0]
     return points[1:-1]
 
 
@@ -220,6 +283,21 @@ def level_backs(
         back = np.empty((count, 2, 2))
         back[:, 0, 0], back[:, 1, 0] = low, high
         back[:, :, 1] = half
+        return back
+    if tile.angle is not None and tile.angle not in _UPRIGHT:
+        # Invert the wall height at the actual level of every layer, so the
+        # lip, rail seat and hook all stay level as the tile hangs.
+        assert levels is not None and rt.is_smooth(job)
+        c, s, start, bed = st._turn_frame(tile)
+        oy = start * s - bed * c
+        profile = groove if s > 0 else groove[::-1]
+        back = np.empty((count, len(profile) + 2, 2))
+        x = (profile[None, :, 0] - oy + levels[:, None] * c) / s
+        if (x.min(axis=1) < low - 1e-6).any() or (x.max(axis=1) > high + 1e-6).any():
+            raise ValueError(f"The groove of tile {tile.name} runs out of its layers.")
+        back[:, 0, 0], back[:, 0, 1] = low, half
+        back[:, 1:-1, 0], back[:, 1:-1, 1] = x, profile[:, 1]
+        back[:, -1, 0], back[:, -1, 1] = high, half
         return back
     _left, bottom, _width, height = tile.box
     if tile.edge == "right":
@@ -434,18 +512,7 @@ def _listed(names: list[str]) -> str:
 def smooth_hanger(
     job: rt.TileJob, shaped: st.ShapedPlan, grow: float, tile_h: float
 ) -> tuple[rt._Back | None, str, tuple[str, ...]]:
-    """The hanger on a wall of tiles that change size smoothly (requested
-    2026-12-07: each tile hung on a short rail of its own where its standing
-    edge allows a groove, the rest flat with the reason).
-
-    A tile standing on an upright edge has upright layers, so its groove is
-    laid in its own band (:func:`level_backs`) and it hangs on a rail of its
-    own (:func:`own_rail_top`) when that band is tall enough.  Every other
-    tile has a flat back.  Answers the back a tile ``tile_h`` tall would have
-    as it hangs, which the wall's own numbers read, or None and the sentence
-    that says why every tile is flat; and, when some tiles hang, the warning
-    that names them and counts the flat ones.
-    """
+    """Plan a level groove on each Smooth piece that can carry the rail."""
 
     hook = rt._hook(job, grow)
     design = job.design
@@ -467,85 +534,43 @@ def smooth_hanger(
         if rt.grades(job) and not own_path(job)
         else "All the same keeps"
     )
-    upright = [tile for tile in tiles if tile.angle in _UPRIGHT]
-    hung = [tile.name for tile in upright if _groove(job, tile, grow) is not None]
-    if not upright:
-        return (
-            None,
-            f"Tiles that change size smoothly each lean their own way on the wall, and a "
-            f"{design}'s groove, laid alike in every layer, would not run level behind them: "
-            "these tiles are flat for now, "
-            f"with no {design} on the back. {keeps} the {design}.",
-            (),
-        )
-    if not hung:
-        tallest = max(max(0.0, band(tile)[1] - band(tile)[0]) for tile in upright)
-        some = (
-            f"Only the {len(upright):,} tiles that print standing on an upright edge"
-            if len(upright) > 1
-            else "Only the one tile that prints standing on an upright edge"
-        )
-        return (
-            None,
-            f"{some} can hold a {design}'s groove level, and on this rail it needs at least "
-            f"{need} mm of height all the way across. "
-            + (
-                f"The most of them have is {rt._short(tallest / grow)} mm"
-                if len(upright) > 1
-                else f"It has {rt._short(tallest / grow)} mm"
-            )
-            + f", so these tiles are flat for now. Bigger tiles or a shorter rail brings the "
-            f"{design} back, and {keeps} it on every tile.",
-            (),
-        )
-    leaning = len(tiles) - len(upright)
-    short = len(upright) - len(hung)
-    if len(hung) > 1:
-        first = (
-            f"Only {len(hung):,} of these tiles print standing on an upright edge with room "
-            f"for a {design}, so only they hang, each on a short rail of its own: "
-            f"{_listed(hung)}."
-        )
-    else:
-        first = (
-            f"Only one of these tiles prints standing on an upright edge with room for a "
-            f"{design}, so only it hangs, on a short rail of its own: {hung[0]}."
-        )
-    flat = leaning + short
+    hung = [tile.name for tile in tiles if _groove(job, tile, grow) is not None]
+    flat = len(tiles) - len(hung)
     if not flat:
-        return back, why, (first,)
-    upright_words = "isn't upright on the wall"
-    if leaning and short:
-        said = (
-            f"Of the other {flat:,}, {leaning:,} {'print' if leaning > 1 else 'prints'} standing "
-            f"on an edge that {upright_words}, so {'their' if leaning > 1 else 'its'} layers "
-            f"lean and the {design}'s groove, laid alike in every layer, would not run level "
-            f"on {'them' if leaning > 1 else 'it'}; {short:,} "
-            f"{'stand' if short > 1 else 'stands'} upright but {'are' if short > 1 else 'is'} "
-            f"too short for it on this rail, which needs at least {need} mm of height all the "
-            "way across"
-        )
-    elif leaning:
-        said = (
-            f"The other {flat:,} print standing on an edge that {upright_words}, so their "
-            f"layers lean and the {design}'s groove, laid alike in every layer, would not run "
-            "level on them"
-            if flat > 1
-            else f"The other tile prints standing on an edge that {upright_words}, so its "
-            f"layers lean and the {design}'s groove, laid alike in every layer, would not run "
-            "level on it"
-        )
-    else:
-        said = (
-            f"The other {flat:,} stand upright but are too short for it on this rail"
-            if flat > 1
-            else "The other tile stands upright but is too short for it on this rail"
-        ) + f", which needs at least {need} mm of height all the way across"
-    note = (
-        f"{first} {said}: {'they are' if flat > 1 else 'it is'} flat for now, for magnets or "
-        f"adhesive. {keeps} the {design} on every tile."
+        return back, why, ()
+    room = (
+        f"A level {design} on this rail needs at least {need} mm of height across "
+        "the whole groove and a shift between layers within the lean limit."
     )
+    if not hung:
+        return (
+            None,
+            f"{room} None of these tiles can carry it, so these tiles are flat for now. "
+            f"Try bigger tiles or a shorter rail. {keeps} the {design} on every tile.",
+            (),
+        )
+    first = (
+        f"{len(hung):,} of {len(tiles):,} tiles hang on individual short rails"
+        if len(hung) > 1
+        else f"One of {len(tiles):,} tiles hangs on a short rail"
+    )
+    rest = f"The other {flat:,} have flat backs" if flat > 1 else "The other tile has a flat back"
+    note = f"{first} ({_listed(hung)}). {rest} for magnets or adhesive. {room}"
     return back, why, (note,)
+
+
+def smooth_rail(plan: rt.WallPlan, tile: rt.Tile) -> tuple[float, float, float] | None:
+    """The left end, length and top of a Smooth tile's own rail, in print mm."""
+
+    if plan.job.design not in rt.HANGERS:
+        return None
+    room = _smooth_band(plan.job, tile, plan.grow)
+    if room is None:
+        return None
+    back, _why = rt._hanger(plan.job, room.top - room.bottom, plan.grow)
+    if back is None or back.seat is None:
+        return None
+    return room.left, room.right - room.left, room.bottom + back.seat
 
 
 def own_rail_top(plan: rt.WallPlan, tile: rt.Tile) -> float | None:
@@ -557,6 +582,9 @@ def own_rail_top(plan: rt.WallPlan, tile: rt.Tile) -> float | None:
     job = plan.job
     if job.design not in rt.HANGERS:
         return None
+    if rt.is_smooth(job):
+        rail = smooth_rail(plan, tile)
+        return rail[2] if rail is not None else None
     back = _groove(job, tile, plan.grow)
     if back is None or back.seat is None:
         return None
@@ -629,5 +657,6 @@ __all__ = [
     "rail_tops",
     "shaped_hanger",
     "smooth_hanger",
+    "smooth_rail",
     "takes_hanger",
 ]

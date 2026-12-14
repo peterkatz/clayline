@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import math
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from functools import lru_cache
 from typing import Any
@@ -30,14 +31,23 @@ from clayline.wave import (
     has_clay_track,
     has_wall_clay,
     layer_skip_scale,
+    lean_phase,
     modulate_ring,
     pattern_layer_is_active,
     printed_weaves,
     profile_amplitude_scale,
-    shapes_phase,
     shortest_wavelength,
+    stretch_turns,
+    swell_factor,
+    twirl_turns,
+    wall_band_values,
+    wall_design_phase,
+    wall_design_swell,
+    wall_design_twirl,
+    wall_design_xy,
 )
 from clayline.weave_models import (
+    _WALL_LAYER_TIE,
     FormWarningCode,
     Pattern,
     Ring,
@@ -500,6 +510,7 @@ def _placed_face(
         room_mm=room,
         across_each_mm=across if each else None,
         layer_offset_each=offsets if each else None,
+        project_across=frame.angle is not None,
         one_line=frame.one_line,
         layer_mm=layer_height,
     )
@@ -667,12 +678,28 @@ def _shaped_term_phase(term: _SwingTerm, up: Any, across: Any, *, lean: bool = T
     the height up the wall (turned by Rotate), Twist across it, Lean last.
     """
 
-    from clayline.wave import lean_phase, stretch_turns
-
     own = term.shaped
     wall_w, wall_h, layer_mm = term.wall
     up = np.asarray(up, dtype=np.float64)
     across = np.asarray(across, dtype=np.float64)
+    if own.rotate_design and own.rotate_deg:
+        # Swing counts layers from zero. The physical wall coordinates used
+        # by a rotated weave are half a coil further across at the same point.
+        x, y = wall_design_xy(own.rotate_deg, across + 0.5 * layer_mm, up, wall_w, wall_h)
+        return wall_design_phase(own, x, y, wall_w, wall_h, layer_mm, lean=lean)
+    twist = _across_turn(own, across, wall_w, layer_mm)
+    return _wall_phase(own, up, across, wall_w, wall_h, twist, lean=lean)
+
+
+def _wall_phase(
+    own: Any, up: Any, across: Any, wall_w: float, wall_h: float, twist: Any, *, lean: bool = True
+) -> Any:
+    """The wall part of shaped_phase, with Twist calculated by the caller.
+
+    Bounds use distances across the wall. The preview counts layers including
+    their offsets, preserving the order of operations in ring_phase.
+    """
+
     if own.rotate_deg == 0.0:
         height = up
     else:
@@ -686,7 +713,7 @@ def _shaped_term_phase(term: _SwingTerm, up: Any, across: Any, *, lean: bool = T
         run = height / own.wavelength
     else:
         run = (wall_h / own.wavelength) * stretch_turns(own, height / wall_h)
-    phase = run + _across_turn(own, across, wall_w, layer_mm)
+    phase = run + twist
     return lean_phase(own, phase) if lean and own.wave_lean != 0.0 else phase
 
 
@@ -696,8 +723,6 @@ def _across_turn(own: Any, across: Any, wall_w: float, layer_mm: float) -> Any:
 
     if own.twirl_mode is None:
         return across * own.twist / layer_mm
-    from clayline.wave import twirl_turns
-
     return across * own.twist / layer_mm + twirl_turns(own, across / layer_mm, wall_w / layer_mm)
 
 
@@ -710,18 +735,20 @@ def _across_turn_span(own: Any, left: Any, width: float, wall_w: float, layer_mm
     start, end = np.minimum(*twists), np.maximum(*twists)
     if own.twirl_mode is None:
         return start, end
-    from clayline.wave import twirl_turns
-
+    turned = own.rotate_design and own.rotate_deg != 0.0
     layers = wall_w / layer_mm
+    if turned:
+        layers = max(1.0, layers)
     a = np.asarray(left, dtype=np.float64) / layer_mm
     b = a + width / layer_mm
-    ends = [np.asarray(twirl_turns(own, x, layers), dtype=np.float64) for x in (a, b)]
+    bend = wall_design_twirl if turned else twirl_turns
+    ends = [np.asarray(bend(own, x, layers), dtype=np.float64) for x in (a, b)]
     low, high = np.minimum(*ends), np.maximum(*ends)
     if own.twirl_mode == "cyclic":
         # Its turns come back to nothing every 1 / R of the way and are most
         # half-way between.
         steps = 2.0 * own.twirl_repeats / layers
-        first = np.ceil(np.maximum(a, 0.0) * steps)
+        first = np.ceil((a if turned else np.maximum(a, 0.0)) * steps)
         last = np.floor(b * steps)
         found = first <= last
         both = found & (last > first)
@@ -745,19 +772,39 @@ def _shaped_term_span(
     Twist's part at its two sides across; Lean keeps the order.
     """
 
-    from clayline.wave import lean_phase
-
     own = term.shaped
-    wall_w, _wall_h, layer_mm = term.wall
-    corners = [
-        _shaped_term_phase(term, bottom + dy, left + dx, lean=False)
-        - _across_turn(own, left + dx, wall_w, layer_mm)
-        for dx in (0.0, width)
-        for dy in (0.0, height)
-    ]
-    least, most = _across_turn_span(own, left, width, wall_w, layer_mm)
-    start = np.minimum.reduce(corners) + least
-    end = np.maximum.reduce(corners) + most
+    wall_w, wall_h, layer_mm = term.wall
+    if own.rotate_design and own.rotate_deg:
+        # Enclose the piece in the turned frame before taking the extent of
+        # each axis. Stretch is monotone. Twirl can peak between the corners.
+        angle = math.radians(own.rotate_deg)
+        c, s = abs(math.cos(angle)), abs(math.sin(angle))
+        x, y = wall_design_xy(
+            own.rotate_deg,
+            left + 0.5 * (width + layer_mm),
+            bottom + 0.5 * height,
+            wall_w,
+            wall_h,
+        )
+        dx, dy = 0.5 * (c * width + s * height), 0.5 * (c * height + s * width)
+        least, most = _across_turn_span(own, x - dx - 0.5 * layer_mm, 2 * dx, wall_w, layer_mm)
+        if own.stretch_mode is None:
+            start = (y - dy) / own.wavelength + least
+            end = (y + dy) / own.wavelength + most
+        else:
+            count = wall_h / own.wavelength
+            start = count * stretch_turns(own, (y - dy) / wall_h) + least
+            end = count * stretch_turns(own, (y + dy) / wall_h) + most
+    else:
+        corners = [
+            _shaped_term_phase(term, bottom + dy, left + dx, lean=False)
+            - _across_turn(own, left + dx, wall_w, layer_mm)
+            for dx in (0.0, width)
+            for dy in (0.0, height)
+        ]
+        least, most = _across_turn_span(own, left, width, wall_w, layer_mm)
+        start = np.minimum.reduce(corners) + least
+        end = np.maximum.reduce(corners) + most
     if own.wave_lean != 0.0:
         start, end = lean_phase(own, start), lean_phase(own, end)
     return start, end
@@ -824,13 +871,31 @@ def _swing_terms(
             _times(rise, (0.0 if sometimes else 1.0, 1.0)), _depth_on_curves(own, curves)
         )
         turn = math.radians(own.rotate_deg)
-        wavelength = float(own.wavelength)
-        if shapes_phase(own):
-            # The straight-line form only sizes the measure's first pieces, so
-            # it is taken at the weave's shortest wave.
-            wavelength = shortest_wavelength(own)
+        nonlinear = (
+            own.wave_lean != 0.0 or own.stretch_mode is not None or own.twirl_mode is not None
+        )
+        wavelength = float(shortest_wavelength(own))
         if own.rotate_deg == 0.0:
             alpha, beta, gamma = 1.0 / wavelength, own.twist / layer_mm, 0.0
+        elif own.rotate_design:
+            c, s = math.cos(turn), math.sin(turn)
+            alpha = c / wavelength + s * own.twist / layer_mm
+            beta = -s / wavelength + c * own.twist / layer_mm
+            gamma = (
+                middle_up / wavelength
+                + own.twist * (middle_across / layer_mm - 0.5)
+                - alpha * middle_up
+                - beta * (middle_across - 0.5 * layer_mm)
+            )
+            if nonlinear:
+                # These slopes only size the pieces for a varying phase.
+                # Opposing rates might cancel at the centre but not elsewhere.
+                bend = abs(own.twirl_amount) if own.twirl_mode is not None else 0.0
+                lateral = (abs(own.twist) + bend) / layer_mm
+                alpha = abs(c) / wavelength + abs(s) * lateral
+                beta = abs(s) / wavelength + abs(c) * lateral
+            if own.swell_mode is not None:
+                factor = _times(factor, (1.0 - abs(own.swell_amount), 1.0))
         else:
             alpha = math.cos(turn) / wavelength
             beta = -math.sin(turn) / wavelength + own.twist / layer_mm
@@ -852,7 +917,7 @@ def _swing_terms(
                 gamma=gamma,
                 # Twirl's turn across the wall bends, so it is measured the
                 # way a leaned or stretched weave is (requested 2026-12-10).
-                shaped=own if shapes_phase(own) or own.twirl_mode is not None else None,
+                shaped=own if nonlinear else None,
                 wall=(float(wall_w), float(wall_h), float(layer_mm)),
             )
         )
@@ -1319,8 +1384,10 @@ def _most_together(
 def lays_anything(pattern: Pattern) -> bool:
     """Whether a pattern moves a wall's face or changes its clay anywhere."""
 
-    if pattern_swing(pattern) != (0.0, 0.0):
-        return True
+    return pattern_swing(pattern) != (0.0, 0.0) or _changes_flow(pattern)
+
+
+def _changes_flow(pattern: Pattern) -> bool:
     weave_one, extras = printed_weaves(pattern)
     if any(has_clay_track(view) or has_wall_clay(view) for view in (weave_one, *extras)):
         return True
@@ -1335,6 +1402,121 @@ def lays_anything(pattern: Pattern) -> bool:
         )
         for image in pattern.images
     )
+
+
+def _direct_depth(settings: Any, projected: bool) -> bool:
+    """Whether depth can be evaluated at the wall coordinates alone."""
+
+    return (
+        settings.follow_lobes == settings.follow_coves == 1.0
+        and (
+            (projected and settings.wall_rhythm)
+            or not (
+                settings.layer_skip_enabled or settings.fade_in_layers or settings.fade_out_layers
+            )
+        )
+        and not settings.profile_blend
+        and not settings.z_blend
+    )
+
+
+def _preview_depth(
+    moved: FloatArray,
+    surface: FloatArray,
+    weaves: tuple[Pattern, ...],
+    images: tuple[Any, ...],
+    up: FloatArray,
+    levels: FloatArray,
+    layers: NDArray[np.intp],
+    lefts: FloatArray,
+    bottom: float,
+    layer_mm: float,
+    wall_w: float,
+    wall_h: float,
+    places: tuple[FloatArray, FloatArray] | None,
+    projected: bool,
+) -> bool:
+    """Lay independent samples together, without constructing thousands of rings.
+
+    Use the same wave and image samplers as modulate_ring. Keep each addition
+    to the original surface in print order, including its rounding. Neither
+    the picture nor the clay estimate consumes extra print corner points.
+    """
+
+    from clayline.image_relief import evaluate_image
+
+    if not all(_direct_depth(w.settings, projected) for w in weaves) or not all(
+        _direct_depth(image.settings, projected) for image in images
+    ):
+        return False
+    # Limit temporary image and phase arrays even for very wide walls.
+    batch = max(1, 65536 // (surface.shape[1] * surface.shape[2]))
+    for start in range(0, len(layers), batch):
+        rows = slice(start, start + batch)
+        layer = layers[rows, None, None]
+        heights = levels[layer]
+        if places is None:
+            along = bottom + up
+            across = lefts[None, :, None] + heights
+            offsets = lefts[None, :, None] / layer_mm
+        else:
+            across, along = places[0][rows], places[1][rows]
+            offsets = (across - heights) / layer_mm
+        turns = offsets + layer
+        result = surface[rows].copy()
+        for weave in weaves:
+            own = weave.settings
+            if not own.wave_on or not own.amplitude:
+                continue
+            turned = own.rotate_design and own.rotate_deg != 0.0
+            if turned:
+                x, y = wall_design_xy(own.rotate_deg, across, along, wall_w, wall_h)
+                phase = wall_design_phase(own, x, y, wall_w, wall_h, layer_mm)
+            else:
+                twist = turns * own.twist
+                if own.twirl_mode:
+                    twist = twist + twirl_turns(own, turns, wall_w / layer_mm)
+                phase = _wall_phase(own, along, turns * layer_mm, wall_w, wall_h, twist)
+            wave = evaluate_wave(weave, phase)
+            depth = own.amplitude
+            if own.swell_mode and turned:
+                depth = depth * wall_design_swell(own, x, y, wall_w, wall_h)
+            elif own.swell_mode:
+                if own.swell_axis == "up":
+                    # WallFace.wall_layer counts the coil middle, not its edge.
+                    x = across if places is None else across.mean(axis=2, keepdims=True)
+                    n = max(1, round(wall_w / layer_mm))
+                    at = (np.clip(np.floor(x / layer_mm + _WALL_LAYER_TIE), 0, n - 1) + 0.5) / n
+                    if places is not None:
+                        # Match ring_curvature_scales: a slanted or horizontal
+                        # layer samples different places across the same wall.
+                        crosses = np.ptp(across, axis=2, keepdims=True) > 0.0
+                        if crosses.any():
+                            at = np.where(crosses, across / wall_w, at)
+                else:
+                    at = along / wall_h
+                depth = depth * swell_factor(own, at)
+            if own.wall_rhythm:
+                depth = depth * wall_band_values(own, across, wall_w, layer_mm)
+            result += depth * wave
+        if images:
+            displacement = np.zeros_like(result)
+            for image in images:
+                relief, footprint = evaluate_image(
+                    image,
+                    across / wall_w - 0.5,
+                    along - 0.5 * wall_h,
+                    wall_w,
+                    wall_w,
+                    joins_round=False,
+                )
+                depth = image.amplitude
+                if image.wall_rhythm:
+                    depth = depth * wall_band_values(image.settings, across, wall_w, layer_mm)
+                displacement += depth * relief * footprint
+            result += displacement
+        moved[rows] = result - surface[rows]
+    return True
 
 
 def wall_field(
@@ -1357,6 +1539,7 @@ def wall_field(
     cell_lefts: Any = None,
     cell_bottoms: Any = None,
     cell_places: tuple[FloatArray, FloatArray] | None = None,
+    project_across: Sequence[bool] | None = None,
 ) -> Any:
     """How far a pattern moves the face of one row of tiles out from the wall.
 
@@ -1371,8 +1554,9 @@ def wall_field(
     where every one of those samples sits on the wall as it hangs: across it
     and up it, each with ``surface``'s shape.  The pattern is read there.
 
-    Every layer of every tile is handed to :func:`clayline.wave.modulate_ring`
-    as the ring it prints as, so the picture and the print cannot differ.
+    Independent samples can be evaluated together for the picture.
+    When variable flow or per-ring rhythm or curvature is needed, each layer goes through
+    :func:`clayline.wave.modulate_ring` as the ring it prints as.
 
     ``flow`` True answers ``(moved, multiplier)``: each point's clay
     multiplier as well, for the wall's clay count (requested 2026-12-07).
@@ -1400,9 +1584,40 @@ def wall_field(
         else not any(lays_anything(each) for each in {id(p): p for p in own}.values())
     ):
         return (moved, multiplier) if flow else moved
-    _weave_one, extras = printed_weaves(pattern)
-    # Each pattern's rhythm, extra weaves and profile, worked out once a layer.
     kinds = {id(pattern): pattern} if own is None else {id(each): each for each in own}
+    if len(kinds) == 1 and face_lifts is None and count_tiles:
+        # Tile repeat can be paused. Read the placement the planner chose,
+        # and use a batch only when every effect reads the same coordinates.
+        common = next(iter(kinds.values()))
+        first, rest = printed_weaves(common)
+        weaves = (first, *rest)
+        images = tuple(i for i in common.images if i.enabled)
+        in_cell = {w.settings.wall_cell for w in weaves} | {i.wall_cell for i in images}
+        use_cell = in_cell == {True} and cell_size is not None
+        if (
+            len(in_cell) == 1
+            and (not use_cell or cell_places is not None)
+            and (not flow or not _changes_flow(common))
+            and _preview_depth(
+                moved,
+                surface,
+                weaves,
+                images,
+                up,
+                levels,
+                np.asarray(index, dtype=np.intp),
+                lefts,
+                bottom,
+                layer_mm,
+                cell_size[0] if use_cell else wall_w,
+                cell_size[1] if use_cell else wall_h,
+                cell_places if use_cell else places,
+                not use_cell and project_across is not None and all(project_across),
+            )
+        ):
+            return (moved, multiplier) if flow else moved
+    # Each pattern's rhythm, extra weaves and profile, worked out once a layer.
+    _weave_one, extras = printed_weaves(pattern)
     along = float(bottom) + up
     span = float(up[-1] - up[0])
     u = (up - up[0]) / span
@@ -1478,6 +1693,7 @@ def wall_field(
                     wall_h=wall_h,
                     across_each_mm=across_here,
                     layer_offset_each=offsets,
+                    project_across=project_across is not None and project_across[tile],
                     layer_mm=layer_mm,
                     cell=cell,
                 )
@@ -1514,6 +1730,7 @@ def wall_field(
                 pattern_scale=scale,
                 profile_scale=profile,
                 extra_pattern_scales=extra_scales,
+                include_corners=False,
             )
             moved[here, tile] = after.points[:, 1] - before
             if multiplier is not None:

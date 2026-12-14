@@ -34,6 +34,7 @@ from __future__ import annotations
 import inspect
 import math
 import threading
+from collections import OrderedDict
 from dataclasses import fields, replace
 from functools import cache
 from itertools import pairwise
@@ -1051,6 +1052,47 @@ def test_the_bottom_names_a_tolerance_per_fill_kind() -> None:
     )
     first = next(path for path in alternating if path.bottom_layer_index == 0)
     assert first.points.tobytes() == direct[0][::-1].tobytes()
+
+
+def test_bottom_reuses_only_the_same_placed_outline_and_spacing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cache = OrderedDict()
+    monkeypatch.setattr(weave_bottom, "_OUTLINE_SPIRALS", cache)
+    original = weave_bottom.fill_region
+    calls = 0
+
+    def counted(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(weave_bottom, "fill_region", counted)
+    form = _slice("cylinder.obj")
+    moved = cl.load_mesh(MESH / "cylinder.obj", offset=(7, 3)).slice(
+        layer_height=2.0, sample_spacing=1.0
+    )
+    previous = 0
+    variants = (form, 0.2), (form, 0.4), (moved, 0.4), (replace(moved, bead_width=4), 0.4)
+    for sliced, overlap in variants:
+        first = build_bottom_spirals(sliced, bottom_layers=1, overlap_fraction=overlap)
+        assert calls > previous
+        previous = calls
+        again = build_bottom_spirals(sliced, bottom_layers=1, overlap_fraction=overlap)
+        assert calls == previous
+        assert again[0].points.tobytes() == first[0].points.tobytes()
+        assert not again[0].points.flags.writeable
+
+    assert len(cache) == 4
+    monkeypatch.setattr(weave_bottom, "_OUTLINE_LIMIT", 2)
+    cache.clear()
+    for sliced, overlap in variants:
+        build_bottom_spirals(sliced, bottom_layers=1, overlap_fraction=overlap)
+    assert len(cache) == 2
+    monkeypatch.setattr(weave_bottom, "_OUTLINE_ENTRY_BYTES", 1)
+    cache.clear()
+    build_bottom_spirals(form, bottom_layers=1, overlap_fraction=0.2)
+    assert not cache
 
 
 def test_the_bottom_hands_each_fill_kind_its_historical_tolerance(

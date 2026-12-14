@@ -870,7 +870,7 @@
           ? "1 print file"
           : "1 model"
         : s.fileCount + (s.printFiles ? " print files" : " models");
-    set("wallPieceCount", s.ready ? pieces : s.busy ? "Updating wall…" : "Review wall settings");
+    set("wallPieceCount", s.ready ? pieces : s.deferred ? "Editing surface…" : s.busy ? "Updating wall…" : "Review wall settings");
     set("wallFiles", s.ready ? files : "");
     set("wallOutputCount", s.ready ? pieces + " · " + files : "");
     set(
@@ -883,11 +883,12 @@
     );
     set("wallLayoutStatus", shapes[s.shape] + (s.sizing === "same" ? "" : " · " + sizing[s.sizing]));
     const madeFlat = s.backing === "flat" && s.design !== "flat" && s.design !== "line";
+    const backingName = { flat: "Flat", cleat: "Cleat", ledge: "Ledge", line: "One line" }[s.design] || "";
     set(
       "wallBackStatus",
-      madeFlat
-        ? "Flat · " + s.design + " won’t fit"
-        : { flat: "Flat", cleat: "Cleat", ledge: "Ledge", line: "One line" }[s.design] || "",
+      s.railFit
+        ? `${backingName} · ${s.railFit.fits} of ${s.railFit.total} fit`
+        : madeFlat ? "Flat · " + s.design + " won’t fit" : backingName,
     );
     const count = patterns.entries.filter(
       (p) => p.settings.wave_on !== false && p.name !== "flat" && p.settings.amplitude > 0,

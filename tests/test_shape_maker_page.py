@@ -100,6 +100,64 @@ def test_create_at_source_size_then_edit_as_one_undoable_step_with_decoration():
     assert out["undo"] == before and out["redo"] == after
 
 
+def test_images_never_show_the_previous_vessel_while_a_new_path_is_pending():
+    out = _run("""
+      const api = weaveMode.surface;
+      (await open("#weaveEmptyShapeMaker")).apply(file(cylinder), false);
+      await settle(1000);
+      await api.images.choose("01-slipstream", true);
+      await api.slice();
+      await settle(1000);
+      const old = api.model();
+      out.original = [old.height, !!old.trace?.moves.length, old.imageWrap > 0];
+
+      // Both files are called vessel.obj. Change the geometry, keeping the image.
+      (await open("#weaveShapeMaker")).apply(file(star), false);
+      await settle(1000);
+      const placed = api.model();
+      out.placed = [placed.height, !!placed.slice, !!placed.draft, placed.imageWrap ?? null];
+      await api.slice();
+      // The rings have landed, but the final path runs on the next timer.
+      // Images and Clay flow use the draft here if one exists.
+      const pending = api.model();
+      out.pending = [pending.height, !!pending.slice, !!pending.trace, !!pending.draft];
+      await settle(1000);
+      const ready = api.model();
+      out.ready = [!!ready.trace?.moves.length, ready.trace !== old.trace,
+                   ready.imageWrap > 0 && ready.imageWrap !== old.imageWrap];
+
+      // Undo and Redo can restore rings from the cache. Inspect what Images
+      // can draw when each new path request goes out, before its reply.
+      const send = window.fetch;
+      out.history = [];
+      window.fetch = (url, init) => {
+        if (url === "/api/weave/modulate") {
+          const m = api.model();
+          out.history.push([m.height, !!m.slice, !!m.draft]);
+        }
+        return send(url, init);
+      };
+      weaveMode.undo();
+      await settle(1000);
+      weaveMode.redo();
+      await settle(1000);
+      window.fetch = send;
+
+      // A surface-only edit still benefits from the last path on these rings.
+      const restored = api.model();
+      api.images.edit({amplitude: 1.1});
+      const adjusting = api.model();
+      out.retained = [adjusting.slice === restored.slice, !!restored.trace,
+                      adjusting.draft === restored.trace];
+    """)
+    assert out["original"] == [40, True, True]
+    assert out["placed"] == [54, False, False, None]
+    assert out["pending"] == [54, True, False, False]
+    assert out["ready"] == [True, True, True]
+    assert out["history"] == [[40, True, False], [54, True, False]]
+    assert out["retained"] == [True, True, True]
+
+
 def test_floor_belongs_to_new_vessel_and_undo_restores_the_previous_settings():
     out = _run("""
       const floor = () => [Number($("#weaveBottomLayers").value),
@@ -275,3 +333,95 @@ def test_project_reopen_restores_recipe_and_stale_editor_cannot_replace_an_impor
     for state in (out["imported"], out["invalid"]):
         assert state["mesh"] and state["height"] == 40 and not state["editable"]
     assert out["valid"] == out["reopened"]
+
+
+def test_surface_editors_slice_once_after_upload_and_reuse_the_rings():
+    out = _run("""
+      const api = weaveMode.surface;
+      let showing = true;
+      window.claylineSurfaceEditor = { isOpen: () => showing, notify: () => api.ensureSlice() };
+      const slices = () => requests.filter(r => r.url === "/api/weave/slice").length;
+      api.ensureSlice();
+      await settle(20);
+      out.empty = slices();
+      (await open("#weaveEmptyShapeMaker")).apply(file(cylinder), false);
+      api.ensureSlice();
+      await settle(1000);
+      const first = api.model().slice;
+      out.upload = [slices(), !!first, !!api.model().trace];
+      api.ensureSlice();
+      api.edit([{fields: {shape: "sine", amplitude: 1.8}}]);
+      await settle(100);
+      out.change = [slices(), first === api.model().slice, !!api.model().trace];
+
+      showing = false;
+      (await open("#weaveShapeMaker")).apply(file(star), false);
+      await settle(1000);
+      out.outside = [slices(), !!api.model().slice];
+      showing = true;
+      api.ensureSlice();
+      api.ensureSlice();
+      await settle(1000);
+      out.reopened = [slices(), api.model().height, !!api.model().trace];
+
+      // Queued open immediately followed by close must not start work.
+      type("#weaveLayerHeight", 2);
+      api.ensureSlice();
+      showing = false;
+      await settle(100);
+      out.closed = slices();
+    """)
+    assert out["empty"] == 0
+    assert out["upload"] == [1, True, True]
+    assert out["change"] == [1, True, True]
+    assert out["outside"] == [1, False]
+    assert out["reopened"] == [2, 54, True]
+    assert out["closed"] == 2
+
+
+def test_image_drag_samples_are_only_for_the_editor_and_release_rechecks_the_path():
+    out = _run("""
+      const api = weaveMode.surface;
+      (await open("#weaveEmptyShapeMaker")).apply(file(cylinder));
+      await settle(1000);
+      await api.images.choose("01-slipstream", true);
+      await api.slice();
+      await settle(1500);
+      window.claylineSurfaceEditor = {isOpen: () => true, needsSamples: () => true};
+      const old = api.model().trace;
+      api.images.edit({amplitude: 1.1}, true);
+      await settle(100);
+      const sample = api.model();
+      out.preview = [sample.surfaceOnly, !!sample.draft?.moves.length, sample.draft !== old,
+                     !!sample.trace, $("#weaveDownloadButton").disabled];
+      api.images.edit({amplitude: 1.2});
+      await settle(1500);
+      const ready = api.model();
+      out.full = [ready.surfaceOnly, !!ready.trace, ready.trace !== old,
+                  ready.slice === sample.slice];
+    """)
+    assert out["preview"] == [True, True, True, False, True]
+    assert out["full"] == [False, True, True, True]
+
+
+def test_editor_slice_error_waits_for_user_instead_of_retrying_on_every_refresh():
+    out = _run("""
+      const api = weaveMode.surface;
+      (await open("#weaveEmptyShapeMaker")).apply(file(cylinder), false);
+      await settle(1000);
+      const send = window.fetch;
+      let slices = 0;
+      window.fetch = (url, init) => {
+        if (url !== "/api/weave/slice") return send(url, init);
+        slices++;
+        const json = async () => ({detail:{message:"Check size."}});
+        return Promise.resolve({ok:false, status:422, json});
+      };
+      window.claylineSurfaceEditor = {isOpen: () => true};
+      for (let i = 0; i < 4; i++) {
+        api.ensureSlice();
+        await settle(100);
+      }
+      out.error = [slices, api.model().busy, !$("#weaveErrorState").hidden];
+    """)
+    assert out["error"] == [1, False, True]

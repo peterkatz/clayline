@@ -2416,6 +2416,8 @@ def _emit_route(
         "support_fill",
         "zblend_revolution",
         "zblend_sample",
+        "vase_rise_flow",
+        "vase_base_end",
     }
     metadata = tuple((key, value) for key, value in anchor.metadata if key not in route_metadata)
     if fill > 1.0:

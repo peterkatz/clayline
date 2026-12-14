@@ -8,6 +8,8 @@ from math import hypot, isfinite
 from pathlib import Path
 from typing import Any
 
+from clayline.defaults import DEFAULT_FIRST_LAYER_FLOW_FACTOR
+
 
 class ZMode(StrEnum):
     CALIBRATED = "calibrated"
@@ -342,7 +344,7 @@ class JobSettings:
     z_mode: ZMode = ZMode.CALIBRATED
     standoff_z: float = 20.0
     z_step_per_layer: float | None = None
-    first_layer_flow_factor: float = 1.1
+    first_layer_flow_factor: float = DEFAULT_FIRST_LAYER_FLOW_FACTOR
     first_layer_speed_factor: float = 0.6
     flow_modulation: float = 0.0
     z_modulation: float = 0.0

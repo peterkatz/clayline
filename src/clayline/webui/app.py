@@ -2359,6 +2359,7 @@ def _modulate_weave_payload(
         trace = drag_trace_payload(
             selected,
             drag_pattern,
+            surface_only=_boolean(payload, "surface_only", False),
             max_points=_integer(
                 payload,
                 "display_point_budget",
@@ -3733,22 +3734,25 @@ def _prepared_trace_payload(
     # no existing move column may shift.  A job with no repeats never gets the
     # key, so its payload is byte-identical to before.
     laid_twice_runs: list[list[int]] = []
+    # [start, stop, min, max] for each continuous stretch of automatic
+    # vase ramp. Keep the design's range separately from the delivered
+    # multipliers in moves[start:stop], without adding columns to the trace.
+    vase_rise_runs: list[list[int | float]] = []
     for event in prepared.events:
         if not isinstance(event, EmissionMotion):
             continue
-        kind = (
-            (1 if event.extrude else 2)
-            if event.kind
-            in (
-                MoveKind.PRINT,
-                MoveKind.CARRY,
-                MoveKind.THREAD_RELEASE,
-            )
-            # A crossing the ram keeps pushing through is clay on screen.
-            else 1
-            if is_flowing_crossing(event)
-            else 0
-        )
+        flow = event.source_move.flow_multiplier
+        if event.kind in (MoveKind.PRINT, MoveKind.CARRY, MoveKind.THREAD_RELEASE):
+            kind = 1 if event.extrude else 2
+        elif is_flowing_crossing(event):
+            kind = 1
+            # The source travel has no first-layer boost. Read the bead the
+            # emitter actually laid, relative to the same job flow as the wall.
+            settings = prepared.settings
+            bead = settings.deposit_area_mm2 or settings.bead_width * settings.layer_height
+            flow = event.area_mm2 / (bead * settings.flow_multiplier)
+        else:
+            kind = 0
         pass_index = event.layer
         if global_pass_order:
             # Schema-2 jobs always carry one layer per page today.  Retain the
@@ -3773,19 +3777,30 @@ def _prepared_trace_payload(
                 "" if key is None else elements.get(key, ""),
                 # W16 (additive column): the flow multiplier the E math used,
                 # so the preview can color by clay flow without recomputing.
-                round(event.source_move.flow_multiplier, 4),
+                round(flow, 4),
             ]
         )
         if include_support_roles:
             moves[-1].extend(
                 (deposition_role(event) if kind else None, event.source_move.support_id)
             )
-        if kind == 1 and _times_laid(event.source_move) > 1:
+        if kind == 1:
             last = len(moves) - 1
-            if laid_twice_runs and laid_twice_runs[-1][1] == last - 1:
-                laid_twice_runs[-1][1] = last
-            else:
-                laid_twice_runs.append([last, last])
+            for name, value in event.source_move.metadata:
+                if name == "times_laid" and int(value or 1) > 1:
+                    if laid_twice_runs and laid_twice_runs[-1][1] == last - 1:
+                        laid_twice_runs[-1][1] = last
+                    else:
+                        laid_twice_runs.append([last, last])
+                elif name == "vase_rise_flow":
+                    design = float(value)
+                    if vase_rise_runs and vase_rise_runs[-1][1] == last:
+                        run = vase_rise_runs[-1]
+                        run[1] = last + 1
+                        run[2] = min(run[2], design)
+                        run[3] = max(run[3], design)
+                    else:
+                        vase_rise_runs.append([last, last + 1, design, design])
     initial = prepared.initial_point
     meta: dict[str, Any] = {
         "passes": passes,
@@ -3810,14 +3825,9 @@ def _prepared_trace_payload(
         meta["layer_labels"] = layer_labels
     if laid_twice_runs:
         meta["laid_twice"] = laid_twice_runs
+    if vase_rise_runs:
+        meta["vase_rise_flow"] = vase_rise_runs
     return {"moves": moves, "meta": meta}
-
-
-def _times_laid(move: Any) -> int:
-    for key, value in move.metadata:
-        if key == "times_laid":
-            return int(value or 1)
-    return 1
 
 
 def _laid_twice_summary(trace: dict[str, Any]) -> dict[str, Any] | None:

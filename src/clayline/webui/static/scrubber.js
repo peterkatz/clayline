@@ -190,7 +190,8 @@
       PASS[i] = move[4];
       STROKE[i] = move[5];
       PAGE[i] = move[6];
-      FLOW[i] = Number(move[8] ?? 1) || 1;
+      // The start of a vase climb can round to zero at trace precision.
+      FLOW[i] = Number(move[8] ?? 1);
       if (SUPPORT) SUPPORT[i] = String(move[9]).startsWith("support_") ? 1 : 0;
     }
     return { n, moves, startX, startY, startZ, X, Y, Z, KIND, PASS, STROKE, PAGE, FLOW, SUPPORT };

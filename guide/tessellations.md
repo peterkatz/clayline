@@ -71,6 +71,8 @@ The outline trims tiles at the edge. Clayline tries to join narrow pieces to a n
 
 ### Tiles → Tile layout {#04-tiles}
 
+Change the tile shape and arrangement here. **Weaves** and **Images** let you place patterns across the wall or repeat them per tile without changing the layout.
+
 - **Tile count** keeps the wall size fixed. Enter the number of tiles **Across** and rows **Up**. Clayline calculates the tile size.
 - **Tile dimensions** keeps the count fixed. Enter **Tile width** and **Tile height** to change the size of the wall.
 - **Gap between tiles** sets the joint after firing. A bigger gap makes the tiles smaller at the same wall size.
@@ -142,6 +144,10 @@ Measure the wood as it will sit on the wall. **Out from the wall** is its thickn
 
 A sloped hook needs a rail at least two and a half coil widths thick. For a thinner rail, Clayline makes a square notch for a square-edged strip. Check which profile appears on the sheet.
 
+On a **Smooth** wall, check the number of tiles that fit your rail in **Wall details**. Each tile with a groove uses its own short, level rail. A hexagon can be tall at the centre and too short at the sides. The groove needs room through every printed layer. Clayline shifts the groove on angled layers to keep it level where the shape and lean limit allow.
+
+Choose **Show tiles** to see which pieces need separate support. If a smaller rail fits more tiles, the warning shows its dimensions and the new count. Choose it only if you intend to use matching hardware. **Undo** restores both dimensions.
+
 #### Check the backs of cut tiles
 
 Choose **3D → Back**. In the example below, the rails continue across the oval even where the edge cuts through part of a hook.
@@ -164,7 +170,7 @@ Use **Stands out at most** to cap the total depth after firing. Clayline reduces
 
 #### Choose the print edge
 
-**Prints standing on** starts at **Left edge**. On the left or right edge the coil lines run up the finished wall. On the top or bottom edge they run across. A horizontal cleat or ledge needs an upright print edge. For varying sizes, select a tile to check which edge it uses.
+**Prints standing on** starts at **Left edge**. On the left or right edge the coil lines run up the finished wall. On the top or bottom edge they run across. For varying sizes, select a tile to check which edge it uses and whether it has a groove.
 
 On flat or one-line rectangles and level bricks, choose **Alternate the edge it stands on** to turn **Every other tile** or **Every other row**. This works with Uniform and In steps. Faint lines in **Wall** view show the coil direction. Check the readout for changes in the gap caused by rounding to whole layers.
 
@@ -178,7 +184,7 @@ The nozzle runs back and forth along the face. **Brackets to wire off** adds a p
 
 A new wall starts plain. To bring over a vessel’s artwork, choose **Surface → Copy surface from Mesh Mode**. This replaces the wall’s current artwork and tile customisations. The copy is independent. Later edits to your vessel stay with the vessel.
 
-Open **Edit Weaves…** or **Edit Images…**, select a layer on the left and choose **Apply to** on the right.
+Open **Edit Weaves…** or **Edit Images…**, select a layer on the left and choose **Apply to** on the right. For a weave, the **Placement** buttons in **Surface** change that same setting. To change the tiles themselves, choose **Done → Tiles → Tile layout**.
 
 #### Continue a design across the joints
 
@@ -186,18 +192,36 @@ Choose **Across wall**. In **Edit Images…**, click **Fit to wall**, then use *
 
 ![Swallow Flight placed once across an oval wall in Edit Images](images/tessellations-wall-image.png)
 
+With **Across wall**, **Rotate pattern** turns the weave about the centre of the wall like an image. Curves, layer shift, spacing variations and depth bands all turn with it. Try **Sway** at **0°** and **90°**. Older weaves keep their original ridge angle until you change **Rotate pattern**.
+
+For a sculpted relief, try [Edge Boost](weave.md#04-pattern) to emphasise outward curves and soften the hollows. On a flat wall there are no curves for **Follow the form** to pick up.
+
+For broad diagonal ridges, choose **Edit Weaves… → Across wall**. Set **Base layer shift** to **Aligned** and **Curve the ridges** to **Off**. Try **160 mm** for **Spacing** and **65°** for **Rotate pattern**. **Double** has two crests in each repeat. Choose **Sine** for one.
+
+The **Spacing** slider reaches the diagonal of the printed wall. You can type a larger value. Spacing measures one repeat across the ridges before **Vary spacing** and **Curve the ridges** change it locally. A repeat finer than the clay coil can lose detail.
+
+When **Across wall** has a layer shift, **Keep ridge angle** adjusts the shift as you change spacing. Turn it off to edit **Base wavelength** with a fixed shift. For example, at **0.03 cycles** per **1.5 mm** layer and **0°** rotation, the pattern repeats every **50 mm** sideways even with a very long base wavelength.
+
+The **Depth** sliders use the room left in the tile after the other weaves and images. You can type a deeper value and check the result in **Wall details**.
+
 #### Start the pattern again on every tile
 
-Choose **Repeat per tile**. Here the same diagonal weave starts over on each rectangle. The editor shows adjustments at the joints. Some shapes and layouts can’t repeat a pattern this way. **Smooth** uses a continuous design across the wall.
+Choose **Repeat per tile**. Here the same diagonal weave starts over on each rectangle. **Rotate pattern** turns the design within each repeat. The editor checks whether the edges still match and shows any adjustments at the joints.
+
+If you see **Tile repeat paused**, the design continues across the wall. If curved ridges don’t line up on offset rows, choose **Turn off Twirl** to remove the curves or **Keep across wall** to keep them. **Smooth** always uses a continuous design.
 
 ![A diagonal weave repeated on each of 24 rectangles](images/tessellations-blank-weave.png)
 
-In **Skip & fade**, choose **On each tile** to restart the layer count on each piece. **Along the wall** carries it across joints when the layout allows. Set **Pattern off** to **0** to keep the effect running continuously.
+#### Line up skips and fades
+
+In **Edit Weaves…** or **Edit Images…**, open **Skip & fade**. Turn on **Skip layers** or enter a fade to reveal **Count layers**. Choose **Along the wall** to continue the bands across joints, even on angled tiles. Choose **On each tile** to start the layer count again on every piece. Set **Pattern off** to **0** to keep the effect running between the plain layers at the start and end.
+
+**Smooth** tile sizes automatically use **Along the wall**, counting from the wall’s left edge. **Vase mode** counts each tile’s rising coil separately, even with smooth sizing. Your earlier choice returns when you leave these modes.
 
 #### Change one tile {#one-tile}
 
 1. Click the tile in **Wall** or **3D**. In **Wall details**, choose **Open in Mesh Mode**. Check the tile ID above the settings.
-2. Choose **Edit Weaves…** or **Edit Images…**. Edit the pattern and choose **Done**. Slice the tile to check the path.
+2. Choose **Edit Weaves…** or **Edit Images…**. The editor slices the tile automatically if needed. Edit the pattern and choose **Done** to check the path.
 3. Choose **Back to the wall**. Only the selected tile has changed. To clear its individual changes, click **Use the wall’s settings** on its card.
 
 ![One tile decorated with a weave and an image, surrounded by plain tiles](images/tessellations-one-tile.png)

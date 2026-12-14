@@ -380,6 +380,9 @@
     // pass): served wavelength follows coil thickness; amplitude is a plain
     // 1 mm default (an aesthetic choice, no auto — Pete 2026-07-20).
     wavelengthFollows: true,
+    // Weave 1's rotation mode. An angle alone belongs to the original
+    // rotation, even after opening a project and editing another control.
+    rotateDesign: false,
     layerRatio: 0.3,
     rangeTotal: null,
     pendingRange: null,
@@ -439,6 +442,7 @@
     flowColorAutoArmed: false,
     flowColorUserOverride: null,
     lastTrace: null,
+    editorDraft: null,
     lastDims: null,
     lastMeshPreview: null,
     // Import-time inches banner: evaluated once per loaded file, right when
@@ -540,6 +544,15 @@
     if (value === null) {
       control.value = "";
       return;
+    }
+    // The old inline slider also stores the editor's depth. Expand it before
+    // assigning a typed or restored value, or the browser truncates the job.
+    if (id === "#weaveAmplitude" && value > Number(control.max)) control.max = String(value);
+    // A narrow wall repeat may advance more than a turn within one
+    // sloping print layer. Keep the full value for restore and export.
+    if (id === "#weaveTwist") {
+      if (value > Number(control.max)) control.max = String(value);
+      if (value < Number(control.min)) control.min = String(value);
     }
     const units = window.claylineUnits;
     const length = control.dataset.unit === "mm" && Number.isFinite(Number(value));
@@ -835,6 +848,7 @@
     setControlValue("#weaveWavelength", root.wavelength);
     setControlValue("#weaveTwist", root.twist);
     setControlValue("#weaveWaveRotate", root.rotate_deg ?? 0);
+    S.rotateDesign = root.rotate_design === true;
     setControlValue("#weaveExtrusionPhase", root.extrusion_phase_offset);
     setControlValue("#weaveBottomLayers", root.bottom_layers);
     $("#weaveBottomAlternate").checked = root.bottom_alternate === true;
@@ -1102,8 +1116,7 @@
     applyWeaveOneSwitch(settings);
     // Rotate (requested 2026-12-07) is written only when Weave 1 is turned, so
     // every unturned pattern sends the bytes it always did.
-    const rotate = weaveOneNumber("#weaveWaveRotate", 0);
-    if (rotate !== 0) settings.rotate_deg = rotate;
+    writeRotation(settings, weaveOneNumber("#weaveWaveRotate", 0), S.rotateDesign);
     // Sharpness (requested 2026-12-10), likewise only above smooth.
     const sharp = weaveOneNumber("#weaveWaveSharp", 0);
     if (sharp !== 0) settings.wave_sharp = sharp;
@@ -1120,6 +1133,17 @@
       extrusion: sortedPoints(one.extrusion).map((point) => ({ u: point.u, value: point.value })),
       settings,
     }, includeImages);
+  }
+
+  // A wall band can cross a single printed layer on an angled tile. In that
+  // case the editor can't use the tile's layer count as a measure of coverage.
+  function tileWallCounts() {
+    const lay = modelIsWallTile() && S.tileLay.get(S.modelToken);
+    if (!lay?.skips || $("#weaveZBlend").checked) return null;
+    return {
+      weaves: !("across" in lay) || lay.skips.weaves?.[S.selectedWeave] === "wall",
+      images: !("across" in lay) || lay.skips.images?.[S.selectedImage] === "wall",
+    };
   }
 
   function modulationPayload(quality) {
@@ -1154,6 +1178,12 @@
     const lay = modelIsWallTile() ? S.tileLay.get(S.modelToken) : undefined;
     if (lay) {
       request.wall_lay = { ...lay };
+      // Smooth tiles carry a count without a repeat lattice. Rebuild it for
+      // this tile's current artwork, including effects added in Mesh Mode.
+      if (request.pattern.settings.z_blend) delete request.wall_lay.skips;
+      else if (lay.skips && !("across" in lay)) {
+        request.wall_lay.skips = window.claylineTessellations.smoothSkips(request.pattern);
+      }
       // Each Weave's and Image's choice as set for this tile here
       // (requested 2026-12-09).
       const held = heldTile();
@@ -1822,7 +1852,6 @@
     syncFormFromPrint();
     renderBaseLine();
     if (file) return;
-    S.lastTrace = null;
     S.lastMeshPreview = null;
     S.lastDims = null;
     forgetSliceReadouts();
@@ -1843,9 +1872,6 @@
   // with a model puts its own back from its mesh and its slice.
   function forgetModelPanels() {
     S.sliceDirty = false;
-    S.scope = null;
-    S.unrolled = null;
-    S.imageFits = [];
     S.islandEmergence = null;
     S.rangeAutoIslandStop = false;
     S.settledNoRibs = false;
@@ -1873,10 +1899,7 @@
     renderCombinedSwing(null);
     renderZBlendReachReadout(null);
     renderWarnings([], false);
-    renderImageFit();
     renderPatternVisuals(null);
-    drawUnrolled(null);
-    syncFlowControls();
     syncControls();
     // The panel on the right goes back to its quiet line until the next slice.
     setInspectorRevealed(false);
@@ -2313,9 +2336,9 @@
   }
 
   function idle() {
-    window.claylineSurfaceEditor?.notify?.();
     S.busy = false;
     syncSettleButton();
+    window.claylineSurfaceEditor?.notify?.();
   }
 
   let meshUploadPromise = null;
@@ -2338,7 +2361,6 @@
     invalidateExact("Mesh placement changed — slice the form again.");
     S.mesh = null;
     S.slice = null;
-    S.result = null;
     S.sliceFromCache = false;
     forgetSliceReadouts();
     renderBaseLine();
@@ -2413,6 +2435,21 @@
     showWeaveState("empty");
     setStatus("Load your mesh to pick up where you left off");
     return true;
+  }
+
+  // An editor needs rings to show the surface. Let an upload, project restore
+  // or cached Undo finish first, since it may supply or request its own slice.
+  let editorSliceTimer = null;
+  function ensureEditorSlice() {
+    if (editorSliceTimer !== null || !S.mesh || S.slice || S.busy) return;
+    editorSliceTimer = window.setTimeout(() => {
+      editorSliceTimer = null;
+      if (S.activeMode !== "weave" || !window.claylineSurfaceEditor?.isOpen?.()
+          || !S.mesh || S.slice || S.busy || S.timers.mesh !== null || meshUploadPromise
+          || S.restoreAwaitingModel || S.restoreRebuilding || !$("#weaveErrorState").hidden) return;
+      beginMetric();
+      runSlice();
+    }, 0);
   }
 
   async function runSlice() {
@@ -2504,9 +2541,20 @@
     weaveSlicedKeys.add(key);
   }
 
-  // A dropped slice takes its numbers and its file with it: nothing in the
-  // inspector or the review panel may describe a slice that is gone.
+  // Images and Clay flow can reuse a draft while the pattern changes on the
+  // same rings. Once those rings are gone, draw the new mesh or contours
+  // until its own path arrives. A cached pattern view also holds image fits.
   function forgetSliceReadouts() {
+    $("#weaveStatWaveLabel").textContent = "Waves";
+    S.lastTrace = null;
+    S.editorDraft = null;
+    S.result = null;
+    S.scope = null;
+    S.unrolled = null;
+    S.imageFits = [];
+    renderImageFit();
+    drawUnrolled(null);
+    syncFlowControls();
     [
       "#weaveStatLayers", "#weaveStatWaves", "#weaveStatStrokes", "#weaveStatTravels",
       "#weaveStatTime", "#weaveStatVolume", "#weaveStatWeight", "#weaveStatStack",
@@ -2542,7 +2590,6 @@
     invalidateExact("Mesh placement changed — slice the form again.");
     S.mesh = payload;
     S.slice = null;
-    S.result = null;
     S.sliceFromCache = false;
     forgetSliceReadouts();
     renderMeshFacts(payload, { adopt: false });
@@ -2602,6 +2649,34 @@
     return true;
   }
 
+  // Only the surface editor consumes these provisional strokes. In particular
+  // they must never replace the inspected path, report, print range or history.
+  let sampling = null;
+  async function sampleSurface(request, controller, sequence) {
+    const pending = { sequence, again: false };
+    sampling = pending;
+    try {
+      const response = await fetch(API.modulate, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...request, quality: "drag", surface_only: true }),
+        signal: controller.signal,
+      });
+      if (!response.ok) return;
+      const sample = await response.json();
+      if (sequence !== S.sequence.modulate || !sample.trace?.moves?.length) return;
+      S.editorDraft = sample.trace;
+      window.claylineSurfaceEditor?.notify?.();
+    } catch {
+      // A cancelled or unavailable draft leaves the exact check in charge.
+    } finally {
+      if (sampling === pending) sampling = null;
+      if (pending.again && sequence === S.sequence.modulate) {
+        S.timers.modulate = window.setTimeout(() => runModulation("drag"), 0);
+      }
+    }
+  }
+
   async function runModulation(quality = "settle") {
     if (wallHasThePattern(true)) return;
     if (!S.slice) return;
@@ -2610,7 +2685,7 @@
     S.workId = workId;
     S.quality = quality;
     if (quality === "settle") {
-      // The exact re-check runs ~600 ms after every edit. It must NOT tear
+      // The exact re-check follows committed edits or a pause. It must NOT tear
       // the live preview down to the loading placeholder — the current trace
       // already shows the geometry, so blanking it on each change read as a
       // full reload every few seconds (Pete 2026-07-23). Keep the preview on
@@ -2637,7 +2712,17 @@
       if (quality === "settle" && heldTile() && await refreshTileSource(heldTile(), controller.signal)) return;
       if (quality === "settle") await requestSupportEstimate();
       if (controller.signal.aborted || sequence !== S.sequence.modulate) return;
-      const body = JSON.stringify({ ...modulationPayload(quality), work_id: workId });
+      const request = { ...modulationPayload(quality), work_id: workId };
+      // A hollow form's floor can take much longer than the decorated shell.
+      // Show the shell first while keeping the exact request intact.
+      const settings = request.pattern.settings;
+      if (window.claylineSurfaceEditor?.needsSamples?.() &&
+          (quality === "drag" || (settings.bottom_layers > 0 && !settings.stack_pieces
+            && (!settings.interior || settings.interior === "hollow")))) {
+        await sampleSurface(request, controller, sequence);
+        if (quality === "drag" || sequence !== S.sequence.modulate || controller.signal.aborted) return;
+      }
+      const body = JSON.stringify(request);
       const payload = await jsonResponse(await fetch(API.modulate, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -2646,6 +2731,7 @@
       }));
       if (sequence !== S.sequence.modulate) return;
       markJsonReceived();
+      S.editorDraft = null;
       S.result = payload;
       if (quality === "settle") S.exactResult = payload;
       await renderResult(payload, quality, { sequence });
@@ -2780,7 +2866,7 @@
     releaseOldTopRule();
     invalidateExact();
     window.clearTimeout(S.timers.mesh);
-    if (S.file) S.timers.mesh = window.setTimeout(uploadMesh, 220);
+    if (S.file) S.timers.mesh = window.setTimeout(uploadMesh, 120);
     weaveStateWriter?.schedule();
   }
 
@@ -2788,14 +2874,9 @@
     S.supportedRestore = null;
     dropSliceAndPath();
     S.slice = null;
-    // A stale settled trace must never keep coloring the view or the flow
-    // legend after its inputs died (Pete: phantom extrusion striping) — nor
-    // sit visible in the viewport once its inputs are gone; falling back to
-    // clearTrace() reveals the placed mesh, still live underneath.
-    S.lastTrace = null;
+    // Reveal the placed mesh, still live underneath.
     window.claylineViewport3d?.clearTrace();
     showRoughPreview(false);
-    syncFlowControls();
     S.sliceDirty = Boolean(S.mesh);
     S.sliceFromCache = false;
     forgetSliceReadouts();
@@ -2815,17 +2896,27 @@
   function scheduleModulation(quality) {
     S.supportedRestore = null;
     resayWallTile();
+    // Coalesce pointer motion into a single trailing sample. Cancelling the
+    // in-flight sample on every input would starve Images during a drag.
+    const editor = window.claylineSurfaceEditor;
+    const live = quality === "drag" && S.activeMode === "weave" && editor?.isOpen?.();
+    if (live && S.quality === "drag" && sampling?.sequence === S.sequence.modulate) {
+      sampling.again = true;
+      scheduleDebouncedSettle();
+      return;
+    }
     invalidateExact();
     // A drag is passed on as it moves; the wall waits for a pause before it redraws.
     if (wallHasThePattern(quality !== "drag")) return;
     requestSupportEstimate();
     window.clearTimeout(S.timers.modulate);
     if (quality === "settle") {
-      // Auto-settle (2026-07-20): discrete edits used to fire the exact
-      // pass immediately on every keystroke/click. They now share the same
-      // settle timer slot as pointer release, just debounced so a burst of
-      // changes settles once instead of once per change.
-      scheduleDebouncedSettle();
+      // The editors send committed values on release or when a box is left.
+      // The main panel also sends keystrokes, so group those into one check.
+      if (editor?.isOpen?.()) {
+        scheduleReleaseSettle({ commit: false });
+        weaveStateWriter?.schedule();
+      } else scheduleDebouncedSettle(160);
       return;
     }
     // Every rough preview is followed by the exact check — even if the field
@@ -2833,6 +2924,11 @@
     // artist is still moving, so it fires once, after the last touch.
     scheduleDebouncedSettle();
     if (!S.slice) return;
+    if (live) {
+      // Weaves can redraw directly from the current contours.
+      if (editor.needsSamples?.()) S.timers.modulate = window.setTimeout(() => runModulation("drag"), 0);
+      return;
+    }
     S.timers.modulate = window.setTimeout(() => runModulation(quality), quality === "drag" ? 55 : 0);
   }
 
@@ -2854,14 +2950,11 @@
     if (commit) weaveStateWriter?.flush();
   }
 
-  function scheduleDebouncedSettle() {
+  function scheduleDebouncedSettle(delay = 600) {
     if (wallHasThePattern(true)) return;
     window.clearTimeout(S.timers.settle);
-    // Discrete field edits/pattern loads/preset clicks (interface charter,
-    // 2026-07-20 auto-settle) share scheduleReleaseSettle's timer slot, but
-    // with a real debounce — a burst of typing settles once, ~600 ms after
-    // the last change, instead of once per keystroke.
-    if (S.slice) S.timers.settle = window.setTimeout(() => runModulation("settle"), 600);
+    // A drag without a release still gets an exact check after a pause.
+    if (S.slice) S.timers.settle = window.setTimeout(() => runModulation("settle"), delay);
     weaveStateWriter?.schedule();
   }
 
@@ -3196,15 +3289,37 @@
 
   function traceFlowRange(trace) {
     const moves = Array.isArray(trace?.moves) ? trace.moves : [];
+    // Settled deposits include the printer's automatic first-layer boost.
+    // Compare the combined pattern without that boost, including the first
+    // layer itself. Drag samples already carry the unboosted pattern.
+    const boost = trace?.meta?.transient ? 1 : S.defaults?.first_layer_flow_factor ?? 1;
+    // A vase's first climbing turn lays a taper even at constant flow.
+    // Each [start, stop, min, max] gives its pattern before that taper.
+    const rises = trace?.meta?.vase_rise_flow ?? [];
+    let nextRise = 0;
     let min = Infinity;
     let max = -Infinity;
-    moves.forEach((move) => {
+    let patternMin = Infinity;
+    let patternMax = -Infinity;
+    moves.forEach((move, index) => {
       if (Number(move[3]) !== 1) return;
-      const flow = Number(move[8] ?? 1) || 1;
+      const flow = Number(move[8] ?? 1);
+      const rise = rises[nextRise];
+      if (rise && index >= rise[0]) {
+        if (rise[2] < patternMin) patternMin = rise[2];
+        if (rise[3] > patternMax) patternMax = rise[3];
+        if (index + 1 === rise[1]) nextRise++;
+      } else {
+        const pattern = move[4] === 0 ? flow / boost : flow;
+        if (pattern < patternMin) patternMin = pattern;
+        if (pattern > patternMax) patternMax = pattern;
+      }
       if (flow < min) min = flow;
       if (flow > max) max = flow;
     });
-    if (!Number.isFinite(min) || max - min < 0.005) return null;
+    // For a varying pattern the legend and colors still describe the exact
+    // delivered multipliers. Movement and print data are never rescaled.
+    if (!Number.isFinite(min) || max - min < 0.005 || patternMax - patternMin < 0.005) return null;
     return { min, max };
   }
 
@@ -3222,18 +3337,16 @@
     const legend = $("#weaveFlowLegend");
     if (!button || !legend) return;
     const range = traceFlowRange(S.lastTrace);
+    const active = flowColorRequested();
+    button.disabled = !S.lastTrace;
+    button.classList.toggle("is-active", active && !button.disabled);
+    button.setAttribute("aria-pressed", String(active && !button.disabled));
     if (range === null) {
-      button.disabled = true;
-      button.classList.remove("is-active");
-      button.setAttribute("aria-pressed", "false");
-      button.title = "Every part of this path lays the same amount of clay, so there is nothing to color.";
+      button.title = !S.lastTrace ? "Flow is available after slicing."
+        : "The pattern has even flow. Shading appears when the flow varies.";
       legend.hidden = true;
       return;
     }
-    const active = flowColorRequested();
-    button.disabled = false;
-    button.classList.toggle("is-active", active);
-    button.setAttribute("aria-pressed", String(active));
     button.title = "Show clay flow. Darker clay means less flow, lighter clay means more.";
     legend.innerHTML = `${range.min.toFixed(2)}× <i class="flow-scale"></i> ${range.max.toFixed(2)}×`;
     legend.title = button.title;
@@ -3969,9 +4082,12 @@
     // An open ring or a wall tile can fit a fraction of a wave: one decimal
     // place on screen, and a whole count stays whole.
     const widestWaves = Number(pattern.readout?.widest?.waves ?? NaN);
-    $("#weaveStatWaves").textContent = Number.isFinite(widestWaves)
-      ? String(Math.round(widestWaves * 10) / 10)
-      : "—";
+    // A turned design can have zero net cycles around a ring yet still
+    // have very visible ridges. Show the actual control in that frame.
+    const angle = pattern.settings?.rotate_design && pattern.settings.rotate_deg;
+    $("#weaveStatWaveLabel").textContent = angle ? "Rotation" : "Waves";
+    $("#weaveStatWaves").textContent = angle ? angle + "°"
+      : Number.isFinite(widestWaves) ? String(Math.round(widestWaves * 10) / 10) : "—";
     $("#weaveTwistOutput").textContent = `${Number(view.settings?.twist_cycles_per_layer ?? numberValue("#weaveTwist", 0)).toFixed(2)} cycles · ${Number(view.settings?.twist_degrees_per_layer ?? numberValue("#weaveTwist", 0) * 360).toFixed(0)}°`;
     renderCombinedSwing(pattern);
     S.unrolled = pattern.unrolled || null;
@@ -4377,7 +4493,7 @@
   // the last wave is 1 + Amount times the first, before it the first is
   // 1 - Amount times the last; Cyclic reads its size either way.
   function stretchAmount(number) {
-    return Math.round(number("#weaveStretchAmount", 1) * 10) / 10;
+    return number("#weaveStretchAmount", 1);
   }
 
   function stretchRatioFor(mode, amount) {
@@ -4403,7 +4519,7 @@
   // runs -1 to 1, its size the share of the depth the shallowest waves lose;
   // 0 is no swell, so nothing is written.
   function swellAmount(number) {
-    return Math.round(number("#weaveSwellAmount", 0.6) * 100) / 100;
+    return number("#weaveSwellAmount", 0.6);
   }
 
   function applySwell(settings, number, raw) {
@@ -4421,7 +4537,7 @@
   // Twirl (requested 2026-12-10): its three numbers together, or none.
   // Amount is in Twist's cycles a layer, -0.5 to 0.5; 0 writes nothing.
   function twirlAmount(number) {
-    return Math.round(number("#weaveTwirlAmount", 0.1) * 100) / 100;
+    return number("#weaveTwirlAmount", 0.1);
   }
 
   function applyTwirl(settings, number, raw) {
@@ -4476,7 +4592,6 @@
     let amount = 1;
     if (mode !== "off" && Number.isFinite(ratio) && ratio > 0) {
       amount = ratio >= 1 ? ratio - 1 : 1 - 1 / ratio;
-      amount = Math.round(amount * 10) / 10;
     }
     setControlValue("#weaveStretchAmount", amount);
     setControlValue("#weaveStretchRepeats", Number(settings?.stretch_repeats) || 1);
@@ -4592,7 +4707,7 @@
     "amplitude", "wavelength", "twist", "extrusion_phase_offset", "follow_lobes", "follow_coves",
     "flow_lobes", "flow_coves",
     ...WEAVE_RHYTHM_KEYS, "wavelength_follows_nozzle", "wave_on", "hold_wave_count", "rotate_deg",
-    "wave_sharp", "wave_lean", "stretch_mode", "stretch_ratio", "stretch_repeats",
+    "rotate_design", "wave_sharp", "wave_lean", "stretch_mode", "stretch_ratio", "stretch_repeats",
     "swell_mode", "swell_axis", "swell_amount", "swell_repeats",
     "twirl_mode", "twirl_amount", "twirl_repeats",
   ]);
@@ -4653,8 +4768,7 @@
     }
     if (!$("#weaveUseWeave").checked) settings.wave_on = false;
     if ($("#weaveHoldWaveCount").checked) settings.hold_wave_count = true;
-    const rotate = numberValue("#weaveWaveRotate", 0);
-    if (rotate !== 0) settings.rotate_deg = rotate;
+    writeRotation(settings, numberValue("#weaveWaveRotate", 0), record.entry.settings.rotate_design);
     const sharp = numberValue("#weaveWaveSharp", 0);
     if (sharp !== 0) settings.wave_sharp = sharp;
     applyPhaseShaping(settings, numberValue, (id) => $(id).value);
@@ -4693,7 +4807,13 @@
     delete pattern.extra_weaves;
     if (S.extraWeaves.length) pattern.extra_weaves = extraWeaveEntries();
     delete pattern.images;
-    if (includeImages && S.images.length) pattern.images = cloneJson(S.images);
+    // Image fields are scalars apart from the curve. Avoid encoding and
+    // decoding the entire embedded artwork on every movement of the slider.
+    if (includeImages && S.images.length) pattern.images = S.images.map((image) => {
+      const copy = { ...image };
+      if (image.extrusion) copy.extrusion = image.extrusion.map((point) => ({ ...point }));
+      return copy;
+    });
     return pattern;
   }
 
@@ -4858,6 +4978,7 @@
   // reach and the floor and seam controls cover the whole wall, so they clear
   // Weave 1's exact values whichever tab is chosen.
   function touchPatternControl(selector) {
+    if (selector === "#weaveWaveRotate" && !numberValue(selector, 0)) setSelectedRotateDesign(false);
     if (WEAVE_OWN_CONTROLS.includes(selector)) touchWeave();
     else setActiveTexture(null);
   }
@@ -4884,6 +5005,22 @@
     if (!$("#weaveUseWeave").checked) settings.wave_on = false;
     delete settings.hold_wave_count;
     if ($("#weaveHoldWaveCount").checked) settings.hold_wave_count = true;
+  }
+
+  // The rotation slider holds only degrees. Keep the separate opt-in on
+  // the weave itself, just like Auto spacing, including while another
+  // weave is on screen. An unturned weave needs neither key.
+  function writeRotation(settings, degrees, wholeDesign) {
+    if (!degrees) return;
+    settings.rotate_deg = degrees;
+    if (wholeDesign === true) settings.rotate_design = true;
+  }
+
+  function setSelectedRotateDesign(wholeDesign) {
+    const record = chosenExtraWeave();
+    if (!record) S.rotateDesign = wholeDesign;
+    else if (wholeDesign) record.entry.settings.rotate_design = true;
+    else delete record.entry.settings.rotate_design;
   }
 
   // --- Auto spacing, weave by weave (§1): each weave keeps its own switch.
@@ -5110,7 +5247,8 @@
       [
         "amplitude", "wavelength", "twist", "extrusion_phase_offset", "follow_lobes",
         "follow_coves", "flow_lobes", "flow_coves", "wavelength_follows_nozzle", "wave_on",
-        "hold_wave_count", "rotate_deg", "wave_sharp", ...PHASE_SHAPING_KEYS, ...WEAVE_RHYTHM_KEYS,
+        "hold_wave_count", "rotate_deg", "rotate_design", "wave_sharp",
+        ...PHASE_SHAPING_KEYS, ...WEAVE_RHYTHM_KEYS,
       ].forEach((key) => { if (key in settings) kept[key] = settings[key]; });
       return JSON.stringify([pattern?.name, pattern?.seed, pattern?.wave, pattern?.extrusion, kept]);
     };
@@ -5252,7 +5390,7 @@
     // so the texture leaves it as the potter set it.
     if (kept.hold_wave_count === true) settings.hold_wave_count = true;
     // Rotate lays the weave on the wall, so a texture leaves it as set too.
-    if (Number(kept.rotate_deg) || 0) settings.rotate_deg = Number(kept.rotate_deg);
+    writeRotation(settings, Number(kept.rotate_deg), kept.rotate_design);
     // Stretch spaces the waves along the wall, so it stays too; Lean is part
     // of the wave's shape, which the texture brings (requested 2026-12-10).
     if (STRETCH_MODES.includes(kept.stretch_mode)) {
@@ -6937,7 +7075,7 @@
     } else if (!S.slice) {
       button.disabled = S.busy;
       $("#weaveSettleFootnote").textContent = S.sliceDirty
-        ? "Slice controls changed. The rings rebuild only when you choose Slice form."
+        ? "Slice controls changed. Choose Slice form or open Weaves or Images to rebuild the rings."
         : window.claylineShapeMaker?.pointed?.(S.file)
           ? "Slice form shows where the final coil rounds off the cone’s tip."
         : window.claylineShapeMaker?.owns(S.file)
@@ -7656,6 +7794,7 @@
     if (typeof settings.wavelength_follows_nozzle === "boolean") {
       S.wavelengthFollows = settings.wavelength_follows_nozzle;
     }
+    S.rotateDesign = settings.rotate_design === true;
     setControlValue("#weaveAmplitude", settings.amplitude);
     setControlValue("#weaveFollowLobes", (settings.follow_lobes ?? 1) - 1);
     setControlValue("#weaveFollowCoves", (settings.follow_coves ?? 1) - 1);
@@ -8816,7 +8955,7 @@
     if (wallTile && S.modelToken) {
       S.tileModels.set(S.modelToken, tileName || file.name);
       if (Number.isFinite(pressed) && pressed >= 0 && pressed < 1) S.tilePress.set(S.modelToken, pressed);
-      if (lay && ["across", "shift", "up"].every((key) => Number.isFinite(lay[key]))) {
+      if (lay && (lay.skips || ["across", "shift", "up"].every((key) => Number.isFinite(lay[key])))) {
         S.tileLay.set(S.modelToken, cloneJson(lay));
       }
     }
@@ -9726,7 +9865,7 @@
     "amplitude", "wavelength", "twist", "extrusion_phase_offset", "follow_lobes", "follow_coves",
     "layer_skip_enabled", "layer_skip_start", "layer_skip_on", "layer_skip_off", "layer_skip_end",
     "fade_in_layers", "fade_out_layers", "flow_lobes", "flow_coves", "wavelength_follows_nozzle",
-    "wave_on", "hold_wave_count", "rotate_deg", "wave_sharp", "wave_lean",
+    "wave_on", "hold_wave_count", "rotate_deg", "rotate_design", "wave_sharp", "wave_lean",
     "stretch_mode", "stretch_ratio", "stretch_repeats",
     "swell_mode", "swell_axis", "swell_amount", "swell_repeats",
     "twirl_mode", "twirl_amount", "twirl_repeats",
@@ -11567,7 +11706,6 @@
   function imageChanged(quality = "settle") {
     S.imageFits = [];
     beginMetric();
-    invalidateExact("Image changed — updating the print.");
     renderImageLabels();
     drawImageExtrusion();
     armFlowColorForCurrentPattern();
@@ -11614,6 +11752,7 @@
     $$("[data-image-key]").forEach((control) => {
       const key = control.dataset.imageKey;
       const value = image[key] ?? (key in absent ? absent[key] : newImage()[key]);
+      if (key === "amplitude" && value > Number(control.max)) control.max = String(value);
       if (control.type === "checkbox") control.checked = Boolean(value);
       else if (control.dataset.unit === "mm") setControlValue(`[data-image-key="${key}"]`, value);
       else control.value = Number.isFinite(Number(value)) && control.type !== "select-one"
@@ -12389,7 +12528,8 @@
     if (index !== S.selectedWeave) selectWeave(index);
     const { shape, stretch_ratio: ratio, wave_on: on, hold_wave_count: hold } = fields;
     if (shape && WAVE_PRESETS[shape]) setWavePreset(shape, { quiet: true });
-    if (ratio !== undefined || Object.keys(SURFACE_FIELDS).some((key) => key in fields)) {
+    if (ratio !== undefined || "rotate_design" in fields
+      || Object.keys(SURFACE_FIELDS).some((key) => key in fields)) {
       touchWeave();
       if ("wavelength" in fields) setSelectedWavelengthFollows(false);
       for (const [key, id] of Object.entries(SURFACE_FIELDS)) {
@@ -12398,11 +12538,14 @@
         const relative = key.endsWith("_lobes") || key.endsWith("_coves");
         setControlValue(id, relative ? fields[key] - 1 : fields[key]);
       }
+      if ("rotate_design" in fields || fields.rotate_deg === 0) {
+        setSelectedRotateDesign(fields.rotate_design === true && !!numberValue("#weaveWaveRotate", 0));
+      }
       if ("flow_lobes" in fields || "flow_coves" in fields || "extrusion_phase_offset" in fields)
         armAutomaticFlowColor();
       if (ratio !== undefined) {
         const amount = ratio >= 1 ? ratio - 1 : 1 - 1 / ratio;
-        setControlValue("#weaveStretchAmount", Math.round(amount * 10) / 10);
+        setControlValue("#weaveStretchAmount", amount);
       }
     }
     if (on !== undefined) $("#weaveUseWeave").checked = Boolean(on);
@@ -12423,8 +12566,13 @@
       for (const { fields, index = selected } of changes) surfaceChange(fields, index);
       if (selected !== S.selectedWeave) selectWeave(selected);
       beginMetric();
-      syncControls();
-      drawAllEditors();
+      // The surface editor draws its own controls while dragging. Refresh
+      // the underlying panel once, with the committed values.
+      if (dragging && window.claylineSurfaceEditor?.isOpen?.()) window.claylineSurfaceEditor.notify();
+      else {
+        syncControls();
+        drawAllEditors();
+      }
       scheduleModulation(dragging ? "drag" : "settle");
     } finally {
       if (!dragging) commitWeaveStep();
@@ -12507,6 +12655,14 @@
     textures: () => Array.from(S.textures.values(), ({ slug, label, description }) => (
       { slug, label, description }
     )),
+    // Follow the form borrows only the measured depth response. Applying
+    // the full fitted pattern would also replace the wave and print mode.
+    edgeBoost() {
+      const settings = S.textures.get("edge-boost")?.pattern.settings;
+      if (!settings) return null;
+      const { follow_lobes, follow_coves } = settings;
+      return { follow_lobes, follow_coves };
+    },
     async texture(slug) {
       const row = S.textures.get(slug);
       if (!row) return;
@@ -12515,6 +12671,9 @@
       commitWeaveStep();
     },
     autoSpacing() {
+      // Like a typed spacing, Auto is a deliberate edit. Otherwise a pattern
+      // restored by Undo can override the new value in the backing control.
+      touchWeave();
       $("#weaveWavelengthFollow").click();
       commitWeaveStep();
     },
@@ -12527,16 +12686,19 @@
     add() { addWeave(); commitWeaveStep(); },
     remove() { removeWeave(); commitWeaveStep(); },
     slice: runSlice,
+    ensureSlice: ensureEditorSlice,
     model: () => ({
       name: S.file?.name, mesh: S.mesh?.preview, slice: S.slice?.centerline,
       height: S.lastDims?.height,
       span: S.lastDims && Math.max(S.lastDims.width, S.lastDims.depth),
       imageWrap: S.imageFits[S.selectedImage]?.reference_circumference_mm,
       trace: S.exactResult?.trace,
-      draft: S.lastTrace,
+      draft: S.editorDraft || S.lastTrace,
+      surfaceOnly: !!S.editorDraft,
       layers: printedLayerCount(),
       layer: numberValue("#weaveLayerHeight", 1.5), bead: numberValue("#weaveBeadWidth", 5),
       open: S.lastLayersOpen === true || modelIsWallTile(), tile: modelIsWallTile(),
+      tileWallCounts: tileWallCounts(),
       busy: S.busy, waiting: Boolean(S.restoreAwaitingModel),
     }),
   });

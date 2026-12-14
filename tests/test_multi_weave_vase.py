@@ -405,6 +405,22 @@ def test_a_plain_lap_of_one_weave_never_switches_the_other_off(skipping: str) ->
 # --- clay -------------------------------------------------------------------
 
 
+def _expected_wall_flow(path: ZBlendPath, combined: list[float]) -> list[float]:
+    """Apply structural flow only after each segment's complete clay mix."""
+
+    first = path.revolutions[0]
+    assert not first.is_level_base
+    expected = []
+    for i, (point, flow) in enumerate(zip(path.points, combined, strict=True)):
+        if 0 < i < len(first.points):
+            # Flow on the climb is proportional to the mean height above
+            # the closing perimeter. Its last segment arrives on layer 1.
+            flow *= 0.5 * (first.points[i - 1].revolution_u + point.revolution_u)
+        layer = point.target_layer_index if point.revolution_u == 1.0 else point.source_layer_index
+        expected.append(flow * _FIRST_LAYER_FLOW_FACTOR if layer == 0 else flow)
+    return expected
+
+
 def test_the_spiral_lays_every_weaves_exact_clay_average_summed() -> None:
     sliced = _slice("lobed-tumbler.obj")
     pattern = replace(
@@ -419,7 +435,7 @@ def test_the_spiral_lays_every_weaves_exact_clay_average_summed() -> None:
     assert [has_clay_track(extra) for extra in extras] == [True, False]
     path = build_zblend_path(sliced, pattern)
 
-    expected: list[float] = []
+    combined: list[float] = []
     previous = None
     for point in path.points:
         flow = point.extrusion_multiplier
@@ -454,13 +470,12 @@ def test_the_spiral_lays_every_weaves_exact_clay_average_summed() -> None:
                 * 0.5
                 * (previous.thickness_flow_scale + point.thickness_flow_scale)
             )
-        layer = point.target_layer_index if point.revolution_u == 1.0 else point.source_layer_index
-        expected.append(flow * _FIRST_LAYER_FLOW_FACTOR if layer == 0 else flow)
+        combined.append(flow)
         previous = point
 
     result = sliced.modulate(pattern, **QUIET)
     walls = _wall_prints(result)
-    assert [move.flow_multiplier for move in walls] == expected
+    assert [move.flow_multiplier for move in walls] == _expected_wall_flow(path, combined)
     assert result.emission.lint_report.ok, result.emission.lint_report.format()
 
     # Weave 2's clay really reaches the wall: without it every bead is Weave 1's.
@@ -496,7 +511,12 @@ def test_the_spiral_holds_the_summed_clay_and_says_so(
 
     result = sliced.modulate(pattern, **QUIET)
     assert result.emission.lint_report.ok, result.emission.lint_report.format()
-    assert {move.flow_multiplier for move in _wall_prints(result) if move.layer_index > 0} == {held}
+    walls = _wall_prints(result)
+    assert [m.flow_multiplier for m in walls] == _expected_wall_flow(
+        path, [held] * len(path.points)
+    )
+    perimeter = [m for m in result.emission.stream.moves if m.comment == "weave base perimeter"]
+    assert {m.flow_multiplier for m in perimeter} == {held * _FIRST_LAYER_FLOW_FACTOR}
     assert any(
         warning.code is FormWarningCode.EXTRA_WEAVE_CLAY_HELD
         for warning in result.emission.stream.warnings

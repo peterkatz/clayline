@@ -48,6 +48,7 @@ from clayline.wave import (
     profile_amplitude_scale,
     shapes_clay,
     spiral_stand_ins,
+    wall_band_scale,
 )
 from clayline.weave_analysis import analyze_weave_geometry, weave_rhythm
 from clayline.weave_bottom import (
@@ -106,11 +107,12 @@ from clayline.weave_thread_plan import (
 )
 from clayline.weave_zblend import (
     SLOPE_MAX_RATIO,
+    VaseFloor,
     ZBlendPath,
     ZBlendPoint,
     build_zblend_path,
-    floor_line_xy,
     profile_silhouette_shapes,
+    vase_floor,
 )
 
 _GOLDEN_ANGLE_FRACTION = (math.sqrt(5.0) - 1.0) / 2.0
@@ -192,6 +194,7 @@ class _PathPoint:
 class _RingPath:
     ring: Ring
     points: tuple[_PathPoint, ...]
+    perimeter_count: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -1727,10 +1730,13 @@ def build_form_move_stream(
         # refuses to combine with a filled interior, so this branch only ever
         # sees a bottom and its revolution groups always start at layer 0.
         consumed = bottom_layers
-        # Each base floor is filled inside the line of the wall turn laid beside
-        # it, reaching under a turn that stands on something flat.
-        for layer_index in range(consumed):
-            floor_lines[layer_index] = floor_line_xy(sliced, blended, layer_index)
+        for layer_index in range(max(1, consumed)):
+            floor = vase_floor(sliced, blended, layer_index, pattern)
+            floor_lines[layer_index] = floor.xy
+            if floor.perimeter_flow is not None:
+                revolution_paths[layer_index] = _with_base_perimeter(
+                    revolution_paths[layer_index], floor
+                )
         in_turns = [(revolution_paths[layer_index],) for layer_index in range(consumed)]
         if consumed and blended.level_base_count == consumed - 1 and base_takes_turns(in_turns):
             add_base_in_turns(in_turns, label="zblend-wall-base-in-turns")
@@ -4744,6 +4750,47 @@ def _crosses_its_own_fill(fill: _RingPath | np.ndarray, step: np.ndarray) -> boo
     )
 
 
+def _with_base_perimeter(wall: _RingPath, floor: VaseFloor) -> _RingPath:
+    """Finish the level perimeter, then climb from its endpoint in the same stroke."""
+
+    assert floor.perimeter_flow is not None and floor.rise_factors is not None
+    seam = wall.points[0]
+    perimeter = [
+        replace(
+            seam,
+            x=float(x),
+            y=float(y),
+            flow=float(flow),
+            comment="weave base perimeter",
+            metadata=(),
+        )
+        for (x, y), flow in zip(floor.xy[:-1], floor.perimeter_flow[:-1], strict=True)
+    ]
+    perimeter.append(
+        replace(
+            seam,
+            flow=float(floor.perimeter_flow[-1]),
+            metadata=(*seam.metadata, ("vase_base_end", True)),
+        ),
+    )
+    # The last perimeter point already IS the first point of the climb.
+    # Scale the combined clay track after all weave and image adjustments.
+    # A floor followed by a separate floor stroke leaves the shared last
+    # sample to the next group.
+    end = min(len(wall.points), 1 + len(floor.rise_factors))
+    rise = tuple(
+        replace(
+            point,
+            flow=point.flow * float(factor),
+            metadata=(*point.metadata, ("vase_rise_flow", point.flow)),
+        )
+        for point, factor in zip(wall.points[1:end], floor.rise_factors[: end - 1], strict=True)
+    )
+    return replace(
+        wall, points=(*perimeter, *rise, *wall.points[end:]), perimeter_count=len(perimeter)
+    )
+
+
 def _first_turn(path: _RingPath) -> np.ndarray:
     """The (x, y) points of a wall path's first turn round the form.
 
@@ -4754,6 +4801,8 @@ def _first_turn(path: _RingPath) -> np.ndarray:
     that turn's own layer but the last, which already carries the next.
     """
 
+    if path.perimeter_count:
+        return np.asarray([(p.x, p.y) for p in path.points[: path.perimeter_count]])
     layer = path.points[0].layer
     turn = [(path.points[0].x, path.points[0].y)]
     for point in path.points[1:]:
@@ -4968,7 +5017,9 @@ def _ring_path(
     weave_one, extras = printed_weaves(pattern)
     # The modulator owns the fade envelope; emission reuses its exact weight
     # when integrating the established weave tracks over each segment.
-    if pattern.settings.fade_in_layers or pattern.settings.fade_out_layers:
+    if pattern.settings.wall_rhythm:
+        pattern_scale = modulated.pattern_scale
+    elif pattern.settings.fade_in_layers or pattern.settings.fade_out_layers:
         pattern_scale *= effect_fade_scale(
             pattern.settings, ring.provenance.layer_index + 0.5, ring.layer_count
         )
@@ -5014,6 +5065,20 @@ def _ring_path(
                 strict=True,
             )
         )
+
+    # On sloping tiles even a single stretch can enter or leave a wall
+    # band. Average its two ends as for Images. Keep the endpoint weights
+    # too, for a path joined to the preceding ring at its seam.
+    def bands_for(settings: WeaveSettings) -> np.ndarray | None:
+        bands = wall_band_scale(ring, settings)
+        return None if bands is None else bands[list(indices)]
+
+    bands = bands_for(weave_one.settings)
+    if bands is not None:
+        part = 0.5 * (bands[:-1] + bands[1:])
+        flows[1:] = (1.0 + part * (np.asarray(flows[1:]) - 1.0)).tolist()
+    extra_bands = tuple(bands_for(view.settings) for view in extras)
+    vary_extras = any(mask is not None for mask in extra_bands)
     point_extras: tuple[tuple[float, ...], ...] = ((),) * len(indices)
     weave_one_flows = np.asarray(flows[1:], dtype=np.float64)
     image_extra_flow: float | np.ndarray = 0.0
@@ -5050,7 +5115,11 @@ def _ring_path(
                 if has_wall_clay(extras[index]):
                     lobes = modulated.extra_curvature_flow_scales[index][list(indices)]
                     clay = clay * 0.5 * (lobes[:-1] + lobes[1:])
-                extra_flow += modulated.extra_pattern_scales[index] * (clay - 1.0)
+                term = modulated.extra_pattern_scales[index] * (clay - 1.0)
+                mask = extra_bands[index]
+                if mask is not None:
+                    term *= 0.5 * (mask[:-1] + mask[1:])
+                extra_flow += term
             plain_flow = np.asarray(flows[1:], dtype=np.float64)
             if modulated.image_flow_delta is not None:
                 image_extra_flow = extra_flow
@@ -5087,9 +5156,18 @@ def _ring_path(
             flow=float(flow),
             extrusion_phase=float(phase),
             comment=("weave profile wall" if pattern.settings.profile_blend else "weave wall"),
-            pattern_scale=pattern_scale,
+            pattern_scale=pattern_scale
+            if bands is None
+            else pattern_scale * float(bands[position]),
             extra_extrusion_phases=extra_phase_here,
-            extra_pattern_scales=modulated.extra_pattern_scales,
+            extra_pattern_scales=(
+                tuple(
+                    scale if mask is None else scale * float(mask[position])
+                    for scale, mask in zip(modulated.extra_pattern_scales, extra_bands, strict=True)
+                )
+                if vary_extras
+                else modulated.extra_pattern_scales
+            ),
             image_flow_delta=float(image_flows[position]),
         )
         for position, (index, flow, phase, extra_phase_here) in enumerate(

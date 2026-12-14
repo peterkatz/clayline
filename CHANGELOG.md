@@ -2,6 +2,26 @@
 
 What changed in each release of Clayline, newest first. Dates are release dates.
 
+## 0.28.0 — 2026-12-14
+
+### Close the gap above the base
+
+In **Vase mode**, Clayline now finishes a level loop before the spiral climbs. Flow increases gradually over the first rising turn. With zero bottom layers, the centre stays open. Clayline checks the loop before export and also eases deep weaves around tight bends.
+
+If you saved G-code for a vase with a gap above the base, reopen the project and **export fresh G-code**. Files you already saved keep the old path.
+
+### Turn the whole weave
+
+Try **Sway** in **Edit Weaves…**, choose **Unwrapped** and set **Rotate pattern** to **90°**. The bends turn with the ridges. On a tiled wall, **Across wall** turns the design about the centre of the wall. Older designs keep their original rotation until you change the angle.
+
+**Spacing** now reaches across the wall or around the widest part of a vessel. On a wall, **Keep ridge angle** lets you spread diagonal ridges apart without changing their slant.
+
+### See the latest shape and wall
+
+- **Edit Images…** and **Edit Weaves…** slice the current shape automatically when needed. **Shade by flow** keeps the usual clay finish when flow is even.
+- Change the tile layout under **Tiles**. On walls with **Smooth** sizing, the preview updates as you edit the surface. **Along the wall** lines up skips and fades across angled tiles.
+- In **Wall details**, see which tiles fit a level cleat and which need separate support. If a smaller rail would fit more tiles, you can compare the counts before changing hardware.
+
 ## 0.27.2 — 2026-12-14
 
 ### Give a vase a bottom

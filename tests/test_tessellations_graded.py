@@ -1317,20 +1317,13 @@ def test_a_smooth_wall_plans_every_tile_at_its_own_angle(saved_smooth: dict) -> 
         ["r03c04"],
     ]
     assert planned["folder_name"] == "wall-rectangles-8-cleat"
-    # Only the tiles standing on an upright edge can hold a cleat's groove
-    # level, each on a short rail of its own; the rest are flat, and the
-    # warning under the tile design names the one and counts the other
-    # (requested 2026-12-07).
+    # These three pieces have a band tall enough for the whole groove.
     assert facts["design"] == facts["design_asked"] == "cleat"
-    said = [warning for warning in planned["warnings"] if "upright" in warning]
-    assert said == [
-        "Only 3 of these tiles print standing on an upright edge with room for a cleat, so "
-        "only they hang, each on a short rail of its own: r02c02, r02c03 and r02c04. The "
-        "other 5 print standing on an edge that isn't upright on the wall, so their layers "
-        "lean and the cleat's groove, laid alike in every layer, would not run level on them: "
-        "they are flat for now, for magnets or "
-        "adhesive. All the same or In steps keeps the cleat on every tile."
-    ]
+    (said,) = [warning for warning in planned["warnings"] if "level cleat" in warning]
+    assert said.startswith(
+        "3 of 8 tiles hang on individual short rails (r02c02, r02c03 and r02c04)"
+    )
+    assert "The other 5 have flat backs" in said and "at least 61 mm" in said
     rail = facts["rail"]
     assert rail["flat_tiles"] == 5 and "top_edges_fired" not in rail
     assert [piece["tile"] for piece in rail["pieces"]] == ["r02c04", "r02c03", "r02c02"]
@@ -1393,7 +1386,8 @@ def test_a_smooth_wall_saves_a_print_file_for_every_tile_within_its_clay(
         assert f"<b>{name}</b>" in sheet.split("These stand on the edge nearest their", 1)[1]
     # Only the tiles that hang have a groove, each on a rail of its own.
     assert "Each tile that hangs has a groove along its back" in sheet
-    assert "3 tiles hang, each on a short rail of its own, as long as the tile is wide." in sheet
+    assert "3 tiles hang, each on a short rail of its own." in sheet
+    assert "Cut each to the length listed" in sheet
     assert "The other 5 have flat backs, for magnets or adhesive." in sheet
     hanging = sheet.split("<h2>Hanging</h2>", 1)[1]
     assert hanging.count("<tr><th>r02c0") == 3
@@ -1427,10 +1421,8 @@ def _smooth_hung(design: str = "cleat", **more: object) -> rt.WallPlan:
 
 
 @pytest.mark.parametrize("edge", ["left", "right"])
-def test_a_smooth_wall_hangs_each_upright_tile_on_a_rail_of_its_own(edge: str) -> None:
-    """Each tile that stands to print on an upright edge with a band tall enough
-    hangs on a short rail of its own; every other tile is flat, and the warning
-    counts each kind (requested 2026-12-07)."""
+def test_a_smooth_wall_hangs_each_fitting_tile_on_a_rail_of_its_own(edge: str) -> None:
+    """The seven upright tiles keep their rails and four sloping ones gain a groove."""
 
     from clayline import shaped_hangers as sh
 
@@ -1438,24 +1430,18 @@ def test_a_smooth_wall_hangs_each_upright_tile_on_a_rail_of_its_own(edge: str) -
     assert plan.ok, plan.problems
     assert plan.job.design == plan.design_asked == "cleat"
     hung = [tile for tile in plan.tiles if sh.groove_on_wall(plan.job, tile, plan.grow) is not None]
-    assert [tile.name for tile in hung] == [f"r04c{column:02d}" for column in range(3, 10)]
-    assert all(tile.angle in (90.0, 270.0) for tile in hung)
-    (said,) = [warning for warning in plan.warnings if "upright" in warning]
-    assert said.startswith(
-        "Only 7 of these tiles print standing on an upright edge with room for a cleat, so "
-        "only they hang, each on a short rail of its own: r04c03, r04c04, r04c05, r04c06 and "
-        "3 more. Of the other 70, 60 print standing on an edge that isn't upright on the "
-        "wall, so their layers lean and the cleat's groove, laid alike in every layer, would "
-        "not run level on them; 10 stand upright but "
-        "are too short for it on this rail, which needs at least 61 mm of height all the way "
-        "across: they are flat for now"
-    )
+    upright = {tile.name for tile in hung if tile.angle in (90.0, 270.0)}
+    assert upright == {f"r04c{column:02d}" for column in range(3, 10)}
+    assert {tile.name for tile in hung} - upright == {"r03c05", "r03c07", "r05c05", "r05c07"}
+    (said,) = [warning for warning in plan.warnings if "level cleat" in warning]
+    assert said.startswith("11 of 77 tiles hang on individual short rails")
+    assert "The other 66 have flat backs" in said and "at least 61 mm" in said
     facts = rt.wall_facts(plan)
     pieces = facts["rail"]["pieces"]
     assert sorted(piece["tile"] for piece in pieces) == sorted(tile.name for tile in hung)
-    assert facts["rail"]["flat_tiles"] == 70
+    assert facts["rail"]["flat_tiles"] == 66
     # The tiles level with the point mirror each other, so their rails pair up.
-    tops = sorted(round(piece["top_edge_fired"], 6) for piece in pieces)
+    tops = sorted(round(p["top_edge_fired"], 6) for p in pieces if p["tile"] in upright)
     assert tops[0::2][:3] == tops[1::2][:3]
     flat = rt.replace(plan.job, design="flat")
     flat_plan = rt.plan_wall(plan.relief, flat)
@@ -1475,15 +1461,9 @@ def test_a_smooth_wall_hangs_each_upright_tile_on_a_rail_of_its_own(edge: str) -
 def test_a_smooth_wall_says_why_when_no_tile_can_hang() -> None:
     plan = _smooth_hung(rail_height_mm=90.0)
     assert plan.ok and plan.job.design == "flat" and plan.design_asked == "cleat"
-    (said,) = [warning for warning in plan.warnings if "upright" in warning]
-    assert said.startswith(
-        "Only the 17 tiles that print standing on an upright edge can hold a cleat's groove "
-        "level, and on this rail it needs at least "
-    )
-    assert said.endswith(
-        "so these tiles are flat for now. Bigger tiles or a shorter rail brings the cleat "
-        "back, and All the same or In steps keeps it on every tile."
-    )
+    (said,) = [warning for warning in plan.warnings if "level cleat" in warning]
+    assert said.startswith("A level cleat on this rail needs at least 113 mm")
+    assert "Try bigger tiles or a shorter rail" in said
     assert "flat for now" in said and "rail" not in rt.wall_facts(plan)
 
 
@@ -1843,7 +1823,7 @@ def test_the_page_lists_each_rail_of_a_smooth_wall_and_says_why_the_rest_are_fla
     flat = facts["rail"]["flat_tiles"]
     assert pieces and flat > 0 and len(pieces) + flat == facts["tiles"]
     assert out["hint"].endswith(
-        " Only tiles standing on an upright edge hang, each on a short rail of its own."
+        " Each tile with room for a level groove hangs on its own short rail."
     )
     assert "whole row" not in out["hint"]
     note = out["note"]
@@ -1851,7 +1831,7 @@ def test_the_page_lists_each_rail_of_a_smooth_wall_and_says_why_the_rest_are_fla
     assert note["words"] == f"{flat} tiles will print without a groove."
     rails = out["rails"]
     assert rails["shown"] is True
-    assert rails["hint"].startswith("Each tile that hangs has a short rail of its own")
+    assert rails["hint"].startswith("Each tile with a groove has its own short, level rail.")
     assert len(rails["items"]) == len(pieces) + 1
     for item, piece in zip(rails["items"], pieces, strict=False):
         assert item.startswith(f"{piece['tile']}: a rail ") and " up the wall, " in item

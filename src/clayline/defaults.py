@@ -51,6 +51,7 @@ DEFAULT_Z_MODE = "calibrated"
 DEFAULT_PAGE_MODE = "stack"  # Pete 2026-07-17: relief tiles are the primary workflow
 DEFAULT_PAGE_GAP_MM = 30.0
 DEFAULT_FLOW_MULTIPLIER = 1.0
+DEFAULT_FIRST_LAYER_FLOW_FACTOR = 1.1
 DEFAULT_MODULATION_WAVELENGTH_MM = 50.0
 
 # Weave Stage-A defaults (W1/W2).  These are additive and deliberately do not
@@ -292,6 +293,7 @@ def ui_defaults() -> dict[str, Any]:
             "bead_width_follows_nozzle": DEFAULT_WEAVE_BEAD_WIDTH_MM is None,
             "overlap_fraction": DEFAULT_OVERLAP_FRACTION,
             "flow_multiplier": DEFAULT_FLOW_MULTIPLIER,
+            "first_layer_flow_factor": DEFAULT_FIRST_LAYER_FLOW_FACTOR,
             # A new Weave job starts flat (Pete, 2026-10-07: "the default
             # pattern should be flat, not sine wave"); the engine default was
             # already flat.
@@ -367,6 +369,7 @@ __all__ = [
     "DEFAULT_ALTERNATE",
     "DEFAULT_BEAD_WIDTH_MM",
     "DEFAULT_DRAPE_DRAW",
+    "DEFAULT_FIRST_LAYER_FLOW_FACTOR",
     "DEFAULT_FIRST_LAYER_HEIGHT_MM",
     "DEFAULT_FLATTEN_TOL_MM",
     "DEFAULT_FLOW_MULTIPLIER",

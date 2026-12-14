@@ -1852,7 +1852,8 @@ def test_loading_a_relief_or_a_blank_wall_is_one_step_and_undo_puts_the_wall_bef
     assert out["relief"] == [[2, 0], "bump.obj", 170]
     assert out["blank"][:2] == [[4, 0], "blank"]
     height = out["height"]
-    assert height == 85
+    # A new blank wall keeps the entered width and starts at a 3:2 aspect ratio.
+    assert height == pytest.approx(170 * 2 / 3)
     assert out["undone"] == [
         # Back on the relief, read again once, with the columns typed on it.
         [True, [3, 1], "bump.obj", None, False, 170, 1, ["Wall"]],

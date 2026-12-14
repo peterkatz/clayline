@@ -325,6 +325,35 @@ def test_a_range_the_slice_was_asked_for_is_never_reported_as_the_studios_own_st
     asyncio.run(exercise())
 
 
+def test_surface_only_skips_floor_strokes_exclusively_in_drag_previews() -> None:
+    async def exercise() -> None:
+        async with _client(create_app()) as client:
+            _, sliced = await _upload_and_slice(client, layer_height=5.0, sample_spacing=5.0)
+            common = {"slice_id": sliced["slice_id"], "wave": "flat", "bottom_layers": 3}
+
+            async def preview(quality: str, surface_only: bool) -> dict:
+                response = await client.post(
+                    "/api/weave/modulate",
+                    json={**common, "quality": quality, "surface_only": surface_only},
+                    headers=ORIGIN,
+                )
+                assert response.status_code == 200, response.text
+                return response.json()
+
+            sample = await preview("drag", True)
+            regular = await preview("drag", False)
+            assert not sample["exportable"] and sample["trace"]["meta"]["transient"]
+            assert sample["pattern"]["settings"]["bottom_layers"] == 3
+            walls = sample["trace"]["moves"]
+            strokes = regular["trace"]["moves"]
+            assert len({m[5] for m in walls}) == sliced["stats"]["slice"]["layer_count"]
+            assert len({m[5] for m in strokes}) > len({m[5] for m in walls})
+            full = await preview("settle", True)
+            assert full["trace"]["meta"]["layer_labels"][2] == "bottom 3 of 3"
+
+    asyncio.run(exercise())
+
+
 def test_settled_trace_preserves_bottom_and_wall_scrubber_labels() -> None:
     async def exercise() -> None:
         async with _client(create_app()) as client:

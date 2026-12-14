@@ -3694,8 +3694,7 @@ def test_the_wall_starts_flat_and_3d_is_asked_for_only_while_it_shows(bump: rt.R
   await release();
   out.landed = three();
 
-  // An answer overtaken by a newer ask from elsewhere changes nothing. It is
-  // asked for once more.
+  // An answer overtaken by a newer ask from elsewhere is asked for once more.
   answerWith = [OVERTAKEN];
   type("#tessColumns", 4);
   await settle(1000);
@@ -3789,11 +3788,11 @@ def test_the_wall_starts_flat_and_3d_is_asked_for_only_while_it_shows(bump: rt.R
     # Three tiles across have one more gap between them than two.
     assert landed["grid"]["gaps"] > out["pausedGrid"]["gaps"]
 
-    # Overtaken twice over: asked twice, and the view is as it was.
+    # After a second interruption the old preview must not look current.
     overtaken = out["overtaken"]
     assert overtaken["asks"] == landed["asks"] + 2
-    assert overtaken["grid"] == landed["grid"] and overtaken["surface"] == landed["surface"]
-    assert overtaken["stage"] == ["3d"] and overtaken["working"] is False
+    assert overtaken["grid"] is None and overtaken["surface"]["kind"] == "failed"
+    assert overtaken["stage"] == ["Error"] and overtaken["working"] is False
 
     problems = out["problems"]
     assert problems["stage"] == ["Error"]

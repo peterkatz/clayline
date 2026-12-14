@@ -1808,11 +1808,9 @@ def test_the_page_offers_skip_layers_along_the_wall_while_a_weave_skips_layers(
     assert "share one print file" not in same["row"]
 
     smooth = out["smooth"]
-    assert smooth["radios"] == [["wall", False, True], ["tile", True, True]]
-    assert smooth["hint"] == (
-        "Smoothly makes every tile its own size, so Skip layers and fades count on each tile."
-    )
-    assert smooth["sent"] is None
+    assert smooth["radios"] == [["wall", True, True], ["tile", False, True]]
+    assert "continue across the joints" in smooth["hint"]
+    assert smooth["sent"] == ["wall"] and smooth["images"] == []
     # Back from Smoothly, the choice is as it was left.
     assert out["back"]["radios"] == along["radios"] and out["back"]["sent"] == ["wall"]
     vase = out["vase"]

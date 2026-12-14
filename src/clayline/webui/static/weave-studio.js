@@ -39,7 +39,6 @@
 <div class="head"><h2>Starting points</h2></div>
 <div id="weaveStarts"><div id="looks" class="looks"></div>
 <p class="hint explain">Choose a look for the selected weave. Your other weaves stay as they are.</p>
-<button class="text" id="textures" data-a="panel:textures">Textures from prints</button>
 </div>
 <div id="artStarts" hidden>
   <div id="artLooks" class="looks"></div>
@@ -50,7 +49,6 @@
 <div class="divider"></div>
 <div class="head"><h2 id="stackTitle">Weaves</h2><button class="text" id="add" data-a="add">+ Add weave</button></div>
 <div id="stack"></div>
-<div id="layout"></div>
 <div id="project">
  <div id="fileName"></div>
  <p class="hint" id="fileInfo"></p>
@@ -112,7 +110,6 @@
     invert: "M2 12H22 M6 9L12 2L18 9 M6 15L12 22L18 15Z M6 9H18",
     reverse: "M12 2V22 M9 6L2 12L9 18Z M15 6L22 12L15 18Z",
     pot: "M6 4C8 6 7 8 5 11S3 17 7 21H17C21 17 21 14 19 11S16 6 18 4M6 4C6 2 18 2 18 4S6 6 6 4Z",
-    tri: "M3 19L12 4L21 19Z",
     wall: "M2 4H22V20H2Z M2 12H22 M12 4V12 M8 12V20 M17 12V20",
     reset: "M4 11a8 8 0 1 1 2 7M4 4v7h7",
     check: "M4 13L9 18L20 6",
@@ -124,7 +121,6 @@
     off: "M2 12Q12 -3 22 12Q12 27 2 12Z M4 3L20 21",
     fit: "M4 9V4H9 M15 4H20V9 M20 15V20H15 M9 20H4V15",
     compare: "M4 5H20V19H4Z M12 2V22 M7 8V16 M9 8V16",
-    grid: "M3 5H21V19H3Z M3 12H21 M12 5V19",
     settings: "M4 6h5m4 0h7M4 12h9m4 0h3M4 18h3m4 0h9M13 6a2 2 0 1 1-4 0a2 2 0 1 1 4 0M17 12a2 2 0 1 1-4 0a2 2 0 1 1 4 0M11 18a2 2 0 1 1-4 0a2 2 0 1 1 4 0",
     rotate: "M7 7C-1 8 1 16 12 16C23 16 25 8 17 7 M10 12L14 16L10 20",
   };
@@ -193,7 +189,6 @@
     plain = false,
     flowColors = true,
     flat = false,
-    triPreview = false,
     editing = null,
     raf = 0,
     renderFrame = 0,
@@ -218,7 +213,6 @@
     wallVisible = () => focused() && app.currentMode() === "tessellations";
   const oneWay = (w) => w.axis && (w.swell === 1 || w.swell === 2);
   const noLoop = () => !model.open;
-  const dialogOpen = () => $("pending") || triPreview;
   function toast(t) {
     $("toast").textContent = t;
     $("toast").hidden = false;
@@ -278,6 +272,7 @@
       wave_sharp: w.sharp,
       wave_lean: w.lean,
       rotate_deg: w.turn,
+      rotate_design: !!(w.rotateDesign && w.turn),
       stretch_mode: modes[w.stretch],
       stretch_ratio: w.ratio,
       stretch_repeats: w.wideN,
@@ -301,6 +296,7 @@
       sharp: s.wave_sharp ?? 0,
       lean: s.wave_lean ?? 0,
       turn: s.rotate_deg ?? 0,
+      rotateDesign: s.rotate_design === true,
       stretch: mode(s.stretch_mode),
       ratio: s.stretch_ratio ?? 2,
       wideN: s.stretch_repeats || 3,
@@ -370,14 +366,12 @@
       ws: p.entries.map((q, i) => readWeave(q, i, p)),
       limit: images ? 3 : p.limit,
       images: p.images,
-      texture: p.texture,
     };
     const file = isWall ? wall.name : model.name;
     if (adding && adding !== state.images) adding = false;
     if (newImage()) panel = "";
     if (lastSurface !== app.currentMode() || activeFile !== file) {
       panel = "";
-      triPreview = false;
       plain = false;
       flowColors = true;
       flat = false;
@@ -392,14 +386,15 @@
       model.name,
       model.open,
       model.tile,
+      model.tileWallCounts,
       model.layers,
-      images && imageSurfaceSize(),
+      surfaceSize(),
+      units.label(),
       wall && [
         wall.shape,
+        wall.depthGuide,
         wall.columns,
         wall.rows,
-        wall.design,
-        wall.stand_on,
         wall.supports,
         wall.smooth,
         wall.requested,
@@ -407,7 +402,6 @@
         wall.skipReason,
         wall.decisions,
         wall.patternOn,
-        wall.triangleRows,
         wall.name,
       ],
     ]);
@@ -426,55 +420,21 @@
     return keys.every((k) => abs(w[k] - look[k]) < 0.00001);
   }
 
-  const imageLengths = new Set(["width_mm", "height_mm", "pattern_size_mm", "feather_mm"]);
-  function range(name, key, lo, hi, step, unit = "", mult = 1, beside = "") {
-    if (unit === "mm" && units.label() === "in") {
-      unit = "in";
-      mult = units.fromMm(1);
-      lo = show(lo * mult);
-      hi = show(hi * mult);
-      step = show(step * mult);
-    }
-    const v = unit === "in" ? show(active()[key] * mult) : Number((active()[key] * mult).toFixed(4));
-    lo = min(lo, v);
-    hi = max(hi, v);
-    const p = (100 * (v - lo)) / (hi - lo),
-      a =
-        ' data-key="' +
-        key +
-        '" data-mult="' +
-        mult +
-        '" value="' +
-        v +
-        '" min="' +
-        lo +
-        '" step="' +
-        step +
-        '"',
-      limit = ' max="' + hi + '"';
-    return (
-      '<div class="ctrl"><div class="between"><label for="sl-' +
-      key +
-      '">' +
-      name +
-      "</label>" + beside + '<span class="numeric"><input type="number" aria-label="' +
-      name +
-      ' value" id="num-' +
-      key +
-      '"' +
-      a +
-      (images && imageLengths.has(key) ? "" : limit) +
-      ">" +
-      unit +
-      '</span></div><input type="range" id="sl-' +
-      key +
-      '"' +
-      a +
-      limit +
-      ' style="--pos:' +
-      p +
-      '%"></div>'
-    );
+  const ranges = window.claylineSurfaceRanges;
+  // An editing preference, not a change to a saved weave. A repeat fitted
+  // to individual tiles still uses its own pitch and seam adjustments.
+  let keepAngle = true;
+  function wallPitch(w) {
+    if (!wall || !w.shift || (w.repeat && !wall.smooth && !issue(w))) return null;
+    return ranges.wallPitch(w, model.layer);
+  }
+  function spacingShown(w) {
+    return (keepAngle && wallPitch(w)) || w.space;
+  }
+  const shiftText = (shift) => Number(shift.toFixed(6)) + " cycles";
+
+  function range(...args) {
+    return ranges.range(active(), ...args);
   }
   function infoRow(key, txt, detail, on) {
     return button(
@@ -720,6 +680,7 @@
     if (!wall || !w.repeat || !wall.patternOn || !w.on) return "";
     if (wall.smooth) return "smooth";
     if (!w.decision?.refused) return "";
+    if (w.rotateDesign && w.turn) return "turned";
     if (w.twirl && w.curl && /twirl/i.test(w.decision.refused)) return "brick";
     if (w.stretch && w.turn && /stretch/i.test(w.decision.refused)) return "joint";
     if (w.swell && w.swell !== 3 && /swell/i.test(w.decision.refused)) return "fade";
@@ -770,22 +731,6 @@
         );
       })
       .join("") || '<p class="hint">No images yet. Add up to three.</p>';
-    const shape = wall?.shape;
-    $("layout").innerHTML = wall
-      ? '<div class="divider"></div><div class="wallChoices"><strong>Tile layout</strong><div class="tabs">' +
-        button("grid", ic("grid") + "Grid", shape === "rectangle") +
-        button("brick", ic("wall") + "Bricks", shape === "brick") +
-        button("tri", ic("tri") + "Triangles", shape === "triangle") +
-        '</div><p class="hint walldesc">' +
-        wall.rows +
-        " rows · " +
-        esc(wall.design === "flat" ? "Flat back" : wall.design === "cleat" ? "Cleat" : wall.design) +
-        " · " +
-        esc(shape === "triangle" ? "Long" : wall.stand_on[0].toUpperCase() + wall.stand_on.slice(1)) +
-        " edge down</p>" +
-        button("size", "More layouts & sizes " + ic("next"), null, "link") +
-        "</div>"
-      : "";
   }
   const variations = ["Off", "Gradual", "Quick start", "Repeating"];
   function alignment(w) {
@@ -839,18 +784,6 @@
   }
   function warning() {
     const w = active();
-    if (triPreview && wall) {
-      const count = wall.triangleRows;
-      const rows =
-        count && count !== wall.rows ? "Rows change from " + wall.rows + " to " + count + ". " : "";
-      return notice(
-        "Try triangles?",
-        rows +
-          (wall.flatBack ? "The hanger comes off. " : "") +
-          "Tiles stand on their long edge. Switching back restores the previous layout settings.",
-        button("applyTri", "Use triangles") + button("cancelTri", "Keep layout"),
-      );
-    }
     if (wall && !wall.patternOn)
       return notice(
         "Weaves and images are off",
@@ -888,10 +821,11 @@
     const why = issue(w);
     if (!why || why === "smooth") return "";
     const fixes = {
-      brick: button("fix:twirl", "Turn off Twirl") + button("grid", "Align rows"),
+      turned: button("fix:turn", "Set rotation to 0°"),
+      brick: button("fix:twirl", "Turn off Twirl"),
       joint: button("fix:stretch", "Turn off Stretch") + button("fix:turn", "Set rotation to 0°"),
       fade: button("loop", "Repeat the depth change"),
-      offset: button("grid", "Align rows") + button("fix:swell", "Turn off Swell"),
+      offset: button("fix:swell", "Turn off Swell"),
       other: "",
     };
     const reason =
@@ -903,13 +837,14 @@
 
   // Use the same printed dimensions as Fit to wall. Before slicing a mesh
   // we can only estimate a lap from the size of the placed form.
-  function imageSurfaceSize() {
+  function surfaceSize() {
+    const bead = model.bead > 0 ? model.bead : 5;
     if (wall) {
       const printed = wallMode.wallPrintedSize();
-      return { wide: printed?.width_mm || wall.size?.[0] || 0, tall: printed?.height_mm || wall.size?.[1] || 300 };
+      return { bead, wide: printed?.width_mm || wall.size?.[0] || 0, tall: printed?.height_mm || wall.size?.[1] || 300 };
     }
-    const wrap = model.slice ? model.imageWrap : PI * model.span;
-    return { wide: wrap || dims.wide, tall: model.height || dims.tall };
+    const wrap = model.slice ? (images && model.imageWrap) : PI * model.span;
+    return { bead, wide: wrap || dims.wide, tall: model.height || dims.tall };
   }
 
   function inspector(w) {
@@ -935,7 +870,7 @@
       warning() +
       (panel === "flow" ? flowPanel(w) : panel === "rhythm" ? rhythmPanel(w) :
         images ? (wall ? placement(w) : tilePlacement()) +
-          art.panel(w, wall, imageSurfaceSize()) : wavePanel(w))
+          art.panel(w, wall, surfaceSize()) : wavePanel(w))
     );
   }
 
@@ -961,13 +896,13 @@
       "</div>" +
       button("panel:shape", profile(w) + "<span>" + w.shape + "</span>" + ic("next"), null, "profile") +
       '<div class="section" style="margin-top:16px">' +
-      range("Depth", "depth", 0, 6, 0.05, "mm") +
+      range("Depth", "depth", 0, wall?.depthGuide ?? 15, 0.05, "mm") +
       infoRow("swell", "Vary depth", depthVariationLabel(w), w.swell) +
       infoRow("follow", "Follow the form", w.lobes || w.coves ? "On" : "Off", w.lobes || w.coves) +
       "</div>" +
       spacingPanel(w) +
       '<div class="section"><div class="between"><strong class="label">Base layer shift</strong>' +
-      button("panel:shift", Number(w.shift.toFixed(3)) + " cycles " + ic("next"), null, "text") +
+      button("panel:shift", '<span id="layerShift">' + shiftText(w.shift) + "</span> " + ic("next"), null, "text") +
       '</div><div class="choices">' +
       alignment(w) +
       "</div>" +
@@ -978,10 +913,22 @@
     );
   }
   function spacingPanel(w) {
-    const auto = button("auto", "Auto", w.auto, "autoSpacing", "Set spacing to 3.5× coil thickness");
+    const auto = button("auto", "Auto", w.auto, "autoSpacing", "Set the base wavelength to 3.5× coil thickness");
+    const span = ranges.spacing(surfaceSize(), wall || model.tile);
+    const pitch = wallPitch(w);
+    const hint = pitch != null
+      ? '<label class="toggle"><input id="keepAngle" type="checkbox"' + (keepAngle ? " checked" : "") +
+        '>Keep ridge angle</label><p class="hint">' + (keepAngle
+          ? "Spacing adjusts the layer shift to keep the same angle."
+          : "Only the base wavelength changes. The layer shift stays fixed.") + "</p>"
+      : wall && w.shift && !w.repeat
+        ? '<p class="hint">Rotation cancels the layer shift. Change either to bring the ridges back.</p>'
+        : "";
     return (
       '<div class="section">' +
-      range("Spacing", "space", 8, 48, 0.5, "mm", 1, auto) +
+      ranges.range({ space: spacingShown(w) }, pitch != null && !keepAngle ? "Base wavelength" : "Spacing",
+        "space", 0.1, span, 0.5, "mm", 1, auto) + hint +
+      (wall ? '<p id="fineSpacing" class="hint" hidden></p>' : "") +
       infoRow("stretch", "Vary spacing", w.stretch === 2 ? "Accelerating" : variations[w.stretch], w.stretch) +
       "</div>"
     );
@@ -1017,28 +964,24 @@
     return (
       '<div class="kicker">' + (images ? "Image" : "Wave") + ' depth</div><h2 class="serif">Follow the form</h2>' +
       '<p>Deepen or soften the relief where the form bulges out or curves inward. Zero keeps the depth you set.</p>' +
+      (!images && api.edgeBoost()
+        ? button(
+            "edgeBoost",
+            "<span>Edge Boost<small>Make this wave about 60% deeper on lobes and 33% shallower in coves.</small></span>",
+            null, "option",
+          )
+        : "") +
       range("On the lobes", "lobes", -100, 200, 5, "%", 100) +
       range("In the coves", "coves", -100, 200, 5, "%", 100) +
       '<p class="hint" id="depthReadout"></p>' +
       button("evenDepth", "Reset to even depth", null, "link")
     );
   }
-  function texturePanel() {
-    const rows = api.textures().map(({ slug, label, description }) =>
-      button("texture:" + esc(slug), "<span>" + esc(label) + "<small>" + esc(description) +
-        "</small></span>", state.texture === slug, "option texture"),
-    );
-    return (
-      '<div class="kicker">Weave ' + n() + '</div><h2 class="serif">Textures from prints</h2><p>' +
-      (n() === 1
-        ? "A texture replaces Weave 1 and sets the wall, including vase mode. Other weaves and printer settings stay as they are."
-        : "Choose a traced wave for this weave. Other weaves and wall settings stay as they are.") +
-      "</p>" +
-      (rows.join("") || "<p>Textures are unavailable.</p>")
-    );
-  }
 
-  const showingFlow = () => panel === "flow" && flowColors && model.flowRange && !wall && !plain && !flat;
+  // Keep the artist's choice while the combined path has even flow. Only
+  // a real range should replace the clay material and the normal caption.
+  const flowSelected = () => panel === "flow" && flowColors && !wall && !plain && !flat;
+  const showingFlow = () => flowSelected() && !!model.flowRange;
   let boosting = false;
   function flowPanel(w) {
     const choices = [["flat", "Flat"], ["ridge-boost", "Ridge boost"], ["trough-boost", "Trough boost"]];
@@ -1085,6 +1028,10 @@
   }
   function rhythmPanel(w) {
     const r = w.rhythm;
+    const along = wall ? wall.skip === "wall" : model.tileWallCounts?.[kind()];
+    const countHint = wall && (wall.skipReason || el(images ? "tessImageSkipHint" : "tessWeaveSkipHint").textContent
+      || (along ? "Skips and fades continue across the joints, even on angled tiles."
+        : "Skips and fades start again at the edge each tile stands on."));
     return (
       '<div class="effectPane"><label class="toggle label"><input type="checkbox" id="skip" role="switch" ' +
       (r.enabled ? "checked" : "") + '>Skip layers</label>' +
@@ -1103,15 +1050,16 @@
       '<div class="section"><div class="between"><strong class="label">Fade edges</strong>' +
       button("clearFade", "Reset", null, "text") +
       '</div><p class="hint">Ease the relief and flow ' +
-      (r.enabled ? "at both ends of each patterned band." : "at the bottom and top of the piece.") +
+      (r.enabled ? "at both ends of each patterned band."
+        : along ? "at the edges of the wall." : wall ? "at the edges of each tile." : "at the bottom and top of the piece.") +
       ' Zero keeps a sharp edge.</p><div class="counts">' + countField(r, "fadeIn") + countField(r, "fadeOut") +
       "</div></div>" +
       (wall
         ? '<div class="section" id="countLayers"><strong class="label">Count layers</strong><div class="tabs">' +
           button("count:tile", "On each tile", wall.skip === "tile") +
           button("count:wall", "Along the wall", wall.skip === "wall") +
-          '</div><p class="hint">' + esc(wall.skipReason || el(images ? "tessImageSkipHint" : "tessWeaveSkipHint").textContent) + "</p></div>"
-        : "") +
+          '</div><p class="hint">' + esc(countHint) + "</p></div>"
+        : along ? '<p class="hint">Skips and fades count from the wall’s edge, even on this tile.</p>' : "") +
       "</div>"
     );
   }
@@ -1119,7 +1067,8 @@
     const hasBands = !!(r.enabled || r.fadeIn || r.fadeOut);
     if ($("countLayers")) $("countLayers").hidden = !hasBands;
     root.querySelector('[data-a="panel:rhythm"]').classList.toggle("inUse", hasBands);
-    const total = !wall && model.slice && model.layers;
+    const onWall = wall || model.tileWallCounts?.[kind()];
+    const total = !onWall && model.slice && model.layers;
     const count = total || 36;
     const middle = max(0, count - r.start - r.end), cycle = r.on + r.off;
     const used = !r.enabled ? count : !r.off ? middle : floor(middle / cycle) * r.on + min(middle % cycle, r.on);
@@ -1134,7 +1083,8 @@
       bars += `<rect x="${i * width}" width="${max(0.9, width - 1)}" height="44" opacity="${strength}"/>`;
     }
     $("rhythmPreview").innerHTML =
-      '<div class="between"><span>Bottom</span><strong>' + label + '</strong><span>Top</span></div>' +
+      '<div class="between"><span>' + (onWall ? "Start" : "Bottom") + '</span><strong>' + label +
+      '</strong><span>' + (onWall ? "End" : "Top") + '</span></div>' +
       '<svg viewBox="0 0 560 44" preserveAspectRatio="none" role="img" aria-label="' + label + '">' + bars + "</svg>" +
       (total && !used ? '<p class="hint">The plain layers cover this whole range. Reduce Start plain or End plain.</p>' : "");
     root.querySelectorAll("[data-a^='cycle:']").forEach((b) => {
@@ -1231,15 +1181,18 @@
   }
   function directionPanel(w) {
     return (
-      '<div class="kicker">Layer alignment</div><h2 class="serif">Shift & rotation</h2><p>The shift moves the wave by a fraction of a repeat on each new layer. Clayline calls this Twist.</p><div class="choices">' +
+      '<div class="kicker">Layer alignment</div><h2 class="serif">Shift & rotation</h2><p>Shift slides each new layer along the wave. Set the shift and curves first, then turn the design with Rotate.</p><div class="choices">' +
       alignment(w) +
       "</div>" +
-      range("Shift per layer", "shift", -1, 1, 0.01, "cycles") +
-      '<p class="hint">Half a cycle puts a crest over a valley. A full cycle lines them up again.</p><div class="divider"></div>' +
+      range("Shift per layer", "shift", -1, 1, 0.001, "cycles") +
+      '<p class="hint">Half a cycle staggers the ridges. Zero lines them up.</p><div class="divider"></div>' +
       range("Rotate pattern", "turn", -180, 180, 1, "°") +
-      "<p>Rotate turns the entire pattern and keeps the spacing between ridges. At 0°, the ridges run " +
-      (state.wall ? "across the wall" : "up the pot") +
-      " before any layer shift.</p>" +
+      (state.wall || model.tile
+        ? "<p>Rotate turns the ridges, curves and depth bands together around the centre of the wall or repeat tile.</p>"
+        : "<p>Rotate turns the design on the unwrapped surface, including the bends. On a closed form, Clayline fits whole repeats so the edges meet.</p>") +
+      (w.turn && !w.rotateDesign
+        ? '<p class="hint" id="legacyTurn">This weave uses the original ridge angle. Change Rotate to turn the whole design.</p>'
+        : "") +
       infoRow("twirl", "Curve the ridges", variations[w.twirl], w.twirl)
     );
   }
@@ -1351,7 +1304,7 @@
             : "");
       else if (bend)
         controls =
-          range("Extra shift", "curl", -0.5, 0.5, 0.01, "cycles") +
+          range("Extra shift", "curl", -0.5, 0.5, 0.001, "cycles") +
           '<p class="hint">Negative values bend the other way.</p>';
       else
         controls =
@@ -1390,7 +1343,7 @@
     );
   }
   function detail(w) {
-    const panels = { shape: shapePanel, shift: directionPanel, textures: texturePanel, follow: followPanel };
+    const panels = { shape: shapePanel, shift: directionPanel, follow: followPanel };
     const content = (panels[panel] || variationPanel)(w, panel);
     return (
       '<div class="detail"><div class="subnav">' +
@@ -1412,8 +1365,8 @@
         : ""
       : model.slice
         ? dims.layers + " layers · " + lengthText(model.layer) + " layer height"
-        : model.mesh
-          ? "Slice to see your " + singular().toLowerCase() + "."
+        : model.mesh && el("weaveErrorState").hidden
+          ? "Slicing the form…"
           : "";
     $("fileAction").hidden = !!name || (!wall && !flat);
     $("fileAction").textContent = wall ? "Open relief…" : "Open model…";
@@ -1421,24 +1374,27 @@
       (wall ? "Tessellations" : "Mesh Mode") + (name ? "  ·  " + name : "");
     $("editorTarget").title = $("editorTarget").textContent;
     const inspect = $("inspect");
-    inspect.textContent = wall
-      ? "Wall details"
-      : model.mesh && !model.slice
-        ? "Slice form"
-        : "Inspect path";
-    inspect.classList.toggle("primary", !!model.mesh && !model.slice && !wall);
-    inspect.disabled = !wall && model.busy && !model.slice;
-    inspect.hidden = !wall && !model.name;
+    const needsAttention = !wall && !model.slice && !el("weaveErrorState").hidden;
+    inspect.textContent = wall ? "Wall details" : needsAttention ? "Check settings" : "Inspect path";
+    inspect.hidden = !wall && !model.slice && !needsAttention;
     const artwork = images && flat && !wall;
     $("compare").hidden = artwork ? active()?.placement !== "repeat" : !!(wall && !wall.blank) || (!wall && !model.slice);
     const layerCount = el("weaveStatLayers").textContent;
     const waves = el("weaveStatWaves").textContent;
+    const weaveNote = active()?.rotateDesign && active().turn
+      ? "Rotation " + active().turn + "° · "
+      : model.trace && waves && waves !== "—" && !waves.endsWith("°") ? esc(waves) + " waves · " : "";
     const count = layers().filter((w) => issue(w)).length;
+    const tilesOnWall = wall?.grid?.tiles?.length ?? wall?.facts?.tiles;
+    const railCount = wall?.smooth && wall.grid && ["cleat", "ledge"].includes(wall.design)
+      ? wall.grid.rail?.pieces?.length ?? 0 : null;
     let top = wall
       ? count
         ? "Repeat paused on " + count + " " + singular().toLowerCase() + (count > 1 ? "s" : "")
-        : wall.facts?.tiles
-          ? wall.facts.tiles + " tiles · " + wall.rows + " rows"
+        : tilesOnWall
+          ? railCount != null && railCount < tilesOnWall
+            ? (wall.design === "cleat" ? "Cleat" : "Ledge") + " fits " + railCount + " of " + tilesOnWall + " tiles"
+            : tilesOnWall + " tiles · " + wall.rows + " rows"
           : "Wall preview"
       : flat
         ? "Pattern swatch"
@@ -1449,7 +1405,7 @@
         ? "Unwrapped at the widest layer"
         : model.slice
           ? (images ? state.images + (state.images === 1 ? " image · " : " images · ")
-              : model.trace && waves && waves !== "—" ? esc(waves) + " waves · " : "") +
+              : weaveNote) +
             esc(layerCount && layerCount !== "—" ? layerCount : dims.layers) +
             " layers"
           : esc(model.name);
@@ -1464,11 +1420,11 @@
     if (images && active()) art.update(active(), wall);
     const colors = $("flowColors");
     if (colors) {
-      colors.disabled = !model.flowRange;
-      colors.setAttribute("aria-pressed", String(!!showingFlow()));
-      colors.title = !model.slice ? "Slice the form to compare flow."
+      colors.disabled = !model.previewTrace;
+      colors.setAttribute("aria-pressed", String(flowSelected()));
+      colors.title = !model.slice ? "Flow is available after slicing."
         : !model.previewTrace ? "Waiting for the path to update."
-        : !model.flowRange ? "Flow is even across this path."
+        : !model.flowRange ? "The pattern has even flow. Shading appears when the flow varies."
         : "Darker clay shows less flow. Lighter clay shows more. Includes all active weaves and images.";
     }
     if (showingFlow()) {
@@ -1477,6 +1433,13 @@
         model.flowRange.max.toFixed(2) + "× More";
     }
     $("caption").innerHTML = "<span>" + top + "</span><small>" + sub + "</small>";
+    if ($("layerShift")) $("layerShift").textContent = shiftText(active().shift);
+    if ($("fineSpacing")) {
+      const fine = (wallPitch(active()) ?? active().space) < model.bead;
+      $("fineSpacing").hidden = !fine;
+      $("fineSpacing").textContent = fine
+        ? "Spacing is finer than the " + lengthText(model.bead) + " coil. The preview and print may lose detail." : "";
+    }
     $("caption").hidden = !wall && !flat && !model.mesh && !model.slice;
     if ($("depthInfo"))
       $("depthInfo").textContent =
@@ -1502,7 +1465,8 @@
     if (wall) {
       if (wall.busy) progress = "Updating wall…";
     } else if (model.slice) {
-      if (!model.trace) progress = showingFlow() ? "Updating flow…"
+      if (!model.trace) progress = model.surfaceOnly ? "Surface preview · Updating path…"
+        : showingFlow() ? "Updating flow…"
         : images ? "Updating the image on the form…" : "Draft · Updating path…";
       else if (model.busy) progress = "Checking the print file…";
       else if (response.classList.contains("is-warning")) progress = response.textContent;
@@ -1512,8 +1476,8 @@
       inspect.textContent = "Inspect path (" + warnings + ")";
     inspect.title = wall
       ? "Inspect the wall and set sizes in Tessellations"
-      : model.mesh && !model.slice
-        ? "Slice this model using the current printer settings"
+      : needsAttention
+        ? "Review the slicing problem in Mesh Mode"
         : "Review all moves, including lead-in and travel, in Mesh Mode";
     const status = $("progress");
     status.textContent = error || progress;
@@ -1654,6 +1618,7 @@
       return;
     }
     const key = readState();
+    if (!wall && model.mesh && !model.slice && !model.busy) api.ensureSlice();
     const changed = signature !== key;
     if (changed || !stagedKey) stagedKey = {};
     // Replacing this canvas would release pointer capture in mid-drag.
@@ -1740,7 +1705,6 @@
     flat = false;
     plain = false;
     flowColors = true;
-    triPreview = false;
     if (images) art.starters();
     else displayLooks();
     if (wallVisible()) tiles.refresh();
@@ -1754,8 +1718,10 @@
     commit();
     if (images) pictures.closeGallery();
     session++;
+    const wasWall = sourceMode === "tessellations";
     sourceMode = "";
     host.hidden = true;
+    if (wasWall) tiles.closed();
     document.body.classList.remove("preview-surface");
     document.querySelectorAll(".app-header,[data-mode-panel]").forEach((area) => {
       area.inert = false;
@@ -1823,17 +1789,8 @@
     if (k === "undo" || k === "redo") {
       if ((k === "undo" ? app.undo() : app.redo()) === "none") return;
       plain = false;
-      triPreview = false;
       sync(true);
       toast(k === "undo" ? "Undone" : "Redone");
-      return;
-    }
-    if (k === "size") {
-      finishEditor();
-      const control = el("tessColumns");
-      window.claylinePalette?.reveal(control);
-      control.scrollIntoView({ block: "center" });
-      control.focus({ preventScroll: true });
       return;
     }
     if (k === "load") {
@@ -1842,23 +1799,7 @@
       return;
     }
     if (k === "inspect") {
-      if (!wall && model.mesh && !model.slice) {
-        await api.slice();
-        notify();
-        return;
-      }
       finishEditor();
-      return;
-    }
-    if (k === "tri" && wall.shape !== "triangle") {
-      triPreview = true;
-      panel = "";
-      refresh(true);
-      return;
-    }
-    triPreview = false;
-    if (k === "cancelTri" || k === "tri") {
-      refresh();
       return;
     }
     if (k === "cancel") {
@@ -1874,7 +1815,7 @@
       return;
     }
     if (k === "flowColors") {
-      flowColors = !showingFlow();
+      flowColors = !flowSelected();
       plain = false;
       flat = false;
       preview();
@@ -1943,14 +1884,15 @@
           boosting = false;
         }
         break;
-      case "texture":
-        await api.texture(v);
-        if (wall) tiles.commit();
-        break;
       case "auto":
         if (!w.auto) api.autoSpacing();
         if (wall) tiles.commit();
         break;
+      case "edgeBoost": {
+        const depth = !images && api.edgeBoost();
+        if (depth) fields(depth);
+        break;
+      }
       case "evenDepth":
         fields({ follow_lobes: 1, follow_coves: 1 });
         break;
@@ -2050,18 +1992,12 @@
         fields({ twist: i });
         if (w.twirl || w.turn) toast("Layer shift set. Curves and rotation stay on.");
         break;
-      case "applyTri":
-      case "brick":
-      case "grid":
-        tiles.layout(k === "applyTri" ? "triangle" : k === "grid" ? "rectangle" : "brick");
-        jump = true;
-        break;
       case "repeat":
       case "across":
         tiles.place(k === "repeat" ? "same" : "across", kind());
         break;
       case "fix":
-        fields(v === "turn" ? { rotate_deg: 0 } : { [v + "_mode"]: "off" });
+        fields(v === "turn" ? { rotate_deg: 0, rotate_design: false } : { [v + "_mode"]: "off" });
         break;
       case "axisloop":
         fields({ swell_mode: "cyclic", swell_axis: "round" });
@@ -2090,14 +2026,21 @@
     sync(true, jump);
   });
 
-  let scaleFrom;
-  function applyField(event, end) {
+  let scaleFrom, spacingFrom;
+  function applyField(event, end, nudge) {
     const target = event.target,
       key = target.dataset.key;
     if (target.dataset.art) {
       if (end) {
         plain = false;
         fields({ [target.dataset.art]: target.checked });
+        sync(true);
+      }
+      return;
+    }
+    if (target.id === "keepAngle") {
+      if (end) {
+        keepAngle = target.checked;
         sync(true);
       }
       return;
@@ -2136,64 +2079,75 @@
       mult = Number(target.dataset.mult),
       slider = $("sl-" + key),
       num = $("num-" + key);
-    if (!slider || target.value === "") {
-      target.value = w[key] * mult;
+    if (!slider) return;
+    const typed = target.type === "number";
+    if (typed && (!target.validity.valid || target.value === "")) {
+      if (target.validationMessage) toast(target.validationMessage);
+      target.value = target.defaultValue;
       return;
     }
-    const typed = target.type === "number";
-    const value = Number(target.value);
-    if (typed) {
-      if (key === "depth") slider.max = max(6 * mult, min(15 * mult, value));
-      if (key === "space") {
-        slider.min = min(8 * mult, max(0.1 * mult, value));
-        slider.max = max(48 * mult, value);
-      }
-      if (key === "turn") slider.max = 180;
-      if (images && imageLengths.has(key))
-        slider.max = max(+slider.max, value);
-      if (images && ["offset_around_deg", "offset_height_mm"].includes(key)) {
-        slider.max = max(+slider.max, value);
-        slider.min = min(+slider.min, value);
-      }
-      if (images && key === "repeats") slider.max = max(+slider.max, min(4096, value));
+    const raw = nudge ?? (typed ? target.valueAsNumber : ranges.read(slider));
+    const now = Number((raw / mult).toFixed(6));
+    if (!Number.isFinite(now)) {
+      target.value = target.defaultValue;
+      return;
     }
-    if (typed) slider.step = "any";
-    slider.value = value;
-    const raw =
-      typed && ["wideN", "softN", "bendN", "repeats"].includes(key)
-        ? round(Number(slider.value))
-        : Number(slider.value);
-    let now = Number((raw / mult).toFixed(6));
-    if (!editing && now === w[key]) {
-      num.value = show(now * mult);
+    if (!editing && now === (key === "space" ? spacingShown(w) : w[key])) {
+      num.value = num.defaultValue;
+      ranges.sync(slider, +num.value);
       return;
     }
     if (key === "scale" && !editing) scaleFrom = { width: w.width_mm, height: w.height_mm };
+    if (key === "space" && !editing) {
+      const pitch = keepAngle && wallPitch(w);
+      spacingFrom = pitch ? { space: w.space, shift: w.shift, pitch } : null;
+    }
     editing = key;
     plain = false;
     const relative = ["lobes", "coves", "flowLobes", "flowCoves"].includes(key);
-    if (key === "scale") {
+    if (key === "space" && spacingFrom) {
+      const patch = ranges.resizePitch(spacingFrom, spacingFrom.pitch, now);
+      fields(patch, !end);
+      w.space = patch.wavelength;
+      w.shift = patch.twist;
+    } else if (key === "scale") {
       fields({ width_mm: max(0.1, scaleFrom.width * now / 100), height_mm: max(0.1, scaleFrom.height * now / 100) }, !end);
+    } else if (key === "turn") {
+      w.rotateDesign = now !== 0;
+      fields({ rotate_deg: now, rotate_design: w.rotateDesign }, !end);
+      const hint = $("legacyTurn");
+      if (hint) hint.hidden = true;
     } else {
       fields({ [inputMap[key] || key]: relative ? 1 + now : key === "fade" && w.flip ? -now : now }, !end);
+    }
+    if (key === "shift" || (key === "space" && spacingFrom)) {
+      const shift = key === "shift" ? now : w.shift;
+      root.querySelectorAll("[data-a^='shift:']").forEach((btn) =>
+        btn.setAttribute("aria-pressed", String(shift === Number(btn.dataset.a.split(":")[1]))));
     }
     if (end) {
       editing = null;
       if (typed && key !== "scale") {
         signature = readState();
         stagedKey = {};
-        num.value = show(active()[key] * mult);
+        num.value = ranges.display(key === "space" ? spacingShown(active()) : active()[key], mult);
         num.defaultValue = num.value;
         if (key === "space") root.querySelector(".autoSpacing").setAttribute("aria-pressed", "false");
         if (panel === "flow") {
           const { track, flowLobes, flowCoves } = active();
           root.querySelector('[data-a="panel:flow"]').classList.toggle("inUse", !!(track !== "flat" || flowLobes || flowCoves));
         }
-        slider.value = num.value;
-        slider.style.setProperty(
-          "--pos",
-          (100 * (+slider.value - +slider.min)) / (slider.max - slider.min) + "%",
-        );
+        ranges.sync(slider, +num.value);
+        // Typing keeps the panel mounted so the next click still lands.
+        // Resize the dependent slider in place instead of waiting for a drag.
+        if (images && ["width_mm", "height_mm", "rotation_deg"].includes(key)) {
+          const other = key === "rotation_deg" ? "pattern_size_mm" : "feather_mm";
+          const control = $("sl-" + other);
+          if (control) {
+            control.max = ranges.display(art.fit(active(), surfaceSize().wide)[other], +control.dataset.mult);
+            ranges.sync(control, +$("num-" + other).value);
+          }
+        }
         sidebar();
         preview();
         drawCurve();
@@ -2205,12 +2159,9 @@
     }
     // Keep the live input mounted through the whole gesture. Only the outcome
     // enters Undo, including when the final value is the one we started with.
-    num.value = slider.value;
-    slider.style.setProperty(
-      "--pos",
-      (100 * (+slider.value - +slider.min)) / (slider.max - slider.min) + "%",
-    );
-    w[key] = now;
+    num.value = raw;
+    ranges.sync(slider, raw);
+    if (key !== "space" || !spacingFrom) w[key] = now;
     if (key === "sharp") w.samples = drawing.table(w);
     stagedKey = {};
     if (!images) $("stack").querySelectorAll(".layer small")[state.idx].textContent =
@@ -2222,6 +2173,21 @@
   root.addEventListener("input", (e) => applyField(e, false));
   root.addEventListener("change", (e) => applyField(e, true));
   root.addEventListener("keydown", (e) => {
+    const key = e.target.dataset.key;
+    const sliderKey = e.target.type === "range" && /^Arrow(Left|Right|Up|Down)$/.test(e.key);
+    const numberKey = e.target.type === "number" && /^Arrow(Up|Down)$/.test(e.key);
+    if (key && (sliderKey || numberKey)) {
+      e.preventDefault();
+      const slider = $("sl-" + key), num = $("num-" + key);
+      const direction = ["ArrowRight", "ArrowUp"].includes(e.key) ? 1 : -1;
+      const next = Number((+num.value + direction * slider.dataset.nudge).toFixed(6));
+      // Use the box's real bounds, including when nudging a typed value
+      // that is already past the suggested end of the track.
+      const value = clamp(next, num.min === "" ? -Infinity : +num.min, num.max === "" ? Infinity : +num.max);
+      if (numberKey) num.value = value;
+      applyField(e, true, value);
+      return;
+    }
     if (e.target.type === "number") {
       if (e.key === "Enter") {
         e.preventDefault();
@@ -2239,9 +2205,8 @@
     if (e.key === "Escape") {
       e.preventDefault();
       e.stopPropagation();
-      if (dialogOpen()) {
-        $("pending")?.remove();
-        triPreview = false;
+      if ($("pending")) {
+        $("pending").remove();
         refresh();
       } else if (adding) {
         adding = false;
@@ -2303,6 +2268,8 @@
     notify,
     wallVisible,
     isOpen: focused,
+    needsSamples: () => focused() && !wall && !flat && !plain && (images || panel === "flow"),
+    isAdjusting: () => !!editing,
     spaceMouseMotion: (...args) => focused() && !flat && orbit.spaceMouseMotion(...args),
     commit,
     modeChanged,

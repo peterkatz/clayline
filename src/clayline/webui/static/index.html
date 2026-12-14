@@ -1077,7 +1077,7 @@
               </div>
             </details>
             <span class="nominal-chip weave-flow-legend" id="weaveFlowLegend" hidden>flow —</span>
-            <button class="icon-button" id="weaveFlowColorButton" type="button" title="Every part of this path lays the same amount of clay, so there is nothing to color." aria-label="Color by clay flow" aria-pressed="false" disabled>
+            <button class="icon-button" id="weaveFlowColorButton" type="button" title="Flow is available after slicing." aria-label="Color by clay flow" aria-pressed="false" disabled>
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5c3.2 4.1 6 7.2 6 10.6a6 6 0 1 1-12 0c0-3.4 2.8-6.5 6-10.6Z"/><path d="M9.5 14a2.6 2.6 0 0 0 2.4 2.7"/></svg>
             </button>
             <button class="icon-button" id="weaveGcodeButton" type="button" title="Read the G-code beside the preview. It is the file Download saves, and it follows the scrubber." aria-label="Toggle the G-code review panel" aria-pressed="false" disabled>
@@ -1206,7 +1206,7 @@
         </section>
         <section class="report-summary weave-report-summary" id="weaveReportSummary" hidden>
           <div class="metric"><span>Layers</span><strong id="weaveStatLayers">—</strong></div>
-          <div class="metric"><span>Waves</span><strong id="weaveStatWaves">—</strong></div>
+          <div class="metric"><span id="weaveStatWaveLabel">Waves</span><strong id="weaveStatWaves">—</strong></div>
           <div class="metric"><span>Strokes</span><strong id="weaveStatStrokes">—</strong></div>
           <div class="metric"><span>Travels</span><strong id="weaveStatTravels">—</strong></div>
           <div class="metric"><span>Print time</span><strong id="weaveStatTime">—</strong></div>
@@ -1803,6 +1803,7 @@
     <script src="/static/studio-controls.js" defer></script>
     <script src="/static/clay-finish.js" defer></script>
     <script src="/static/weave-surface.js" defer></script>
+    <script src="/static/surface-ranges.js" defer></script>
     <script src="/static/image-studio.js" defer></script>
     <script src="/static/weave-studio.js" defer></script>
     <script src="/static/tess-studio.js" defer></script>
