@@ -273,7 +273,7 @@ Slice the form and use the layer buttons below the preview to inspect the first 
 | **Solid** | Dense fill. **Crossing** changes direction between layers. **Spiral** follows the wall inward. |
 | **Infill** | Spaced ribs. **Lines** stack in the same place to carry a roof. **Concentric** follows the outline, so the rings shift when the form changes width. |
 
-**Ignore hollows** uses just the outside outline of each slice. This lets fill cross internal cavities in an imported model. Keep it off if the openings are part of the design. Changing this option slices the model again.
+**Ignore hollows**, right under the Hollow, Solid and Infill buttons, follows the outside outline of each slice. This lets the fill cross a hollow inside the model or a spot where the surface passes through itself. Use it for a model that was hollowed out to save material in another printing process. As a rule, leave it off for cups, vases and anything meant to be open inside. Changing this option slices the model again.
 
 #### How the bottom prints
 
@@ -292,10 +292,10 @@ A continuous floor needs a single base without holes. Scattered seams, an uneven
 **Rib spacing** counts coil widths. For example, changing the nozzle also changes the physical distance between ribs.
 
 - **Base layers** adds dense layers on the bed and above open space. At 0 the base stays open between the ribs.
-- **Roof layers** adds dense layers under the top, shelves and ledges. A wall that steps inward more than half a coil can also trigger a dense layer. At 0 there’s no roof.
+- **Roof layers** adds dense layers under the top, shelves and ledges. A layer under a wall that steps inward by more than half a coil goes dense too. At 0 there’s no roof.
 - **Roof ramp layers** brings the ribs closer together under each roof. Spacing halves on each ramp layer where there’s room. This setting only applies when **Roof layers** is above 0.
 
-Even a small ledge can add a full layer of dense fill. Check the wet weight in **Before you print**.
+With either setting, the whole layer goes dense, not only the part with open air above or below it. Even a small ledge can add weight. Check the wet weight in **Before you print**.
 
 ### 07 Supports
 
