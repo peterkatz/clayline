@@ -6,6 +6,30 @@
     <description>New versions of Clayline.</description>
     <language>en</language>
     <item>
+      <title>Clayline 0.27.2</title>
+      <link>https://github.com/peterkatz/clayline/releases/tag/v0.27.2</link>
+      <sparkle:version>91</sparkle:version>
+      <sparkle:shortVersionString>0.27.2</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0.0</sparkle:minimumSystemVersion>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+      <sparkle:fullReleaseNotesLink>https://peterkatz.github.io/clayline/whats-new/</sparkle:fullReleaseNotesLink>
+      <pubDate>Mon, 14 Dec 2026 12:00:00 +0000</pubDate>
+      <description sparkle:format="markdown">## 0.27.2
+
+### Give a vase a bottom
+
+New hollow vessels in **Shape Maker** start with three bottom layers. For an open base, switch off **Add a bottom**. Choose **Bottom** to look underneath. You can change the layer count in **Mesh Mode → Inside and floor**. Saved vessels keep the count you chose, including zero.
+
+### See where the clay goes
+
+**Shade by flow** now uses dark brown for less clay, orange in the middle and pale cream for more. The scale shows the combined effect of your weaves and images. While Clayline recalculates, the last set of colors stays visible.
+
+### Wrap a larger image around a pot
+
+The **Pattern size** slider used to stop at 160 mm. Slice the form and you can now drag the slider far enough to wrap one copy around its widest point. In Tessellations, the sliders reach across the full width and height of the printed wall. You can also type a larger size.</description>
+      <enclosure url="https://github.com/peterkatz/clayline/releases/download/v0.27.2/Clayline-0.27.2.zip" length="215580833" type="application/octet-stream" sparkle:edSignature="iPxOT6ncOgIbtCih5I1R5+xqM2eeDegqWrxIA3MDjgEyHKJBw4WR5ecIsdEu4U2rTtnDJT9G6ckNWQAZgu5aAw==" />
+    </item>
+    <item>
       <title>Clayline 0.27.1</title>
       <link>https://github.com/peterkatz/clayline/releases/tag/v0.27.1</link>
       <sparkle:version>90</sparkle:version>
