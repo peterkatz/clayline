@@ -64,6 +64,7 @@ final class StudioSettingsStore {
         return """
         (() => {
           "use strict";
+          if (\(Bundle.main.isWeavePreview ? "true" : "false")) window.claylineWeavePreview = true;
           const targetKey = \(Self.javascriptString(Self.webStorageKey));
           let currentValue = \(literal).value;
           const post = (operation, value) => {

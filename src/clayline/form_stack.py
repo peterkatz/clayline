@@ -324,11 +324,14 @@ def build_form_move_stream(
         scale_layer: int,
         reverse_open: bool = False,
         profile_z_offsets: np.ndarray | None = None,
+        corners: bool = False,
     ) -> _RingPath:
         """One wall ring's path at ``scale_layer``'s Skip-layers scale.
 
         Every route that lays a wall ring comes through here.  The extra
         weaves' own scales ride on ``modulated``, which was built with them.
+        ``corners`` lays a sharpened weave's corners as points of their own
+        (:func:`_ring_path`); a path read sample by sample leaves it off.
         """
 
         return _ring_path(
@@ -338,6 +341,7 @@ def build_form_move_stream(
             seam_index,
             reverse_open=reverse_open,
             profile_z_offsets=profile_z_offsets,
+            corners=corners,
             pattern_scale=(
                 1.0 if layer_pattern_scales is None else layer_pattern_scales.get(scale_layer, 0.0)
             ),
@@ -569,6 +573,11 @@ def build_form_move_stream(
                 anchor,
                 target,
                 sliced.bead_width,
+                corners={
+                    wall: modulated[wall].corner_points
+                    for wall in line.walls
+                    if modulated[wall].corner_points
+                },
             )
             if path is None:
                 return None
@@ -2200,6 +2209,7 @@ def build_form_move_stream(
                         ),
                         scale_layer=layer_index,
                         profile_z_offsets=profile_z_by_address.get(ring.provenance),
+                        corners=True,
                     )
                     chosen = (
                         None
@@ -2537,6 +2547,7 @@ def build_form_move_stream(
                     seam_at,
                     scale_layer=layer_index,
                     profile_z_offsets=profile_z_by_address.get(ring.provenance),
+                    corners=True,
                 )
                 route = weld_of(
                     layer_index,
@@ -2856,6 +2867,7 @@ def build_form_move_stream(
                         ),
                         scale_layer=ring.provenance.layer_index,
                         profile_z_offsets=profile_z_by_address.get(ring.provenance),
+                        corners=True,
                     )
                     paths.append(path)
                     previous_seam = (path.points[0].x, path.points[0].y)
@@ -3006,6 +3018,7 @@ def build_form_move_stream(
                         seam_index,
                         scale_layer=ring.provenance.layer_index,
                         profile_z_offsets=profile_z_by_address.get(ring.provenance),
+                        corners=True,
                     )
                     ring_paths.append(path)
                     previous_seam = (path.points[0].x, path.points[0].y)
@@ -3147,6 +3160,7 @@ def build_form_move_stream(
                             scale_layer=ring.provenance.layer_index,
                             reverse_open=reverse_open,
                             profile_z_offsets=profile_z_by_address.get(ring.provenance),
+                            corners=True,
                         )
                         ordered.append(path)
                         endpoint = (path.points[-1].x, path.points[-1].y)
@@ -4949,6 +4963,7 @@ def _ring_path(
     layer_offset: int = 0,
     profile_z_offsets: np.ndarray | None = None,
     pattern_scale: float = 1.0,
+    corners: bool = False,
 ) -> _RingPath:
     weave_one, extras = printed_weaves(pattern)
     # The modulator owns the fade envelope; emission reuses its exact weight
@@ -5081,9 +5096,67 @@ def _ring_path(
             zip(indices, flows, phases, point_extras, strict=True)
         )
     )
+    if corners and modulated.corner_points:
+        points = _with_corners(points, indices, modulated, ring)
     if ring.closed and (points[0].x, points[0].y) != (points[-1].x, points[-1].y):
         raise FormStackError("a modulated closed ring lost exact seam closure")
     return _RingPath(ring=ring, points=points)
+
+
+def _with_corners(
+    points: tuple[_PathPoint, ...],
+    indices: tuple[int, ...],
+    modulated: ModulatedRing,
+    ring: Ring,
+) -> tuple[_PathPoint, ...]:
+    """A wall ring's path with a sharpened weave's corners laid as points.
+
+    Each corner (:func:`clayline.wave.sharp_corner_points`) goes between the
+    two samples of its stretch, in the order the path runs, so a corner is
+    printed where the wave turns rather than cut across (Sharpness, requested
+    2026-12-10).  Both halves of a stretch lay the stretch's own clay per
+    millimetre; a corner's phases, height and Image clay are its stretch's,
+    read that far along.
+    """
+
+    by_stretch: dict[int, list[tuple[float, float, float]]] = {}
+    for stretch, along, x, y in modulated.corner_points:
+        by_stretch.setdefault(stretch, []).append((along, x, y))
+    unique = ring.sample_count
+    laid: list[_PathPoint] = [points[0]]
+    for position in range(1, len(points)):
+        before, after = indices[position - 1], indices[position]
+        following = (before + 1) % unique if ring.closed else before + 1
+        if after == following:
+            stretch, forward = before, True
+        elif not ring.closed and before == after + 1:
+            stretch, forward = after, False
+        else:
+            stretch, forward = -1, True
+        start, end = points[position - 1], points[position]
+        found = by_stretch.get(stretch, ())
+        rows = sorted(((along if forward else 1.0 - along), x, y) for along, x, y in found)
+        for along, x, y in rows:
+            laid.append(
+                replace(
+                    end,
+                    x=x,
+                    y=y,
+                    z=start.z + along * (end.z - start.z),
+                    extrusion_phase=start.extrusion_phase
+                    + along * (end.extrusion_phase - start.extrusion_phase),
+                    extra_extrusion_phases=tuple(
+                        a + along * (b - a)
+                        for a, b in zip(
+                            start.extra_extrusion_phases, end.extra_extrusion_phases, strict=True
+                        )
+                    ),
+                    image_flow_delta=start.image_flow_delta
+                    + along * (end.image_flow_delta - start.image_flow_delta),
+                )
+            )
+        laid.append(end)
+    return tuple(laid)
 
 
 def _joined_label(chain: Sequence[_RingPath]) -> str:
@@ -5098,6 +5171,7 @@ def _joined_path(
     anchor: int,
     target: tuple[float, float],
     bead_width: float,
+    corners: dict[int, tuple[tuple[int, float, float, float], ...]] | None = None,
 ) -> _RingPath | None:
     """One closed line through meeting walls, as the path the print lays.
 
@@ -5115,6 +5189,12 @@ def _joined_path(
     ``anchor`` if it can, nearest ``target``, and ends there.  None when the
     pattern would pull a step of the line more than a coil longer than it
     is drawn: the layer then prints wall by wall.
+
+    ``corners`` holds a sharpened weave's corners on each wall
+    (:attr:`clayline.wave.ModulatedRing.corner_points`).  Where the line runs
+    from one sample of a wall to the next, each corner between them is laid
+    as a point of its own, moved as the two samples are (Sharpness,
+    requested 2026-12-10); ``full`` stays one point per sample.
     """
 
     points = line.points
@@ -5208,6 +5288,19 @@ def _joined_path(
             laid.append(replace(source, x=x, y=y, times_laid=1))
             continue
         segment = order[position - 1]
+        if corners:
+            laid.extend(
+                _joined_corners(
+                    corners,
+                    full,
+                    samples[segment],
+                    (wall, index),
+                    printed[segment],
+                    (x, y),
+                    times[segment],
+                    segment_flow(segment),
+                )
+            )
         laid.append(
             replace(
                 source,
@@ -5218,6 +5311,60 @@ def _joined_path(
             )
         )
     return _RingPath(ring=full[anchor].ring, points=tuple(laid))
+
+
+def _joined_corners(
+    corners: dict[int, tuple[tuple[int, float, float, float], ...]],
+    full: dict[int, _RingPath],
+    first: tuple[int, int],
+    second: tuple[int, int],
+    first_xy: tuple[float, float],
+    second_xy: tuple[float, float],
+    times_laid: int,
+    flow: float,
+) -> list[_PathPoint]:
+    """The corners a joined line passes going from one wall sample to the next.
+
+    Only a step between two neighbouring samples of one wall runs along that
+    wall, so only it lays the wall's corners, in the order the line goes.
+    Each corner is moved by what the line's two points are moved off their
+    samples, read that far along, and carries the step's own clay and its
+    count of passes.
+    """
+
+    (first_wall, first_index), (second_wall, second_index) = first, second
+    if first_wall != second_wall or first_wall not in corners:
+        return []
+    path = full[first_wall]
+    unique = len(path.points) - 1
+    if second_index == (first_index + 1) % unique:
+        stretch, forward = first_index, True
+    elif first_index == (second_index + 1) % unique:
+        stretch, forward = second_index, False
+    else:
+        return []
+    found = sorted(
+        ((along if forward else 1.0 - along), x, y)
+        for at, along, x, y in corners[first_wall]
+        if at == stretch
+    )
+    if not found:
+        return []
+    start, end = path.points[first_index], path.points[second_index]
+    start_shift = (first_xy[0] - start.x, first_xy[1] - start.y)
+    end_shift = (second_xy[0] - end.x, second_xy[1] - end.y)
+    return [
+        replace(
+            end,
+            x=x + start_shift[0] + along * (end_shift[0] - start_shift[0]),
+            y=y + start_shift[1] + along * (end_shift[1] - start_shift[1]),
+            extrusion_phase=start.extrusion_phase
+            + along * (end.extrusion_phase - start.extrusion_phase),
+            flow=flow,
+            times_laid=times_laid,
+        )
+        for along, x, y in found
+    ]
 
 
 def _seam_index(

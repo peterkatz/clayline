@@ -25,8 +25,17 @@ case "$APP_VARIANT" in
     APP_DISPLAY_NAME="Clayline Recovery"
     APP_BUNDLE_IDENTIFIER="com.clayline.recovery"
     ;;
+  preview)
+    # macOS will otherwise activate an open Weave Preview when asked to
+    # launch this build, even when it was opened by its full path.
+    APP_BASENAME="Clayline Mesh Preview"
+    APP_BUNDLE_NAME="ClaylineMeshPreview"
+    APP_DISPLAY_NAME="$APP_BASENAME"
+    APP_BUNDLE_IDENTIFIER="com.clayline.meshpreview"
+    ICON_SOURCE="$SWIFT_PACKAGE/Assets/WeavePreviewIcon.svg"
+    ;;
   *)
-    echo "package_app.sh: CLAYLINE_APP_VARIANT must be 'standard' or 'recovery'" >&2
+    echo "package_app.sh: CLAYLINE_APP_VARIANT must be 'standard', 'preview' or 'recovery'" >&2
     exit 1
     ;;
 esac
@@ -266,13 +275,19 @@ echo "[4/7] Assembling $APP_BASENAME.app"
   "$STAGED_APP/Contents/MacOS" \
   "$STAGED_APP/Contents/Resources/Legal"
 /usr/bin/install -m 644 "$INFO_PLIST" "$STAGED_APP/Contents/Info.plist"
-if [[ "$APP_VARIANT" == "recovery" ]]; then
+if [[ "$APP_VARIANT" != "standard" ]]; then
   /usr/bin/plutil -replace CFBundleIdentifier -string "$APP_BUNDLE_IDENTIFIER" \
     "$STAGED_APP/Contents/Info.plist"
   /usr/bin/plutil -replace CFBundleName -string "$APP_BUNDLE_NAME" \
     "$STAGED_APP/Contents/Info.plist"
   /usr/bin/plutil -replace CFBundleDisplayName -string "$APP_DISPLAY_NAME" \
     "$STAGED_APP/Contents/Info.plist"
+fi
+if [[ "$APP_VARIANT" == "preview" ]]; then
+  # Keep the UTI descriptions for Open and Save, without claiming any files in Finder.
+  for key in CFBundleDocumentTypes SUFeedURL SUPublicEDKey SUVerifyUpdateBeforeExtraction; do
+    /usr/bin/plutil -remove "$key" "$STAGED_APP/Contents/Info.plist"
+  done
 fi
 /usr/bin/install -m 755 "$SWIFT_BINARY" "$APP_EXECUTABLE"
 /usr/bin/ditto "$ENGINE_OUTPUT" "$HELPER_ROOT"

@@ -26,6 +26,7 @@ from numpy.typing import NDArray
 from clayline.models import Bounds, Point
 from clayline.wave import (
     evaluate_curve,
+    evaluate_wave,
     has_clay_track,
     has_wall_clay,
     layer_skip_scale,
@@ -33,6 +34,8 @@ from clayline.wave import (
     pattern_layer_is_active,
     printed_weaves,
     profile_amplitude_scale,
+    shapes_phase,
+    shortest_wavelength,
 )
 from clayline.weave_models import (
     FormWarningCode,
@@ -367,6 +370,67 @@ def coil_middle(index: int, layer_height: float) -> float:
     return (float(index) + 0.5) * layer_height
 
 
+def _cut_side(along: FloatArray, out: FloatArray, corner: int, frame: WallTileFrame) -> list[int]:
+    """Samples from a cut edge's corner down to the back, crossing the seam if needed."""
+
+    if along[0] != along[-1] or out[0] != out[-1]:
+        return []
+    count = len(along) - 1  # a loop repeats the seam
+    for direction in (-1, 1):
+        previous = corner
+        run = []
+        for _ in range(count):
+            i = (previous + direction) % count
+            # Only follow a steep descent within the coil at the edge.
+            # A slope in the relief never reaches the back.
+            if abs(along[i] - along[corner]) > frame.coil / 2.0:
+                break
+            if out[previous] - out[i] <= abs(along[i] - along[previous]):
+                break
+            run.append(i)
+            if out[i] <= frame.floor - frame.coil:
+                return run
+            previous = i
+    return []
+
+
+def _loop_face(
+    along: FloatArray, out: FloatArray, frame: WallTileFrame
+) -> tuple[FloatArray, float]:
+    """Each sample's share of the face movement and the face's least clearance."""
+
+    half = frame.coil / 2.0
+    # The back stays at least a coil behind the face's floor. Halfway
+    # between them separates the two except where they meet at the sides.
+    weight = np.where(out >= frame.floor - half, 1.0, 0.0)
+    turning = np.zeros(len(along), dtype=bool)
+    for edge in (float(along.min()), float(along.max())):
+        here = np.abs(along - edge) <= 1e-6
+        base = half
+        # Where a groove runs out of a cut tile, its last step can leave
+        # the back slightly short of the face. Only the corner then lies
+        # exactly at the end. Include the tilted side in the turn.
+        if out[here].min() >= frame.floor - half:
+            side = _cut_side(along, out, int(np.argmax(here)), frame)
+            if side:
+                here[side] = True
+                here[-1] = here[0]
+                base = float(out[side[-1]])
+        # The side turns back from the face. Taper its movement to zero
+        # at the back so the groove stays put.
+        turning |= here
+        reach = float(out[here].max()) - base
+        if reach > 1e-6:
+            weight[here] = np.clip((out[here] - base) / reach, 0.0, 1.0)
+        else:
+            weight[here] = 0.0
+    # The sample nearest a corner can fall just short of the face by up to
+    # one sample spacing. Read the clearance on the face alone.
+    on_face = (weight >= 1.0) & ~turning
+    room = float(out[on_face].min()) - frame.floor if on_face.any() else 0.0
+    return weight, room
+
+
 def _placed_face(
     ring: Ring,
     frame: WallTileFrame,
@@ -380,7 +444,6 @@ def _placed_face(
 
     along = ring.points[:, 0] - edge_x
     out = ring.points[:, 1] - wall_y
-    half = frame.coil / 2.0
     tolerance = 1e-6
     room = 0.0
     if frame.one_line:
@@ -402,19 +465,7 @@ def _placed_face(
                 share[here] = np.clip((out[here] - low) / reach, 0.0, 1.0) if reach > 0.0 else 0.0
         push = share[:, np.newaxis] * np.array((0.0, 1.0))
     else:
-        weight = np.where(out >= frame.floor - half, 1.0, 0.0)
-        turning = np.zeros(len(along), dtype=bool)
-        for edge in (float(along.min()), float(along.max())):
-            here = np.abs(along - edge) <= tolerance
-            turning |= here
-            reach = float(out[here].max()) - half
-            if reach > tolerance:
-                weight[here] = np.clip((out[here] - half) / reach, 0.0, 1.0)
-            else:
-                weight[here] = 0.0
-        # Read along the face alone, as _face reads it.
-        on_face = (weight >= 1.0) & ~turning
-        room = float(out[on_face].min()) - frame.floor if on_face.any() else 0.0
+        weight, room = _loop_face(along, out, frame)
         push = weight[:, np.newaxis] * np.array((0.0, 1.0))
     # Every layer is read at its coil's middle, as the picture of the wall
     # reads it, never at the plane it is sliced at, which is the layer's top:
@@ -459,31 +510,7 @@ def _face(
 ) -> WallFace:
     up = ring.points[:, 0] - edge_x
     out = ring.points[:, 1] - wall_y
-    half = frame.coil / 2.0
-    # The back never comes within a coil of the face's own floor, so halfway
-    # between them tells the two apart whatever the slicer's samples fall on.
-    weight = np.where(out >= frame.floor - half, 1.0, 0.0)
-    # The coil turns at the tile's bottom and top edges, each a straight run
-    # from the back to the face.  A sample there moves by its share of the way
-    # out, so the edge stays straight as the face's end moves.
-    tolerance = 1e-6
-    turning = np.zeros(len(up), dtype=bool)
-    for edge in (float(up.min()), float(up.max())):
-        here = np.abs(up - edge) <= tolerance
-        turning |= here
-        reach = float(out[here].max()) - half
-        if reach > tolerance:
-            weight[here] = np.clip((out[here] - half) / reach, 0.0, 1.0)
-        else:
-            weight[here] = 0.0
-    # The back's coil never comes nearer the face than the floor less a coil,
-    # so a face may come in as far as the floor and still lie beside it.  The
-    # room is read along the face alone: the coil's turn down each edge runs
-    # back to the wall by its nature, and the slicer's sample nearest a corner
-    # may sit on the edge up to a sample's spacing short of the face, which
-    # would read as that much less room than the tile has.
-    on_face = (weight >= 1.0) & ~turning
-    room = float(out[on_face].min()) - frame.floor if on_face.any() else 0.0
+    weight, room = _loop_face(up, out, frame)
     return WallFace(
         along_mm=frame.bottom + up,
         push=weight[:, np.newaxis] * np.array((0.0, 1.0)),
@@ -538,7 +565,7 @@ def pattern_swing(pattern: Pattern) -> tuple[float, float]:
     inward = outward = 0.0
     weaves = ((weave_one, pattern.settings.amplitude), *((e, e.settings.amplitude) for e in extras))
     for view, amplitude in weaves:
-        values = np.asarray(evaluate_curve(view.wave, phases), dtype=np.float64)
+        values = np.asarray(evaluate_wave(view, phases), dtype=np.float64)
         reach = amplitude * lift * _most(view.settings)
         outward += reach * max(0.0, float(values.max()))
         inward += reach * max(0.0, -float(values.min()))
@@ -617,6 +644,8 @@ class _SwingTerm:
     amplitude: float
     factor: tuple[float, float]
     curve: tuple[Any, ...] = ()
+    # The weave's Sharpness, read with its curve (clayline.wave.evaluate_wave).
+    sharp: float = 0.0
     nodes: Any = None
     values: Any = None
     alpha: float = 0.0
@@ -624,6 +653,114 @@ class _SwingTerm:
     gamma: float = 0.0
     share: tuple[float, float] = (0.0, 0.0)
     box: tuple[float, float, float, float] | None = None
+    # A leaned or stretched weave's own settings and the wall it is read on:
+    # its phase is then read point by point (_shaped_term_phase), not as the
+    # straight line alpha, beta and gamma make (requested 2026-12-10).
+    shaped: Any = None
+    wall: tuple[float, float, float] = (0.0, 0.0, 0.0)
+
+
+def _shaped_term_phase(term: _SwingTerm, up: Any, across: Any, *, lean: bool = True) -> Any:
+    """A leaned or stretched weave's phase at heights ``up`` and places ``across`` a wall.
+
+    As :func:`clayline.wave.shaped_phase` lays it on a wall tile: Stretch on
+    the height up the wall (turned by Rotate), Twist across it, Lean last.
+    """
+
+    from clayline.wave import lean_phase, stretch_turns
+
+    own = term.shaped
+    wall_w, wall_h, layer_mm = term.wall
+    up = np.asarray(up, dtype=np.float64)
+    across = np.asarray(across, dtype=np.float64)
+    if own.rotate_deg == 0.0:
+        height = up
+    else:
+        turn = math.radians(own.rotate_deg)
+        height = (
+            0.5 * wall_h
+            + (up - 0.5 * wall_h) * math.cos(turn)
+            - (across - 0.5 * wall_w) * math.sin(turn)
+        )
+    if own.stretch_mode is None:
+        run = height / own.wavelength
+    else:
+        run = (wall_h / own.wavelength) * stretch_turns(own, height / wall_h)
+    phase = run + _across_turn(own, across, wall_w, layer_mm)
+    return lean_phase(own, phase) if lean and own.wave_lean != 0.0 else phase
+
+
+def _across_turn(own: Any, across: Any, wall_w: float, layer_mm: float) -> Any:
+    """Twist's turn so far across a wall, with Twirl's (requested 2026-12-10),
+    which runs over the layers across the whole wall as a tile lays it."""
+
+    if own.twirl_mode is None:
+        return across * own.twist / layer_mm
+    from clayline.wave import twirl_turns
+
+    return across * own.twist / layer_mm + twirl_turns(own, across / layer_mm, wall_w / layer_mm)
+
+
+def _across_turn_span(own: Any, left: Any, width: float, wall_w: float, layer_mm: float) -> Any:
+    """The least and the most of :func:`_across_turn` over ``left`` to
+    ``left + width``: Twist's at the two sides, Twirl's at the two sides or
+    where a Cyclic Twirl turns back, added up, so never too narrow."""
+
+    twists = [(left + dx) * own.twist / layer_mm for dx in (0.0, width)]
+    start, end = np.minimum(*twists), np.maximum(*twists)
+    if own.twirl_mode is None:
+        return start, end
+    from clayline.wave import twirl_turns
+
+    layers = wall_w / layer_mm
+    a = np.asarray(left, dtype=np.float64) / layer_mm
+    b = a + width / layer_mm
+    ends = [np.asarray(twirl_turns(own, x, layers), dtype=np.float64) for x in (a, b)]
+    low, high = np.minimum(*ends), np.maximum(*ends)
+    if own.twirl_mode == "cyclic":
+        # Its turns come back to nothing every 1 / R of the way and are most
+        # half-way between.
+        steps = 2.0 * own.twirl_repeats / layers
+        first = np.ceil(np.maximum(a, 0.0) * steps)
+        last = np.floor(b * steps)
+        found = first <= last
+        both = found & (last > first)
+        even = both | (found & (first % 2.0 == 0.0))
+        odd = both | (found & (first % 2.0 == 1.0))
+        peak = layers * own.twirl_amount / (math.pi * own.twirl_repeats)
+        low = np.where(even, np.minimum(low, 0.0), low)
+        high = np.where(even, np.maximum(high, 0.0), high)
+        low = np.where(odd, np.minimum(low, peak), low)
+        high = np.where(odd, np.maximum(high, peak), high)
+    return start + low, end + high
+
+
+def _shaped_term_span(
+    term: _SwingTerm, left: Any, bottom: Any, width: float, height: float
+) -> tuple[Any, Any]:
+    """The least and the most phase a leaned or stretched weave reaches on each piece.
+
+    Stretch and Lean only ever move the phase forward, so the height up the
+    wall and its stretched run are least and most at the piece's corners, and
+    Twist's part at its two sides across; Lean keeps the order.
+    """
+
+    from clayline.wave import lean_phase
+
+    own = term.shaped
+    wall_w, _wall_h, layer_mm = term.wall
+    corners = [
+        _shaped_term_phase(term, bottom + dy, left + dx, lean=False)
+        - _across_turn(own, left + dx, wall_w, layer_mm)
+        for dx in (0.0, width)
+        for dy in (0.0, height)
+    ]
+    least, most = _across_turn_span(own, left, width, wall_w, layer_mm)
+    start = np.minimum.reduce(corners) + least
+    end = np.maximum.reduce(corners) + most
+    if own.wave_lean != 0.0:
+        start, end = lean_phase(own, start), lean_phase(own, end)
+    return start, end
 
 
 @dataclass(frozen=True)
@@ -688,6 +825,10 @@ def _swing_terms(
         )
         turn = math.radians(own.rotate_deg)
         wavelength = float(own.wavelength)
+        if shapes_phase(own):
+            # The straight-line form only sizes the measure's first pieces, so
+            # it is taken at the weave's shortest wave.
+            wavelength = shortest_wavelength(own)
         if own.rotate_deg == 0.0:
             alpha, beta, gamma = 1.0 / wavelength, own.twist / layer_mm, 0.0
         else:
@@ -703,11 +844,16 @@ def _swing_terms(
                 amplitude=float(own.amplitude),
                 factor=factor,
                 curve=tuple(curve),
+                sharp=float(own.wave_sharp),
                 nodes=np.array([point.u for point in curve], dtype=np.float64),
                 values=np.array([point.value for point in curve], dtype=np.float64),
                 alpha=alpha,
                 beta=beta,
                 gamma=gamma,
+                # Twirl's turn across the wall bends, so it is measured the
+                # way a leaned or stretched weave is (requested 2026-12-10).
+                shaped=own if shapes_phase(own) or own.twirl_mode is not None else None,
+                wall=(float(wall_w), float(wall_h), float(layer_mm)),
             )
         )
     for image in pattern.images:
@@ -754,10 +900,11 @@ def _curve_span(term: _SwingTerm, start: FloatArray, end: FloatArray) -> tuple[A
 
     The wave is a shape-keeping cubic through its points, so between two of
     them it never goes past either: the least and the most are at the two
-    ends or at a point between them.
+    ends or at a point between them.  Sharpened, each piece still keeps
+    inside its two ends (clayline.wave._curve), so the same holds.
     """
 
-    ends = np.asarray(evaluate_curve(term.curve, np.concatenate((start, end))))
+    ends = np.asarray(evaluate_curve(term.curve, np.concatenate((start, end)), sharp=term.sharp))
     low = np.minimum(ends[: len(start)], ends[len(start) :])
     high = np.maximum(ends[: len(start)], ends[len(start) :])
     for node, value in zip(term.nodes, term.values, strict=True):
@@ -795,7 +942,10 @@ def _piece_units(
 
     units = np.zeros((len(terms), len(left)), dtype=np.float64)
     for row, term in enumerate(terms):
-        if term.kind == "weaves":
+        if term.kind == "weaves" and term.shaped is not None:
+            low, high = _curve_span(term, *_shaped_term_span(term, left, bottom, width, height))
+            units[row] = _unit_bounds(term.factor, low, high, most=most)
+        elif term.kind == "weaves":
             middle = term.alpha * (bottom + 0.5 * height) + term.beta * (left + 0.5 * width)
             middle = middle + term.gamma
             reach = 0.5 * (abs(term.alpha) * height + abs(term.beta) * width)
@@ -821,8 +971,11 @@ def _point_units(
     units = np.zeros((len(terms), len(across)), dtype=np.float64)
     for row, term in enumerate(terms):
         if term.kind == "weaves":
-            phase = term.alpha * up + term.beta * across + term.gamma
-            wave = np.asarray(evaluate_curve(term.curve, phase), dtype=np.float64)
+            if term.shaped is not None:
+                phase = _shaped_term_phase(term, up, across)
+            else:
+                phase = term.alpha * up + term.beta * across + term.gamma
+            wave = np.asarray(evaluate_curve(term.curve, phase, sharp=term.sharp), dtype=np.float64)
             units[row] = _unit_bounds(term.factor, wave, wave, most=most)
         else:
             value = _times(term.factor, term.share)[1 if most else 0]
@@ -1199,6 +1352,7 @@ def wall_field(
     flow: bool = False,
     layer_index: Any = None,
     patterns: Any = None,
+    face_lifts: list[float] | None = None,
     cell_size: tuple[float, float] | None = None,
     cell_lefts: Any = None,
     cell_bottoms: Any = None,
@@ -1364,6 +1518,8 @@ def wall_field(
             moved[here, tile] = after.points[:, 1] - before
             if multiplier is not None:
                 multiplier[here, tile] = after.extrusion_multiplier
+    if face_lifts is not None:
+        moved += np.asarray(face_lifts)[None, :, None]
     return (moved, multiplier) if flow else moved
 
 

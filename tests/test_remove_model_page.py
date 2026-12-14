@@ -130,7 +130,7 @@ def _assert_empty(view: dict[str, Any]) -> None:
     assert view["remove"] is False
     assert view["empty"] is True
     assert view["active"] is False and view["error"] is False and view["loading"] is False
-    assert view["emptyTitle"] == "Load a base mesh"
+    assert view["emptyTitle"] == "Start with a form"
     assert view["busy"] is False
     assert view["warnings"] == "0"
     assert view["warningText"] == "No mesh or slice warnings."
@@ -149,7 +149,7 @@ def _assert_empty(view: dict[str, Any]) -> None:
     assert view["restoreLine"].startswith("A print file Clayline saved gives up its pattern here.")
     assert view["facts"] == "The model's size and any holes in it show once it loads."
     assert view["size"] is False
-    assert view["title"] == "No mesh staged"
+    assert view["title"] == "No form on the bed"
     assert view["sliceFacts"] == "Layers —"
     assert view["layers"] == "—"
     assert view["physical"] == "Slice the form to see how many waves fit each ring."

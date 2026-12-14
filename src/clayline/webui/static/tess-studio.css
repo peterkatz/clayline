@@ -1,0 +1,1638 @@
+/* The wall studio owns only the Tessellations workspace. The original
+   mode controls, pick surface, print form and inspector remain mounted. */
+.wall-studio {
+  --wash: #f2efe8;
+  --tint: #faeee5;
+  --muted: #6b685e;
+  --gutter: 20px;
+  --tools: clamp(310px, 24vw, 363px);
+  --report: clamp(286px, 22.3vw, 340px);
+  font: 14px/1.4 var(--studio-type);
+  font-variant-numeric: tabular-nums;
+}
+.wall-studio [hidden],
+.wall-studio .section-index,
+.wall-studio .tess-empty-illustration,
+.wall-studio .tess-section > .section-body > .palette-content > .section-copy,
+.wall-studio #tessShapeLabel,
+.wall-studio #tessProjectStatus,
+.wall-studio #tessPatternHost #weaveRailEditor,
+.wall-studio #tessPatternHost [data-weave-section="images"],
+.wall-studio .tess-inspection #tessRailSection .subheading,
+.wall-studio #wallPane-wall .tess-project-row {
+  display: none !important;
+}
+.wall-studio button {
+  font-family: inherit;
+  cursor: pointer;
+}
+.wall-studio button:disabled {
+  cursor: default;
+}
+.wall-studio button:focus-visible,
+.wall-studio summary:focus-visible,
+.wall-studio #tessWarningBadge:focus-visible {
+  outline: 2px solid var(--clay);
+  outline-offset: 2px;
+}
+.wall-studio .tess-rail .rail-heading {
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--line);
+  background: var(--paper);
+}
+#wallTasks {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  width: 100%;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 9px;
+  background: var(--wash);
+}
+#wallTasks button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  padding: 8px 0 6px;
+  border: 1px solid transparent;
+  color: var(--muted);
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 500;
+  background: none;
+}
+#wallTasks button:hover {
+  background: rgb(255 255 255/0.6);
+  color: var(--ink);
+}
+#wallTasks button[aria-selected="true"] {
+  color: var(--ink);
+  background: var(--paper);
+  box-shadow: 0 1px 3px #22120023;
+  font-weight: 600;
+}
+#wallTasks button[aria-selected="true"] svg {
+  color: var(--clay);
+}
+.wall-studio .rail-section {
+  display: block;
+  padding: 0;
+  margin: 0 var(--gutter);
+  border-bottom: 1px solid var(--line);
+}
+.wall-studio .rail-section .section-body {
+  padding: 17px 0 18px;
+}
+.wall-studio .rail-section .rail-section {
+  margin: 0;
+  border-bottom: 0;
+  border-top: 1px solid var(--line);
+}
+.wall-studio .rail-section .rail-section .section-body {
+  padding: 16px 0;
+}
+.wall-studio .rail-section .palette-toggle,
+.wall-studio .rail-section .palette-toggle strong {
+  font: 600 14px/1.4 var(--studio-type);
+  letter-spacing: -0.2px;
+}
+.wall-studio .palette-toggle::after {
+  font-size: 18px;
+  font-weight: 400;
+  color: var(--muted);
+}
+.wall-studio .palette-toggle:hover strong {
+  color: var(--clay);
+}
+.wall-studio .rail-section .palette-summary {
+  font: 400 12px/1.46 var(--studio-type);
+  margin-top: 4px;
+  color: var(--muted);
+  white-space: normal;
+}
+.wall-studio .palette-toggle[aria-expanded="true"] {
+  margin-bottom: 10px;
+}
+.wall-studio .wall-section-title {
+  font: 600 15px/1.35 var(--studio-type);
+  letter-spacing: -0.3px;
+  margin-bottom: 12px;
+}
+.wall-studio .wall-open:first-child .wall-section-title {
+  font: 500 26px/1.16 var(--studio-title);
+  letter-spacing: -0.7px;
+  margin: 2px 0 17px;
+}
+.wall-studio .field > span,
+.wall-studio .control-label {
+  font: 500 12.5px/1.4 var(--studio-type);
+  color: var(--ink);
+  text-transform: none;
+  letter-spacing: 0;
+}
+.wall-studio .control-label {
+  font-size: 14px;
+  font-weight: 600;
+  margin: 20px 0 8px;
+}
+.wall-studio .control-grid.two-up {
+  gap: 13px 11px;
+  align-items: end;
+}
+.wall-studio .field input:not([type="checkbox"], [type="range"], [type="radio"]),
+.wall-studio .tess-bar-row input,
+.wall-studio .field select {
+  font: 500 14px/1.4 var(--studio-type);
+  border-radius: 5px;
+  min-height: 33px;
+  padding: 6px 9px;
+  background: #fffefa;
+  color: var(--ink);
+}
+.wall-studio .field input:is([type="number"], [type="text"]):disabled {
+  background: var(--wash);
+  color: var(--muted);
+}
+.wall-studio .field-hint,
+.wall-studio .tess-inspection .field-hint,
+.wall-studio .field small,
+.wall-studio .switch-row small {
+  font: 400 12px/1.45 var(--studio-type);
+  letter-spacing: normal;
+  overflow-wrap: anywhere;
+}
+.wall-studio .field-hint {
+  margin: 8px 0 0;
+}
+.wall-studio .field-hint:empty {
+  display: none;
+}
+.wall-studio .secondary-button.compact-button,
+.wall-studio .switch-row strong {
+  font: 550 12.5px/1.35 var(--studio-type);
+  letter-spacing: 0;
+}
+.wall-studio .secondary-button.compact-button {
+  min-height: 31px;
+  border: 1px solid var(--line-strong);
+}
+.wall-studio .wall-link,
+.wall-studio .wall-action,
+.wall-studio .wall-accent {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  letter-spacing: 0;
+  font: 500 13px/1.35 var(--studio-type);
+  border-radius: 6px;
+  padding: 7px 10px;
+  background: var(--paper);
+  border: 1px solid var(--line-strong);
+  color: var(--ink);
+}
+.wall-studio .wall-action:hover:not(:disabled),
+.wall-studio .wall-link:hover:not(:disabled) {
+  background: #f3e8df;
+  color: var(--clay-dark);
+}
+.wall-studio .wall-link {
+  padding: 5px 2px;
+  color: var(--clay);
+  border: 0;
+  background: none;
+}
+.wall-studio .wall-accent,
+.wall-studio #tessSaveAllButton,
+.wall-studio #tessEmptyBlankButton {
+  background: var(--clay);
+  border: 1px solid var(--clay);
+  color: #fffefb;
+  box-shadow: none;
+}
+.wall-studio .wall-accent:hover:not(:disabled),
+.wall-studio #tessSaveAllButton:hover:not(:disabled),
+.wall-studio #tessEmptyBlankButton:hover:not(:disabled) {
+  background: var(--clay-dark);
+  border-color: var(--clay-dark);
+}
+.wall-studio #tessSaveAllButton:disabled {
+  background: #e8e4dc;
+  color: var(--muted);
+  border-color: transparent;
+}
+.wall-studio .wall-line,
+.wall-studio .wall-actions,
+.wall-studio .wall-pair {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.wall-studio .wall-actions {
+  flex-wrap: wrap;
+  justify-content: start;
+}
+.wall-studio .wall-pair button {
+  flex: 1;
+}
+.wall-studio .wall-action[aria-pressed="true"],
+.wall-studio .wall-action[aria-pressed="true"]:hover {
+  color: var(--clay-dark);
+  background: var(--tint);
+  border-color: #ce8362;
+}
+.wall-studio .tess-section .segmented[class*="tess-"] {
+  border: none;
+  background: transparent;
+  padding: 0;
+  gap: 6px;
+  overflow: visible;
+}
+.wall-studio .tess-section .segmented[class*="tess-"] label {
+  min-width: 0;
+}
+.wall-studio .tess-section .segmented[class*="tess-"] input + span {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  min-height: 34px;
+  padding: 6px 4px;
+  background: transparent;
+  font: 500 12px/1.25 var(--studio-type);
+  color: var(--ink);
+  letter-spacing: normal;
+  box-shadow: none;
+  white-space: normal;
+}
+.wall-studio .tess-section .segmented[class*="tess-"] input:not(:disabled) + span:hover {
+  background: #f6f0e8;
+  border-color: #d0b8a6;
+}
+.wall-studio .tess-section .segmented[class*="tess-"] input:checked + span {
+  color: var(--clay-dark);
+  background: var(--tint);
+  border-color: #d98667;
+}
+.wall-studio .tess-section .segmented[class*="tess-"] input:disabled + span {
+  opacity: 0.48;
+  cursor: default;
+}
+.wall-studio .tess-section .segmented[class*="tess-"] input:disabled:checked + span {
+  opacity: 0.75;
+}
+.wall-studio #tessShapeControl {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.wall-studio #tessShapeControl input + span {
+  padding: 9px 4px 8px;
+  flex-direction: column;
+  min-height: 72px;
+  gap: 7px;
+}
+.wall-studio #tessShapeControl .layout-art {
+  display: block;
+  width: min(89%, 65px);
+  height: auto;
+  aspect-ratio: 84 / 46;
+  overflow: hidden;
+  stroke: currentColor;
+  stroke-linejoin: round;
+  stroke-width: 1.65;
+  color: var(--muted);
+}
+.wall-studio #tessShapeControl input:checked + span .layout-art {
+  color: var(--clay);
+}
+.wall-studio #tessDesignControl,
+.wall-studio #tessOutlineControl {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.wall-studio #tessDesignControl input + span {
+  flex-wrap: wrap;
+  min-height: 52px;
+}
+.wall-studio #tessDesignControl .experimental-mark {
+  font-size: 9px;
+  margin: 0;
+}
+.wall-studio #tessWallReadout,
+.wall-studio #tessGridReadout {
+  font-weight: 500;
+  color: var(--ink);
+}
+#wallSizeBy {
+  margin: 19px 0 12px;
+  background: var(--wash);
+  padding: 3px;
+  border-radius: 8px;
+  gap: 3px;
+}
+#wallSizeBy .wall-action {
+  background: transparent;
+  border: none;
+  color: var(--muted);
+  font-size: 12.5px;
+  padding: 6px 3px;
+}
+#wallSizeBy .wall-action[aria-pressed="true"] {
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: 0 1px 3px #22120023;
+}
+#wallSizeBy .wall-action:disabled {
+  opacity: 0.5;
+}
+.wall-studio .wall-gap {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 34%;
+  align-items: center;
+}
+.wall-studio #wallMapLabels {
+  flex: none;
+  font-size: 11.5px;
+  padding: 4px 7px;
+}
+.wall-studio.hide-names #tessWallGrid .tess-tile-name {
+  display: none;
+}
+.wall-studio #tessGridReadout {
+  margin-top: 4px;
+}
+.wall-studio .tess-rail details summary,
+.wall-studio #wallRails summary {
+  cursor: pointer;
+  color: var(--clay);
+  font: 500 12.5px/1.4 var(--studio-type);
+  letter-spacing: normal;
+  text-transform: none;
+  padding: 5px 0;
+}
+.wall-studio #wallMeasure {
+  margin-top: 6px;
+}
+.wall-studio #tessTestBar {
+  background: var(--wash);
+  padding: 8px;
+  border-radius: 7px;
+}
+.wall-studio #tessOutlineLabel {
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+}
+#wallOutlineLink,
+#wallSizeLink {
+  margin-top: 8px;
+}
+#wallReset {
+  padding: 13px var(--gutter);
+}
+#wallReset #tessResetButton {
+  border: none;
+  color: var(--muted);
+  background: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  width: auto;
+  height: auto;
+  font-weight: 500;
+  padding: 5px 0;
+  font-size: 12px;
+}
+#wallReset #tessResetButton:hover {
+  color: var(--clay);
+}
+#wallReset svg {
+  width: 16px;
+  height: 16px;
+}
+#wallLayoutImpact,
+.wall-studio .tess-caution,
+#wallRestored,
+#wallConflict,
+#wallSupportsNote,
+#wallCheck {
+  border-radius: 7px;
+  border: 1px solid #e5c5b1;
+  padding: 11px 12px;
+  font-size: 12.5px;
+  line-height: 1.4;
+  margin: 10px 0;
+  background: #fbf0e5;
+  color: #733d26;
+}
+#wallLayoutImpact strong,
+#wallConflict strong {
+  font-size: 14px;
+  font-weight: 600;
+}
+#wallLayoutImpact dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 8px;
+  margin: 8px 0 6px;
+}
+#wallLayoutImpact dd {
+  margin: 0;
+  text-align: right;
+  font-weight: 550;
+}
+#wallLayoutImpact p,
+#wallConflict p,
+#wallSupportsNote p {
+  margin: 6px 0 10px;
+}
+#wallLayoutImpact button,
+#wallConflict button {
+  font-size: 12px;
+  padding: 6px 8px;
+  flex: 1;
+}
+#wallLayoutImpact button.wall-accent {
+  flex: auto;
+}
+#wallRestored,
+#wallSupportsNote {
+  background: var(--wash);
+  border-color: transparent;
+  color: var(--muted);
+}
+#wallRestored:empty {
+  display: none;
+}
+#wallConflict {
+  margin: 0 0 10px;
+}
+#wallCheck {
+  padding: 6px 10px;
+}
+#wallCheck button {
+  width: 100%;
+  text-align: left;
+  justify-content: flex-start;
+}
+#wallCheck button svg:last-child {
+  margin-left: auto;
+}
+.wall-studio .tess-slice-dock {
+  position: relative;
+  display: block;
+  border-top: 1px solid var(--line);
+  background: var(--paper);
+  padding: 14px var(--gutter) 16px;
+  max-height: 42vh;
+  overflow: auto;
+  box-shadow: none;
+}
+.wall-studio:not(.has-wall):not(.show-output) .tess-slice-dock {
+  display: none;
+}
+.wall-studio:not(.show-output) .tess-slice-dock > :not(#wallReview, #wallConflict, #tessClayReadout) {
+  display: none;
+}
+.wall-studio .tess-slice-dock #tessClayReadout {
+  margin: 6px 0 0;
+  padding: 0;
+  text-align: center;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+.wall-studio.show-output .tess-slice-dock #tessClayReadout {
+  text-align: left;
+  margin: 0 0 6px;
+}
+#wallReview .wall-line {
+  font-size: 13px;
+  padding-bottom: 10px;
+  gap: 5px;
+}
+#wallReview .wall-line span {
+  color: var(--muted);
+}
+#wallReview .wall-accent,
+.wall-studio #tessSaveAllButton {
+  width: 100%;
+  min-height: 37px;
+  font-size: 13px;
+  font-weight: 550;
+}
+.wall-studio #tessSaveAllButton {
+  margin-top: 9px;
+}
+.wall-studio #tessSaveFootnote {
+  margin: 7px 0 0;
+  font: 400 11.5px/1.42 var(--studio-type);
+}
+.wall-studio #tessFolder {
+  font-size: 12.5px;
+}
+#wallPrintInfo {
+  margin-bottom: 14px;
+}
+#wallPrintInfo strong {
+  font-size: 14px;
+}
+#wallPrintInfo p {
+  font-size: 12.5px;
+  color: var(--muted);
+  margin: 5px 0;
+}
+.wall-studio #tessPatternRow,
+.wall-studio #tessPrintFilesRow,
+.wall-studio #tessSupportsRow {
+  padding: 11px 12px;
+  border: none;
+  border-radius: 7px;
+  background: var(--wash);
+}
+#wallWeaveTitle {
+  margin: 16px 0 8px;
+}
+#wallWeaveList {
+  display: grid;
+  gap: 6px;
+}
+.wall-weave {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+}
+.wall-weave.is-chosen {
+  background: var(--tint);
+  border-color: #de9f82;
+}
+.wall-weave button {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 9px;
+  flex: 1;
+  text-align: left;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font-size: 12.5px;
+  border-radius: 6px;
+}
+.wall-weave button:hover {
+  background: #ede5db;
+  color: var(--clay-dark);
+}
+.wall-weave button svg {
+  color: var(--clay);
+  width: 52px;
+  flex-shrink: 0;
+}
+.wall-weave button.wall-pen {
+  flex: 0 0 30px;
+  margin-right: 5px;
+  padding: 7px;
+}
+.wall-weave button.wall-pen svg {
+  width: 16px;
+}
+.wall-weave button small {
+  display: block;
+  font-size: 11.5px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+#wallPlacement {
+  margin: 19px 0 11px;
+  font-size: 13px;
+}
+#wallPlacement .wall-pair {
+  margin: 9px 0;
+}
+#wallPlacement button {
+  font-size: 12px;
+}
+#wallPlaceInfo {
+  margin: 5px 0 2px;
+  color: var(--muted);
+  font-size: 12px;
+}
+#wallPlacement.paused #wallPlaceInfo {
+  color: var(--clay-dark);
+}
+#wallImageLine,
+#wallCopySurface {
+  padding: 0 0 13px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+#wallCopySurface button {
+  width: 100%;
+}
+#wallIndividual {
+  border-top: 1px solid var(--line);
+  padding: 12px 0;
+  margin-top: 14px;
+}
+#wallIndividual .wall-link {
+  width: 100%;
+  justify-content: space-between;
+}
+#wallIndividual .wall-link svg:last-child {
+  margin-left: auto;
+}
+#wallShow3D {
+  width: 100%;
+}
+#tessPatternHost .rail-section,
+.wall-studio .tess-printer-host .rail-section {
+  min-width: 0;
+}
+/* The center is always the live interactive wall or its editing surface. */
+.wall-studio .tess-preview-shell {
+  grid-template-rows: 61px minmax(0, 1fr) auto auto;
+  container-type: inline-size;
+  container-name: wall-center;
+}
+.wall-studio .tess-preview-toolbar {
+  min-width: 0;
+  display: flex;
+  gap: 12px;
+  padding: 0 16px;
+  background: #f7f5ef;
+  align-items: center;
+}
+.wall-studio .tess-preview-toolbar > div:not(.tess-view-tabs, .preview-actions) {
+  min-width: 0;
+  flex: 1;
+}
+.wall-studio .tess-preview-toolbar .eyebrow {
+  font-size: 9.5px;
+}
+.wall-studio .tess-preview-toolbar strong {
+  font: 550 13px/1.35 var(--studio-type);
+  margin-top: 2px;
+}
+.wall-studio #tessViewTabs {
+  height: 36px;
+  align-self: center;
+  display: flex;
+  flex: none;
+  background: #eae6de;
+  padding: 3px;
+  gap: 2px;
+  border-radius: 8px;
+}
+.wall-studio #tessViewTabs .tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 2px 10px;
+  font: 500 12.5px/1.3 var(--studio-type);
+  border-radius: 5px;
+  min-width: 0;
+  color: var(--muted);
+}
+.wall-studio #tessViewTabs .tab:hover {
+  color: var(--clay);
+}
+.wall-studio #tessViewTabs .tab::after {
+  display: none;
+}
+.wall-studio #tessViewTabs .is-active {
+  background: var(--paper);
+  box-shadow: 0 1px 4px #301e1026;
+  color: var(--ink);
+}
+.wall-studio #tessViewTabs .is-active svg {
+  color: var(--clay);
+}
+.wall-studio .tess-preview-toolbar .preview-actions {
+  flex: none;
+}
+.wall-studio #tessResponseState {
+  font: 500 11.5px/1.3 var(--studio-type);
+  letter-spacing: 0;
+  text-transform: none;
+  border: 0;
+  border-radius: 6px;
+  padding: 5px 9px;
+}
+.wall-studio .tess-preview-stage,
+.wall-studio #tess3dState {
+  background: radial-gradient(ellipse at 46% 36%, #f6f3ed, #e6e1d7 106%);
+}
+.wall-studio #tess3dViews {
+  display: flex;
+  gap: 3px;
+  right: 14px;
+  top: 14px;
+  padding: 3px;
+  background: rgba(252, 251, 248, 0.88);
+  border-radius: 8px;
+  border: 1px solid var(--line);
+}
+.wall-studio #tess3dViews button {
+  min-height: 27px;
+  font-size: 12px;
+  font-weight: 500;
+  padding: 5px 9px;
+  border: 0;
+  background: transparent;
+}
+.wall-studio #tess3dViews button:hover {
+  background: var(--wash);
+  color: var(--clay);
+}
+.wall-studio #tessWall {
+  border-radius: 2px;
+  box-shadow:
+    0 3px 6px #4c2d2026,
+    8px 16px 28px #40260d24;
+}
+.wall-studio .tess-preview-shell .preview-footer {
+  padding: 8px 15px;
+  min-height: 40px;
+  font: 400 11px/1.4 var(--studio-type);
+  letter-spacing: 0;
+  gap: 18px;
+  justify-content: space-between;
+}
+.wall-studio #tessPreviewTruth {
+  display: none;
+}
+#wallSourceInfo {
+  display: flex;
+  gap: 7px;
+  flex-direction: column-reverse;
+  min-width: 0;
+  overflow: hidden;
+}
+#wallSourceInfo #wallFileNotice {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  min-width: 0;
+  max-width: 100%;
+}
+#wallSourceInfo #wallFileNotice:empty {
+  display: none;
+}
+#wallControlsHint {
+  font-size: 12px;
+  color: var(--ink);
+}
+.wall-studio #tessWallCaption {
+  text-align: right;
+}
+.wall-studio #tessEmptyState {
+  max-width: 580px;
+  padding: 20px;
+}
+.wall-studio #tessEmptyState .empty-actions {
+  gap: 8px;
+  margin-top: 10px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+.wall-studio #tessEmptyState .empty-actions button {
+  min-height: 36px;
+  border-radius: 6px;
+}
+.wall-studio #tessEmptyState .empty-actions button:not(#tessEmptyBlankButton) {
+  background: var(--paper);
+  border: 1px solid var(--line-strong);
+}
+.wall-studio #tessEmptyState .empty-actions button:not(#tessEmptyBlankButton):hover {
+  color: var(--clay);
+  border-color: var(--clay);
+}
+.wall-studio #tessEmptyState h2 {
+  font-size: 32px;
+  margin-bottom: 4px;
+}
+.wall-studio #tessEmptyState p {
+  max-width: 335px;
+  margin: 5px auto 13px;
+  color: var(--muted);
+  font-size: 14px;
+}
+.wall-studio #wallStudy {
+  display: block;
+  width: clamp(200px, 63%, 320px);
+  max-width: 100%;
+  aspect-ratio: 2;
+  height: auto;
+  object-fit: cover;
+  margin: 0 auto 33px;
+  border-radius: 2px;
+  box-shadow:
+    1px 2px 0 #9e6645,
+    2px 4px 0 #80533b,
+    4px 10px 16px #301a0b30;
+}
+#wallIssueActions {
+  margin: 16px auto 0;
+  justify-content: center;
+}
+.wall-studio #tessErrorState {
+  max-height: 94%;
+  overflow: auto;
+}
+/* Report and tile selection share a single inspector. */
+.wall-studio:not(.inspector-collapsed) .tess-inspection {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 20px var(--gutter) 44px;
+}
+.wall-studio:not(.inspector-collapsed) .tess-inspection > * {
+  flex-shrink: 0;
+  min-width: 0;
+  order: 4;
+  margin: 0;
+}
+.wall-studio:not(.inspector-collapsed) .tess-inspection .inspector-heading {
+  order: 0;
+  align-items: center;
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 17px;
+}
+.wall-studio .inspector-heading .eyebrow {
+  margin-bottom: 4px;
+}
+.wall-studio #tessWarningBadge {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--clay-dark);
+  cursor: pointer;
+}
+.wall-studio #tessWarningBadge:hover {
+  box-shadow: 0 0 0 2px currentColor;
+}
+.wall-studio .tess-inspection #wallCheck {
+  order: 1;
+}
+.wall-studio #tessInspectorQuiet {
+  font-size: 13px;
+  color: var(--muted);
+  line-height: 1.52;
+}
+.wall-studio #tessInspectorQuiet strong {
+  color: var(--ink);
+  font-size: 14px;
+}
+.wall-studio #tessInspectorQuiet p {
+  margin: 8px 0 13px;
+}
+.wall-studio #tessReportSummary {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px 12px;
+  background: none;
+  border: none;
+  border-radius: 0;
+  padding: 0;
+}
+.wall-studio #tessReportSummary .metric {
+  border: none;
+  background: transparent;
+  min-height: 0;
+  padding: 0;
+  display: block;
+  min-width: 0;
+  color: var(--ink);
+}
+.wall-studio #tessReportSummary .metric span {
+  font: 400 12px/1.36 var(--studio-type);
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--muted);
+  white-space: normal;
+}
+.wall-studio #tessReportSummary .metric strong {
+  display: block;
+  margin: 4px 0 0;
+  font: 550 14px/1.35 var(--studio-type);
+  letter-spacing: -0.16px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.wall-studio #tessReportSummary .metric:nth-child(-n + 2) strong {
+  font-size: 22px;
+  letter-spacing: -0.5px;
+}
+.wall-studio #tessStatBack {
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.35;
+}
+#wallSummary {
+  border-block: 1px solid var(--line);
+  padding: 9px 0;
+}
+#wallSummary .wall-summary-row {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  gap: 8px;
+  justify-content: space-between;
+  font: 400 13px/1.3 var(--studio-type);
+  letter-spacing: normal;
+  border: 0;
+  padding: 7px 1px;
+  background: none;
+  text-align: left;
+  color: var(--muted);
+}
+#wallSummary .wall-summary-row strong {
+  font-weight: 500;
+  color: var(--ink);
+  text-align: right;
+  margin-left: auto;
+}
+#wallSummary .wall-summary-row:hover,
+#wallSummary .wall-summary-row:hover strong {
+  color: var(--clay);
+}
+#wallSummary .wall-summary-row svg {
+  flex-shrink: 0;
+}
+.wall-studio .tess-inspection #tessTileCard {
+  padding: 0;
+  border: none;
+  background: none;
+}
+.wall-studio:not(.tile-picked) #tessTileCard :is(.tess-tile-actions, #tessLeaveTileButton) {
+  display: none;
+}
+.wall-studio.tile-picked .tess-inspection #tessTileCard {
+  order: 2;
+  padding: 14px;
+  background: var(--wash);
+  border-radius: 8px;
+}
+.wall-studio.tile-picked .tess-inspection .inspector-heading h2 {
+  font-size: 22px;
+}
+.wall-studio .tess-inspection #tessTileName {
+  font: 600 15px/1.25 var(--studio-type);
+  letter-spacing: normal;
+  text-transform: none;
+}
+#wallOwnership {
+  font-size: 12px;
+  color: var(--clay-dark);
+  margin: 5px 0 10px;
+}
+.wall-studio .tess-tile-actions {
+  gap: 6px;
+  grid-template-columns: 1fr 1fr;
+}
+.wall-studio .tess-inspection .tess-tile-actions button {
+  font-size: 12px;
+  padding: 6px;
+}
+.wall-studio #tessTileCard button {
+  background: var(--paper);
+}
+.wall-studio #tessTileCard button:not(:disabled):hover {
+  background: var(--tint);
+  color: var(--clay-dark);
+}
+.wall-studio #tessTileCard #tessOpenTileButton {
+  background: var(--clay);
+  color: white;
+  border-color: var(--clay);
+}
+.wall-studio #tessTileCard #tessOpenTileButton:not(:disabled):hover {
+  background: var(--clay-dark);
+}
+.wall-studio .tess-inspection #tessWarningSection {
+  order: 3;
+}
+.wall-studio .tess-inspection #wallQuickFix {
+  order: 3;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 5px;
+  margin-top: -10px;
+}
+.wall-studio .tess-inspection #wallQuickFix button {
+  font-size: 12px;
+  padding: 3px 0;
+}
+.wall-studio #tessWarningSection h3 {
+  font: 600 14px/1.3 var(--studio-type);
+  letter-spacing: 0;
+  text-transform: none;
+}
+.wall-studio #tessWarningSection .subheading span {
+  font: 400 12px/1.3 var(--studio-type);
+  letter-spacing: normal;
+}
+.wall-studio #tessWarningList > * {
+  border-radius: 7px;
+  padding: 10px 11px;
+  border: 1px solid #e9d4bc;
+  background: #fbf2e8;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.wall-studio #tessWarningList :is(p, small) {
+  font-size: 12px;
+  line-height: 1.45;
+}
+.wall-studio #wallRails {
+  border-top: 1px solid var(--line);
+  padding-top: 9px;
+}
+.wall-studio #wallRails #tessRailSection {
+  border: none;
+  margin: 0;
+  padding-top: 0;
+}
+.wall-studio .tess-preview-toolbar #wallToolCollapse {
+  display: none;
+}
+@media (min-width: 761px) {
+  .preview-studio .workspace.wall-studio {
+    grid-template-columns: var(--tools) minmax(0, 1fr) var(--report);
+  }
+  .preview-studio .wall-studio.inspector-collapsed {
+    --report: 48px;
+  }
+}
+@media (max-width: 1260px) {
+  .wall-studio {
+    --tools: 302px;
+    --report: 270px;
+    --gutter: 16px;
+  }
+  .wall-studio .tess-section .segmented[class*="tess-"] input + span {
+    font-size: 11.5px;
+  }
+  .wall-studio #tessShapeControl input + span {
+    min-height: 62px;
+    padding: 7px 3px;
+  }
+  .wall-studio #tessShapeControl .layout-art {
+    width: min(92%, 56px);
+  }
+  .wall-studio #tessReportSummary .metric strong {
+    font-size: 13px;
+  }
+}
+@media (min-width: 761px) and (max-width: 1100px) {
+  .wall-studio {
+    --tools: 287px;
+    --report: 252px;
+    --gutter: 14px;
+  }
+  .wall-studio .tess-preview-toolbar #wallToolCollapse {
+    display: inline-flex;
+    padding: 5px;
+  }
+  .preview-studio .wall-studio.wall-drawer-closed {
+    --tools: 0px;
+  }
+  .wall-studio.wall-drawer-closed .tess-rail {
+    visibility: hidden;
+  }
+  .wall-studio #wallTasks button {
+    font-size: 11.5px;
+  }
+  .wall-studio #tessReportSummary .metric strong {
+    font-size: 12px;
+  }
+  .wall-studio .tess-inspection #wallQuickFix button {
+    font-size: 11px;
+  }
+  .wall-studio .tess-inspection .inspector-heading h2 {
+    font-size: 22px;
+  }
+}
+@container wall-center (max-width:690px) {
+  .wall-studio .tess-preview-toolbar {
+    gap: 8px;
+    padding-inline: 10px;
+  }
+  .wall-studio .tess-preview-toolbar .eyebrow {
+    display: none;
+  }
+  .wall-studio #tessViewTabs .tab {
+    padding: 3px 7px;
+  }
+  .wall-studio #tessWallCaption {
+    display: none;
+  }
+}
+@container wall-center (max-width:555px) {
+  .wall-studio .tess-preview-toolbar > div:not(.tess-view-tabs, .preview-actions) {
+    display: none;
+  }
+  .wall-studio #tessViewTabs {
+    margin-left: 0;
+  }
+  .wall-studio #tessViewTabs .tab {
+    font-size: 12px;
+  }
+  .wall-studio #tess3dViews {
+    top: 8px;
+    right: 8px;
+  }
+  .wall-studio #tessEmptyState .empty-actions {
+    flex-direction: column;
+  }
+  .wall-studio #tessEmptyState .empty-actions button {
+    width: min(100%, 205px);
+  }
+}
+@container wall-center (max-width:380px) {
+  .wall-studio #tessViewTabs svg {
+    display: none;
+  }
+  .wall-studio #tessResponseState {
+    padding: 3px;
+    font-size: 10px;
+  }
+  .wall-studio .tess-preview-toolbar {
+    gap: 4px;
+    padding-inline: 5px;
+  }
+}
+@media (max-width: 760px) {
+  .wall-studio .tess-rail .rail-heading {
+    position: sticky;
+    top: 0;
+    z-index: 3;
+  }
+  .wall-studio .tess-slice-dock {
+    max-height: none;
+  }
+  .wall-studio .tess-preview-shell {
+    min-height: 480px;
+  }
+  .wall-studio .tess-inspection {
+    margin-bottom: 10px;
+  }
+}
+
+.wall-studio .tess-section > .section-body > .palette-content {
+  display: grid;
+  gap: 8px;
+  margin-top: 6px;
+}
+.wall-studio .rail-section.wall-open .wall-section-title {
+  margin-bottom: 12px;
+}
+.wall-studio .tess-section > .section-body > .palette-content > .field-hint {
+  margin-top: 1px;
+}
+.wall-studio .tess-section > .section-body > .palette-content > .segmented {
+  margin: 4px 0;
+}
+.wall-studio .tess-section > .section-body > .palette-content > .control-label {
+  margin: 10px 0 0;
+}
+.wall-studio .tess-section > .section-body > .palette-content > #wallCountTitle {
+  margin: 10px 0 0;
+}
+.wall-studio #tessEmptyState {
+  margin: auto;
+  justify-self: center;
+}
+.wall-studio #tessEmptyState .empty-actions {
+  margin-inline: auto;
+}
+.wall-studio .tess-preview-shell .preview-footer {
+  flex-wrap: nowrap;
+  flex-direction: row;
+}
+.wall-studio .tess-preview-shell #tessWallCaption {
+  flex-shrink: 0;
+  max-width: 45%;
+}
+.wall-studio.solid-view #tessWallCaption,
+.wall-studio:not(.has-wall) #tessWallCaption,
+.wall-studio .tess-preview-shell #wallSourceInfo:has(#wallFileNotice:not(:empty)) #wallControlsHint,
+.wall-studio .tess-preview-shell #wallSourceInfo:has(#wallFileNotice:not(:empty)) + #tessWallCaption {
+  display: none;
+}
+.wall-studio #tessWallPicture,
+.wall-studio #tessWallPart,
+.wall-studio #tessOutlinePicture {
+  filter: url("#wallStoneware");
+}
+.wall-studio:not(.has-wall) .tess-preview-toolbar .preview-actions,
+.wall-studio:not(.has-wall) #tessViewTabs {
+  visibility: hidden;
+}
+.wall-studio:not(.has-wall) #tessReliefDepthField,
+.wall-studio:not(.has-wall) #tessReliefFacts,
+.wall-studio:not(.has-wall) #tessBlankButton,
+.wall-studio:not(.has-wall) #tessFileSummary {
+  display: none;
+}
+.wall-studio #tessWarningList strong {
+  font-size: 12px;
+}
+.wall-studio .tess-inspection #tessTileCard button.wall-link {
+  background: none;
+}
+.wall-studio .tess-inspection #tessTileCard button {
+  padding-inline: 6px;
+}
+.wall-studio #tessTileCard:has(#wallPicker:not([hidden])) #tessTileHint,
+.wall-studio.tile-picked #tessTileHint {
+  display: none;
+}
+.wall-studio #wallPicker {
+  margin-top: 7px;
+}
+.wall-studio #wallPicker .wall-link {
+  padding-left: 0 !important;
+}
+.wall-studio
+  #tessTileCard:has(#wallPicker:not([hidden])):not(:has(#wallOwnership:not([hidden])))
+  .subheading {
+  display: none;
+}
+.wall-studio #tessTileCard .tess-tile-actions {
+  grid-template-columns: 1.2fr 1fr;
+}
+.wall-studio .tess-rail #tessGridReadout {
+  font-weight: 500;
+  margin: 3px 0 0;
+}
+.wall-studio #wallIndividual {
+  margin-top: 4px;
+  padding: 9px 0 0;
+}
+.wall-studio #tessWeaveLayControl input + span,
+.wall-studio #tessImageLayControl input + span {
+  height: 100%;
+}
+
+.wall-studio .tess-rail .tess-whose {
+  width: max-content;
+  max-width: 100%;
+  margin: 1px 0 0;
+  padding: 0;
+  border: none;
+  letter-spacing: 0;
+  color: var(--muted);
+  font-size: 11.5px;
+  opacity: 1;
+}
+.wall-studio .tess-rail .tess-whose::first-letter {
+  text-transform: uppercase;
+}
+.wall-studio .tess-rail #tessPatternHost .palette-summary:not(:empty) {
+  margin-top: 0;
+}
+.wall-studio #tess3dView canvas {
+  background: transparent;
+}
+.wall-studio #tessViewTabs .tab {
+  border-bottom: 0;
+}
+.wall-studio #tessWallGrid .tess-tile-chosen {
+  fill: #ffdfb1;
+  stroke: #8a3416;
+  stroke-width: 2.25px;
+}
+.wall-studio #tessWallGrid .tess-tile-hover {
+  fill: #fff8ec;
+  fill-opacity: 0.18;
+}
+
+.wall-studio .tess-inspection #tessTileCard #wallClearTile {
+  background: transparent;
+  border: none;
+  color: var(--ink);
+  width: 26px;
+  min-height: 26px;
+  padding: 0;
+  flex: none;
+}
+.wall-studio .tess-inspection #tessTileCard #wallClearTile:hover {
+  background: var(--tint);
+}
+.wall-studio .tess-inspection #tessTileName {
+  flex-shrink: 0;
+}
+.wall-studio .tess-inspection #tessTilePlace {
+  min-width: 0;
+}
+
+/* Show the drawing tool and the effect of each new outline separately. */
+.wall-studio .tess-outline-state {
+  grid-template-rows: auto auto auto minmax(0, 1fr);
+  gap: 10px;
+}
+.wall-studio .tess-outline-tools {
+  gap: 7px;
+}
+.wall-studio .tess-shape-strip {
+  width: 100%;
+  gap: 8px;
+}
+.wall-studio .tess-shape-tools,
+.wall-studio #tessOutlineCut {
+  display: flex;
+  align-items: stretch;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: #fbfaf7cc;
+  gap: 2px;
+  padding: 3px;
+  min-width: 0;
+  max-width: 100%;
+}
+.wall-studio .tess-shape-tools button,
+.wall-studio #tessOutlineCut span {
+  font: 500 12px/1.25 var(--studio-type);
+  color: var(--muted);
+  min-height: 29px;
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  justify-content: center;
+  padding: 5px 9px;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  box-shadow: none;
+}
+.wall-studio .tess-shape-tools button:hover,
+.wall-studio #tessOutlineCut input:not(:disabled) + span:hover {
+  color: var(--clay-dark);
+  background: var(--tint);
+}
+.wall-studio .tess-shape-tools [aria-pressed="true"],
+.wall-studio #tessOutlineCut input:checked + span {
+  background: var(--paper);
+  box-shadow: 0 1px 4px #34180624;
+  color: var(--clay);
+  font-weight: 600;
+}
+.wall-studio #tessOutlineCut label {
+  flex: none;
+}
+.wall-studio #tessOutlineCut input:disabled + span {
+  opacity: 0.55;
+}
+#wallOpenings {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  align-items: center;
+}
+.wall-studio .tess-outline-hint,
+.wall-studio .tess-outline-smooth {
+  font: 400 12px/1.45 var(--studio-type);
+  color: var(--muted);
+}
+.wall-studio .tess-preview-stage .secondary-button.compact-button {
+  background: var(--paper);
+  font-weight: 500;
+}
+.wall-studio .tess-preview-stage .secondary-button.compact-button:hover:not(:disabled) {
+  color: var(--clay);
+}
+.wall-studio .tess-shape-field {
+  font-size: 11.5px;
+}
+.wall-studio .tess-shape-field input {
+  border-radius: 6px;
+  font-size: 12.5px;
+  background: var(--paper);
+}
+.wall-studio .tess-shape-menu {
+  border-radius: 8px;
+  background: var(--paper);
+  padding: 5px;
+}
+.wall-studio .tess-shape-menu button {
+  font-size: 12.5px;
+  border-radius: 5px;
+}
+.wall-studio .tess-shape-menu button:hover:not(:disabled) {
+  background: var(--tint);
+  color: var(--clay-dark);
+}
+.wall-studio.placing #tessWallCaption {
+  display: none;
+}
+.wall-studio.placing #tessWallState {
+  padding-bottom: 58px;
+}
+.wall-studio #wallSizeBy {
+  margin: 13px 0 0;
+}
+.wall-studio .tess-section #wallSizeBy + .control-grid {
+  margin-top: 10px;
+}
+.wall-studio .tess-rail .wall-gap > span {
+  margin-bottom: 0;
+}
+.wall-studio .tess-inspection #tessTileCard .subheading {
+  gap: 6px;
+}
+@container wall-center (max-width:665px) {
+  .wall-studio .tess-shape-tools button {
+    flex-direction: column;
+    padding: 4px 8px;
+    gap: 2px;
+  }
+  .wall-studio .tess-shape-tools button span {
+    font-size: 11px;
+  }
+  .wall-studio #tessOutlineCut span {
+    padding: 4px 7px;
+  }
+  .wall-studio .tess-outline-state {
+    padding: 10px;
+    gap: 7px;
+  }
+  .wall-studio .tess-outline-hint {
+    font-size: 11.5px;
+  }
+  .wall-studio #tessWallTools {
+    left: 10px;
+    right: 10px;
+  }
+  .wall-studio #tessOutlineCut svg {
+    display: none;
+  }
+}
+@container wall-center (max-width:405px) {
+  .wall-studio .tess-shape-tools button {
+    padding: 4px;
+  }
+  .wall-studio .tess-shape-tools {
+    flex-wrap: wrap;
+  }
+  .wall-studio .tess-shape-field input {
+    width: 52px;
+  }
+  .wall-studio #wallControlsHint {
+    font-size: 11px;
+  }
+}
+@container wall-center (max-width:320px) {
+  .wall-studio .tess-shape-tools button span {
+    display: none;
+  }
+  .wall-studio .tess-shape-tools button {
+    padding: 3px 6px;
+  }
+}
+.wall-studio .tess-shape-tray:has(.tess-shape-field:not([hidden])) {
+  padding: 6px;
+  gap: 6px;
+  border-radius: 8px;
+  background: var(--wash);
+}
+.wall-studio .tess-shape-tray .compact-field {
+  font: 500 11.5px var(--studio-type);
+  color: var(--muted);
+}
+.wall-studio .tess-shape-tray .compact-field input {
+  font: 500 13px var(--studio-type);
+  color: var(--ink);
+  padding: 4px 6px;
+}
+.wall-studio .tess-wall-says {
+  background: var(--wash);
+  border-radius: 6px;
+  padding: 4px 8px;
+  bottom: 6px;
+}
+.wall-studio #tessPlaceChips {
+  margin: 11px 0;
+  gap: 6px;
+}
+.wall-studio #tessPlaceChips button {
+  font: 500 12px/1.25 var(--studio-type);
+  padding: 6px 8px;
+  border-radius: 5px;
+}
+.wall-studio #tessPlaceChips button.is-active {
+  background: var(--tint);
+  border-color: #d98667;
+  color: var(--clay-dark);
+}
+.wall-studio #tessPlaceChips #tessAddPlace {
+  color: var(--clay);
+  border-color: transparent;
+}
+.wall-studio #tessPlaceChips #tessAddPlace::before {
+  content: "+ ";
+}
+.wall-studio #tessWallView #tessWallGrid .tess-tile-name {
+  paint-order: stroke fill;
+}
+.wall-studio #tessWallTools .tess-shape-menu {
+  z-index: 9;
+}
+@container wall-center (max-width:520px) {
+  .wall-studio.placing #tessWallState {
+    padding-bottom: 84px;
+  }
+  .wall-studio .tess-shape-tray .compact-field {
+    display: grid;
+    gap: 2px;
+  }
+  .wall-studio .tess-shape-tray .compact-field input {
+    width: 58px;
+  }
+  .wall-studio #tessWallTools {
+    top: 5px;
+  }
+}
+
+/* The shared panels remain mounted for wall placement and project files. */
+.wall-studio #tessPatternHost {
+  display: flex;
+  flex-direction: column;
+}
+.wall-studio #tessPatternHost .weave-strip button,
+.wall-studio #tessPatternHost .preset-row > button {
+  font: 500 12px/1.3 var(--studio-type);
+  min-height: 30px;
+  padding: 6px 9px;
+  border-radius: 6px;
+}
+.wall-studio #tessPatternHost .weave-strip :is(#weaveAddImage, #weaveAddWeave) {
+  color: var(--clay);
+}
+.wall-studio #tessPatternHost .tess-lay-control {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+  background: none;
+  border: none;
+  padding: 0;
+}
+.wall-studio #tessPatternHost .tess-lay-control label {
+  min-width: 0;
+}
+.wall-studio #tessPatternHost .tess-lay-control input + span {
+  border-radius: 6px;
+  border: 1px solid var(--line-strong);
+  font: 500 12px/1.3 var(--studio-type);
+  padding: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  white-space: normal;
+}
+.wall-studio #tessPatternHost .tess-lay-control input:checked + span {
+  background: var(--tint);
+  color: var(--clay-dark);
+  border-color: #d98667;
+}
+.wall-studio .image-current-source {
+  padding: 9px;
+  background: var(--wash);
+  border: none;
+  border-radius: 7px;
+}
+.wall-studio #weaveImageCurrentThumbnail {
+  border-radius: 4px;
+}
+.wall-studio #tessPatternHost .images-panel .image-source-label {
+  font: 600 13px var(--studio-type);
+  color: var(--ink);
+  text-transform: none;
+  letter-spacing: normal;
+}
+.wall-studio .pattern-file-row,
+.wall-studio .image-source-actions {
+  gap: 7px;
+}
+.wall-studio #wallTryHex {
+  margin: 10px auto 0;
+}
+.wall-studio #tessEmptyState {
+  overflow: auto;
+  max-height: 100%;
+}
+.wall-studio #tessEmptyState .wall-link {
+  width: max-content;
+  max-width: 100%;
+}

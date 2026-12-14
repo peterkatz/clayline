@@ -346,6 +346,7 @@
   }
 
   function detach() {
+    S.dragHandle = null;
     stopPlaying();
     clearPulse({ silent: true });
     if (S.resizeObserver) {
@@ -582,6 +583,9 @@
   function render3d() {
     if (!S.surface) return;
     const surface = S.surface;
+    // Use the original shader for every inspection gesture, even before
+    // the handle moves and through the last fractional segment.
+    surface.setInspecting?.(Boolean(isActive() || S.dragHandle || (S.fracMove === S.hi && S.frac < 1)));
     if (!isActive()) {
       setBaseGhost(false);
       surface.setOverlay({ extrude: { count: 0 }, tail: { count: 0 }, travel: { count: 0 }, nozzle: null });
@@ -1312,6 +1316,7 @@
       S.hi = Math.max(start, S.lo);
     }
     S.playing = true;
+    scheduleRender();
     S.playAccumulator = 0;
     if (S.fracMove === S.hi && S.frac < 1 && S.hi > 0) {
       S.playAccumulator = S.frac * Math.max(S.cum[S.hi] - S.cum[S.hi - 1], 0.05);
@@ -1496,6 +1501,7 @@
       applyDrag(handle, pos);
     }
     S.dragHandle = handle;
+    scheduleRender();
     dom.track.setPointerCapture(event.pointerId);
   }
 
@@ -1518,6 +1524,7 @@
   function endTrackDrag(event) {
     if (!S.dragHandle) return;
     S.dragHandle = null;
+    scheduleRender();
     if (dom.track.hasPointerCapture(event.pointerId)) {
       dom.track.releasePointerCapture(event.pointerId);
     }

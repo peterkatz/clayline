@@ -1,81 +1,320 @@
-"""Capture the user-guide screenshots from a running Clayline studio.
+"""Capture public guide illustrations from a running Clayline studio.
 
-Start the studio first (``make ui`` or the clayline-ui launch configuration on
-port 8765), then run::
-
-    python tools/guide_screenshots.py [http://localhost:8765]
-
-Images land in guide/images/ and are referenced by the guide pages. Nothing
-here touches the printer; it drives the studio the way a person would: load a
-gallery design, slice it, look at both previews, then load the synthetic
-tumbler in Weave mode and slice that.
+Start Clayline with "clayline ui --no-browser". In a second terminal, run
+"python tools/guide_screenshots.py [URL]" with Playwright and Chromium
+installed. Each example uses a fresh browser context, gallery artwork and
+Shape Maker. Use --demo with ffmpeg installed to refresh the tour after
+the captures. No project files or printer are required.
 """
 
 from __future__ import annotations
 
-import sys
+import argparse
+import os
+import shutil
+import subprocess
+import tempfile
 from pathlib import Path
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import Page, sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "guide" / "images"
-SVG = ROOT / "examples" / "gallery" / "celtic-shield-knot.svg"
-OBJ = ROOT / "examples" / "weave" / "pete-job.obj"
-BASE = sys.argv[1] if len(sys.argv) > 1 else "http://localhost:8765"
+API = "window.claylineWeaveMode.surface"
+WALL = "window.claylineTessellations"
 
 
-def wait_text_gone(page, text: str, timeout: int = 120_000) -> None:
+def shot(page: Page, name: str, wait: int = 650) -> None:
+    page.mouse.move(1, 1)
+    page.wait_for_timeout(wait)
+    path = OUT / f"{name}.png"
+    page.screenshot(path=path, animations="disabled", caret="hide")
+    print(f"{path.name}  {path.stat().st_size // 1024} KB", flush=True)
+
+
+def draw(page: Page) -> None:
+    page.locator("#tilesModeButton").click()
+    shot(page, "tiles-empty")
+    drawing(page, "petal-flower", "petal-flower")
+
+
+def drawing(page: Page, name: str, output: str) -> None:
+    svg = ROOT / "examples" / "gallery" / f"{name}.svg"
+    page.set_input_files("#fileInput", svg)
+    page.wait_for_selector("#sliceButton:enabled")
+    page.click('[data-draw-surface="draw"]')
+    shot(page, f"{output}-loaded")
+    page.click("#sliceButton")
+    page.wait_for_selector("#downloadButton:enabled", timeout=120_000)
+    shot(page, f"{output}-sliced")
+    page.click("#toolpathTab")
+    page.wait_for_timeout(1100)
+    page.locator(".frame-piece:visible").first.click()
+    shot(page, f"{output}-3d", 1200)
+
+
+def number(page: Page, selector: str, value: float) -> None:
+    field = page.locator(selector)
+    field.fill(str(value))
+    field.press("Enter")
+
+
+def wait_editor(page: Page) -> None:
+    page.wait_for_timeout(600)
     page.wait_for_function(
-        "t => !document.body.innerText.includes(t)", arg=text, timeout=timeout
+        f"() => !!{API}.model().trace && !{API}.model().busy && "
+        "document.querySelector('#weaveEditor').shadowRoot.querySelector('#progress').hidden",
+        timeout=120_000,
     )
 
 
+def make(page: Page, outline: str, profile: str, twist: int = 0, capture: bool = False) -> None:
+    page.click("#weaveModeButton")
+    if capture:
+        shot(page, "weave-empty")
+    page.click("#weaveShapeMaker")
+    page.click(f'#shapeMaker [data-outline="{outline}"]')
+    page.click(f'#shapeMaker [data-profile="{profile}"]')
+    if twist:
+        number(page, '#shapeMaker [data-number="twist"]', twist)
+    if capture:
+        shot(page, "shape-maker")
+    page.click('#shapeMaker [data-action="done"]')
+    page.wait_for_function(f"() => !!{API}.model().mesh && !{API}.model().busy", timeout=90000)
+
+
+def slice_form(page: Page) -> None:
+    page.evaluate(f"() => {API}.slice()")
+    page.wait_for_function(
+        f"() => !!{API}.model().trace && !{API}.model().busy && "
+        "document.querySelector('#weaveResponseState').textContent.includes('Ready to print')",
+        timeout=120_000,
+    )
+
+
+def frame(page: Page) -> None:
+    page.locator("#weaveWorkspace .frame-piece").click()
+    page.wait_for_timeout(700)
+
+
+def edit(page: Page, **fields: object) -> None:
+    page.evaluate(f"(fields) => {API}.edit([{{fields}}])", fields)
+
+
+def image(page: Page, catalogue_id: str) -> None:
+    page.evaluate(f"id => {API}.images.choose(id, true)", catalogue_id)
+
+
+def shape(page: Page) -> None:
+    make(page, "Star", "Vase", 48, capture=True)
+    frame(page)
+    shot(page, "weave-loaded")
+    edit(page, shape="sine", amplitude=1.10, twist=-0.018, wavelength=26, hold_wave_count=True)
+    slice_form(page)
+    frame(page)
+    shot(page, "woven-vase", 1200)
+    page.click("#weaveEditorButton")
+    page.click('[data-a="panel:rhythm"]')
+    page.locator("#skip").check()
+    number(page, "#layers-start", 4)
+    number(page, "#layers-on", 13)
+    number(page, "#layers-off", 0)
+    number(page, "#layers-fadeIn", 5)
+    number(page, "#layers-fadeOut", 7)
+    page.wait_for_function(
+        f"() => !{API}.model().busy && {API}.patterns().entries[0].settings.layer_skip_off === 0"
+    )
+    wait_editor(page)
+    shot(page, "edit-weaves-skip", 2200)
+
+
+def cone(page: Page) -> None:
+    make(page, "Circle", "Cone")
+    page.click("#weaveShapeMaker")
+    page.click('#shapeMaker [data-top="closed"]')
+    shot(page, "shape-maker-cone")
+    page.click('#shapeMaker [data-action="done"]')
+    page.wait_for_function(f"() => !!{API}.model().mesh && !{API}.model().busy", timeout=90000)
+    slice_form(page)
+    frame(page)
+    shot(page, "closed-cone", 1200)
+
+
+def images(page: Page) -> None:
+    make(page, "Flower", "Vase", 15)
+    image(page, "51-hex-truchet")
+    page.evaluate(
+        f"() => {API}.images.edit({{amplitude:0.85, pattern_size_mm:45, rotation_deg:17}})"
+    )
+    slice_form(page)
+    frame(page)
+    shot(page, "clayline-images-vase", 1200)
+    page.click("#imageEditorButton")
+    page.click('[data-a="panel:flow"]')
+    page.click('[data-a="track:ridge-boost"]')
+    wait_editor(page)
+    page.wait_for_selector(".flowScale", timeout=60_000)
+    shot(page, "edit-images-flow", 1400)
+    page.click("#artBrowse")
+    page.click('[data-image-gallery-filter="paisley"]')
+    shot(page, "clayline-image-gallery", 1200)
+
+
+def settled(page: Page) -> None:
+    page.wait_for_timeout(700)
+    page.wait_for_function(
+        f"() => {WALL}.state().plan?.ok && !{WALL}.surface.read().busy",
+        timeout=120_000,
+    )
+    page.wait_for_timeout(1000)
+
+
+def blank(page: Page) -> None:
+    page.click("#tessellationsModeButton")
+    page.click("#tessEmptyBlankButton")
+    settled(page)
+
+
+def wall(page: Page) -> None:
+    blank(page)
+    page.get_by_role("radio", name="Oval", exact=True).check()
+    settled(page)
+    image(page, "97-swallow-flight")
+    page.evaluate(f"() => {API}.images.edit({{amplitude:1.5}})")
+    page.evaluate(f"() => {API}.images.fitWall()")
+    settled(page)
+    shot(page, "tessellations-wall", 1000)
+    page.click("#imageEditorButton")
+    page.wait_for_selector('[data-a="across"]')
+    page.wait_for_timeout(1400)
+    page.wait_for_selector("#weaveEditor #progress", state="hidden", timeout=90000)
+    shot(page, "tessellations-wall-image", 1100)
+
+
+def tile(page: Page) -> None:
+    blank(page)
+    canvas = page.get_by_role("tabpanel", name="3D").locator("canvas:visible").first
+    bounds = canvas.bounding_box()
+    assert bounds
+    page.mouse.click(bounds["x"] + bounds["width"] * 0.60, bounds["y"] + bounds["height"] * 0.5)
+    page.click("#tessOpenTileButton")
+    page.wait_for_function(
+        f"() => {API}.model().tile && !!{API}.model().mesh && !{API}.model().busy", timeout=90000
+    )
+    edit(page, shape="sine", amplitude=1.45, flow_lobes=1.25)
+    image(page, "01-slipstream")
+    slice_form(page)
+    frame(page)
+    shot(page, "tessellations-tile-sliced", 1250)
+    page.click("#tessellationsModeButton")
+    settled(page)
+    shot(page, "tessellations-one-tile", 1100)
+
+
+def pattern(page: Page) -> None:
+    blank(page)
+    edit(page, shape="sine", amplitude=1.9, wavelength=28, twist=0.024)
+    settled(page)
+    page.click("#weaveEditorButton")
+    page.click('[data-a="repeat"]')
+    settled(page)
+    page.wait_for_selector("#weaveEditor #progress", state="hidden", timeout=120_000)
+    shot(page, "tessellations-blank-weave", 1200)
+
+
+def gallery(page: Page) -> None:
+    page.click("#tilesModeButton")
+    drawing(page, "celtic-shield-knot", "tiles")
+    page.click("#weaveModeButton")
+    page.set_input_files("#weaveFileInput", ROOT / "examples" / "weave" / "pete-job.obj")
+    page.wait_for_selector("#weaveSettleButton:enabled")
+    edit(page, shape="sine", amplitude=1.0, twist=0.025, wavelength=25, hold_wave_count=True)
+    slice_form(page)
+    frame(page)
+    shot(page, "weave-sliced")
+
+
+def demo() -> None:
+    """Assemble the site and README tour from the actual editor captures."""
+    frames = (
+        "shape-maker",
+        "edit-weaves-skip",
+        "woven-vase",
+        "edit-images-flow",
+        "tessellations-blank-weave",
+        "tessellations-one-tile",
+        "petal-flower-loaded",
+        "petal-flower-3d",
+    )
+    with tempfile.TemporaryDirectory() as temp:
+        for i, name in enumerate(frames):
+            shutil.copyfile(OUT / f"{name}.png", Path(temp) / f"{i}.png")
+        gif = Path(temp) / "clayline-demo.gif"
+        subprocess.run(
+            [
+                "ffmpeg",
+                "-loglevel",
+                "error",
+                "-framerate",
+                "1/3",
+                "-i",
+                str(Path(temp) / "%d.png"),
+                "-filter_complex",
+                "scale=1184:-1:flags=lanczos,split[colors][frames];"
+                "[colors]palettegen=reserve_transparent=0[p];"
+                "[frames][p]paletteuse=dither=bayer:bayer_scale=4:diff_mode=rectangle",
+                "-loop",
+                "0",
+                "-final_delay",
+                "300",
+                str(gif),
+            ],
+            check=True,
+        )
+        for folder in ("guide", "docs"):
+            shutil.copyfile(gif, ROOT / folder / "assets" / gif.name)
+
+
+EXAMPLES = {
+    "draw": draw,
+    "shape": shape,
+    "cone": cone,
+    "images": images,
+    "wall": wall,
+    "tile": tile,
+    "pattern": pattern,
+    "gallery": gallery,
+}
+
+
 def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("url", nargs="?", default="http://127.0.0.1:8765")
+    parser.add_argument("--only", nargs="+", choices=tuple(EXAMPLES), default=tuple(EXAMPLES))
+    parser.add_argument("--demo", action="store_true", help="Build the README and site GIFs")
+    args = parser.parse_args()
     OUT.mkdir(parents=True, exist_ok=True)
     with sync_playwright() as p:
-        browser = p.chromium.launch()
-        # bypass_csp: the studio forbids eval, which wait_for_function needs.
-        context = browser.new_context(
-            viewport={"width": 1440, "height": 900}, device_scale_factor=2, bypass_csp=True
+        browser = p.chromium.launch(
+            executable_path=os.environ.get("CLAYLINE_CHROMIUM"),
+            args=["--enable-unsafe-swiftshader"],
         )
-        page = context.new_page()
-        page.goto(BASE)
-        page.wait_for_selector("#fileInput", state="attached")
-        page.wait_for_timeout(800)
-        page.screenshot(path=OUT / "tiles-empty.png")
-
-        page.set_input_files("#fileInput", str(SVG))
-        page.wait_for_function("!document.getElementById('sliceButton').disabled", timeout=60_000)
-        page.wait_for_timeout(800)
-        page.screenshot(path=OUT / "tiles-loaded.png")
-
-        page.click("#sliceButton")
-        wait_text_gone(page, "Slice to see the numbers.")
-        page.wait_for_timeout(1500)
-        page.screenshot(path=OUT / "tiles-sliced.png")
-
-        page.click("#toolpathTab")
-        page.wait_for_timeout(2500)
-        page.screenshot(path=OUT / "tiles-3d.png")
-
-        page.click("#weaveModeButton")
-        page.wait_for_timeout(800)
-        page.screenshot(path=OUT / "weave-empty.png")
-        page.set_input_files("#weaveFileInput", str(OBJ))
-        page.wait_for_function("!document.getElementById('weaveSettleButton').disabled", timeout=60_000)
-        page.wait_for_timeout(800)
-        page.screenshot(path=OUT / "weave-loaded.png")
-
-        page.click("#weaveSettleButton")
-        wait_text_gone(page, "Slice the form to see the numbers.")
-        page.wait_for_timeout(2500)
-        page.click("#weaveFitButton")  # frame the form instead of the whole bed
-        page.wait_for_timeout(1500)
-        page.screenshot(path=OUT / "weave-sliced.png")
+        for key in args.only:
+            print(f"Capturing {key}", flush=True)
+            context = browser.new_context(
+                viewport={"width": 1480, "height": 960}, device_scale_factor=1.5, bypass_csp=True
+            )
+            page = context.new_page()
+            page.on("pageerror", lambda exc: print(f"Page error {exc}", flush=True))
+            try:
+                page.goto(args.url, wait_until="load")
+                page.wait_for_selector("#studioOpen")
+                EXAMPLES[key](page)
+            finally:
+                context.close()
         browser.close()
-    for name in sorted(OUT.glob("*.png")):
-        print(f"{name.relative_to(ROOT)}  {name.stat().st_size // 1024} KB")
+    if args.demo:
+        demo()
 
 
 if __name__ == "__main__":

@@ -438,6 +438,7 @@ def _as_mesh_form_facade(form: MeshForm) -> MeshFormFacade:
         warnings=form.warnings,
         source_sha256=form.source_sha256,
         face_bodies=form.face_bodies,
+        shape_maker_tip=form.shape_maker_tip,
     )
 
 

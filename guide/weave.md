@@ -2,9 +2,9 @@
 
 # Mesh Mode {#mesh-mode}
 
-Shape a vessel from a 3D model, with wave patterns and image relief in its wall. Switch to **Mesh Mode** at the top of the window. Up to three Weaves and three Images work together on the same exterior; each keeps its own depth, clay flow and layer settings.
+Choose **Mesh Mode** at the top of the window. On the empty bed, choose **Shape Maker** to make your own vessel, **Open model** to bring in a 3D file, or **Open project** to pick up where you left off. You can combine up to three Weaves and three Images on the same wall.
 
-![Mesh Mode after slicing a vase with a sawtooth weave twisting up its wall: the form in the middle, Before you print on the right](images/tentacles-vase-sliced.png)
+![A Shape Maker star vase with twelve spiraling ridges, sliced into 99 layers](images/woven-vase.png)
 
 ## What Mesh Mode does
 
@@ -30,25 +30,29 @@ Clayline cuts the model into horizontal rings, one per layer, then builds a nozz
 
 Once the form is sliced, changing a Weave or Image rebuilds the final path in front of you. Choose discrete layers or a continuously rising Vase path, then a hollow, solid or ribbed interior as the form allows.
 
-![The Images controls and fitted relief on a tapered, lobed vase](images/clayline-images-vase.png)
+![Hex Truchet relief wrapped around a flower vase](images/clayline-images-vase.png)
 
-This toolpath preview uses Hex Truchet on a tapered, lobed form. A requested
-40 mm Pattern size fits to 39.58 × 39.58 mm at the widest ring; the requested
-17° rotation fits to 15.9°. The inline readout reports what the path uses.
+To try this example, select **Flower** and **Vase** in Shape Maker, then turn
+**Twist** to 15°. Choose **Edit Images → Browse images** and search for
+**51 Hex Truchet**. Use **Repeat**, a **Pattern size** of 45 mm, **Rotate**
+at 17° and **Depth** at 0.85 mm. Slice the form and click **Frame piece** to
+look closely at the relief.
 
 ## Using the controls
 
-Click a numbered section header to open or close its accordion. Form starts open;
-Weaves and Images can stay open together. Closing a section keeps every setting
-and effect active. Open panels are remembered locally for each mode, outside your
-project and Undo history. **Clay flow** and **Layer rhythm** group secondary effect
-settings. Slice and preview remain available with every section closed.
+Click a numbered heading to open or close a section. **Form** starts open.
+Closing a section keeps every effect active. Clayline remembers which sections
+you leave open in each mode, separately from your project and Undo history.
+
+The **Weaves** and **Images** sections summarize the surface. Choose
+[Edit Weaves… or Edit Images…](#surface-editors) in either the toolbar or
+the matching section to change it. Each editor keeps the form in view while
+you adjust the pattern, clay flow and layer settings.
 
 The number beside a settings slider is editable: click or tab to it, type a
 precise value, and press Enter or leave the field to apply it. Escape cancels an
 unfinished edit. Invalid values show the allowed range and keep the last valid
-setting. One completed edit takes one Undo. Dimensions use your chosen mm/in unit;
-Twist is typed in cycles with degrees alongside.
+setting. One completed edit takes one Undo. Choose **mm** or **in** in the toolbar for lengths.
 
 ## The workflow, top to bottom
 
@@ -65,7 +69,41 @@ Twist is typed in cycles with degrees alongside.
 
 ### 02 Form
 
-Drop a mesh file on the box: STL, OBJ, PLY, or 3MF, in millimetres. The same box also takes a saved project, a saved pattern, or a print file; what each brings back is below.
+#### Shape Maker
+
+Choose **Shape Maker** beside **Open project**. Start with the cylinder. Pull the middle dot out to give it a belly, pull the next dot in to narrow the neck, then widen the rim a little. Drag the green arrow up to make the vase taller.
+
+![Shape Maker with a five-point star footprint, a vase wall and 48 degrees of twist](images/shape-maker.png)
+
+- **Footprint** is the shape you see from above. Try **Star** with **Cylinder**, then switch the wall to **Cone** or **Sphere**. Each wall choice replaces the profile and sets a starting height for the current diameter. Both the cone and sphere have a flat base and a rim.
+- **Twist** turns the footprint as you go up the vessel. Try **48°** with **Star** and **Vase** to make the example above. Use **Top** to check the opening.
+- **Shape the wall** lets you position each dot by hand or type its diameter and distance from the base. Click between dots to add one, or use **+ Point** to split the longest section. Select a dot and use the arrow keys for small changes. The base and rim stay at the ends.
+- **Diameter** resizes the entire footprint. It measures the circle around the widest part. For a star or polygon, the width and depth on the bed can both be smaller.
+
+**Done** places the form on the bed. **Cancel** discards the draft.
+The model can look solid before slicing. Choose **Slice form** to see the
+wall, opening and floor as the nozzle will lay them down.
+
+#### Open or close a cone
+
+**Cone** starts with an opening. Choose **Closed top** to bring the wall to
+a point. Switching back to **Open top** restores the rim. This works with
+the other footprints too, including a star.
+
+![Shape Maker with the Closed top option selected for a circular cone](images/shape-maker-cone.png)
+
+The source model comes to a sharp point. The last printable turn of clay
+has a width, so the tip rounds off sooner. Clayline eases the texture near
+the point and reports the closing height in **Before you print**. On this
+120 mm cone the final turn closes the tip at 112.5 mm with a 5 mm coil.
+
+![Sliced cone with the finishing height shown under Before you print](images/closed-cone.png)
+
+Choose **Edit in Shape Maker** to change the original form. Your placement, Weaves and Images stay with it. Slice again to see the result. **Undo** in Mesh Mode takes back the whole edit. **Save project** keeps the dots editable when you reopen the piece.
+
+#### Open and place a model
+
+Drop an STL, OBJ, PLY or 3MF file in millimetres on the box. The same box also takes a saved project, a saved pattern or a print file.
 
 **Lay flat…**, beside the model's name, sets any surface of the form on the bed. Press it and the print path steps aside. Turn the view until you can see the surface, and rest the pointer on it: the connected flat area lights up. Click to lay it down, or press Esc to leave everything as it was. The form keeps its size, and Undo puts it back. Clicking the top turns the form over, because that is what you asked for.
 
@@ -79,7 +117,7 @@ Click the form in the preview to move, turn or resize it: drag the form to slide
 
 **Up axis**, under **Advanced**, says which way is up in the file. Rhino exports are usually Y up. If the sliced rings look like a tangled contour map instead of stacked walls, flip this.
 
-![A tumbler loaded and placed, before slicing](images/weave-loaded.png)
+![The star vase placed in Mesh Mode before slicing](images/weave-loaded.png)
 
 The Form box also takes print files. One Clayline saved brings back every setting of that job, and with no model loaded, the form too: Clayline makes it from the print file's printed surface, pattern and all, at the size and angle it printed, so Scale reads 1 and nothing is turned, and switches every weave off so the pattern isn't laid on twice. That form holds only the layers that printed, so to change its size or layer height, work from the original model: the button under the form's name swaps it in, placed as it printed, with the weaves back on. A print made with Stack pieces, one whose form splits or joins up the way, and often one woven in vase mode give no form; for those, the middle of the window names the model the print file was sliced from, with a button to choose it. One from another slicer is read move by move: each layer's outer wall becomes a ring, the rings become a surface, and that surface loads like any model, at the file's own layer height and with the pattern set plain, because the file's texture is already in it. Fill lines, extra perimeters and a skirt are left out and counted, and the Form section says what was assumed.
 
@@ -89,25 +127,92 @@ The Form box also takes print files. One Clayline saved brings back every settin
 
 **Layer seam** chooses where each layer starts. **Chained** follows the nearest seam from layer to layer; **Scatter** spreads the starts around the form; **Pinned** holds them at one angle you set.
 
-### 04 Pattern {#04-pattern}
+### Editing surfaces {#surface-editors}
 
-**Weave 1**, at the top of the section, is the pattern you shape below. **Add weave** lays another weave over it with its own shape, amplitude, wavelength, twist, extrusion track, wave depth, Clay along the wall, skip layers and fades, so a long slow wave can carry a fine one; a wall takes up to three. Click a weave's name and the controls below show that weave. **Use this weave** leaves a weave out of the print but keeps its settings, so you can compare the wall with it and without it. Weaves 2 and 3 have **Remove**; Weave 1 can only be switched off. The Pattern preview shows every weave together. Each ring holds a whole number of every weave's waves, so on a taper a long weave's count steps where the form narrows, and with more than one weave the line under Wavelength names those layers. Each weave has its own **Keep the same number of waves**, off until you switch it on: it stacks that weave's ridges up a taper instead of stepping, and its waves sit closer together where the form narrows.
+In **Mesh Mode**, create your form in **Shape Maker** or open a model or
+project. Slice the form to see your changes in clay. The toolbar and the
+**Weaves** and **Images** sections on the left open the same two editors.
 
-**Invert wave** exchanges ridges and grooves in the same position. **Reverse wave** reads each repeat backwards around the wall; the nozzle keeps its direction. Each action changes only the selected Weave and takes one Undo. Named Ridge/Trough boosts follow their named feature, while a hand-drawn clay track stays where you put it.
+- **Edit Weaves…** opens the **Wave** tab. Choose a starting point or draw
+  a wave, then set its depth, spacing and shift. Use **Textures from prints**
+  to start with a pattern traced from a print.
+  In **Edit shape & points**, **Wave skew** narrows the middle of each wave
+  below 0% and its ends above 0%. Set it to 0% to see the shape as drawn.
+- **Edit Images…** opens the **Image** tab. Choose a starting point, browse
+  the catalogue or upload a picture. Pick **Place once** for a single motif
+  or **Repeat** for a wrap. **Artwork** shows the depth map. For a repeat,
+  **Show joins** puts the copies side by side. **Form** shows all active
+  images and weaves together.
 
-The wave editor shows one wave, with a faded repeat either side so you can see how its ends meet round the wall. Drag a point to reshape the wave, click empty space to add a point, right-click a point to remove it.
+**Ripple** makes three shallow bands up the vessel. At the center of each
+band the ridges are 85% shallower, about 0.35 mm deep at the preset depth
+of 2.35 mm. This changes the print path. In **Wave → Vary depth**, use
+**Shallow bands** to change the number, lower **Depth reduction** for
+subtler bands, or choose **Off** for even depth.
 
-**Presets** give you a starting wave: Flat, Sine, Triangle, Saw, Rounded, Pulse, or Noise, with **New noise** dealing a fresh random variation of the noise.
+![Hex Truchet on the flower vase with Ridge boost and the combined flow scale](images/edit-images-flow.png)
 
-**Textures** give the weave you are on a wave traced from a real print, for shapes the presets can't draw. **Rib** stacks crests that drift slowly around the wall. **Spiral** leans each ring's crests on the one below so the texture climbs in a continuous twist. **Edge** gives a crisp crest with a soft back. **Edge Boost** swells that crest on the form's lobes and settles it in the coves. On Weave 1 a texture sets the whole wall as it always has, vase mode, the level rim and Weave 1's Clay along the wall included; on Weave 2 or 3 it brings only the wave, with its amplitude, wavelength, twist, extrusion track and wave depth, and the wall and that weave's Clay along the wall stay as they were. Either way the other weaves stay, and your flow, speed, and nozzle stay yours.
+Select a layer on the left before changing it. The eye hides that layer
+without losing its settings. **Add image** starts a new layer when you
+choose a picture. To keep an image's placement and change its artwork,
+select it and pick a new picture or use **From file…**.
 
-| Setting | What it does |
+Both windows keep **Clay flow** and **Skip & fade** beside the preview.
+In **Clay flow**, drag a point up for more clay or down for less. **Flat**
+keeps the track even. **Ridge boost** adds clay at the crests and **Trough
+boost** adds it in the grooves. **Phase** moves the boost around the repeat.
+**Flow on lobes** and **Flow in coves** adjust it where the form bulges or
+curves inward.
+
+After slicing, **Shade by flow** shows how the combined flow varies along
+the path. Lighter clay means more flow and darker clay means less. The scale
+under the form shows the lowest and highest multipliers. Toggle the shading
+to compare it with the ordinary clay view. The shading does not change the file.
+
+In **Skip & fade**, turn on **Skip layers** and try **4 on · 1 off**. The
+strip reads from bottom to top. Plain layers still print as the selected
+effect pauses. The next patterned layer picks up at the correct position.
+
+Set **Pattern off** to **0** for a continuous pattern. **Start plain** and
+**End plain** still leave a margin. Fades run once at the ends of that
+continuous stretch. In the example, the first four layers are plain and
+the remaining 95 carry the weave.
+
+![Skip and fade for a star vase with Pattern off at zero and 95 patterned layers](images/edit-weaves-skip.png)
+
+**Done** returns to your project. **Undo** and **Redo** work inside the editor
+and back in Mesh Mode. **Unwrapped** shows the weave laid flat in the editor.
+Use **Save project** to keep the form, weaves and images together.
+
+### 04 Weaves {#04-pattern}
+
+Choose **Edit Weaves…** and select a weave on the left. **Add weave** adds
+another independent pattern. Try a slow spiral on the first weave and a
+shallow, staggered wave on the second. Use the eye beside each weave to
+compare them separately and together.
+
+In **Wave → Edit shape & points**, pick a shape or move points to draw your
+own repeat. **Square**, **Scallop**, **Steps** and **Double** join the
+original shapes. **Invert** swaps peaks and valleys. **Reverse** reads the
+repeat backwards. **Sharpness** changes how smoothly points connect.
+**Wave skew** adjusts where the curve narrows. Return it to 0% to see the
+shape as drawn.
+
+| Wave setting | What to look for |
 |---|---|
-| **Amplitude** | How far the wall moves in and out from the original form, in millimetres. |
-| **Wavelength** | Crest-to-crest spacing in millimetres. Auto makes it 3.5 coils. Each closed ring rounds to a whole number of waves so the seam closes; the line under it says how many fit the widest ring. **Keep the same number of waves**, just above that line, keeps that count all the way up each part of the form. |
-| **Twist** | How many wave cycles the pattern turns between one layer and the next. |
-| **Ribs · 0**, **Stagger · 0.5**, **Spiral · +0.1** | Three presets for Twist: crests stacked into ribs, staggered like bricks, or turned gradually into a rising spiral. |
-| **Rotate** | Turns the whole weave on the pot, in degrees: at 0 the ridges stand upright, at 90 they lie level round the pot, and a positive turn leans their tops to the left as you face the pot. The waves stay a wavelength apart across the ridges, so fewer fit round each layer, always a whole number so the seam closes. Twist leans the ridges too, but keeps the count round each layer and packs the ridges closer together. |
+| **Depth** | How far the wall moves in and out. Start small on tight curves. |
+| **Vary depth** | Make ridges shallower and deeper over the height or around a layer. |
+| **Follow the form** | Adjust depth independently on outward lobes and inward coves. |
+| **Spacing** | Distance between repeats. **Auto** follows the coil width. |
+| **Vary spacing** | Stretch or compress parts of the repeat sequence around each layer. |
+| **Keep wave count through tapers** | Preserve each ridge through a narrow neck by letting the waves squeeze closer. |
+| **Base layer shift** | Leave ridges aligned, turn them into a spiral or stagger adjacent layers. A full cycle moves one repeat. |
+| **Curve the ridges** | Vary the shift up the form so the ridges bend or sway. |
+| **Rotate pattern** | Turn the entire pattern on the surface. |
+
+To match the first picture, make the star vase above and choose **Sine**.
+Use **Depth** of 1.1 mm, **Spacing** of 26 mm and **Base layer shift** of
+−0.018 cycles. Turn on **Keep wave count through tapers**.
 
 <figure class="cl-photo cl-photo--tall" markdown>
 
@@ -116,17 +221,9 @@ The wave editor shows one wave, with a faded repeat either side so you can see h
 <figcaption>A long, slow wave spiralling up a bottle, with a fine staggered wave underneath it.</figcaption>
 </figure>
 
-**Pattern preview** shows the pot's wall unrolled flat like a fabric swatch, several layers side by side, so you can see ribs lining up, crests staggering, or the pattern drifting where the wave count changes on a taper. **Expand** opens it large.
-
-**Wave depth** follows the form's own curvature: it makes the wave shallower or deeper on outward lobes and in inward coves. **Clay along the wall**, below it, pushes less or more clay on lobes and in coves, and works even with a flat wave. Each weave has its own, like its wave depth: the sliders show the Clay along the wall of the weave you are on and change only that weave. Every weave's follows the form's own lobes and coves, not its wave, and scales that weave's own extrusion track, and the weaves' add up, so on a Flat track the same setting adds the same clay whichever weave it is on. A texture chosen on Weave 1 sets Weave 1's back to even along with the rest of the wall. It counts as part of its weave's clay, so it pauses on that weave's plain layers when the weave skips layers. A weave switched off, Weave 1 included, leaves its Clay along the wall out of the print with the rest of it.
-
-**Extrusion track** varies how much clay flows around each wave. Flat keeps it even. **Ridge boost** swells the crests; **Trough boost** swells the valleys so they round into soft beads instead of creases. **Phase** shifts where the swell lands.
-
-**Skip layers** leaves the weave you are on off some layers without restarting it, the other effects carrying on: a number of plain layers to start, then how many layers the pattern is on and off, then plain layers to end. **Fade in** and **Fade out**, just below those controls, soften the relief and clay changes at each active run's ends. With Skip layers off, they fade the start and end of the wall. Zero gives an immediate switch.
-
-Three buttons sit near the end of the section. **Save pattern** writes every Weave and Image to a file, including uploaded artwork, extrusion curves, skips and fades, along with this section's other settings except Pattern smoothness. **Load pattern** brings one back onto whatever form is on the table, replacing the Weaves and Images you had; Undo brings yours back. The form, its size and its settings stay as they are. **Restore pattern from G-code…** pulls the saved pattern out of a print file Clayline wrote: only the pattern comes across, not the model, the size, the layers, or the range. Dropping a print file Clayline saved on the box under 02 Form instead brings back every setting of that job, and with no model loaded, the form too when Clayline can make it.
-
-**Pattern smoothness**, under **Advanced**, sets how finely the line follows the wave. Auto keeps it at half the coil width. Finer means smoother waves and heavier files. Changing it means slicing the form again.
+**Unwrapped** shows the pattern on a flat swatch at the widest layer.
+Use **Form** to see the same design on the actual curves of your piece.
+**Show plain** temporarily hides the surface effects for comparison.
 
 ### 05 Images
 
@@ -143,15 +240,13 @@ a grayscale or color image. Middle gray preserves the original wall, lighter ton
 inward. Transparent areas leave both the wall and clay flow unchanged. Catalogue
 relief uses the original 16-bit maps; the small previews are for browsing.
 
-Click **Add image** to create an Image, then choose **Browse images…** for the
-thumbnail gallery or **Upload image…** for your own artwork. The gallery shows
-each design's number and name; search either, or use **Paisleys** to see that
-set together. Choosing a design, from the gallery or by upload, turns that Image on, and
-keeps its placement, depth, clay flow, and other settings. Click an Image tab to edit it. **Use this Image** switches
-its contribution off while keeping its settings; **Remove** takes it out, and
-Undo brings it back. Three Images can sit alongside the three Weaves.
+In **Edit Images…**, choose a starting picture or **Browse images…**.
+Search by name or number, or pick **Paisleys** to see that family together.
+**Add image** lets you layer another picture. Choose a different picture
+with a layer selected to replace its artwork and keep its settings.
+Use the eye to hide it, **Remove** to delete it or **Undo** to bring it back.
 
-**Upload image…** takes a PNG, JPEG, TIFF, WebP, BMP, HEIC or Photoshop file, up
+**From file…** takes a PNG, JPEG, TIFF, WebP, BMP, HEIC or Photoshop file, up
 to 17 MB and 16 million pixels. From a Photoshop file Clayline reads the flattened
 picture, so save it with **Maximize Compatibility** on. A 16-bit Photoshop file
 won't open; save it at 8 bits per channel, or as a TIFF, which keeps a grayscale
@@ -159,45 +254,31 @@ image's full 16 bits.
 
 ![The Image gallery showing thumbnail previews, names, search, and the Paisleys filter](images/clayline-image-gallery.png)
 
-**Repeat around** defaults new Images to **Pattern size · Keep proportions**.
-Pattern size is the target width of one copy at the widest reference ring.
-Clayline chooses a whole number of copies and preserves the artwork’s proportions;
-the readout shows the fitted width × height, copies, angle and reference ring.
-For example, a 50 mm square on a 240 mm wall fits as five 48 × 48 mm copies.
-Bigger sizes produce fewer, larger copies in steps. Narrower parts of a form
-compress the wrap, while the same count continues all the way around.
+**Repeat → Fit to size** keeps the picture’s proportions. **Pattern size**
+sets the target width of one copy at the widest ring. Clayline fits a whole
+number around the form. A 50 mm square on a 240 mm wall fits as five
+48 × 48 mm copies. Through a narrow neck, the same copies squeeze closer.
 
-Choose **Set repeats & height** when you want to stretch artwork deliberately.
-**Copies around** sets the count, and **Repeat height along wall** changes only
-the vertical dimension. Existing projects and patterns open in this mode, keeping
-their original appearance. Switching sizing modes starts from the current fit.
-**Amplitude** controls relief depth independently of the artwork’s size.
+Choose **Set copies** to control **Copies around** and **Repeat height**
+separately. Older projects keep their existing proportions and dimensions.
+**Depth** changes the relief independently of the artwork’s size.
 
-Rotate or move either repeat style; Clayline fits it to close after one lap.
-The artwork stays attached to the original exterior when the print start changes
-to Scatter or Pinned. Before a form is measured, the requested size is kept and
-the fitted dimensions appear after slicing.
+Use **Around**, **Up** and **Rotate** under **Position** to move the
+artwork. The wrap stays attached to the original exterior when the seam moves.
 
-**Place once** lays a single stencil against the wall. Width and height are in
-millimeters measured along the surface; **Keep image proportions when resizing**
-holds their proportions as you resize. **Scale (%)** grows or shrinks the stencil
-about its middle, **Rotate** turns it, and **Skew** leans it sideways, its top
-sliding one way and its bottom the other. Move its center around the piece or up the profile, including
-across the wrap. Flip either axis, invert the relief, or add an edge feather to
-bring a stamp gently back to the wall. Very wide stamps follow the nearest side
-of the wall, so inspect their footprint on narrow necks.
+**Place once** puts a single motif on the wall. With **Keep proportions**
+on, changing **Width** also changes the height. Turn it off to set both
+dimensions. **Scale both** resizes the picture around its center. Try **Skew**
+to slant the design and **Edge feather** to soften its border.
+Inspect the result on narrow necks, where a wide image can wrap out of view.
 
-An upload keeps the Image's Repeat around or Place once choice. To repeat artwork
-with different opposite edges, choose **Blend edges** and inspect the repeated
-preview. This changes only the
-sampled repeat; your original upload is kept in saved patterns and projects.
+Use **Flip left/right**, **Flip up/down** or **Invert** to change the relief.
+If an uploaded picture has a visible seam, turn on **Blend edges** and check
+it with **Artwork → Show joins**. Your project retains the original upload.
 
-Each Image has its own **Wave depth**, **Clay along the wall**, **Extrusion track**,
-and **Skip layers**, with the same depth, lobe/cove and clay controls as a Weave.
-Ridge boost follows the raised tones; Trough boost follows the recessed tones. Invert swaps them. Phase moves the clay track along the wall while
-the relief stays in place. Images and Weaves add their effects on the original
-exterior, so adjusting one does not stretch another. Vase mode reads the image
-at the nozzle's continuously rising position.
+Each image has its own **Clay flow** and **Skip & fade** tabs. Changing a
+weave leaves the image registered to the original surface. In Vase mode
+Clayline samples it at the continuously rising height of the nozzle.
 
 **Fade in** and **Fade out**, beside Skip layers on both Images and Weaves, are
 measured in layers. They ease that effect's relief and clay changes together at
@@ -240,7 +321,7 @@ After slicing, the counts of layers, rings, and samples appear at the top of thi
 
 ### Slice form
 
-Cuts the model into rings. After that, the pattern controls play against the real rings live, and the button reads **Sliced**: the final path rebuilds on its own as you edit.
+**Slice form** cuts the model into rings. After that the final path rebuilds as you edit your weaves and images.
 
 ### Saving your project
 
@@ -254,4 +335,6 @@ The preview header says which model is loaded, how many layers it sliced into, a
 
 **Before you print** lists layers, waves, strokes, travels, print time, clay volume, wet weight, and finished height, and any warnings on the final path. The note at the top is worth taking to heart: ceramic printers and clay vary from one print to the next, so some trial and error is normal. Watch every print and adjust speed and flow as needed.
 
-**Download G-code** saves the exact file shown. Two buttons sit above the preview: one colours the path by how much clay flows at each point, when the pattern varies the flow, and one opens the file's text beside the picture, synced to the scrubber, if you want to see what a move looks like as a line of the file.
+**Download G-code** saves the exact file shown. Above the preview, use
+the droplet to see variations in clay flow, **Frame piece** to zoom to the
+form or the file view to follow the text of the print file as you scrub.

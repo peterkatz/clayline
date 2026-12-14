@@ -19,7 +19,7 @@ struct ClaylineWebView: NSViewRepresentable {
         )
     }
 
-    func makeNSView(context: Context) -> WKWebView {
+    func makeNSView(context: Context) -> NSView {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
@@ -33,12 +33,13 @@ struct ClaylineWebView: NSViewRepresentable {
         webView.allowsMagnification = true
         webView.isInspectable = false
         context.coordinator.begin(in: webView)
-        return webView
+        return WeaveStudioHost(webView)
     }
 
-    func updateNSView(_ webView: WKWebView, context: Context) {}
+    func updateNSView(_ view: NSView, context: Context) {}
 
-    static func dismantleNSView(_ webView: WKWebView, coordinator: Coordinator) {
+    static func dismantleNSView(_ view: NSView, coordinator: Coordinator) {
+        guard let webView = (view as? WeaveStudioHost)?.studio ?? (view as? WKWebView) else { return }
         coordinator.invalidate(webView: webView)
         webView.navigationDelegate = nil
         webView.uiDelegate = nil
@@ -64,6 +65,7 @@ struct ClaylineWebView: NSViewRepresentable {
         private var projectAwaitingThePage: URL?
         private var didFinishInitialNavigation = false
         private var invalidated = false
+        private let weaveEditor = WeaveEditorWindow()
 
         init(
             launch: EngineLaunch,
@@ -109,6 +111,7 @@ struct ClaylineWebView: NSViewRepresentable {
             userContentController.add(self, name: Self.saveSVGHandlerName)
             userContentController.add(self, name: Self.projectOpenedHandlerName)
             userContentController.add(self, name: Self.chooseFolderHandlerName)
+            userContentController.add(self, name: WeaveEditorWindow.handler)
         }
 
         func begin(in webView: WKWebView) {
@@ -140,6 +143,10 @@ struct ClaylineWebView: NSViewRepresentable {
 
         func invalidate(webView: WKWebView) {
             invalidated = true
+            weaveEditor.invalidate()
+            webView.configuration.userContentController.removeScriptMessageHandler(
+                forName: WeaveEditorWindow.handler
+            )
             healthSession?.invalidateAndCancel()
             healthSession = nil
             actions.detach(webView)
@@ -162,6 +169,19 @@ struct ClaylineWebView: NSViewRepresentable {
             _ userContentController: WKUserContentController,
             didReceive message: WKScriptMessage
         ) {
+            if message.name == WeaveEditorWindow.handler {
+                guard !invalidated, message.frameInfo.isMainFrame,
+                      let web = message.webView, policy.allowsNavigation(to: web.url),
+                      let action = message.body as? String,
+                      let command = WeaveEditorWindow.Command(action)
+                else { return }
+                switch command {
+                case .open(let editor): weaveEditor.open(editor, from: web)
+                case .close: weaveEditor.close(from: web)
+                case .navigation: actions.navigationSettings.show()
+                }
+                return
+            }
             if message.name == Self.saveSVGHandlerName {
                 handleSaveSVG(message.body)
                 return
@@ -616,7 +636,13 @@ struct ClaylineWebView: NSViewRepresentable {
             panel.allowsOtherFileTypes = false
             panel.canCreateDirectories = true
             panel.isExtensionHidden = false
-            panel.nameFieldStringValue = safeName
+            if isProject && Bundle.main.isWeavePreview {
+                let stem = (safeName as NSString).deletingPathExtension
+                panel.nameFieldStringValue = stem.hasSuffix(" - Mesh Preview")
+                    ? safeName : stem + " - Mesh Preview.clayline"
+            } else {
+                panel.nameFieldStringValue = safeName
+            }
             if isProject, let directory = settingsStore.projectDirectoryURL() {
                 panel.directoryURL = directory
             } else if let rescue = ClaylineGallery.rescuedStartingFolder(

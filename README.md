@@ -7,9 +7,9 @@ target is Pete's PotterBot 10 XL. Conventional layer heights and raised-nozzle
 **drape printing** are available: in Drape, the nozzle stays above the canvas
 while a soft clay coil falls into place.
 
-![Clayline's real local UI, drape controls, and generated 3D toolpath](docs/assets/clayline-demo.gif)
+![Clayline drawing a flower, shaping a star vase and decorating one wall tile](docs/assets/clayline-demo.gif)
 
-**Download for Mac:** the [latest release](https://github.com/peterkatz/clayline/releases/latest)
+[Download the latest Mac release](https://github.com/peterkatz/clayline/releases/latest). It
 runs on Apple silicon Macs with macOS 14 or later. Unzip it, then drag Clayline
 into your Applications folder. The **[user guide](https://peterkatz.github.io/clayline/)**
 covers installing, all three modes, printing, calibration, and troubleshooting in
@@ -19,10 +19,10 @@ plain language; this README is the developer's view.
 won't slice or a print that went wrong belongs under [Issues](https://github.com/peterkatz/clayline/issues), with the
 drawing or model and the settings you used.
 
-This is release `0.24.0`; [CHANGELOG.md](CHANGELOG.md) lists what each release
-changed. The software pipeline has substantial local verification, and full
-tiles and Weave forms have been printed and accepted on the PotterBot. It is not
-on PyPI.
+This is release `0.27.0`. See the [changelog](CHANGELOG.md) for the release
+history. Draw in Clay tiles and Mesh Mode vessels have been printed on the
+PotterBot. Verification of the new features is software-only. The package
+is not on PyPI.
 
 > **G-code moves real machinery; use it at your own risk.** A lint PASS means the
 > file is internally consistent with the selected profile. It does not prove that
@@ -33,12 +33,12 @@ on PyPI.
 ## What you can do
 
 - **Draw in Clay:** sketch editable lines and curves on the bed, import stroked SVGs, or start from 98 gallery drawings. Mirror and repeat shapes, trace over a reference photo, and fill closed areas with concentric coils or straight rows. Arrange and repeat passes to build height, with calibrated layers or raised-nozzle drape settings.
-- **Shape a 3D model:** open STL, OBJ, PLY or 3MF, place and resize it, then slice it into wall rings. Combine up to three independent Weaves for ribs, spirals, custom waveforms, Noise or textures traced from real prints.
+- **Make a vessel in Mesh Mode.** Start in Shape Maker or open STL, OBJ, PLY or 3MF. Drag the wall profile, choose a footprint and slice the model into rings. Layer up to three independent weaves to add ribs, spirals and custom textures.
 - **Add image relief:** combine up to three Images with those Weaves. Choose from 189 catalogue depth maps, including 20 paisley designs, or upload grayscale or color artwork. Repeat a tile around the exterior or place a single stamp; move, resize, rotate, flip and invert it. Repeating fields fit to a combination of angle and spacing that closes around the wall, with the applied result shown beside the controls.
 - **Control clay and structure:** every Weave and Image has independent depth, lobe/cove response, clay flow, extrusion track, skip layers and fades. Use hollow walls, solid fill or sparse ribs, floors and roof skins, or a continuously rising Vase path where the form permits.
 - **Hold up what leans out:** add a wider base, radial curtains of clay round the piece, or one support where you click. Each is laid as part of the wall's own line, so the nozzle never lifts or crosses the piece to reach it, and is trimmed off once the piece stiffens.
 - **Tile a wall from a relief:** give Tessellations a relief sculpture, as a model or as a picture where lighter is higher, set the wall's fired size and a grid, and it writes one OBJ or STL for every tile, named by row and column, with a French cleat groove or a flat back, and each tile's print file beside it. Each tile is a hollow loop that prints standing on its edge; open one in Mesh Mode to look at it or slice it another way. Nothing made this way has been printed yet.
-- **Cover a wall with a pattern:** start from a blank relief of any size and grid, and lay Mesh Mode's Weaves and Images across it as one pattern that runs on from tile to tile, with the same depth, clay flow, skip layers and fades. A relief sculpture takes them too. They are laid in each tile's print file; the OBJ and STL files hold the plain tile.
+- **Decorate a wall or one tile.** Lay a weave or picture across a wall, repeat it per tile or select one tile and open it in Mesh Mode. A later wall edit takes precedence for the settings it changes.
 - **Inspect and keep your work:** use the 2D and 3D previews, move-by-move scrubber, flow coloring, reports and warnings. Portable projects include source drawings or the model, settings and uploaded artwork. Reusable pattern files carry every Weave and Image; export G-code for the printer or sliced coils as an OBJ for another program.
 
 ![Images shaping a tapered, lobed vase in the real local studio](guide/images/clayline-images-vase.png)
@@ -49,8 +49,8 @@ areas leave the effect neutral. **Fade in** and **Fade out** ease an effect's
 relief and clay changes together while its pattern stays registered to the form.
 
 The [user guide](https://peterkatz.github.io/clayline/) covers all three workflows and
-[Images](https://peterkatz.github.io/clayline/weave/#05-images) in detail. The
-screenshot shows a generated toolpath, not a physical print of the new relief.
+[Images](https://peterkatz.github.io/clayline/weave/#05-images) in detail.
+The screenshot shows a toolpath preview of the Hex Truchet relief.
 
 ## Current status
 
@@ -119,10 +119,12 @@ adding a drawing starts there too. The folders are built at packaging time from
 [examples/gallery-manifest.json](examples/gallery-manifest.json) by
 `tools/build_gallery.py`; the source files stay flat under `examples/`.
 
-Open **Clayline** and choose **Draw in Clay** for SVGs or an on-bed drawing, or
-**Mesh Mode** for a 3D model. In Draw, arrange the ordered Passes and select
-**Slice job**. In Mesh, place the form, select **Slice form**, then adjust its
-Weaves and Images live. Use the export buttons or **Shift-Command-E** to save
+Open **Clayline** and choose **Draw in Clay** for an SVG or an on-bed drawing,
+**Mesh Mode** to make a vessel or open a model, or **Tessellations** to build
+a tiled wall. In Draw, arrange passes and select **Slice job**. In Mesh,
+choose **Slice form**, then adjust the surface. In Tessellations, choose
+**Review & save** to see the output options. Use the export buttons or
+**Shift-Command-E** to save
 G-code through the native macOS save panel. **Command-S** saves the whole job instead — the drawings or the
 model, and every setting — as one Clayline project file, and **Shift-Command-O**
 opens one again with everything as you left it. **Command-O** imports more SVGs,
@@ -174,12 +176,32 @@ clayline --version
 
 ## Mesh Mode in 60 seconds
 
-The numbered settings sections open independently as accordions. Click the number
-beside a slider to type an exact value; Enter applies it and Escape cancels.
-Inside Weaves, **Invert wave** exchanges ridges and grooves and **Reverse wave**
-reads a repeat backwards, with one Undo per action. New repeating Images use
-**Pattern size** to preserve their proportions; older files keep their previous
-**Copies around + Repeat height along wall** sizing.
+Start in **Mesh Mode**. Choose **Open model** for an existing mesh or **Shape Maker**
+to build your own. Try **Star** with **Vase**, drag the green arrow to set the height,
+and pull the dots to shape the wall. **Done** places it on the bed. **Slice form**
+shows the result with your Weaves and Images. Use **Save project** to keep the
+wall editable. [Shape Maker walkthrough](guide/weave.md#shape-maker)
+
+![Shape Maker with a five-point star vase and an editable wall profile](guide/images/shape-maker.png)
+
+Try **Cone** and choose **Closed top** to make a point. The slice shows
+where the last coil closes the tip.
+
+Open **Edit Weaves…** or **Edit Images…**. Choose a layer on the left, then
+use **Wave** or **Image**, **Clay flow**, and **Skip & fade** on the right.
+Higher flow appears lighter and lower flow darker. Set **Pattern off** to
+**0** for continuous coverage. **Done** returns to your project.
+[Using the surface editors](guide/weave.md#surface-editors)
+
+![The image editor showing combined flow on a flower vase](guide/images/edit-images-flow.png)
+
+In **Tessellations**, a new wall starts with a clean surface. Use **Copy
+surface from Mesh Mode** if you want the same artwork. Select a tile and
+choose **Open in Mesh Mode** to customize it, then **Back to the wall**.
+A later wall-wide depth change updates every tile’s depth and leaves
+unrelated settings alone. [Working on one tile](guide/tessellations.md#one-tile)
+
+![A single tile with a custom surface in an 18-tile wall](guide/images/tessellations-one-tile.png)
 
 **Export mesh…** by the preview, or **File → Export Mesh…** in the Mac app,
 offers **Printed coils** with layer lines after slicing and **Designed surface**

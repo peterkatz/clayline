@@ -2576,10 +2576,31 @@ def _safe_offer(
 # writes the first version, byte for byte; a pattern with extra weaves, with
 # Weave 1 switched off, with a weave keeping the same number of waves, or
 # with Weave 1 turned by Rotate, writes the second, which Clayline from before
-# them refuses as newer.
+# them refuses as newer.  Supports write the third.  Any weave sharpened writes
+# the fourth, with or without supports, which 0.25.4 and every Clayline before
+# it refuses as newer rather than opening the job smooth (its page reads a
+# saved pattern's settings itself and passes over keys it does not know).
 WEAVE_SETTINGS_SCHEMA_V1 = "clayline.weave-settings.v1"
 WEAVE_SETTINGS_SCHEMA_V2 = "clayline.weave-settings.v2"
 WEAVE_SETTINGS_SCHEMA_V3 = "clayline.weave-settings.v3"
+WEAVE_SETTINGS_SCHEMA_V4 = "clayline.weave-settings.v4"
+
+
+def needs_weave_settings_v4(pattern: Any) -> bool:
+    """Whether any weave of ``pattern`` uses a setting only v4 carries.
+
+    Sharpness, Lean, Stretch, Swell or Twirl (requested 2026-12-10).
+    """
+
+    from clayline.wave import shapes_phase
+
+    return any(
+        weave.wave_sharp != 0.0
+        or shapes_phase(weave)
+        or weave.swell_mode is not None
+        or weave.twirl_mode is not None
+        for weave in (pattern.settings, *pattern.extra_weaves)
+    )
 
 
 def weave_settings_schema(pattern: Any) -> str:
@@ -2619,7 +2640,9 @@ def _weave_settings_snapshot(prepared_result: Any, payload: dict[str, Any]) -> d
     has_support_intent = supports is not None and supports != SupportSettings()
     return {
         "schema": (
-            WEAVE_SETTINGS_SCHEMA_V3
+            WEAVE_SETTINGS_SCHEMA_V4
+            if needs_weave_settings_v4(prepared_result.pattern)
+            else WEAVE_SETTINGS_SCHEMA_V3
             if has_support_intent
             else weave_settings_schema(prepared_result.pattern)
         ),

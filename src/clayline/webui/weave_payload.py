@@ -12,12 +12,15 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from clayline.wave import (
+    _phase_shaping_payload,
     evaluate_curve,
+    evaluate_wave,
     extrusion_preset,
     has_wall_clay,
     held_flow,
     held_phase_shift,
     layer_skip_scale,
+    layer_twist,
     load_pattern,
     modulate_ring,
     pattern_from_json,
@@ -29,8 +32,12 @@ from clayline.wave import (
     ring_curvature_scales,
     ring_phase,
     settings_wave_count,
+    shaped_phase,
     shapes_clay,
+    shapes_phase,
+    shortest_wavelength,
     spiral_stand_ins,
+    stretch_rate,
     turned_phase,
     weave_climb,
 )
@@ -90,6 +97,11 @@ _SETTING_KEYS = (
     "hold_wave_count",
     # Weave 1's Rotate (requested 2026-12-07), likewise.
     "rotate_deg",
+    # Weave 1's Sharpness (requested 2026-12-10), likewise.
+    "wave_sharp",
+    # Weave 1's Lean, likewise.  Stretch rides only in the pattern itself,
+    # its three numbers together.
+    "wave_lean",
 )
 # The unrolled Pattern preview draws 257 samples round the ring.  A fine extra
 # weave gets at least this many samples per wave, up to the cap, so its waves
@@ -99,6 +111,8 @@ _UNROLLED_MAX_SAMPLES = 2049
 # A long weave's count steps on a taper are named in its readout; past this
 # many the rest are counted rather than listed.
 _LISTED_COUNT_STEPS = 3
+# Where along a layer a stretched weave's narrowest and widest waves are sought.
+_STRETCH_READ = np.linspace(0.0, 1.0, 2049)
 
 
 def resolve_pattern(payload: dict[str, Any]) -> Pattern:
@@ -218,7 +232,7 @@ def pattern_payload(
     """Return canonical scope curves, physical readouts, and the unrolled strip."""
 
     sample_u = np.linspace(0.0, 1.0, 129, dtype=np.float64)
-    wave = np.asarray(evaluate_curve(pattern.wave, sample_u), dtype=np.float64)
+    wave = np.asarray(evaluate_wave(pattern, sample_u), dtype=np.float64)
     extrusion_phase = sample_u + pattern.settings.extrusion_phase_offset
     extrusion = np.asarray(evaluate_curve(pattern.extrusion, extrusion_phase), dtype=np.float64)
     payload: dict[str, Any] = {
@@ -282,6 +296,12 @@ def pattern_payload(
         # Weave 1's Rotate, said only when turned, so an unturned weave answers
         # in the bytes it always has.
         payload["settings"]["rotate_deg"] = pattern.settings.rotate_deg
+    if pattern.settings.wave_sharp != 0.0:
+        # Weave 1's Sharpness, said only when set, so a smooth weave answers in
+        # the bytes it always has.
+        payload["settings"]["wave_sharp"] = pattern.settings.wave_sharp
+    # Lean and Stretch (requested 2026-12-10), likewise only when set.
+    payload["settings"].update(_phase_shaping_payload(pattern.settings))
     for key in ("fade_in_layers", "fade_out_layers"):
         if getattr(pattern.settings, key):
             payload["settings"][key] = getattr(pattern.settings, key)
@@ -432,6 +452,9 @@ def weaves_payload(
             entries[-1]["settings"]["hold_wave_count"] = True
         if settings.rotate_deg != 0.0:
             entries[-1]["settings"]["rotate_deg"] = settings.rotate_deg
+        if settings.wave_sharp != 0.0:
+            entries[-1]["settings"]["wave_sharp"] = settings.wave_sharp
+        entries[-1]["settings"].update(_phase_shaping_payload(settings))
         for key in ("fade_in_layers", "fade_out_layers"):
             if getattr(settings, key):
                 entries[-1]["settings"][key] = getattr(settings, key)
@@ -509,7 +532,7 @@ def _weaves_printing(pattern: Pattern) -> tuple[bool, ...]:
 
 
 def _scope_payload(weave: Pattern, sample_u: np.ndarray[Any, Any]) -> dict[str, list[float]]:
-    wave = np.asarray(evaluate_curve(weave.wave, sample_u), dtype=np.float64)
+    wave = np.asarray(evaluate_wave(weave, sample_u), dtype=np.float64)
     extrusion = np.asarray(
         evaluate_curve(weave.extrusion, sample_u + weave.settings.extrusion_phase_offset),
         dtype=np.float64,
@@ -715,6 +738,51 @@ def amplitude_swing_readout(
 
 
 def wavelength_readout(sliced: SlicedForm, pattern: Pattern) -> dict[str, Any]:
+    """The waves-fit line; a stretched weave's gives its narrowest and widest waves.
+
+    Stretch (requested 2026-12-10) keeps each layer's whole count and makes
+    its waves run from narrow to wide, so the line says the count and the
+    two ends: "12 waves · 9 mm at the narrowest, 27 mm at the widest", at
+    the widest ring.  Every other weave's line is the one it always was.
+    """
+
+    readout = _wavelength_readout(sliced, pattern)
+    settings = pattern.settings
+    walls = [ring for layer in sliced.layers for ring in layer.rings]
+    if any(not ring.closed or ring.wall is not None for ring in walls):
+        # Said only where some layer does not close on itself: there Swell
+        # round the layer need not be Cyclic (requested 2026-12-10).
+        readout = {**readout, "layers_open": True}
+    if settings.stretch_mode is None:
+        return readout
+    waves = float(readout["widest"]["waves"])
+    walls = [ring for layer in sliced.layers for ring in layer.rings]
+    widest = max(walls, key=lambda ring: ring.circumference)
+    if widest.wall is None and widest.closed and waves > 0.0:
+        average = float(readout["widest"]["circumference_mm"]) / waves
+    else:
+        average = settings.wavelength
+    # Stretch alone sets how far apart the crests stand; Lean moves where in
+    # each wave its crest sits, not how many there are.
+    narrowest = _apart_text(average / float(np.max(stretch_rate(settings, _STRETCH_READ))))
+    widest_apart = _apart_text(average / float(np.min(stretch_rate(settings, _STRETCH_READ))))
+    if settings.hold_wave_count and widest.closed:
+        count = str(readout["label"]).split(" \N{MIDDLE DOT} ")[0]
+    else:
+        count = f"{round(waves, 1):g} {'wave' if waves == 1 else 'waves'}"
+    readout = dict(readout)
+    # Linear and Logarithmic end each layer on their widest wave beside their
+    # narrowest; on a closed pot that meeting is at the seam.
+    readout["stretch_meets_at_seam"] = bool(
+        settings.stretch_mode in {"linear", "log"} and widest.closed and widest.wall is None
+    )
+    readout["label"] = (
+        f"{count} \N{MIDDLE DOT} {narrowest} mm at the narrowest, {widest_apart} mm at the widest"
+    )
+    return readout
+
+
+def _wavelength_readout(sliced: SlicedForm, pattern: Pattern) -> dict[str, Any]:
     """Expose wavelength's deliberate, per-ring whole-wave rounding.
 
     A weave that keeps the same number of waves holds one count up each part
@@ -1066,6 +1134,22 @@ def unrolled_pattern_payload(
             sample_count,
             min(_UNROLLED_MAX_SAMPLES, math.ceil(finest) * _UNROLLED_SAMPLES_PER_WAVE + 1),
         )
+    shaped = [view for view in (weave_one, *extras) if shapes_phase(view.settings)]
+    if shaped:
+        # A leaned or stretched weave is drawn at its shortest wave
+        # (requested 2026-12-10), so its narrow waves are not aliased.
+        finest_shaped = max(
+            float(abs(settings_wave_count(rings_by_layer[index], view.settings)))
+            * view.settings.wavelength
+            / shortest_wavelength(view.settings)
+            for index in selected
+            if index in rings_by_layer
+            for view in shaped
+        )
+        sample_count = max(
+            sample_count,
+            min(_UNROLLED_MAX_SAMPLES, math.ceil(finest_shaped) * _UNROLLED_SAMPLES_PER_WAVE + 1),
+        )
     u = np.linspace(0.0, 1.0, max(2, sample_count), dtype=np.float64)
 
     rows: list[dict[str, Any]] = []
@@ -1079,10 +1163,12 @@ def unrolled_pattern_payload(
         source_layer_index = layer_index + sliced.source_layer_start
         if spiral:
             # Twist over the lap, and a turned weave's climb with it, as it prints.
-            climb = weave_climb(ring, pattern.settings)
-            phase = u * (float(waves) + climb) + source_layer_index * pattern.settings.twist
+            climb = weave_climb(ring, pattern.settings, source_layer_index)
+            phase = u * (float(waves) + climb) + layer_twist(
+                ring, pattern.settings, source_layer_index
+            )
         else:
-            phase = u * float(waves) + source_layer_index * pattern.settings.twist
+            phase = u * float(waves) + layer_twist(ring, pattern.settings, source_layer_index)
         if pattern.settings.rotate_deg != 0.0:
             # A turned weave's waves stand where its height up the pot puts them.
             phase = phase + turned_phase(ring, pattern.settings, source_layer_index)
@@ -1094,7 +1180,12 @@ def unrolled_pattern_payload(
         laid = _turned_wall_phase(ring, pattern.settings, u, source_layer_index, spiral)
         if laid is not None:
             phase = laid
-        wave = np.asarray(evaluate_curve(weave_one.wave, phase), dtype=np.float64)
+        if shapes_phase(pattern.settings):
+            # Leaned or stretched (requested 2026-12-10): as it prints.
+            phase = shaped_phase(
+                ring, pattern.settings, u, layer=float(source_layer_index), spiral=spiral
+            )
+        wave = np.asarray(evaluate_wave(weave_one, phase), dtype=np.float64)
         # Weave 1's Wave depth and Clay along the wall as it prints: its Clay
         # along the wall is silent while it is switched off.
         ring_amplitude, ring_flow = ring_curvature_scales(ring, weave_one.settings)
@@ -1440,10 +1531,12 @@ def _summed_unrolled_row(
         count = settings_wave_count(ring, settings)
         printed_counts.append(count)
         if spiral:
-            climb = weave_climb(ring, settings)
-            extra_phase = u * (float(count) + climb) + source_layer_index * settings.twist
+            climb = weave_climb(ring, settings, source_layer_index)
+            extra_phase = u * (float(count) + climb) + layer_twist(
+                ring, settings, source_layer_index
+            )
         else:
-            extra_phase = u * float(count) + source_layer_index * settings.twist
+            extra_phase = u * float(count) + layer_twist(ring, settings, source_layer_index)
         if settings.rotate_deg != 0.0:
             extra_phase = extra_phase + turned_phase(ring, settings, source_layer_index)
         shift = held_phase_shift(ring, settings, count)
@@ -1452,7 +1545,11 @@ def _summed_unrolled_row(
         laid = _turned_wall_phase(ring, settings, u, source_layer_index, spiral)
         if laid is not None:
             extra_phase = laid
-        values = np.asarray(evaluate_curve(view.wave, extra_phase), dtype=np.float64)
+        if shapes_phase(settings):
+            extra_phase = shaped_phase(
+                ring, settings, u, layer=float(source_layer_index), spiral=spiral
+            )
+        values = np.asarray(evaluate_wave(view, extra_phase), dtype=np.float64)
         depth_scales, flow_scales = ring_curvature_scales(ring, settings)
         depth = np.interp(u, ring.u, depth_scales)
         reach = settings.amplitude * depth * vertical_scale
@@ -1703,10 +1800,10 @@ def compact_slice_payload(sliced: SlicedForm, *, max_points: int = 20_000) -> di
     return {
         "rings": rows,
         "meta": {
-            # Display geometry still carries the sliced engine's physical coil
-            # width.  The viewport must never infer it from a control that may
-            # already contain the artist's next, unsliced edit.
+            # Both dimensions come from the slice. The controls may already
+            # contain the artist's next, unsliced edit.
             "bead_width": sliced.bead_width,
+            "layer_height": sliced.layer_height,
         },
         "source_point_count": total,
         "display_point_count": display_count,

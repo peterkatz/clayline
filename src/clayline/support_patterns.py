@@ -10,13 +10,19 @@ from clayline.image_relief import evaluate_image
 from clayline.wave import (
     effect_fade_scale,
     evaluate_curve,
+    evaluate_wave,
     held_flow,
+    lean_phase,
     pattern_layer_is_active,
     printed_weaves,
     profile_amplitude_scale,
     ring_curvature_scales,
     ring_phase,
     settings_wave_count,
+    shaped_phase,
+    shapes_phase,
+    swell_layer_scale,
+    swell_round_scale,
     weave_climb,
 )
 from clayline.weave_models import Pattern, Ring, SlicedForm
@@ -67,19 +73,35 @@ class SupportArtwork:
             for index, effect in enumerate((primary, *extras)):
                 settings = effect.settings
                 scale = _effect_scale(settings, source_layer, count, position)
-                source_phases = ring_phase(ring, settings, layer_coordinate=source_layer)
-                phase = np.interp(parent_u, ring.u, source_phases)
-                phase += extension_mm / reference * settings_wave_count(ring, settings)
+                if settings.swell_mode is not None and settings.swell_axis == "up":
+                    # Swell up the layers, read where the fades are.
+                    scale = scale * swell_layer_scale(ring, settings, position)
+                shaped = shapes_phase(settings) and ring.wall is None
+                if shaped:
+                    # Leaned or stretched (requested 2026-12-10): the web
+                    # carries the ring's own phase on past its root, leaned
+                    # once the spiral's climb is in, as the wall's is.
+                    phase = shaped_phase(
+                        ring, settings, around, layer=float(source_layer), lean=False
+                    )
+                else:
+                    source_phases = ring_phase(ring, settings, layer_coordinate=source_layer)
+                    phase = np.interp(parent_u, ring.u, source_phases)
+                    phase += extension_mm / reference * settings_wave_count(ring, settings)
                 if self.pattern.settings.z_blend:
                     # Twist, and a turned weave's climb with it, up the spiral.
-                    phase += (position - source_layer) * weave_climb(ring, settings)
+                    phase += (position - source_layer) * weave_climb(
+                        ring, settings, float(source_layer)
+                    )
+                if shaped and settings.wave_lean != 0.0:
+                    phase = lean_phase(settings, phase)
                 depth, flow = _curvature(ring, settings, parent_u, web)
                 displacement += (
                     settings.amplitude
                     * scale
                     * profile_scale
                     * depth
-                    * evaluate_curve(effect.wave, phase)
+                    * evaluate_wave(effect, phase)
                 )
                 delta = scale * (
                     evaluate_curve(effect.extrusion, phase + settings.extrusion_phase_offset) * flow
@@ -132,6 +154,10 @@ def _effect_scale(settings, layer: int, count: int, position: float | np.ndarray
 def _curvature(ring: Ring, settings, parent_u: np.ndarray, web: bool):
     # The midsurface of a straight web has no in-plane lobes or coves.
     if web:
+        if getattr(settings, "swell_mode", None) is not None and settings.swell_axis == "round":
+            # A web has no lobes or coves, but its weave still swells round the layer.
+            swell = swell_round_scale(ring, settings, ring.u)
+            return np.interp(parent_u, ring.u, swell), 1.0
         return 1.0, 1.0
-    depth, flow = ring_curvature_scales(ring, settings)
+    depth, flow = ring_curvature_scales(ring, settings, up=False)
     return np.interp(parent_u, ring.u, depth), np.interp(parent_u, ring.u, flow)

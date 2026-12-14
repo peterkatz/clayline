@@ -2534,6 +2534,16 @@ def build_tile(plan: WallPlan, row: int, column: int) -> TileMesh:
 
     if plan.problems:
         raise ValueError(plan.problems[0])
+    if plan.laying is not None and plan.laying.lifts:
+        lift = plan.laying.lifts.get(plan.tile_name(row, column), 0.0)
+        if lift:
+            job = replace(plan.job, swing_in_mm=plan.job.swing_in_mm + lift)
+            plan = replace(
+                plan,
+                body=plan.body + lift,
+                job=job,
+                floor=plan.floor + lift if plan.one_line else plan.floor,
+            )
     if plan.tiles:
         from clayline.shaped_tiles import build_piece
 
@@ -3049,6 +3059,8 @@ def stand_off_printed(plan: WallPlan) -> dict[str, float]:
     coil = job.coil_mm
     trough = max(0.0, job.swing_in_mm)
     crest = max(0.0, job.swing_out_mm)
+    if plan.laying is not None:
+        crest = max(crest, plan.laying.front_reach)
     # A flat tile with its edge closed, or Ribs or Solid inside, keeps a coil
     # more; one cut to an outline, or cut to fit where sizes meet, keeps two
     # (plan_wall).
@@ -3224,7 +3236,8 @@ def wall_facts(plan: WallPlan) -> dict[str, Any]:
     """The sizes of a planned wall, fired and as printed, in millimetres."""
 
     job = plan.job
-    deepest = plan.body + plan.relief_depth + max(0.0, job.swing_out_mm)
+    reach = max(0.0, job.swing_out_mm, plan.laying.front_reach if plan.laying else 0.0)
+    deepest = plan.body + plan.relief_depth + reach
     facts: dict[str, Any] = {
         "tiles": len(plan.tiles) if plan.tiles else job.rows * job.columns,
         "columns": job.columns,
@@ -5853,6 +5866,8 @@ def laid_row(
     from clayline.same_pattern import frame_wall, tile_patterns
 
     handed: dict[str, Any] = {"patterns": tile_patterns(plan, names, pattern)}
+    if plan.laying.lifts:
+        handed["face_lifts"] = [plan.laying.lifts.get(name, 0.0) for name in names]
     if plan.lay is not None:
         handed["cell_size"] = frame_wall(plan)
         handed.update(cells)

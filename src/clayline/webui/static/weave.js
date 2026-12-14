@@ -41,7 +41,28 @@
       (_, index) => [index / 16, Math.tanh(3 * Math.sin(2 * Math.PI * index / 16)) / Math.tanh(3)],
     ),
     pulse: [[0, -1], [0.2, -1], [0.35, -0.5], [0.45, 1], [0.55, 1], [0.65, -0.5], [0.8, -1]],
+    // Four more shapes (requested 2026-12-10), point for point the engine's
+    // preset_pattern; tests/test_wave_shapes.py holds the two lists together.
+    square: [[0, 0], [0.04, 1], [0.46, 1], [0.54, -1], [0.96, -1]],
+    scallop: [
+      [0, -1], [0.0625, -0.6098], [0.125, -0.2346], [0.1875, 0.1111],
+      [0.25, 0.4142], [0.3125, 0.6629], [0.375, 0.8478], [0.4375, 0.9616],
+      [0.5, 1], [0.5625, 0.9616], [0.625, 0.8478], [0.6875, 0.6629],
+      [0.75, 0.4142], [0.8125, 0.1111], [0.875, -0.2346], [0.9375, -0.6098],
+    ],
+    steps: [[0.05, 0], [0.08, 1], [0.42, 1], [0.45, 0], [0.55, 0], [0.58, -1], [0.92, -1], [0.95, 0]],
+    double: [
+      [0, -1], [0.0625, -0.7071], [0.125, 0], [0.1875, 0.7071],
+      [0.25, 1], [0.3125, 0.7071], [0.375, 0], [0.4375, -0.7071],
+      [0.5, -1], [0.5625, -0.8243], [0.625, -0.4], [0.6875, 0.0243],
+      [0.75, 0.2], [0.8125, 0.0243], [0.875, -0.4], [0.9375, -0.8243],
+    ],
   });
+  // The Sharpness each shape was drawn for (requested 2026-12-10), the
+  // engine's preset_pattern's own: Square and Steps run straight between
+  // their points, and Scallop's one point at each crease turns a corner while
+  // its many points keep the bumps round. A shape not named here is smooth.
+  const WAVE_PRESET_SHARPNESS = Object.freeze({ square: 1, scallop: 1, steps: 1 });
   // Ridge-boost and trough-boost are deliberately absent: their points
   // depend on the active wave's crest (or trough), so they always come
   // from the engine (see applyEngineExtrusionPreset) — a local copy here
@@ -54,6 +75,8 @@
     wavelength: "Wavelength has no visible effect while the wave is flat.",
     twist: "Amplitude, Wavelength, Twist and Wave depth have no visible effect while the wave is flat.",
     rotate: "Rotate has no visible effect while the wave is flat.",
+    sharp: "Sharpness has no visible effect while the wave is flat.",
+    lean: "Wave skew has no visible effect while the wave is flat.",
     followForm: "Form following has no visible effect while the wave is flat.",
     extrusionPhase: "Phase has no effect while the clay track is flat.",
     // A shaped clay track still swells the clay at the weave's own count
@@ -107,6 +130,28 @@
   // Rotate's one line under its slider (requested 2026-12-07); its tooltip
   // says how it differs from Twist.
   const ROTATE_HINT = "Rotate turns the whole weave, keeping its waves the same size.";
+  // Sharpness's one line under its slider (requested 2026-12-10); its tooltip
+  // says what smooth and sharp are.
+  const SHARP_HINT = "Sharp runs straight from point to point. Add points to keep a stretch round.";
+  // Lean's and Stretch's lines (requested 2026-12-10; Lean suggested in the
+  // plan). Stretch's says where Linear and Logarithmic meet on a closed pot.
+  const LEAN_HINT = "Negative values narrow the middle of each wave. Positive values narrow the ends.";
+  const STRETCH_HINT = "Stretch makes the waves grow or shrink along the coil.";
+  const STRETCH_SEAM_HINT = "The longest wave meets the shortest at the seam.";
+  const STRETCH_MODES = Object.freeze(["linear", "log", "cyclic"]);
+  // Swell's line, and the one shown when it runs round a closed layer the
+  // only way that closes there (requested 2026-12-10).
+  const SWELL_HINT = "Swell makes the waves deeper and shallower along the wall.";
+  const SWELL_SEAM_HINT = "Round a closed layer only Cyclic closes at the seam.";
+  const SWELL_MODES = Object.freeze(["linear", "log", "cyclic"]);
+  // Twirl's line (requested 2026-12-10).
+  const TWIRL_MODES = Object.freeze(["linear", "log", "cyclic"]);
+  // Stretch's three numbers, Lean and Swell's four, as a pattern names them.
+  const PHASE_SHAPING_KEYS = Object.freeze([
+    "wave_lean", "stretch_mode", "stretch_ratio", "stretch_repeats",
+    "swell_mode", "swell_axis", "swell_amount", "swell_repeats",
+    "twirl_mode", "twirl_amount", "twirl_repeats",
+  ]);
 
   // How far the nozzle sticks out when the potter has not measured it, and
   // the range the engine accepts (weave_models.NOZZLE_CLEARANCE_*).
@@ -259,6 +304,7 @@
     // tile: the wall's two steps, by model, so they are nudged as its print
     // files are (requested 2026-12-08).
     tileLay: new Map(),
+    tileSources: new Map(),
     // A wall tile from Tessellations with the wall's Weaves and Images
     // (requested 2026-12-09): the models opened so, by token; while one is on
     // the table here, the wall's Weaves and Images as Mesh Mode held them when
@@ -684,10 +730,24 @@
     // A wall tile's own Weaves and Images go back to its wall before the wall
     // is seen again (requested 2026-12-09).
     if (cameFrom === "weave" && mode !== "weave") giveTileBack();
+    if (mode === "tessellations" && cameFrom !== mode) enterWallSurface();
+    if (cameFrom === "tessellations" && mode !== cameFrom && window.claylineWallStudio) {
+      commitPendingWeaveEdit();
+      wallSurface = captureSurface();
+    }
     S.activeMode = mode;
     // Tessellations borrows the Pattern and Images panels while it is showing,
     // and hands them back before Mesh Mode is seen again.
     window.claylineTessellations?.shown?.(mode === "tessellations");
+    if (cameFrom === "tessellations" && mode !== cameFrom && formSurface) {
+      if (!S.openingTile) showSurface(formSurface);
+      formSurface = null;
+    } else if (cameFrom === "tessellations" && mode !== cameFrom && !S.openingTile) {
+      // Creating or opening another wall detaches the previous tile. Show
+      // its last edit without borrowing the new wall's surface or tile ID.
+      const source = S.tileSources.get(S.modelToken);
+      if (source?.snapshot && !source.linked()) showSurface(source.snapshot);
+    }
     // A wall tile still on the table shows its own again.
     if (mode === "weave" && cameFrom !== "weave" && !S.openingTile) holdTileAgain();
     if (mode === "tessellations" && cameFrom !== "tessellations") {
@@ -721,6 +781,8 @@
       button.setAttribute("aria-pressed", String(active));
     });
     document.body.dataset.claylineMode = mode;
+    window.claylineSurfaceEditor?.modeChanged?.(mode);
+    window.claylineSurfaceEditor?.notify?.();
     window.claylineScrubber?.detach();
     // Tessellations shows a wall of tiles, not a path: it has no scrubber, and
     // the dock waits in the workspace it was last in.
@@ -968,12 +1030,16 @@
   }
 
   function patternObject() {
+    return readPattern(true);
+  }
+
+  function readPattern(includeImages) {
     // A restored or backend-canonical pattern may carry more precision than
     // the artist sliders display.  Preserve those exact bytes until the user
     // deliberately edits a pattern control; the first edit clears this
     // snapshot through setActiveTexture(null).
     if (S.exactPattern || (S.texturePreset && S.texturePattern)) {
-      const pattern = JSON.parse(JSON.stringify(S.exactPattern || S.texturePattern));
+      const pattern = cloneJson({ ...(S.exactPattern || S.texturePattern), images: undefined });
       pattern.settings.wavelength_follows_nozzle = S.wavelengthFollows;
       if ($("#weaveBottomAlternate").checked) pattern.settings.bottom_alternate = true;
       else delete pattern.settings.bottom_alternate;
@@ -985,7 +1051,7 @@
       applyInteriorSettings(pattern.settings);
       applyStackSettings(pattern.settings);
       applyWeaveOneSwitch(pattern.settings);
-      return withExtraWeaves(pattern);
+      return withExtraWeaves(pattern, includeImages);
     }
     // Weave 1's own controls are read where they are: on screen, or as they
     // were left while another weave is chosen. The rest is the whole wall's.
@@ -1038,6 +1104,12 @@
     // every unturned pattern sends the bytes it always did.
     const rotate = weaveOneNumber("#weaveWaveRotate", 0);
     if (rotate !== 0) settings.rotate_deg = rotate;
+    // Sharpness (requested 2026-12-10), likewise only above smooth.
+    const sharp = weaveOneNumber("#weaveWaveSharp", 0);
+    if (sharp !== 0) settings.wave_sharp = sharp;
+    applyPhaseShaping(settings, weaveOneNumber, weaveOneRaw);
+    applySwell(settings, weaveOneNumber, weaveOneRaw);
+    applyTwirl(settings, weaveOneNumber, weaveOneRaw);
     return withExtraWeaves({
       schema: "clayline.weave-pattern",
       version,
@@ -1047,7 +1119,7 @@
       wave: sortedPoints(one.wave).map((point) => ({ u: point.u, value: point.value })),
       extrusion: sortedPoints(one.extrusion).map((point) => ({ u: point.u, value: point.value })),
       settings,
-    });
+    }, includeImages);
   }
 
   function modulationPayload(quality) {
@@ -1104,7 +1176,7 @@
       enabled,
       start: Math.max(0, Math.trunc(read("#weaveLayerSkipStart", 0))),
       on: Math.max(1, Math.trunc(read("#weaveLayerSkipOn", 2))),
-      off: Math.max(1, Math.trunc(read("#weaveLayerSkipOff", 2))),
+      off: Math.max(0, Math.trunc(read("#weaveLayerSkipOff", 2))),
       end: Math.max(0, Math.trunc(read("#weaveLayerSkipEnd", 0))),
       fadeIn: Math.max(0, Math.trunc(read("#weaveFadeIn", 0))),
       fadeOut: Math.max(0, Math.trunc(read("#weaveFadeOut", 0))),
@@ -1314,15 +1386,38 @@
   // This studio opens both.
   const WEAVE_SETTINGS_SCHEMA_V2 = "clayline.weave-settings.v2";
   const WEAVE_SETTINGS_SCHEMA_V3 = "clayline.weave-settings.v3";
+  // Any weave sharpened (requested 2026-12-10) is the fourth version, with or
+  // without supports: 0.25.4 and every studio before it read a saved
+  // pattern's settings here in the page, passing over keys they do not know,
+  // so only a version they do not know makes them refuse the job rather than
+  // open it smooth.
+  const WEAVE_SETTINGS_SCHEMA_V4 = "clayline.weave-settings.v4";
   const WEAVE_SETTINGS_SCHEMAS = Object.freeze([
     WEAVE_SETTINGS_SCHEMA, WEAVE_SETTINGS_SCHEMA_V2, WEAVE_SETTINGS_SCHEMA_V3,
+    WEAVE_SETTINGS_SCHEMA_V4,
   ]);
+
+  // Whether any weave of a pattern uses a setting only v4 carries:
+  // Sharpness, Lean or Stretch (requested 2026-12-10).
+  function patternNeedsV4(pattern) {
+    const weaves = [pattern, ...(Array.isArray(pattern?.extra_weaves) ? pattern.extra_weaves : [])];
+    return weaves.some((weave) => ["wave_sharp", ...PHASE_SHAPING_KEYS].some((key) => {
+      const value = weave?.settings?.[key];
+      return value !== undefined && value !== null && value !== 0;
+    }));
+  }
 
   // v2 exactly when the pattern carries something Clayline 0.8.3 cannot read:
   // extra weaves, Weave 1's own switch turned off, any weave keeping the same
   // number of waves, or Weave 1 turned by Rotate (with extra weaves it is v2
-  // already, so Weave 1's own settings are the ones left to ask).
+  // already, so Weave 1's own settings are the ones left to ask). Any weave
+  // sharpened is v4, asked of every weave first; supports otherwise are v3.
   function weaveSettingsSchemaFor(patternJson, supports = null) {
+    try {
+      if (patternNeedsV4(JSON.parse(patternJson))) return WEAVE_SETTINGS_SCHEMA_V4;
+    } catch (_error) {
+      // An unreadable pattern is judged below as it always was.
+    }
     if (supports && typeof supports === "object") return WEAVE_SETTINGS_SCHEMA_V3;
     try {
       const pattern = JSON.parse(patternJson);
@@ -1419,7 +1514,9 @@
       || !snapshot.placement
       || !snapshot.slice
       || !snapshot.export
-      || (snapshot.schema === WEAVE_SETTINGS_SCHEMA_V3) !== Boolean(snapshot.support_settings)
+      || (snapshot.schema === WEAVE_SETTINGS_SCHEMA_V3 && !snapshot.support_settings)
+      || ([WEAVE_SETTINGS_SCHEMA, WEAVE_SETTINGS_SCHEMA_V2].includes(snapshot.schema)
+        && snapshot.support_settings)
       || (snapshot.support_settings && (
         snapshot.support_settings.schema_version !== 1
         || (snapshot.support_settings.mapping_version ?? 1) !== 1
@@ -1437,15 +1534,14 @@
   // settings hold) plus two things only the session knows: which model file it
   // was made on and which texture chip was lit. Neither ever reaches storage.
   function weaveHistoryEntry(snapshot = historyWeaveSnapshot()) {
+    const textures = formSurface?.textures ?? S.extraWeaves.map((record) => record.texture || null);
     return {
       ...snapshot,
       slice: withParkedRange(snapshot.slice),
       model: S.modelToken || null,
-      texture: S.texturePreset || null,
+      texture: formSurface ? formSurface.texture : S.texturePreset || null,
       // The texture chip each extra weave has lit, there only when one has.
-      ...(S.extraWeaves.some((record) => record.texture)
-        ? { weave_textures: S.extraWeaves.map((record) => record.texture || null) }
-        : {}),
+      ...(textures.some(Boolean) ? { weave_textures: textures } : {}),
     };
   }
 
@@ -1737,7 +1833,7 @@
     $("#weaveModelFacts").textContent = "The model's size and any holes in it show once it loads.";
     $("#weaveModelSize").hidden = true;
     forgetModelPanels();
-    invalidateExact("Load a mesh to begin.");
+    invalidateExact("Create or open a form to begin.");
     showWeaveState("empty");
     setStatus("Waiting for mesh");
     idle();
@@ -1768,7 +1864,7 @@
     setControlValue("#weaveRangeFrom", 1);
     setControlValue("#weaveRangeTo", 1);
     $("#weaveFitButton").disabled = true;
-    $("#weavePreviewTitle").textContent = "No mesh staged";
+    $("#weavePreviewTitle").textContent = "No form on the bed";
     $("#weaveSliceFacts").replaceChildren(factSpan("Layers —"));
     $("#weavePhysicalReadout").textContent = "Slice the form to see how many waves fit each ring.";
     $("#weaveAmplitudeReadout").textContent = swingReadoutText(null);
@@ -2033,6 +2129,10 @@
     // be chosen instead; one it names that was itself made from a print was
     // never on disk, so it is not asked for.
     const making = S.restoreRebuilding;
+    const waiting = S.restoreAwaitingModel;
+    $("#weaveEmptyShapeMaker").hidden = Boolean(making || waiting);
+    $("#weaveEmptyOpenModel").hidden = Boolean(making || waiting);
+    syncShapeMaker();
     if (making) {
       $("#weaveEmptyTitle").textContent = `Making the form from ${making.file}…`;
       $("#weaveEmptyText").textContent = making.model
@@ -2041,17 +2141,16 @@
       $("#weaveEmptyChooseModelButton").hidden = !making.swap;
       return;
     }
-    const waiting = S.restoreAwaitingModel;
     // A file whose model was never on disk asks for no model by name; the
     // button still opens one written beside the print.
-    let title = "Load a base mesh";
+    let title = "Start with a form";
     if (waiting) title = waiting.model ? `Load ${waiting.model}` : "Load a model";
     $("#weaveEmptyTitle").textContent = title;
     $("#weaveEmptyText").textContent = waiting
       ? (waiting.sentence || (waiting.model
         ? `Every setting came back from ${waiting.file}. Load the model it was sliced from to go on with the job.`
         : `Every setting came back from ${waiting.file}. Open the project it was made in, or load a model, to go on with the job.`))
-      : "Clayline slices it into layers first, then the pattern goes on.";
+      : "Make your own vessel or open a model you already have.";
     $("#weaveEmptyChooseModelButton").hidden = !waiting;
   }
 
@@ -2141,6 +2240,7 @@
   }
 
   function setStatus(text, kind = "") {
+    window.claylineSurfaceEditor?.notify?.();
     const chip = $("#weaveResponseState");
     chip.textContent = text;
     chip.classList.toggle("is-transient", kind === "transient");
@@ -2206,12 +2306,14 @@
   }
 
   function busy(label) {
+    window.claylineSurfaceEditor?.notify?.();
     S.busy = true;
     showWeaveState("loading", label);
     syncSettleButton();
   }
 
   function idle() {
+    window.claylineSurfaceEditor?.notify?.();
     S.busy = false;
     syncSettleButton();
   }
@@ -2475,6 +2577,31 @@
     }
   }
 
+  async function refreshTileSource(held, signal) {
+    const source = S.tileSources.get(held.token);
+    if (!source) return false;
+    const request = source.prepare(JSON.parse(held.wall), patternObject(), held.lays);
+    if (!request || request.key === source.key) return false;
+    const { blob } = await request.draw(signal);
+    if (signal.aborted || held !== heldTile() || !source.linked()) return true;
+    const [before, after] = await Promise.all([S.file.arrayBuffer(), blob.arrayBuffer()]);
+    if (signal.aborted || held !== heldTile() || !source.linked()) return true;
+    source.key = request.key;
+    if (before.byteLength === after.byteLength) {
+      const bytes = new Uint8Array(before);
+      if (new Uint8Array(after).every((byte, i) => byte === bytes[i])) return false;
+    }
+    // Keep the document and Undo identity. The old placed mesh and slice
+    // are valid only for the previous depth of this particular tile.
+    S.file = new File([blob], S.file.name, { type: S.file.type });
+    weaveModelShelf.put(held.token, S.file);
+    weaveMeshShelf?.drop((_value, key) => JSON.parse(key).model === held.token);
+    weaveSliceShelf?.drop((_value, key) => JSON.parse(JSON.parse(key).mesh).model === held.token);
+    await uploadMesh({ fromHistory: true });
+    if (held === heldTile() && S.mesh) await runSlice();
+    return true;
+  }
+
   async function runModulation(quality = "settle") {
     if (wallHasThePattern(true)) return;
     if (!S.slice) return;
@@ -2507,6 +2634,7 @@
     try {
       // Let the small mesh estimate land before the full builder competes
       // for the engine. Reuse the request already started by this edit.
+      if (quality === "settle" && heldTile() && await refreshTileSource(heldTile(), controller.signal)) return;
       if (quality === "settle") await requestSupportEstimate();
       if (controller.signal.aborted || sequence !== S.sequence.modulate) return;
       const body = JSON.stringify({ ...modulationPayload(quality), work_id: workId });
@@ -2830,14 +2958,17 @@
     const width = Number(bounds.max_x) - Number(bounds.min_x);
     const depth = Number(bounds.max_y) - Number(bounds.min_y);
     renderModelSize(width, depth, height);
-    maybeOfferInchesBanner(width, depth, height);
+    const madeHere = window.claylineShapeMaker?.owns(S.file);
+    if (!madeHere) maybeOfferInchesBanner(width, depth, height);
     $("#weaveFileSummary").textContent = payload.filename || S.file?.name || "Mesh loaded";
     $("#weaveModelFacts").textContent = [
       // A model coming back for an Undo or Redo keeps the step's own numbers.
       adopt ? applyRebuiltPrintFile(payload.rebuilt_from_print_file) : null,
-      Number.isFinite(height) ? `${height.toFixed(1)} mm tall` : null,
+      Number.isFinite(height) && !madeHere ? `${height.toFixed(1)} mm tall` : null,
       honesty.watertight ? null : "has holes in the surface",
-      honesty.assumed_units ? `assumed ${honesty.assumed_units}` : null,
+      madeHere
+        ? "Edit the original form in Shape Maker. Your Weaves and Images stay in place."
+        : honesty.assumed_units ? `assumed ${honesty.assumed_units}` : null,
     ].filter(Boolean).join(" · ");
     renderWarnings(payload.warnings || [], false);
     renderMeshPreviewTitle();
@@ -3082,6 +3213,7 @@
   }
 
   function armAutomaticFlowColor() {
+    // The clay shader can show flow without switching to path inspection.
     if (S.flowColorUserOverride === null) S.flowColorAutoArmed = true;
   }
 
@@ -3102,8 +3234,9 @@
     button.disabled = false;
     button.classList.toggle("is-active", active);
     button.setAttribute("aria-pressed", String(active));
-    button.title = "Color the line by how much clay it lays, to see where more or less clay goes on the wall.";
-    legend.textContent = `flow ${range.min.toFixed(2)}\u00d7\u2013${range.max.toFixed(2)}\u00d7`;
+    button.title = "Show clay flow. Darker clay means less flow, lighter clay means more.";
+    legend.innerHTML = `${range.min.toFixed(2)}× <i class="flow-scale"></i> ${range.max.toFixed(2)}×`;
+    legend.title = button.title;
     legend.hidden = !active;
   }
 
@@ -3137,7 +3270,7 @@
   // Same three-stop gradient traceFigure used to hand Plotly's colorscale —
   // reproduced here as plain RGB interpolation for viewport3d's per-point
   // vertex colors (no new hues, per the interface charter's aesthetic law).
-  const FLOW_STOPS = [hexToRgb01("#8a5a3b"), hexToRgb01("#a94f32"), hexToRgb01("#e0a13c")];
+  const FLOW_STOPS = [hexToRgb01("#6c3e2c"), hexToRgb01("#b47654"), hexToRgb01("#edc39e")];
 
   function clamp01(value) {
     return Math.min(1, Math.max(0, value));
@@ -3189,6 +3322,7 @@
     const norm = window.claylineNormalizeTraceMoves(S.lastTrace);
     const flowRange = flowColorRequested() ? traceFlowRange(S.lastTrace) : null;
     window.claylineViewport3d.setTraceColors(depositColors(norm, flowRange));
+    window.claylineViewport3d.setInspectionColors?.(Boolean(flowRange), supportColorsRequested());
   }
 
   // Builds the setTrace() payload for a sliced toolpath (trace.moves).
@@ -3202,7 +3336,10 @@
       positions[o] = norm.X[i]; positions[o + 1] = norm.Y[i]; positions[o + 2] = norm.Z[i];
       kind[i + 1] = SERVER_TO_VIEWPORT_KIND[norm.KIND[i]] ?? 0;
     }
-    const flowRange = flowColorRequested() ? traceFlowRange(trace) : null;
+    // Store the tones even when hidden, so the droplet can switch them
+    // on without constructing a new mesh or losing the camera position.
+    const range = traceFlowRange(trace);
+    const flowRange = flowColorRequested() ? range : null;
     const ghostSegments = Array.isArray(trace?.ghost_top?.segments)
       ? trace.ghost_top.segments
       : [];
@@ -3228,26 +3365,37 @@
       // path-only view; the contour line above remains as the stronger edge.
       showSourceMeshGhost: ghostSegments.length > 0,
       beadWidth: Number(trace?.meta?.bead_width),
+      layerHeight: Number(trace?.meta?.layer_height),
+      inspectionColors: Boolean(flowRange),
+      flow: norm.FLOW,
+      flowRange: range,
+      support: norm.SUPPORT,
+      colorSupports: supportColorsRequested(),
+      openWork: S.lastLayersOpen === true,
       start: [norm.startX, norm.startY, norm.startZ],
     };
   }
 
   // Builds the setTrace() payload for the pre-slice centerline preview
   // (rings of [x,y,z] points, no kind/pass columns from the server at all).
-  // Deviation flagged for the arch reviewer: every point is classified
-  // DEPOSIT (thin clay line, no travels — matching the old Plotly figure's
-  // single "Sliced rings" trace), but viewport3d.setTrace has no gap/moveto
-  // primitive (unlike Plotly's null-separated x/y/z arrays), so the segment
-  // connecting one ring's last point to the next ring's first point is
-  // drawn as a real (thin, clay-colored) line rather than left invisible.
+  // Treat a new contour as a pen lift. There is no planned motion between
+  // these rings yet, even when two islands are on the same layer.
   function buildCenterlinePayload(centerline) {
     const rings = Array.isArray(centerline?.rings) ? centerline.rings : [];
-    const flatPoints = [];
+    const flatPoints = [], starts = [];
     rings.forEach((ring) => {
-      (ring.points || []).forEach((point) => flatPoints.push(point));
+      const points = ring.points;
+      if (!points?.length) return;
+      starts.push(flatPoints.length);
+      points.forEach((point) => flatPoints.push(point));
+      if (ring.closed && points[0].some((value, i) => value !== points[points.length - 1][i])) {
+        flatPoints.push(points[0]);
+      }
     });
     if (!flatPoints.length) return null;
     const count = flatPoints.length;
+    const breaks = new Uint8Array(count);
+    for (const start of starts) breaks[start] = 1;
     const positions = new Float32Array(count * 3);
     const kind = new Uint8Array(count); // every entry stays 0 = deposit
     const colors = new Float32Array(count * 3);
@@ -3260,7 +3408,10 @@
       positions,
       kind,
       colors,
+      breaks,
       beadWidth: Number(centerline?.meta?.bead_width),
+      layerHeight: Number(centerline?.meta?.layer_height),
+      openWork: rings.some((ring) => ring.closed === false),
       start: [positions[0], positions[1], positions[2]],
     };
   }
@@ -3828,6 +3979,9 @@
     const readout = view.readout;
     $("#weavePhysicalReadout").textContent = readout?.label
       || "Slice the form to see how many waves fit each ring.";
+    S.lastStretchMeetsAtSeam = readout?.stretch_meets_at_seam === true;
+    S.lastLayersOpen = readout?.layers_open === true;
+    syncStretchControls();
     $("#weaveAmplitudeReadout").textContent = swingReadoutText(view.amplitude_readout);
     // An open ring or a wall tile can fit a fraction of a wave: one decimal
     // place on screen, and a whole count stays whole.
@@ -3904,11 +4058,29 @@
   // The settings list under Job details names each setting the way its
   // control is named on screen, with numbers rounded. A setting with no
   // control of its own, or one that holds a list, is left out.
+  const SETTING_WORDS = Object.freeze({
+    stretch_mode: { linear: "Linear", log: "Logarithmic", cyclic: "Cyclic" },
+    swell_mode: { linear: "Linear", log: "Logarithmic", cyclic: "Cyclic" },
+    swell_axis: { up: "Up the layers", round: "Round the layer" },
+    twirl_mode: { linear: "Linear", log: "Logarithmic", cyclic: "Cyclic" },
+  });
   const SETTING_ROWS = Object.freeze({
     amplitude: ["Amplitude", "length"],
     wavelength: ["Wavelength", "length"],
     twist: ["Twist", "number"],
     rotate_deg: ["Rotate", "degrees"],
+    wave_sharp: ["Sharpness", "number"],
+    wave_lean: ["Wave skew", "percent"],
+    stretch_mode: ["Stretch", "word"],
+    stretch_ratio: ["Stretch amount", "times"],
+    stretch_repeats: ["Stretch repeats", "number"],
+    swell_mode: ["Swell", "word"],
+    swell_axis: ["Swell runs", "word"],
+    swell_amount: ["Swell amount", "number"],
+    swell_repeats: ["Swell repeats", "number"],
+    twirl_mode: ["Twirl", "word"],
+    twirl_amount: ["Twirl amount", "number"],
+    twirl_repeats: ["Twirl repeats", "number"],
     extrusion_phase_offset: ["Phase", "number"],
     wave_on: ["Use this weave", "switch"],
     hold_wave_count: ["Keep the same number of waves", "switch"],
@@ -3950,12 +4122,14 @@
     const [name, kind] = row;
     if (kind === "switch") return `${name} · ${value ? "On" : "Off"}`;
     if (kind === "word") {
-      const word = String(value);
+      // A choice reads as its control names it: "log" is Logarithmic.
+      const word = SETTING_WORDS[key]?.[value] ?? String(value);
       return word ? `${name} · ${word.charAt(0).toUpperCase()}${word.slice(1)}` : "";
     }
     const number = Number(value);
     if (!Number.isFinite(number)) return "";
     if (kind === "length") return `${name} · ${window.claylineUnits.fmt(number, 1)}`;
+    if (kind === "percent") return `${name} · ${skewPercent(number)}`;
     if (kind === "degrees") return `${name} · ${Number(number.toFixed(1))}°`;
     if (kind === "times") return `${name} · ${number.toFixed(2)}×`;
     return `${name} · ${Number(number.toFixed(2))}`;
@@ -4144,7 +4318,11 @@
   // is each weave's own since 2026-10-18, after Pete's question quoted in
   // docs/plan-multi-weave.md.
   const WEAVE_OWN_CONTROLS = Object.freeze([
-    "#weaveAmplitude", "#weaveWavelength", "#weaveTwist", "#weaveWaveRotate", "#weaveExtrusionPhase",
+    "#weaveAmplitude", "#weaveWavelength", "#weaveTwist", "#weaveWaveRotate", "#weaveWaveSharp",
+    "#weaveWaveLean", "#weaveStretchMode", "#weaveStretchAmount", "#weaveStretchRepeats",
+    "#weaveSwellMode", "#weaveSwellAxis", "#weaveSwellAmount", "#weaveSwellRepeats",
+    "#weaveTwirlMode", "#weaveTwirlAmount", "#weaveTwirlRepeats",
+    "#weaveExtrusionPhase",
     "#weaveFollowLobes", "#weaveFollowCoves", "#weaveFlowLobes", "#weaveFlowCoves",
     "#weaveLayerSkipStart", "#weaveLayerSkipOn", "#weaveLayerSkipOff", "#weaveLayerSkipEnd",
     "#weaveFadeIn", "#weaveFadeOut",
@@ -4201,6 +4379,136 @@
     const value = Number(parked.raw[id]);
     if (!Number.isFinite(value)) return fallback;
     return $(id)?.dataset.unit === "mm" && parked.units[id] === "in" ? value * 25.4 : value;
+  }
+
+  // A Weave 1 control's own text, as it was left when another weave is on screen.
+  function weaveOneRaw(id) {
+    const parked = S.weaveOneParked;
+    if (parked && id in parked.raw) return parked.raw[id];
+    return $(id)?.value ?? "";
+  }
+
+  // Lean and Stretch (requested 2026-12-10) from the controls: each written
+  // only when set, Stretch's three numbers together, so a weave without them
+  // keeps the text it always had. Amount runs from -3 to 3: past the middle
+  // the last wave is 1 + Amount times the first, before it the first is
+  // 1 - Amount times the last; Cyclic reads its size either way.
+  function stretchAmount(number) {
+    return Math.round(number("#weaveStretchAmount", 1) * 10) / 10;
+  }
+
+  function stretchRatioFor(mode, amount) {
+    if (mode === "cyclic") return 1 + Math.abs(amount);
+    return amount >= 0 ? 1 + amount : 1 / (1 - amount);
+  }
+
+  function applyPhaseShaping(settings, number, raw) {
+    PHASE_SHAPING_KEYS.forEach((key) => { delete settings[key]; });
+    const lean = number("#weaveWaveLean", 0);
+    if (lean !== 0) settings.wave_lean = lean;
+    const mode = raw("#weaveStretchMode");
+    const amount = stretchAmount(number);
+    if (!STRETCH_MODES.includes(mode) || amount === 0) return;
+    settings.stretch_mode = mode;
+    settings.stretch_ratio = stretchRatioFor(mode, amount);
+    settings.stretch_repeats = mode === "cyclic"
+      ? Math.max(1, Math.min(12, Math.round(number("#weaveStretchRepeats", 1))))
+      : 1;
+  }
+
+  // Swell (requested 2026-12-10): its four numbers together, or none. Amount
+  // runs -1 to 1, its size the share of the depth the shallowest waves lose;
+  // 0 is no swell, so nothing is written.
+  function swellAmount(number) {
+    return Math.round(number("#weaveSwellAmount", 0.6) * 100) / 100;
+  }
+
+  function applySwell(settings, number, raw) {
+    const mode = raw("#weaveSwellMode");
+    const amount = Math.max(-1, Math.min(1, swellAmount(number)));
+    if (!SWELL_MODES.includes(mode) || amount === 0) return;
+    settings.swell_mode = mode;
+    settings.swell_axis = raw("#weaveSwellAxis") === "round" ? "round" : "up";
+    settings.swell_amount = amount;
+    settings.swell_repeats = mode === "cyclic"
+      ? Math.max(1, Math.min(12, Math.round(number("#weaveSwellRepeats", 1))))
+      : 1;
+  }
+
+  // Twirl (requested 2026-12-10): its three numbers together, or none.
+  // Amount is in Twist's cycles a layer, -0.5 to 0.5; 0 writes nothing.
+  function twirlAmount(number) {
+    return Math.round(number("#weaveTwirlAmount", 0.1) * 100) / 100;
+  }
+
+  function applyTwirl(settings, number, raw) {
+    const mode = raw("#weaveTwirlMode");
+    const amount = Math.max(-0.5, Math.min(0.5, twirlAmount(number)));
+    if (!TWIRL_MODES.includes(mode) || amount === 0) return;
+    settings.twirl_mode = mode;
+    settings.twirl_amount = amount;
+    settings.twirl_repeats = mode === "cyclic"
+      ? Math.max(1, Math.min(12, Math.round(number("#weaveTwirlRepeats", 1))))
+      : 1;
+  }
+
+  function showTwirl(settings) {
+    const mode = TWIRL_MODES.includes(settings?.twirl_mode) ? settings.twirl_mode : "off";
+    $("#weaveTwirlMode").value = mode;
+    const amount = Number(settings?.twirl_amount);
+    setControlValue("#weaveTwirlAmount", mode !== "off" && Number.isFinite(amount) ? amount : 0.1);
+    setControlValue("#weaveTwirlRepeats", Number(settings?.twirl_repeats) || 1);
+  }
+
+  function showSwell(settings) {
+    const mode = SWELL_MODES.includes(settings?.swell_mode) ? settings.swell_mode : "off";
+    $("#weaveSwellMode").value = mode;
+    $("#weaveSwellAxis").value = mode !== "off" && settings.swell_axis === "round" ? "round" : "up";
+    const amount = Number(settings?.swell_amount);
+    setControlValue("#weaveSwellAmount", mode !== "off" && Number.isFinite(amount) ? amount : 0.6);
+    setControlValue("#weaveSwellRepeats", Number(settings?.swell_repeats) || 1);
+  }
+
+  // Swell's Runs and Amount in the words of where the weave is: a wall runs
+  // up and across, a pot round and up.
+  function swellOnWall() {
+    return S.activeMode === "tessellations" || modelIsWallTile();
+  }
+
+  function swellAmountLabel(mode, axis, amount) {
+    const share = `${Math.round((1 - Math.abs(amount)) * 100)}% of full`;
+    if (amount === 0) return "even";
+    if (mode === "cyclic") return `shallowest ${share}`;
+    const wall = swellOnWall();
+    if (axis === "round" && !wall) return `shallowest ${share}`;
+    if (axis === "up" && wall) return `shallowest at the ${amount > 0 ? "end" : "start"}, ${share}`;
+    return `shallowest at the ${amount > 0 ? "top" : "bottom"}, ${share}`;
+  }
+
+  function showPhaseShaping(settings) {
+    setControlValue("#weaveWaveLean", Number(settings?.wave_lean) || 0);
+    const mode = STRETCH_MODES.includes(settings?.stretch_mode) ? settings.stretch_mode : "off";
+    $("#weaveStretchMode").value = mode;
+    const ratio = Number(settings?.stretch_ratio);
+    let amount = 1;
+    if (mode !== "off" && Number.isFinite(ratio) && ratio > 0) {
+      amount = ratio >= 1 ? ratio - 1 : 1 - 1 / ratio;
+      amount = Math.round(amount * 10) / 10;
+    }
+    setControlValue("#weaveStretchAmount", amount);
+    setControlValue("#weaveStretchRepeats", Number(settings?.stretch_repeats) || 1);
+  }
+
+  function skewPercent(value) {
+    return `${Number((value * 100).toFixed(2))}%`;
+  }
+
+  function stretchAmountLabel(mode, amount) {
+    if (mode === "cyclic") return `widest ${(1 + Math.abs(amount)).toFixed(1)}× the narrowest`;
+    if (amount === 0) return "even";
+    return amount > 0
+      ? `last wave ${(1 + amount).toFixed(1)}× the first`
+      : `first wave ${(1 - amount).toFixed(1)}× the last`;
   }
 
   function weaveOneChecked(id, fallback) {
@@ -4301,6 +4609,9 @@
     "amplitude", "wavelength", "twist", "extrusion_phase_offset", "follow_lobes", "follow_coves",
     "flow_lobes", "flow_coves",
     ...WEAVE_RHYTHM_KEYS, "wavelength_follows_nozzle", "wave_on", "hold_wave_count", "rotate_deg",
+    "wave_sharp", "wave_lean", "stretch_mode", "stretch_ratio", "stretch_repeats",
+    "swell_mode", "swell_axis", "swell_amount", "swell_repeats",
+    "twirl_mode", "twirl_amount", "twirl_repeats",
   ]);
 
   function inKeyOrder(value, order) {
@@ -4361,6 +4672,11 @@
     if ($("#weaveHoldWaveCount").checked) settings.hold_wave_count = true;
     const rotate = numberValue("#weaveWaveRotate", 0);
     if (rotate !== 0) settings.rotate_deg = rotate;
+    const sharp = numberValue("#weaveWaveSharp", 0);
+    if (sharp !== 0) settings.wave_sharp = sharp;
+    applyPhaseShaping(settings, numberValue, (id) => $(id).value);
+    applySwell(settings, numberValue, (id) => $(id).value);
+    applyTwirl(settings, numberValue, (id) => $(id).value);
     return {
       name: S.wavePreset === "custom" ? "custom" : S.wavePreset,
       seed: S.patternSeed,
@@ -4390,11 +4706,11 @@
 
   // Both patternObject branches end here: the extra weaves ride in their own
   // key, written only when there is one, so one weave sends what it always did.
-  function withExtraWeaves(pattern) {
+  function withExtraWeaves(pattern, includeImages) {
     delete pattern.extra_weaves;
     if (S.extraWeaves.length) pattern.extra_weaves = extraWeaveEntries();
     delete pattern.images;
-    if (S.images.length) pattern.images = cloneJson(S.images);
+    if (includeImages && S.images.length) pattern.images = cloneJson(S.images);
     return pattern;
   }
 
@@ -4412,6 +4728,10 @@
     setControlValue("#weaveWavelength", settings.wavelength);
     setControlValue("#weaveTwist", settings.twist);
     setControlValue("#weaveWaveRotate", settings.rotate_deg ?? 0);
+    setControlValue("#weaveWaveSharp", settings.wave_sharp ?? 0);
+    showPhaseShaping(settings);
+    showSwell(settings);
+    showTwirl(settings);
     setControlValue("#weaveExtrusionPhase", settings.extrusion_phase_offset);
     setControlValue("#weaveFollowLobes", (settings.follow_lobes ?? 1) - 1);
     setControlValue("#weaveFollowCoves", (settings.follow_coves ?? 1) - 1);
@@ -4807,7 +5127,7 @@
       [
         "amplitude", "wavelength", "twist", "extrusion_phase_offset", "follow_lobes",
         "follow_coves", "flow_lobes", "flow_coves", "wavelength_follows_nozzle", "wave_on",
-        "hold_wave_count", "rotate_deg", ...WEAVE_RHYTHM_KEYS,
+        "hold_wave_count", "rotate_deg", "wave_sharp", ...PHASE_SHAPING_KEYS, ...WEAVE_RHYTHM_KEYS,
       ].forEach((key) => { if (key in settings) kept[key] = settings[key]; });
       return JSON.stringify([pattern?.name, pattern?.seed, pattern?.wave, pattern?.extrusion, kept]);
     };
@@ -4950,6 +5270,25 @@
     if (kept.hold_wave_count === true) settings.hold_wave_count = true;
     // Rotate lays the weave on the wall, so a texture leaves it as set too.
     if (Number(kept.rotate_deg) || 0) settings.rotate_deg = Number(kept.rotate_deg);
+    // Stretch spaces the waves along the wall, so it stays too; Lean is part
+    // of the wave's shape, which the texture brings (requested 2026-12-10).
+    if (STRETCH_MODES.includes(kept.stretch_mode)) {
+      settings.stretch_mode = kept.stretch_mode;
+      settings.stretch_ratio = kept.stretch_ratio;
+      settings.stretch_repeats = kept.stretch_repeats;
+    }
+    // Twirl turns the waves up the pot as Twist does, so it stays as well.
+    if (TWIRL_MODES.includes(kept.twirl_mode)) {
+      ["twirl_mode", "twirl_amount", "twirl_repeats"].forEach((key) => {
+        settings[key] = kept[key];
+      });
+    }
+    // Swell sets how deep the waves lay along the wall, so it stays as well.
+    if (SWELL_MODES.includes(kept.swell_mode)) {
+      ["swell_mode", "swell_axis", "swell_amount", "swell_repeats"].forEach((key) => {
+        settings[key] = kept[key];
+      });
+    }
     const next = extraWeaveRecord({
       name: source.name,
       seed: Number.isInteger(source.seed) ? source.seed : null,
@@ -4980,6 +5319,8 @@
     record.entry.name = "noise";
     record.entry.seed = seed;
     record.entry.wave = noise.wave;
+    // Noise is one of the shapes drawn smooth (requested 2026-12-10).
+    delete record.entry.settings.wave_sharp;
     record.wavePreset = "noise";
     record.texture = null;
     forgetWeaveView(S.selectedWeave);
@@ -5015,6 +5356,22 @@
     // Like Use this weave it rides on top of the weave's own values, so a
     // texture the weave holds stays lit; the slice already knows each part's
     // widest ring, so only the path is rebuilt.
+    // Stretch's choice is one of the weave's own values, as its sliders are.
+    $("#weaveStretchMode").addEventListener("change", () => {
+      touchPatternControl("#weaveStretchMode");
+      beginMetric();
+      syncControls();
+      scheduleModulation("settle");
+    });
+    // Swell's two choices likewise.
+    ["#weaveSwellMode", "#weaveSwellAxis", "#weaveTwirlMode"].forEach((selector) => {
+      $(selector).addEventListener("change", () => {
+        touchPatternControl(selector);
+        beginMetric();
+        syncControls();
+        scheduleModulation("settle");
+      });
+    });
     $("#weaveHoldWaveCount").addEventListener("change", () => {
       writeChosenWeaveSwitches();
       beginMetric();
@@ -5031,6 +5388,9 @@
     S.patternSeed = null;
     S.wave = clonePoints(points);
     S.selectedWavePoint = null;
+    // Each shape brings the Sharpness it was drawn for; the potter then moves
+    // the slider (requested 2026-12-10).
+    setControlValue("#weaveWaveSharp", WAVE_PRESET_SHARPNESS[name] ?? 0);
     $$('[data-wave-preset]').forEach((button) => {
       button.classList.toggle("is-active", button.dataset.wavePreset === name);
     });
@@ -5041,7 +5401,7 @@
 
   let waveTransformPending = false;
 
-  async function transformChosenWave(action) {
+  async function transformChosenWave(action, track = S.extrusionPreset) {
     if (waveTransformPending || !["invert", "reverse"].includes(action)) return;
     commitPendingWeaveEdit();
     commitLiveWeave();
@@ -5052,8 +5412,7 @@
     const sourceKey = sortedJson(source);
     const next = cloneJson(source);
     const entry = index === 0 ? next : next.extra_weaves[index - 1];
-    const boost = ["ridge-boost", "trough-boost"].includes(S.extrusionPreset)
-      ? S.extrusionPreset : null;
+    const boost = ["ridge-boost", "trough-boost"].includes(track) ? track : null;
     entry.wave = entry.wave.map((point) => ({
       ...point,
       u: action === "reverse" && point.u !== 0 ? 1 - point.u : point.u,
@@ -5062,6 +5421,10 @@
     // A named clay boost remains tied to the named wave feature after a
     // transform and after saving/restoring. Its explicit phase stays untouched.
     entry.name = boost || "custom";
+    // A reversed wave leans the other way (requested 2026-12-10).
+    if (action === "reverse" && Number(entry.settings?.wave_lean)) {
+      entry.settings.wave_lean = -Number(entry.settings.wave_lean);
+    }
     try {
       if (boost) {
         waveTransformPending = true;
@@ -5084,6 +5447,7 @@
         S.extrusion = clonePoints(entry.extrusion.map((point) => [point.u, point.value]));
         S.wavePreset = "custom";
         S.extrusionPreset = boost || S.extrusionPreset;
+        setControlValue("#weaveWaveLean", Number(entry.settings?.wave_lean) || 0);
       } else {
         const record = chosenExtraWeave();
         record.entry = weaveEntryInPageOrder(entry);
@@ -5119,8 +5483,7 @@
 
   function setExtrusionPreset(name, { quiet = false } = {}) {
     if (name === "ridge-boost" || name === "trough-boost") {
-      applyEngineExtrusionPreset(name, { quiet });
-      return;
+      return applyEngineExtrusionPreset(name, { quiet });
     }
     const points = EXTRUSION_PRESETS[name];
     if (!points) return;
@@ -6232,6 +6595,7 @@
   }
 
   function syncControls() {
+    window.claylineSurfaceEditor?.notify?.();
     // A thicker coil needs a wider base to hold a ring; and the units may have changed.
     scheduleBaseLine();
     if ($("#weaveExportCoils")) $("#weaveExportCoils").disabled = $("#weaveDownloadButton").disabled;
@@ -6251,6 +6615,9 @@
     $("#weaveFlowOutput").textContent = `${flow.toFixed(2)}×`;
     $("#weaveTwistOutput").textContent = `${twist.toFixed(2)} cycles · ${(twist * 360).toFixed(0)}°`;
     $("#weaveWaveRotateOutput").textContent = `${Math.round(numberValue("#weaveWaveRotate", 0))}°`;
+    $("#weaveWaveSharpOutput").textContent = sharpnessLabel(numberValue("#weaveWaveSharp", 0));
+    $("#weaveWaveLeanOutput").textContent = skewPercent(numberValue("#weaveWaveLean", 0));
+    syncStretchControls();
     syncTopFollowSlopeControl();
     const rhythm = layerRhythmValues();
     $("#weaveLayerRhythmBlock").classList.toggle("is-enabled", rhythm.enabled);
@@ -6263,8 +6630,8 @@
     ].forEach((selector) => { $(selector).disabled = !rhythm.enabled; });
     const edgeText = [
       rhythm.start ? `${rhythm.start} plain at start` : null,
-      `${rhythm.on} patterned, then ${rhythm.off} plain`,
-      rhythm.end ? `${rhythm.end} plain at end` : "repeats to the top",
+      rhythm.off ? `${rhythm.on} patterned, then ${rhythm.off} plain` : "Continuous pattern",
+      rhythm.end ? `${rhythm.end} plain at end` : rhythm.off ? "repeats to the top" : null,
     ].filter(Boolean);
     $("#weaveLayerRhythmSummary").textContent = rhythm.enabled
       ? edgeText.join(" · ")
@@ -6278,6 +6645,13 @@
     setDependencyDisabled("#weaveWaveRotate", flat, DISABLED_REASONS.rotate, null);
     $("#weaveWaveRotateHint").hidden = false;
     $("#weaveWaveRotateHint").textContent = flat ? DISABLED_REASONS.rotate : ROTATE_HINT;
+    // Sharpness keeps its one line too.
+    setDependencyDisabled("#weaveWaveSharp", flat, DISABLED_REASONS.sharp, null);
+    $("#weaveWaveSharpHint").hidden = false;
+    $("#weaveWaveSharpHint").textContent = flat ? DISABLED_REASONS.sharp : SHARP_HINT;
+    setDependencyDisabled("#weaveWaveLean", flat, DISABLED_REASONS.lean, null);
+    $("#weaveWaveLeanHint").hidden = false;
+    $("#weaveWaveLeanHint").textContent = flat ? DISABLED_REASONS.lean : LEAN_HINT;
     setDependencyDisabled(
       "#weaveFollowLobes",
       flat,
@@ -6571,12 +6945,16 @@
     label.textContent = "Slice form";
     if (!S.mesh) {
       button.disabled = true;
-      $("#weaveSettleFootnote").textContent = "Load a mesh to begin.";
+      $("#weaveSettleFootnote").textContent = "Create or open a form to begin.";
     } else if (!S.slice) {
       button.disabled = S.busy;
       $("#weaveSettleFootnote").textContent = S.sliceDirty
         ? "Slice controls changed. The rings rebuild only when you choose Slice form."
-        : "The form is on the bed. Check its size, then choose Slice form.";
+        : window.claylineShapeMaker?.pointed?.(S.file)
+          ? "Slice form shows where the final coil rounds off the cone’s tip."
+        : window.claylineShapeMaker?.owns(S.file)
+          ? "Slice form to see the open rim and the wall as they’ll print."
+          : "The form is on the bed. Check its size, then choose Slice form.";
     } else {
       button.disabled = true;
       $("#weaveSettleFootnote").textContent = "Sliced \u2014 the final path rebuilds automatically as you edit the pattern.";
@@ -6684,36 +7062,228 @@
     return [...rows, [1, rows[0][1]]];
   }
 
-  function drawWaveEditor(scope = chosenWeaveView(S.scope)?.scope) {
-    const canvas = $("#weaveWaveCanvas");
+  // Sharpness's curve, the engine's own (clayline.wave._curve): each piece
+  // between two points is a cubic set by the height and slope at its ends,
+  // its slopes `sharp` of the way from the smooth curve's to its own straight
+  // line's. Only the editor draws with it; what prints comes from the engine.
+  function pchipSlope(hPrevious, hNext, dPrevious, dNext) {
+    if (dPrevious === 0 || dNext === 0 || dPrevious * dNext <= 0) return 0;
+    const wPrevious = 2 * hNext + hPrevious;
+    const wNext = hNext + 2 * hPrevious;
+    return (wPrevious + wNext) / (wPrevious / dPrevious + wNext / dNext);
+  }
+
+  function waveCurveValues(points, sharp, phases) {
+    const rows = sortedPoints(points).map((point) => [Number(point.u), Number(point.value)]);
+    const count = rows.length;
+    if (count < 2) return phases.map(() => (count ? rows[0][1] : 0));
+    const nodes = rows.map(([u]) => u);
+    const widths = rows.map(([u], index) => (
+      (index === count - 1 ? nodes[0] + 1 : nodes[index + 1]) - u
+    ));
+    const slopes = rows.map(([, value], index) => (rows[(index + 1) % count][1] - value) / widths[index]);
+    const derivatives = rows.map((_, index) => pchipSlope(
+      widths[(index - 1 + count) % count], widths[index],
+      slopes[(index - 1 + count) % count], slopes[index],
+    ));
+    const pieces = rows.map(([x0, y0], index) => {
+      const y1 = rows[(index + 1) % count][1];
+      const h = widths[index];
+      let m0 = derivatives[index];
+      let m1 = derivatives[(index + 1) % count];
+      if (sharp !== 0) {
+        m0 = (1 - sharp) * m0 + sharp * slopes[index];
+        m1 = (1 - sharp) * m1 + sharp * slopes[index];
+      }
+      return {
+        x0, h, a: y0, b: h * m0,
+        c: -3 * y0 + 3 * y1 - 2 * h * m0 - h * m1,
+        d: 2 * y0 - 2 * y1 + h * m0 + h * m1,
+      };
+    });
+    return phases.map((phase) => {
+      const wrapped = ((phase % 1) + 1) % 1;
+      let index = count - 1;
+      for (let at = count - 1; at >= 0; at -= 1) {
+        if (nodes[at] <= wrapped) { index = at; break; }
+      }
+      const piece = pieces[index];
+      const sample = index === count - 1 && wrapped < nodes[0] ? wrapped + 1 : wrapped;
+      const t = (sample - piece.x0) / piece.h;
+      return ((piece.d * t + piece.c) * t + piece.b) * t + piece.a;
+    });
+  }
+
+  // Stretch's row: Amount reads the way the choice sizes it, Repeats shows
+  // only for Cyclic, and the line says where Linear and Logarithmic meet on a
+  // closed pot (the last answer says whether this form has one).
+  function syncStretchControls() {
+    const mode = $("#weaveStretchMode").value;
+    const on = STRETCH_MODES.includes(mode);
+    // Amount keeps one range for every choice, so a weave parked on another
+    // tab never has its value clamped; Cyclic reads its size either way.
+    $("#weaveStretchAmount").disabled = !on;
+    $("#weaveStretchAmountOutput").textContent = on
+      ? stretchAmountLabel(mode, stretchAmount(numberValue))
+      : "off";
+    $("#weaveStretchRepeatsField").hidden = mode !== "cyclic";
+    $("#weaveStretchRepeatsOutput").textContent = String(
+      Math.round(numberValue("#weaveStretchRepeats", 1)),
+    );
+    const meets = on && mode !== "cyclic" && S.lastStretchMeetsAtSeam === true;
+    $("#weaveStretchHint").textContent = meets ? STRETCH_SEAM_HINT : STRETCH_HINT;
+    syncSwellControls();
+  }
+
+  // Swell's row: Runs in the words of a pot or a wall, Amount reading where
+  // the shallowest waves are, Repeats for Cyclic alone. Round a closed layer
+  // Linear and Logarithmic are greyed, as they would step at the seam.
+  function syncSwellControls() {
+    const mode = $("#weaveSwellMode").value;
+    const on = SWELL_MODES.includes(mode);
+    const wall = swellOnWall();
+    const axis = $("#weaveSwellAxis");
+    axis.disabled = !on;
+    axis.options[0].textContent = wall ? "Across the wall" : "Up the layers";
+    axis.options[1].textContent = wall ? "Up the wall" : "Round the layer";
+    $("#weaveSwellAmount").disabled = !on;
+    $("#weaveSwellAmountOutput").textContent = on
+      ? swellAmountLabel(mode, axis.value, swellAmount(numberValue))
+      : "off";
+    $("#weaveSwellRepeatsField").hidden = mode !== "cyclic";
+    $("#weaveSwellRepeatsOutput").textContent = String(
+      Math.round(numberValue("#weaveSwellRepeats", 1)),
+    );
+    const closed = !wall && axis.value === "round" && S.lastLayersOpen !== true;
+    const select = $("#weaveSwellMode");
+    ["linear", "log"].forEach((value) => {
+      const option = [...select.options].find((item) => item.value === value);
+      if (option) option.disabled = closed;
+    });
+    $("#weaveSwellHint").textContent = closed ? SWELL_SEAM_HINT : SWELL_HINT;
+    syncTwirlControls();
+  }
+
+  // Twirl's row: Amount in Twist's words, Repeats for Cyclic alone.
+  function syncTwirlControls() {
+    const mode = $("#weaveTwirlMode").value;
+    const on = TWIRL_MODES.includes(mode);
+    const amount = twirlAmount(numberValue);
+    $("#weaveTwirlAmount").disabled = !on;
+    $("#weaveTwirlAmountOutput").textContent = on
+      ? `${amount.toFixed(2)} cycles · ${(amount * 360).toFixed(0)}°`
+      : "off";
+    $("#weaveTwirlRepeatsField").hidden = mode !== "cyclic";
+    $("#weaveTwirlRepeatsOutput").textContent = String(
+      Math.round(numberValue("#weaveTwirlRepeats", 1)),
+    );
+  }
+
+  function sharpnessLabel(sharp) {
+    if (sharp <= 0) return "smooth";
+    if (sharp >= 1) return "sharp";
+    return `${Math.round(sharp * 100)}% sharp`;
+  }
+
+  // Lean (requested 2026-12-10) as the editor draws it: a place across the
+  // editor runs to the place on the curve it prints, p + lean * 0.9 *
+  // sin(2 pi p) / 2 pi (clayline.wave.lean_phase), and back.
+  const LEAN_REACH = 0.9;
+  function editorLean() {
+    return waveIsFlat() ? 0 : numberValue("#weaveWaveLean", 0);
+  }
+
+  function curvePlace(across, lean = editorLean()) {
+    return across + lean * LEAN_REACH * Math.sin(2 * Math.PI * across) / (2 * Math.PI);
+  }
+
+  function editorPlace(u, lean = editorLean()) {
+    if (!lean) return u;
+    let across = u;
+    for (let step = 0; step < 40; step += 1) {
+      const miss = curvePlace(across, lean) - u;
+      across -= miss / (1 + lean * LEAN_REACH * Math.cos(2 * Math.PI * across));
+      if (Math.abs(miss) < 1e-13) break;
+    }
+    return across;
+  }
+
+  // A place the potter points at, as the curve place it sets, kept inside
+  // the curve's own range.
+  function curvePlaceAt(across, key) {
+    const place = key === "wave" ? curvePlace(across) : across;
+    return Math.min(0.995, Math.max(0, place));
+  }
+
+  // The chosen weave's wave as it prints, for the editor: the last answer's
+  // samples while the wave is smooth and upright, as it always was;
+  // sharpened, the curve itself, read at every point too so each corner is
+  // drawn where it is; leaned, drawn leaning, each point where the lean puts
+  // it. ``leaned`` false draws it upright, as the clay track reads its places.
+  function waveEditorSamples(scope, { leaned = true, live = false } = {}) {
+    const sharp = numberValue("#weaveWaveSharp", 0);
+    const lean = leaned ? editorLean() : 0;
+    if (!live && !lean && (!(sharp > 0) || waveIsFlat())) {
+      return scopeValues(scope, "wave") || editorSamples(S.wave);
+    }
+    const across = Array.from({ length: 257 }, (_, index) => index / 256);
+    sortedPoints(S.wave).forEach((point) => across.push(editorPlace(Number(point.u), lean)));
+    across.sort((left, right) => left - right);
+    const values = waveCurveValues(S.wave, sharp, across.map((place) => curvePlace(place, lean)));
+    return across.map((place, index) => [place, values[index]]);
+  }
+
+  function drawWaveEditor(scope = chosenWeaveView(S.scope)?.scope, target = null) {
+    const canvas = target || $("#weaveWaveCanvas");
     const context = canvas.getContext("2d");
     const { width, height } = canvasMetrics(canvas);
     const pad = 19;
     const baseline = height / 2;
     const mapY = (value) => baseline - Number(value) * (height / 2 - pad);
     drawGrid(context, width, height, baseline);
-    const samples = scopeValues(scope, "wave") || editorSamples(S.wave);
-    drawPeriodicLine(context, samples, width, mapY, "#a94f32", true);
+    // The studio uses the live spline, even mid-gesture when the engine
+    // hasn't yet sent new samples. Inset the repeat so the seam is editable.
+    const inset = target ? CURVE_INSET : 0;
+    const span = width - inset * 2;
+    const samples = target ? waveEditorSamples(null, { live: true }) : waveEditorSamples(scope);
+    if (target) {
+      context.save();
+      context.translate(inset, 0);
+      context.fillStyle = "#e9e3d8";
+      context.fillRect(-inset, 0, inset, height);
+      context.fillRect(span, 0, inset, height);
+    }
+    drawPeriodicLine(context, samples, span, mapY, "#a94f32", true);
     sortedPoints(S.wave).forEach((point) => {
       context.beginPath();
-      context.arc(point.u * width, mapY(point.value), point.id === S.selectedWavePoint ? 7 : 5, 0, Math.PI * 2);
+      const radius = point.id === S.selectedWavePoint ? 7 : 5;
+      context.arc(editorPlace(point.u) * span, mapY(point.value), target ? radius + 2 : radius, 0, Math.PI * 2);
       context.fillStyle = point.id === S.selectedWavePoint ? "#282724" : "#fbfaf6";
-      context.fill(); context.strokeStyle = "#a94f32"; context.lineWidth = 2; context.stroke();
+      context.fill(); context.strokeStyle = "#a94f32"; context.lineWidth = target ? 3 : 2; context.stroke();
     });
+    if (target) context.restore();
   }
+
+  const CURVE_INSET = 24;
 
   // PRD §3 ("a curve-comb under it"): the extrusion track sits directly
   // under the wave curve, so a faint ghost of the current wave rides
   // behind the extrusion track's own grid and curve — the two read as one
   // instrument instead of two unrelated scopes.
-  function drawWaveGhostUnderlay(context, width, height, scope) {
-    const samples = scopeValues(scope, "wave") || editorSamples(S.wave);
+  function drawWaveGhostUnderlay(context, width, height, scope, studio = false) {
+    // Upright, so it lines up with the clay track's own places.
+    const samples = waveEditorSamples(scope, { leaned: false, live: studio });
     if (samples.length < 2) return;
     const pad = 19;
     const mapY = (value) => height / 2 - Number(value) * (height / 2 - pad);
     context.save();
+    if (studio) {
+      // The engine reads the clay track at wave phase + offset. Move its
+      // ghost under the editable knots, leaving the knots under the pointer.
+      context.translate(numberValue("#weaveExtrusionPhase", 0) * width, 0);
+    }
     context.strokeStyle = "rgba(169, 79, 50, 0.18)";
-    context.lineWidth = 2;
+    context.lineWidth = studio ? 4 : 2;
     [-1, 0, 1].forEach((cycle) => {
       context.beginPath();
       samples.forEach(([u, value], index) => {
@@ -6726,14 +7296,29 @@
     context.restore();
   }
 
-  function drawExtrusionEditor(scope = chosenWeaveView(S.scope)?.scope) {
-    const canvas = $("#weaveExtrusionCanvas");
+  function drawExtrusionEditor(scope = chosenWeaveView(S.scope)?.scope, target = null, image = null, selected = null) {
+    const points = image ? image.extrusion : S.extrusion;
+    const canvas = target || $("#weaveExtrusionCanvas");
     const context = canvas.getContext("2d");
-    const { width, height } = canvasMetrics(canvas);
-    const mapY = (value) => 12 + (Number(value) - 0.25) / 2.75 * (height - 24);
+    const width = canvas.width - (target ? 2 * CURVE_INSET : 0);
+    const height = canvas.height;
+    const mapY = (value) => {
+      const y = 12 + (Number(value) - 0.25) / 2.75 * (height - 24);
+      return target ? height - y : y;
+    };
     const baseline = mapY(1);
-    drawGrid(context, width, height, baseline, () => drawWaveGhostUnderlay(context, width, height, scope));
-    const samples = scopeValues(scope, "extrusion") || editorSamples(S.extrusion);
+    if (target) {
+      context.save();
+      context.fillStyle = "#e9e3d8";
+      context.fillRect(0, 0, canvas.width, height);
+      context.translate(CURVE_INSET, 0);
+    }
+    drawGrid(context, width, height, baseline, image ? null : () => drawWaveGhostUnderlay(context, width, height, scope, !!target));
+    let samples = scopeValues(scope, "extrusion") || editorSamples(points);
+    if (target) {
+      const phases = Array.from({ length: 257 }, (_, i) => i / 256);
+      samples = waveCurveValues(points, 0, phases).map((value, i) => [phases[i], value]);
+    }
     context.strokeStyle = "#bd8a6f";
     context.globalAlpha = 0.46;
     samples.forEach(([u, value], index) => {
@@ -6743,12 +7328,15 @@
     });
     context.globalAlpha = 1;
     drawPeriodicLine(context, samples, width, mapY, "#a94f32");
-    sortedPoints(S.extrusion).forEach((point) => {
+    sortedPoints(points).forEach((point) => {
       context.beginPath();
-      context.arc(point.u * width, mapY(point.value), point.id === S.selectedExtrusionPoint ? 7 : 5, 0, Math.PI * 2);
-      context.fillStyle = point.id === S.selectedExtrusionPoint ? "#282724" : "#fbfaf6";
-      context.fill(); context.strokeStyle = "#a94f32"; context.lineWidth = 2; context.stroke();
+      const picked = image ? point === selected : point.id === S.selectedExtrusionPoint;
+      const radius = picked ? 7 : 5;
+      context.arc(point.u * width, mapY(point.value), target ? radius + 2 : radius, 0, Math.PI * 2);
+      context.fillStyle = picked ? "#282724" : "#fbfaf6";
+      context.fill(); context.strokeStyle = "#a94f32"; context.lineWidth = target ? 3 : 2; context.stroke();
     });
+    if (target) context.restore();
   }
 
   function drawAllEditors(scope = chosenWeaveView(S.scope)?.scope) {
@@ -6883,7 +7471,10 @@
 
   function editorCoordinates(canvas, key, point) {
     if (key === "wave") {
-      return { x: point.u * canvas.width, y: canvas.height / 2 - point.value * (canvas.height / 2 - 19) };
+      return {
+        x: editorPlace(point.u) * canvas.width,
+        y: canvas.height / 2 - point.value * (canvas.height / 2 - 19),
+      };
     }
     return {
       x: point.u * canvas.width,
@@ -6891,45 +7482,95 @@
     };
   }
 
-  function bindCurveEditor(canvasId, key) {
-    const canvas = $(canvasId);
+  function bindCurveEditor(canvasId, key, picture = false) {
+    const studio = typeof canvasId !== "string";
+    const canvas = studio ? canvasId : $(canvasId);
     const selectedKey = key === "wave" ? "selectedWavePoint" : "selectedExtrusionPoint";
+    // Image points are serialized directly. Keep selection local so UI IDs
+    // never end up in the pattern or the planner's input.
+    let picked = null;
+    const pointsNow = () => picture ? chosenImage()?.extrusion || [] : S[key];
+    const selected = () => pointsNow().find((p) => picture ? p === picked : p.id === S[selectedKey]);
+    function pick(point) {
+      if (picture) picked = point;
+      else S[selectedKey] = point?.id ?? null;
+    }
+    function changed(quality, message) {
+      if (picture) {
+        chosenImage().extrusion.sort((a, b) => a.u - b.u);
+        imageChanged(quality);
+      } else {
+        if (key === "wave") { S.wavePreset = "custom"; S.patternSeed = null; }
+        else { S.extrusionPreset = "custom"; armAutomaticFlowColor(); }
+        touchWeave();
+        S.scope = null;
+        beginMetric();
+        if (message) invalidateExact(message);
+        syncControls();
+        drawAllEditors();
+        scheduleModulation(quality);
+      }
+      if (quality === "settle") commitWeaveStep();
+    }
+    const span = () => canvas.width - CURVE_INSET * 2;
+    const coordinates = (point) => {
+      const location = editorCoordinates(canvas, key, point);
+      if (studio) location.x = CURVE_INSET + location.x * span() / canvas.width;
+      if (studio && key === "extrusion") location.y = canvas.height - location.y;
+      return location;
+    };
+    function valueAt(y) {
+      if (key === "wave") return Math.min(1, Math.max(-1, (canvas.height / 2 - y) / (canvas.height / 2 - 19)));
+      if (studio) y = canvas.height - y;
+      return Math.min(3, Math.max(0.25, 0.25 + (y - 12) * 2.75 / (canvas.height - 24)));
+    }
+    // A periodic curve cannot represent two heights at one phase. When
+    // adding on top of a knot, place the new point just beside it. Moving
+    // a point onto a neighbour must also leave the curve well-defined.
+    function unoccupied(u, moving = null) {
+      if (!studio) return u;
+      const places = pointsNow().filter((p) => p !== moving).map((p) => p.u);
+      const clear = (v) => places.every((p) => Math.abs(v - p) > 1e-7);
+      if (clear(u)) return u;
+      if (moving) return moving.u;
+      let step = .015;
+      while (step > 1e-7) {
+        if (u + step < 1 && clear(u + step)) return u + step;
+        if (u - step >= 0 && clear(u - step)) return u - step;
+        step /= 2;
+      }
+      return null;
+    }
+    function at(position, moving) {
+      const fraction = studio ? (position.x - CURVE_INSET) / span() : position.x / canvas.width;
+      return unoccupied(curvePlaceAt(fraction, key), moving);
+    }
     let dragging = false;
 
     canvas.addEventListener("pointerdown", (event) => {
+      if (dragging || (studio && (event.button > 0 || event.ctrlKey))) return;
+      if (studio) canvas.focus({ preventScroll: true });
       weaveHistoryGestureActive = true;
       const position = pointerPosition(event, canvas);
-      const points = S[key];
+      const points = pointsNow();
       let closest = null;
       let distance = Infinity;
       points.forEach((point) => {
-        const target = editorCoordinates(canvas, key, point);
+        const target = coordinates(point);
         const candidate = Math.hypot(position.x - target.x, position.y - target.y);
         if (candidate < distance) { closest = point; distance = candidate; }
       });
       if (!closest || distance > 18) {
-        const value = key === "wave"
-          ? Math.min(1, Math.max(-1, (canvas.height / 2 - position.y) / (canvas.height / 2 - 19)))
-          : Math.min(3, Math.max(0.25, 0.25 + (position.y - 12) * 2.75 / (canvas.height - 24)));
-        closest = {
-          id: `custom-${Date.now()}-${S[key].length}`,
-          u: Math.min(0.995, Math.max(0, position.x / canvas.width)),
-          value,
-        };
-        S[key].push(closest);
-        if (key === "wave") { S.wavePreset = "custom"; S.patternSeed = null; }
-        else {
-          S.extrusionPreset = "custom";
-          armAutomaticFlowColor();
-        }
-        touchWeave();
-        S.scope = null;
-        beginMetric();
-        invalidateExact("Curve point added — updating the print.");
-        syncControls();
+        const value = valueAt(position.y);
+        const u = at(position);
+        if (u === null) { weaveHistoryGestureActive = false; return; }
+        closest = { u, value };
+        if (!picture) closest.id = `custom-${Date.now()}-${points.length}`;
+        points.push(closest);
+        changed("drag", "Curve point added — updating the print.");
       }
       event.preventDefault();
-      S[selectedKey] = closest.id;
+      pick(closest);
       dragging = true;
       canvas.setPointerCapture(event.pointerId);
       drawAllEditors();
@@ -6937,25 +7578,12 @@
 
     canvas.addEventListener("pointermove", (event) => {
       if (!dragging) return;
-      const point = S[key].find((candidate) => candidate.id === S[selectedKey]);
+      const point = selected();
       if (!point) return;
       const position = pointerPosition(event, canvas);
-      point.u = Math.min(0.995, Math.max(0, position.x / canvas.width));
-      point.value = key === "wave"
-        ? Math.min(1, Math.max(-1, (canvas.height / 2 - position.y) / (canvas.height / 2 - 19)))
-        : Math.min(3, Math.max(0.25, 0.25 + (position.y - 12) * 2.75 / (canvas.height - 24)));
-      if (key === "wave") { S.wavePreset = "custom"; S.patternSeed = null; }
-      else {
-        S.extrusionPreset = "custom";
-        armAutomaticFlowColor();
-      }
-      touchWeave();
-      S.scope = null;
-      beginMetric();
-      invalidateExact("Curve changed — sketch only until you let go.");
-      syncControls();
-      drawAllEditors();
-      scheduleModulation("drag");
+      point.u = at(position, point);
+      point.value = valueAt(position.y);
+      changed("drag", "Curve changed — sketch only until you let go.");
     });
 
     const release = (event) => {
@@ -6968,62 +7596,55 @@
     };
     canvas.addEventListener("pointerup", release);
     canvas.addEventListener("pointercancel", release);
+    canvas.addEventListener("lostpointercapture", release);
     canvas.addEventListener("keydown", (event) => {
+      if (studio && ["Backspace", "Delete"].includes(event.key)) {
+        event.preventDefault();
+        removeSelected();
+        return;
+      }
       if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) return;
-      const point = S[key].find((candidate) => candidate.id === S[selectedKey]);
+      const point = selected();
       if (!point) return;
       event.preventDefault();
-      if (event.key === "ArrowLeft") point.u = Math.max(0, point.u - 0.01);
-      if (event.key === "ArrowRight") point.u = Math.min(0.995, point.u + 0.01);
+      if (event.key === "ArrowLeft") point.u = unoccupied(Math.max(0, point.u - 0.01), point);
+      if (event.key === "ArrowRight") point.u = unoccupied(Math.min(0.995, point.u + 0.01), point);
       const step = 0.05;
       if (event.key === "ArrowUp") point.value = Math.min(key === "wave" ? 1 : 3, point.value + step);
       if (event.key === "ArrowDown") point.value = Math.max(key === "wave" ? -1 : 0.25, point.value - step);
-      if (key === "wave") {
-        S.wavePreset = "custom";
-        S.patternSeed = null;
-      } else {
-        S.extrusionPreset = "custom";
-        armAutomaticFlowColor();
-      }
-      touchWeave();
-      S.scope = null;
-      beginMetric();
-      syncControls();
-      drawAllEditors();
-      scheduleModulation("settle");
-      // One key press, one step.
-      commitWeaveStep();
+      changed("settle");
     });
     canvas.addEventListener("contextmenu", (event) => {
       event.preventDefault();
       const position = pointerPosition(event, canvas);
-      const closest = S[key].map((point) => {
-        const target = editorCoordinates(canvas, key, point);
+      const closest = pointsNow().map((point) => {
+        const target = coordinates(point);
         return { point, distance: Math.hypot(position.x - target.x, position.y - target.y) };
       }).sort((a, b) => a.distance - b.distance)[0];
       if (!closest || closest.distance > 18) return;
-      S[selectedKey] = closest.point.id;
-      if (S[key].length <= 2) {
+      pick(closest.point);
+      removeSelected();
+    });
+    function removeSelected() {
+      const chosen = selected();
+      if (!chosen || dragging) return;
+      if (pointsNow().length <= 2) {
         setStatus("Two control points are required for a wrapped curve.");
         drawAllEditors();
         return;
       }
-      S[key] = S[key].filter((point) => point.id !== closest.point.id);
-      S[selectedKey] = null;
-      if (key === "wave") { S.wavePreset = "custom"; S.patternSeed = null; }
-      else {
-        S.extrusionPreset = "custom";
-        armAutomaticFlowColor();
-      }
-      touchWeave();
-      S.scope = null;
-      beginMetric();
-      invalidateExact("Curve point deleted — updating the print.");
-      syncControls();
-      drawAllEditors();
-      scheduleModulation("settle");
-      commitWeaveStep();
-    });
+      const points = pointsNow();
+      points.splice(points.indexOf(chosen), 1);
+      pick(null);
+      changed("settle", "Curve point deleted — updating the print.");
+    }
+    if (studio) return {
+      draw: () => key === "wave" ? drawWaveEditor(null, canvas) : drawExtrusionEditor(null, canvas, picture ? chosenImage() : null, picked),
+      selection: () => ({
+        point: selected(), count: pointsNow().length, dragging,
+      }),
+      remove: removeSelected,
+    };
   }
 
   function applyCanonicalPattern(canonical, payload = null) {
@@ -7055,6 +7676,10 @@
     setControlValue("#weaveWavelength", settings.wavelength);
     setControlValue("#weaveTwist", settings.twist);
     setControlValue("#weaveWaveRotate", settings.rotate_deg ?? 0);
+    setControlValue("#weaveWaveSharp", settings.wave_sharp ?? 0);
+    showPhaseShaping(settings);
+    showSwell(settings);
+    showTwirl(settings);
     setControlValue("#weaveExtrusionPhase", settings.extrusion_phase_offset);
     setControlValue("#weaveBottomLayers", settings.bottom_layers);
     $("#weaveBottomAlternate").checked = Boolean(settings.bottom_alternate);
@@ -7127,6 +7752,8 @@
     const seed = nextNoiseSeed();
     // The noise is for the weave on screen when it was asked for (Weave 1 is 0).
     const weave = S.selectedWeave;
+    const source = sortedJson(patternObject());
+    const unchanged = () => S.selectedWeave === weave && sortedJson(patternObject()) === source;
     setStatus("Making new noise…");
     try {
       const seeded = await jsonResponse(await fetch(API.pattern, {
@@ -7135,7 +7762,7 @@
         body: JSON.stringify({ wave: "noise", seed }),
       }));
       // Another weave chosen while the noise was dealt: it was not for that one.
-      if (S.selectedWeave !== weave) return;
+      if (!unchanged()) return;
       const backendNoise = JSON.parse(seeded.pattern.canonical_json);
       // On Weave 2 or 3 the noise is that weave's wave and nothing else's.
       if (weave > 0) {
@@ -7146,8 +7773,10 @@
       candidate.name = "noise";
       candidate.seed = seed;
       candidate.wave = backendNoise.wave;
+      // Noise is one of the shapes drawn smooth (requested 2026-12-10).
+      delete candidate.settings.wave_sharp;
       const payload = await canonicalPatternRequest(JSON.stringify(candidate));
-      if (S.selectedWeave !== weave) return;
+      if (!unchanged()) return;
       commitPendingWeaveEdit();
       applyCanonicalPattern(payload.pattern.canonical_json, payload.pattern);
       beginMetric();
@@ -8155,7 +8784,7 @@
   // folded into the restore's own step or recorded as the next one.
   function setMeshFile(file, {
     fromPrint = null, wallTile = false, patterned = false, oneLine = false, inside = null,
-    tileName = "", pressed = 1, lay = null,
+    tileName = "", pressed = 1, lay = null, shapeMaker = null,
   } = {}) {
     if (!file) return;
     if (!/\.(stl|obj|ply|3mf|gcode)$/i.test(file.name)) {
@@ -8182,10 +8811,19 @@
     // slicer's print file is a form of its own, already at the size it
     // printed, never that model.
     // A wall tile is never that model either: it stands as its own file says.
-    const swapped = fromPrint || wallTile || /\.gcode$/i.test(file.name)
+    const swapped = fromPrint || wallTile || shapeMaker || /\.gcode$/i.test(file.name)
       ? null
       : swapFormFromPrint(file);
     if (wallTile) standWallTile(patterned, oneLine, inside);
+    if (shapeMaker) {
+      S.supportedRestore = null;
+      if (shapeMaker === "create") {
+        // A new vessel starts in its own units on the bed. Keep the artist's
+        // surface settings. A later edit keeps placement as well.
+        weaveStateWriter?.suspend(() => placeAtSourceSize(weaveSwitchesOf(patternObject())));
+      }
+      setWeaveProjectStatus("");
+    }
     S.file = file;
     adoptWeaveModel(file);
     if (wallTile && S.modelToken) {
@@ -8200,7 +8838,7 @@
     if (swapped) S.fromPrint.set(S.modelToken, swapped);
     // A form made from a print is at the size it printed, which no inch can
     // explain.
-    S.inchesBannerEvaluated = Boolean(fromPrint);
+    S.inchesBannerEvaluated = Boolean(fromPrint || shapeMaker);
     S.restoreAwaitingModel = null;
     syncWeaveEmptyState();
     if (S.restoreAwaitingMesh) {
@@ -8296,26 +8934,22 @@
           syncSupportSettings({ force: true });
         }
       }
-      writeFormSettings({
-        placement: {
-          up_axis: "z",
-          scale: 1,
-          fit_height: null,
-          scale_x: 1,
-          scale_y: 1,
-          scale_z: 1,
-          offset_x: 0,
-          offset_y: 0,
-          rotation_deg: 0,
-          rotation_x_deg: 0,
-          rotation_y_deg: 0,
-        },
-        range: { from: 1, to: 1, total: null, enabled: false },
-        topLayer: "nearest",
-        islandStopDeclined: false,
-        weaveOn: patterned ? (index) => weavesNow[index] !== false : () => false,
-        imageOn: patterned ? undefined : () => false,
-      });
+      placeAtSourceSize(patterned ? weavesNow : null);
+    });
+  }
+
+  function placeAtSourceSize(weaves) {
+    writeFormSettings({
+      placement: {
+        up_axis: "z", scale: 1, fit_height: null,
+        scale_x: 1, scale_y: 1, scale_z: 1, offset_x: 0, offset_y: 0,
+        rotation_deg: 0, rotation_x_deg: 0, rotation_y_deg: 0,
+      },
+      range: { from: 1, to: 1, total: null, enabled: false },
+      topLayer: "nearest",
+      islandStopDeclined: false,
+      weaveOn: weaves ? (index) => weaves[index] !== false : () => false,
+      imageOn: weaves ? undefined : () => false,
     });
   }
 
@@ -8475,18 +9109,77 @@
     }
   }
 
+  // The studio uses one set of controls for two independent surfaces. Park
+  // the full precision recipe, including embedded pictures, when switching.
+  // The printer remains shared and the Inside panel has its own owner.
+  let formSurface = null;
+  let wallSurface = null;
+
+  function captureSurface() {
+    return {
+      pattern: patternObject(), weave: S.selectedWeave, image: S.selectedImage,
+      texture: S.texturePreset || null, textures: S.extraWeaves.map((row) => row.texture || null),
+      flowAuto: S.flowColorAutoArmed, flowChoice: S.flowColorUserOverride,
+      scope: S.scope, follows: S.wavelengthFollows,
+    };
+  }
+
+  function showSurface(surface) {
+    if (!surface?.pattern) return;
+    const swap = () => {
+      const inside = insideRecord();
+      S.landingWeave = surface.weave ?? 0;
+      S.selectedImage = surface.image ?? 0;
+      applyCanonicalPattern(surface.pattern, surface.scope);
+      if (surface.texture) setActiveTexture(surface.texture, surface.pattern);
+      restoreWeaveTextureChips(surface.textures);
+      S.flowColorAutoArmed = surface.flowAuto ?? false;
+      S.flowColorUserOverride = surface.flowChoice ?? null;
+      writeInsideRaw(inside);
+      syncControls();
+    };
+    if (weaveStateWriter) weaveStateWriter.suspend(swap);
+    else swap();
+  }
+
+  function enterWallSurface() {
+    // A tile explicitly handed to Mesh Mode keeps its own hand-off protocol.
+    if (!window.claylineWallStudio || !startWeaves || formSurface) return;
+    if (modelIsWallTile() && S.tilePatterned.has(S.modelToken)
+      && S.tileSources.get(S.modelToken)?.linked() !== false) return;
+    commitPendingWeaveEdit();
+    formSurface = captureSurface();
+    showSurface(wallSurface || { pattern: startWeaves });
+  }
+
+  function meshSurfaceName() {
+    const p = formSurface?.pattern;
+    if (!p || !S.file) return "";
+    const decorated = p.images?.length || p.extra_weaves?.length || p.name !== "flat"
+      || !curveIsFlat(p.extrusion) || (p.settings.flow_lobes ?? 1) !== 1 || (p.settings.flow_coves ?? 1) !== 1;
+    return decorated ? S.file.name : "";
+  }
+
+  // A wall edit must never enter the pot's autosave or undo stack.
+  function withFormSurface(snapshot) {
+    if (!formSurface) return snapshot;
+    snapshot.pattern_json = JSON.stringify(formSurface.pattern);
+    snapshot.slice.wavelength_follows_nozzle = formSurface.follows;
+    return snapshot;
+  }
+
   // What is saved: always the pot's own, and the wall's Weaves and Images
   // while a wall tile's own are in the panels (requested 2026-12-09).
   function storedWeaveSnapshot() {
-    return asTheWall(asThePot(() => weaveSettingsSnapshot()));
+    return withFormSurface(asTheWall(asThePot(() => weaveSettingsSnapshot())));
   }
 
   // What an undo step holds: the model's own. On the wall's rail that is the
   // pot's, unless the model on the table is a wall tile, which takes the wall's.
   function historyWeaveSnapshot() {
-    return insideOnWall() && !modelIsWallTile()
+    return withFormSurface(insideOnWall() && !modelIsWallTile()
       ? asThePot(() => weaveSettingsSnapshot())
-      : weaveSettingsSnapshot();
+      : weaveSettingsSnapshot());
   }
 
   // The pot's own are held aside the first time another's go in.
@@ -8937,7 +9630,7 @@
   // are never changed for them.
   function openWallTile(file, {
     name = "", coilMm = null, layerMm = null, patterned = false, oneLine = false, inside = null,
-    pressed = 1, lay = null, own = null,
+    pressed = 1, lay = null, own = null, source = null,
   } = {}) {
     if (!file || !MESH_SUFFIXES.test(file.name || "")) return false;
     S.openingTile = true;
@@ -8960,6 +9653,10 @@
     if (patterned && S.modelToken) {
       S.tilePatterned.add(S.modelToken);
       holdTile(S.wallTile.name, own, lay);
+      if (source) {
+        S.tileSources.set(S.modelToken, source);
+        source.key = source.prepare(JSON.parse(S.tileHeld.wall), patternObject(), S.tileHeld.lays)?.key;
+      }
     }
     return true;
   }
@@ -9042,7 +9739,10 @@
     "amplitude", "wavelength", "twist", "extrusion_phase_offset", "follow_lobes", "follow_coves",
     "layer_skip_enabled", "layer_skip_start", "layer_skip_on", "layer_skip_off", "layer_skip_end",
     "fade_in_layers", "fade_out_layers", "flow_lobes", "flow_coves", "wavelength_follows_nozzle",
-    "wave_on", "hold_wave_count", "rotate_deg",
+    "wave_on", "hold_wave_count", "rotate_deg", "wave_sharp", "wave_lean",
+    "stretch_mode", "stretch_ratio", "stretch_repeats",
+    "swell_mode", "swell_axis", "swell_amount", "swell_repeats",
+    "twirl_mode", "twirl_amount", "twirl_repeats",
   ];
 
   // The swap is written into the step on screen, never a step of its own, so
@@ -9057,6 +9757,7 @@
   // keeps them (clayline.same_pattern.apply_own), or null for none.
   function ownPattern(wall, own) {
     if (!own || typeof own !== "object") return null;
+    if (window.claylineWallStudio) return window.claylineTessellations.applyOwn(wall, own);
     const parts = ["wave", "extrusion", "name", "seed"];
     const pattern = cloneJson(wall);
     const extras = Array.isArray(pattern.extra_weaves) ? pattern.extra_weaves : [];
@@ -9089,6 +9790,9 @@
   // the wall's, as it always was: a setting every tile shares, or a Weave or
   // Image added (requested 2026-12-09).
   function wallAgain(now, wall) {
+    // The tile's additions and removals are local too. Its stored base
+    // stays intact so no new layer can appear on a neighbouring tile.
+    if (window.claylineWallStudio) return cloneJson(wall);
     const parts = ["wave", "extrusion", "name", "seed"];
     const own = new Set(TILE_OWN_KEYS);
     const pattern = cloneJson(now);
@@ -9135,6 +9839,10 @@
   // (requested 2026-12-09). ``term`` tells it apart.
   function tileTermRemoved(kind, index, term = null) {
     const held = heldTile();
+    if (window.claylineWallStudio && S.activeMode !== "tessellations") {
+      if (held?.lays) held.lays[kind].splice(index, 1);
+      return;
+    }
     if (held) {
       const wall = JSON.parse(held.wall);
       let mine = null;
@@ -9163,6 +9871,13 @@
   // tile's choice for it too (requested 2026-12-09).
   function tileTermRestored(kind, index, term = null) {
     const held = heldTile();
+    if (window.claylineWallStudio && S.activeMode !== "tessellations") {
+      if (held?.lays) {
+        const original = window.claylineTessellations.tileOwn(held.name)?.lay;
+        held.lays[kind].splice(index, 0, original?.[kind]?.[index] || "across");
+      }
+      return;
+    }
     if (held) {
       const taken = S.tileTermsTaken;
       let at = -1;
@@ -9253,6 +9968,7 @@
 
   function holdTileAgain() {
     if (S.tileHeld || !modelIsWallTile() || !S.tilePatterned.has(S.modelToken)) return;
+    if (S.tileSources.get(S.modelToken)?.linked() === false) return;
     const name = S.tileModels.get(S.modelToken);
     let back = null;
     try {
@@ -9277,7 +9993,7 @@
       S.wallLaid = null;
     }
     if (!S.tileHeld && wallBefore && S.activeMode === "weave" && modelIsWallTile()
-      && S.tilePatterned.has(S.modelToken)) {
+      && S.tilePatterned.has(S.modelToken) && S.tileSources.get(S.modelToken)?.linked() !== false) {
       const name = S.tileModels.get(S.modelToken);
       let back = null;
       try {
@@ -9315,9 +10031,12 @@
       syncTileLay();
       return;
     }
-    const now = patternObject();
+    const source = S.tileSources.get(held.token);
+    if (source) source.snapshot = captureSurface();
+    const now = source?.snapshot?.pattern || patternObject();
     try {
-      window.claylineTessellations?.tileBack?.(held.name, JSON.parse(held.wall), now, held.lays);
+      if (source?.linked() !== false)
+        window.claylineTessellations?.tileBack?.(held.name, JSON.parse(held.wall), now, held.lays);
     } catch {
       // The wall is not there to take it: nothing is lost here but the change.
     }
@@ -9457,6 +10176,7 @@
     }
     const kept = weaveHistory.distinct("model").filter(Boolean);
     weaveModelShelf.keep(kept);
+    for (const token of S.tileSources.keys()) if (!kept.includes(token)) S.tileSources.delete(token);
     // Slices and placed meshes of a model that is gone cannot come back.
     const live = new Set(kept.map((token) => JSON.stringify(token)));
     const ofLiveModel = (key) => {
@@ -9497,6 +10217,27 @@
     setMeshFile(file);
   }
 
+  function syncShapeMaker() {
+    const waiting = Boolean(S.restoreAwaitingModel || S.restoreRebuilding);
+    $("#weaveFormIntro").hidden = waiting || Boolean(S.file);
+    window.claylineShapeMaker?.sync(S.file, waiting);
+  }
+
+  async function openShapeMaker() {
+    const source = S.file;
+    const generation = S.formGeneration;
+    const current = () => S.activeMode === "weave" && S.file === source
+      && generation === S.formGeneration && !S.restoreRebuilding && !S.restoreAwaitingModel;
+    await surfaceStarted;
+    if (!current()) return;
+    window.claylineShapeMaker.request(source, weaveSettingsSnapshot().placement, (file) => {
+      // A Finder open may have changed the document while the sheet was up.
+      if (!current()) return false;
+      setMeshFile(file, { shapeMaker: source ? "edit" : "create" });
+      return true;
+    });
+  }
+
   function bindMeshControls() {
     $("#weaveFileInput").addEventListener("change", (event) => setDroppedFile(event.target.files?.[0]));
     $("#weaveRemoveModel").addEventListener("click", removeWeaveModel);
@@ -9506,6 +10247,9 @@
     $("#weaveOpenProjectButton").addEventListener("click", () => window.claylineProjectFiles?.chooser());
     $("#weaveEmptyOpenProjectButton").addEventListener("click", () => window.claylineProjectFiles?.chooser());
     $("#weaveEmptyChooseModelButton").addEventListener("click", () => $("#weaveFileInput").click());
+    $("#weaveEmptyOpenModel").addEventListener("click", () => $("#weaveFileInput").click());
+    $("#weaveEmptyShapeMaker").addEventListener("click", openShapeMaker);
+    $("#weaveShapeMaker").addEventListener("click", openShapeMaker);
     $("#weaveFromPrintChoose")?.addEventListener("click", () => $("#weaveFileInput").click());
     $("#weaveSaveProjectButton").addEventListener("click", () => saveWeaveProject());
     const drop = $("#weaveDropZone");
@@ -9666,8 +10410,12 @@
       transformChosenWave(button.dataset.waveAction);
     }));
     $$('[data-wave-preset]').forEach((button) => button.addEventListener("click", () => {
-      if (button.dataset.wavePreset === "noise") requestNoisePreset();
-      else { beginMetric(); setWavePreset(button.dataset.wavePreset); }
+      // Noise chooses the noise wave; on a weave that is already noise it
+      // does nothing, so a stray click keeps the noise the potter liked. New
+      // noise deals another (requested 2026-12-10).
+      if (button.dataset.wavePreset === "noise") {
+        if (S.wavePreset !== "noise") requestNoisePreset();
+      } else { beginMetric(); setWavePreset(button.dataset.wavePreset); }
     }));
     $("#weaveNoiseRegenerate").addEventListener("click", requestNoisePreset);
     $$('[data-extrusion-preset]').forEach((button) => button.addEventListener("click", () => {
@@ -9684,7 +10432,10 @@
     [
       "#weaveAmplitude", "#weaveFollowLobes", "#weaveFollowCoves",
       "#weaveFlowLobes", "#weaveFlowCoves",
-      "#weaveWaveRotate", "#weaveTwist", "#weaveTopFollowSlope",
+      "#weaveWaveRotate", "#weaveWaveSharp", "#weaveWaveLean", "#weaveStretchAmount",
+      "#weaveStretchRepeats", "#weaveSwellAmount", "#weaveSwellRepeats",
+      "#weaveTwirlAmount", "#weaveTwirlRepeats",
+      "#weaveTwist", "#weaveTopFollowSlope",
     ].forEach((selector) => {
       $(selector).addEventListener("pointerdown", () => { weaveHistoryGestureActive = true; });
       $(selector).addEventListener("pointerup", () => {
@@ -9704,6 +10455,8 @@
         // The rim's reach covers the whole wall; the rest, Clay along the
         // wall included, belong to the weave on screen.
         touchPatternControl(selector); beginMetric(); syncControls(); scheduleModulation("drag");
+        // The editor leans and sharpens with its sliders, before any answer.
+        if (selector === "#weaveWaveLean" || selector === "#weaveWaveSharp") drawWaveEditor();
       });
       $(selector).addEventListener("change", () => {
         weaveHistoryGestureActive = false;
@@ -10016,6 +10769,7 @@
   }
 
   function syncWeaveProjectControls() {
+    syncShapeMaker();
     const remove = $("#weaveRemoveModel");
     if (remove) remove.hidden = !S.file;
     syncLayFlatButton();
@@ -10448,6 +11202,7 @@
   let imageGalleryCatalogueKey = null;
   let imageGalleryObserver = null;
   let imageGalleryReturnFocus = null;
+  let imageGalleryAdding = false;
   let imageGalleryWantsSelectionFocus = false;
   let imageGalleryFilter = "all";
   const imageSourceVersions = new WeakMap();
@@ -10515,7 +11270,7 @@
   }
 
   function syncImageGallerySelection() {
-    const sourceId = chosenImage()?.source_id;
+    const sourceId = imageGalleryAdding ? null : chosenImage()?.source_id;
     $$("[data-image-source-id]", $("#weaveImageGalleryGrid")).forEach((button) => {
       const selected = button.dataset.imageSourceId === sourceId;
       button.classList.toggle("is-selected", selected);
@@ -10651,7 +11406,7 @@
     }
     status.textContent = `${visible.length} of ${S.imageCatalogue.length} images${imageGalleryFilter === "paisley" ? " · Paisleys" : ""}`;
     if (imageGalleryWantsSelectionFocus) {
-      const selected = visible.find((button) => button.dataset.imageSourceId === chosenImage()?.source_id);
+      const selected = !imageGalleryAdding && visible.find((button) => button.dataset.imageSourceId === chosenImage()?.source_id);
       const target = selected || visible[0] || $("#weaveImageGallerySearch");
       target.focus({ preventScroll: true });
       if (target !== $("#weaveImageGallerySearch")) target.scrollIntoView?.({ block: "nearest" });
@@ -10660,10 +11415,12 @@
     observeImageGalleryThumbnails();
   }
 
-  function openImageGallery({ search = false, query = "" } = {}) {
-    if (!chosenImage() || imageGalleryIsOpen()) return;
+  function openImageGallery({ search = false, query = "", add = false, opener = null } = {}) {
+    if (imageGalleryIsOpen() || (add ? S.images.length >= 3 : !chosenImage())) return;
     commitPendingWeaveEdit();
-    imageGalleryReturnFocus = $("#weaveImageBrowse");
+    imageGalleryAdding = add;
+    imageGalleryReturnFocus = opener || $("#weaveImageBrowse");
+    $("#weaveImageGalleryTitle").textContent = add ? "Add an image" : "Choose an image";
     imageGalleryFilter = "all";
     $("#weaveImageGallerySearch").value = query;
     imageGalleryWantsSelectionFocus = !search;
@@ -10686,14 +11443,22 @@
     else overlay.removeAttribute("open");
     overlay.hidden = true;
     imageGalleryWantsSelectionFocus = false;
+    imageGalleryAdding = false;
     imageGalleryReturnFocus?.focus();
     imageGalleryReturnFocus = null;
   }
 
-  function chooseCatalogueImage(sourceId) {
+  function chooseCatalogueImage(sourceId, add = imageGalleryAdding) {
     const image = chosenImage();
     const source = S.imageCatalogue.find((entry) => entry.id === sourceId);
-    if (!image || !source) return;
+    if (!source) return;
+    if (add) {
+      if (S.images.length >= 3) return;
+      addCatalogueImage(source);
+      closeImageGallery();
+      return;
+    }
+    if (!image) return;
     nextImageSourceVersion(image);
     // Choosing a picture puts its Image on (requested 2026-12-06), so picking
     // the same picture again on an Image that is off is still a change.
@@ -10786,6 +11551,13 @@
     scheduleModulation(quality);
   }
 
+  function selectImage(index) {
+    if (!S.images[index]) return;
+    S.selectedImage = index;
+    syncImages();
+    refreshImagePreview();
+  }
+
   function syncImages() {
     const strip = $("#weaveImageStrip");
     if (!strip) return;
@@ -10800,11 +11572,7 @@
       button.classList.toggle("is-active", index === S.selectedImage);
       button.classList.toggle("is-off", image.enabled === false);
       button.setAttribute("aria-pressed", String(index === S.selectedImage));
-      button.addEventListener("click", () => {
-        S.selectedImage = index;
-        syncImages();
-        refreshImagePreview();
-      });
+      button.addEventListener("click", () => selectImage(index));
       strip.insertBefore(button, add);
     });
     add.disabled = S.images.length >= 3;
@@ -10849,6 +11617,7 @@
   }
 
   function renderImageLabels() {
+    window.claylineSurfaceEditor?.notify?.();
     const image = chosenImage();
     if (!image) return;
     const repeat = image.placement !== "once";
@@ -10959,6 +11728,7 @@
   }
 
   function drawImagePreview() {
+    window.claylineSurfaceEditor?.notify?.();
     drawImageSourceThumbnail();
     const canvas = $("#weaveImagePreview");
     const context = canvas.getContext("2d");
@@ -11060,11 +11830,14 @@
   // to undo. Answers with where it went and the picture's size in pixels.
   // `beforeAdding` is called once the picture is in, just before its Image
   // goes on: the wall reads where the picture's step starts from there.
-  async function addPictureImage(file, { beforeAdding = null } = {}) {
-    if (S.images.length >= 3) throw new Error(IMAGE_LIMIT_REACHED);
+  async function addPictureImage(file, {
+    beforeAdding = null, stillWanted = () => true, center = false, freshWall = false,
+  } = {}) {
+    if (!freshWall && S.images.length >= 3) throw new Error(IMAGE_LIMIT_REACHED);
     if (!file) throw new Error("Choose a picture to add.");
-    const result = await uploadImagePicture(file);
-    if (S.images.length >= 3) throw new Error(IMAGE_LIMIT_REACHED);
+    const result = await uploadImagePicture(file, { stillWanted });
+    if (!result || !stillWanted()) return null;
+    if (!freshWall && S.images.length >= 3) throw new Error(IMAGE_LIMIT_REACHED);
     const uploaded = result?.image || {};
     const image = Object.assign(newImage(null), {
       source_id: uploaded.source_id || null,
@@ -11082,6 +11855,8 @@
     // It keeps the picture's proportions, as every new Image does.
     rememberImagePicture(image.data_base64, result?.info);
     followPictureHeight(image);
+    if (center && S.activeMode !== "tessellations")
+      image.offset_height_mm = (Number(S.lastDims?.height) || image.height_mm) / 2;
     beforeAdding?.();
     S.images.push(image);
     const index = S.images.length - 1;
@@ -11090,6 +11865,109 @@
     syncImages(); refreshImagePreview(); imageChanged();
     commitWeaveStep();
     return { index, width: width > 0 ? width : null, height: height > 0 ? height : null };
+  }
+
+  function addCatalogueImage(source) {
+    S.images.push(newImage(source));
+    S.selectedImage = S.images.length - 1;
+    tellWallImageChosen();
+    syncImages(); refreshImagePreview(); imageChanged();
+    commitWeaveStep();
+  }
+
+  function removeImage() {
+    if (!chosenImage()) return;
+    const removed = S.selectedImage;
+    const had = S.images.length;
+    const term = termKeys(patternObject()).images[removed];
+    S.images.splice(removed, 1);
+    // A wall's choices and its tiles' own settings follow the Images that
+    // stay (requested 2026-12-09).
+    if (removed < had) tileTermRemoved("images", removed, term);
+    S.selectedImage = Math.max(0, Math.min(S.selectedImage, S.images.length - 1));
+    syncImages(); refreshImagePreview(); imageChanged();
+    commitWeaveStep();
+  }
+
+  async function replaceImagePicture(file, target, stillWanted = () => true) {
+    const version = nextImageSourceVersion(target);
+    const sourceIsCurrent = () => stillWanted() && S.images.includes(target)
+      && imageSourceVersions.get(target) === version;
+    const result = await uploadImagePicture(file, { stillWanted: sourceIsCurrent });
+    if (!result || !sourceIsCurrent()) return;
+    const uploaded = result.image;
+    // The picture changes; Repeat or Place once stays as the potter set it
+    // (Pete, 2026-12-03: his own edited tiles kept dropping out of Repeat).
+    // Choosing a picture puts its Image on (requested 2026-12-06).
+    Object.assign(target, {
+      source_id: uploaded.source_id || null, data_base64: uploaded.data_base64,
+      name: uploaded.name || file.name, blend_edges: false, enabled: true,
+    });
+    // Placed once and keeping proportions, it takes the new picture's shape.
+    rememberImagePicture(uploaded.data_base64, result.info);
+    followPictureHeight(target);
+    tellWallImageChosen();
+    syncImages(); refreshImagePreview(); imageChanged();
+    commitWeaveStep();
+  }
+
+  async function setImageFlowPreset(name) {
+    const image = chosenImage();
+    if (!image) return;
+    const before = JSON.stringify(image.extrusion);
+    const result = await jsonResponse(await fetch(API.imageExtrusionPreset, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name }),
+    }));
+    if (!S.images.includes(image) || before !== JSON.stringify(image.extrusion)) return;
+    image.extrusion = result.extrusion;
+    imageChanged();
+    commitWeaveStep();
+  }
+
+  // Both interfaces use the same placement, fitted-size and aspect-ratio rules.
+  function writeImageValue(image, key, value) {
+    const before = Number(image[key]);
+    if (key === "keep_proportions") {
+      // Ticked, the Height becomes the picture's at this Width. Unticked,
+      // the Height it was laid at stays its own, so the pot does not
+      // change until Width or Height is set; off is left out, as the
+      // engine writes it.
+      if (value) image.keep_proportions = true;
+      followPictureHeight(image);
+      if (!value) delete image.keep_proportions;
+      fittedImages.delete(image);
+      return;
+    }
+    // Placed once, an Image keeps its picture's proportions until the box
+    // is unticked (requested 2026-12-06).
+    if (key === "placement" && value === "once" && image.placement !== "once") {
+      image.keep_proportions = true;
+      $("#weaveImageAspectLock").checked = true;
+    }
+    // On a pot a stamp placed once starts halfway up the form. On a wall
+    // 0 is already the middle of its height, so it stays there.
+    if (key === "placement" && value === "once" && image.placement !== "once" && Number(image.offset_height_mm) === 0
+      && S.activeMode !== "tessellations") {
+      image.offset_height_mm = Number(S.lastDims?.height) / 2 || image.height_mm / 2;
+      setControlValue('[data-image-key="offset_height_mm"]', image.offset_height_mm);
+    }
+    if (key === "repeat_size_mode" && value !== (image.repeat_size_mode || "manual")) {
+      seedImageRepeatSizing(image, value);
+    }
+    image[key] = value;
+    if (key === "repeats") delete image.repeat_reference_width_ratio;
+    // An upright Image leaves Skew out, as the engine writes it.
+    if (key === "skew_deg" && !value) delete image.skew_deg;
+    if (IMAGE_FIT_KEYS.has(key)) fittedImages.delete(image);
+    // Keeping proportions, the Height follows the Width: the picture's at
+    // this Width, or in step with it while the picture's size is unknown.
+    if (key === "width_mm" && image.placement === "once" && imageKeepsProportions(image)
+      && !followPictureHeight(image) && before > 0) {
+      image.height_mm = Math.max(0.1, Number(image.height_mm) * value / before);
+    }
+    if (["flip_x", "flip_y", "invert", "blend_edges"].includes(key)
+      || (key === "placement" && image.blend_edges)) refreshImagePreview();
   }
 
   function bindImageControls() {
@@ -11114,23 +11992,9 @@
         if (S.images.length >= 3) return;
       }
       $("#weaveImagesEmpty").textContent = imagesEmptyWords;
-      S.images.push(newImage());
-      S.selectedImage = S.images.length - 1;
-      tellWallImageChosen();
-      syncImages(); refreshImagePreview(); imageChanged();
-      commitWeaveStep();
+      addCatalogueImage(S.imageCatalogue[0]);
     });
-    $("#weaveRemoveImage").addEventListener("click", () => {
-      const removed = S.selectedImage;
-      const had = S.images.length;
-      const term = termKeys(patternObject()).images[removed];
-      S.images.splice(removed, 1);
-      // A wall's choices and its tiles' own settings follow the Images that
-      // stay (requested 2026-12-09).
-      if (removed < had) tileTermRemoved("images", removed, term);
-      S.selectedImage = Math.max(0, Math.min(S.selectedImage, S.images.length - 1));
-      syncImages(); refreshImagePreview(); imageChanged();
-    });
+    $("#weaveRemoveImage").addEventListener("click", removeImage);
     bindImageGallery();
     // The packaged app's native picker filters by this one-shot marker, not by
     // the input's accept list, which only a browser reads. Without it the panel
@@ -11144,35 +12008,12 @@
       const target = chosenImage();
       event.target.value = "";
       if (!file || !target) return;
-      const sourceVersion = nextImageSourceVersion(target);
-      const sourceIsCurrent = () => S.images.includes(target) && imageSourceVersions.get(target) === sourceVersion;
       const hint = $("#weaveImageSourceHint");
-      // Said before the file is read into memory: a model-sized file picked
-      // by mistake must not cost the laptop its memory to be turned down.
-      if (file.size > IMAGE_UPLOAD_MAX_BYTES) {
-        hint.textContent = IMAGE_TOO_LARGE;
-        return;
-      }
       hint.textContent = "Opening image…";
       try {
-        const result = await uploadImagePicture(file, { stillWanted: sourceIsCurrent });
-        if (!result || !sourceIsCurrent()) return;
-        const uploaded = result.image;
-        // The picture changes; Repeat or Place once stays as the potter set it
-        // (Pete, 2026-12-03: his own edited tiles kept dropping out of Repeat).
-        // Choosing a picture puts its Image on (requested 2026-12-06).
-        Object.assign(target, {
-          source_id: uploaded.source_id || null, data_base64: uploaded.data_base64,
-          name: uploaded.name || file.name, blend_edges: false, enabled: true,
-        });
-        // Placed once and keeping proportions, it takes the new picture's shape.
-        rememberImagePicture(uploaded.data_base64, result.info);
-        followPictureHeight(target);
-        tellWallImageChosen();
-        syncImages(); refreshImagePreview(); imageChanged();
-        commitWeaveStep();
+        await replaceImagePicture(file, target);
       } catch (error) {
-        if (sourceIsCurrent() && chosenImage() === target) hint.textContent = error.message;
+        if (chosenImage() === target) hint.textContent = error.message;
       }
     });
     $("#weaveImageFitWall").addEventListener("click", () => {
@@ -11246,7 +12087,7 @@
           : Number(control.value) + Number(control.dataset.imageOffset || 0);
         if (!Number.isFinite(value)) value = newImage()[key];
         if (key === "repeats") value = Math.min(4096, Math.max(1, Math.trunc(value)));
-        else if (["layer_skip_on", "layer_skip_off"].includes(key)) value = Math.max(1, Math.trunc(value));
+        else if (key === "layer_skip_on") value = Math.max(1, Math.trunc(value));
         else if (key.startsWith("layer_skip_") || key.endsWith("_layers")) value = Math.max(0, Math.trunc(value));
         else if (["height_mm", "width_mm", "pattern_size_mm"].includes(key)) value = Math.max(0.1, value);
         else if (key === "feather_mm") value = Math.max(0, value);
@@ -11261,51 +12102,9 @@
         const image = chosenImage();
         if (!image) return;
         const key = control.dataset.imageKey;
-        const before = Number(image[key]);
-        const value = read();
-        if (key === "keep_proportions") {
-          // Ticked, the Height becomes the picture's at this Width. Unticked,
-          // the Height it was laid at stays its own, so the pot does not
-          // change until Width or Height is set; off is left out, as the
-          // engine writes it.
-          if (value) image.keep_proportions = true;
-          followPictureHeight(image);
-          if (!value) delete image.keep_proportions;
-          fittedImages.delete(image);
-          imageChanged(quality);
-          // One step, on a wall too, where the panel sits outside this workspace.
-          commitWeaveStep();
-          return;
-        }
-        // Placed once, an Image keeps its picture's proportions until the box
-        // is unticked (requested 2026-12-06).
-        if (key === "placement" && value === "once" && image.placement !== "once") {
-          image.keep_proportions = true;
-          $("#weaveImageAspectLock").checked = true;
-        }
-        // On a pot a stamp placed once starts halfway up the form. On a wall
-        // 0 is already the middle of its height, so it stays there.
-        if (key === "placement" && value === "once" && image.placement !== "once" && Number(image.offset_height_mm) === 0
-          && S.activeMode !== "tessellations") {
-          image.offset_height_mm = Number(S.lastDims?.height) / 2 || image.height_mm / 2;
-          setControlValue('[data-image-key="offset_height_mm"]', image.offset_height_mm);
-        }
-        if (key === "repeat_size_mode" && value !== (image.repeat_size_mode || "manual")) {
-          seedImageRepeatSizing(image, value);
-        }
-        image[key] = value;
-        if (key === "repeats") delete image.repeat_reference_width_ratio;
-        // An upright Image leaves Skew out, as the engine writes it.
-        if (key === "skew_deg" && !value) delete image.skew_deg;
-        if (IMAGE_FIT_KEYS.has(key)) fittedImages.delete(image);
-        // Keeping proportions, the Height follows the Width: the picture's at
-        // this Width, or in step with it while the picture's size is unknown.
-        if (key === "width_mm" && image.placement === "once" && imageKeepsProportions(image)
-          && !followPictureHeight(image) && before > 0) {
-          image.height_mm = Math.max(0.1, Number(image.height_mm) * value / before);
-        }
-        if (["flip_x", "flip_y", "invert", "blend_edges"].includes(key)) refreshImagePreview();
+        writeImageValue(image, key, read());
         imageChanged(quality);
+        if (key === "keep_proportions") commitWeaveStep();
       };
       if (control.type === "range") {
         control.addEventListener("pointerdown", () => { weaveHistoryGestureActive = true; });
@@ -11315,17 +12114,8 @@
       } else control.addEventListener(control.type === "number" ? "input" : "change", () => update("settle"));
     });
     $$('[data-image-extrusion]').forEach((button) => button.addEventListener("click", async () => {
-      const image = chosenImage();
-      if (!image) return;
       try {
-        const result = await jsonResponse(await fetch(API.imageExtrusionPreset, {
-          method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ name: button.dataset.imageExtrusion }),
-        }));
-        if (!S.images.includes(image)) return;
-        image.extrusion = result.extrusion;
-        imageChanged();
-        commitWeaveStep();
+        await setImageFlowPreset(button.dataset.imageExtrusion);
       } catch (_error) {
         $("#weaveImageSourceHint").textContent = "That clay boost couldn't be loaded. Your current curve is kept.";
       }
@@ -11474,14 +12264,269 @@
       syncProfileFacts();
       drawAllEditors();
       weaveHistory?.seed(weaveHistoryEntry(weaveSettingsSnapshot()));
+      if (S.activeMode === "tessellations") enterWallSurface();
       window.claylineHistoryControls?.sync();
       // The wall's Undo starts from Mesh Mode as it has now come up
       // (requested 2026-12-09), never from the controls before it did.
       window.claylineTessellations?.meshReady?.();
+      surfaceReady();
     });
   }
 
+  // Edit Weaves shares the studio's document, history and export path.
+  // The inline controls remain the backing store even when the window owns
+  // editing. In particular, rhythm is an overlay on a fitted pattern.
+  let surfaceReady;
+  const surfaceStarted = new Promise((resolve) => { surfaceReady = resolve; });
+  const SURFACE_FIELDS = {
+    amplitude: "#weaveAmplitude", wavelength: "#weaveWavelength",
+    twist: "#weaveTwist", rotate_deg: "#weaveWaveRotate",
+    wave_sharp: "#weaveWaveSharp", wave_lean: "#weaveWaveLean",
+    stretch_mode: "#weaveStretchMode", stretch_repeats: "#weaveStretchRepeats",
+    swell_mode: "#weaveSwellMode", swell_axis: "#weaveSwellAxis",
+    swell_amount: "#weaveSwellAmount", swell_repeats: "#weaveSwellRepeats",
+    twirl_mode: "#weaveTwirlMode", twirl_amount: "#weaveTwirlAmount",
+    twirl_repeats: "#weaveTwirlRepeats",
+    extrusion_phase_offset: "#weaveExtrusionPhase",
+    follow_lobes: "#weaveFollowLobes", follow_coves: "#weaveFollowCoves",
+    flow_lobes: "#weaveFlowLobes", flow_coves: "#weaveFlowCoves",
+  };
+  const SURFACE_LAYERS = {
+    layer_skip_start: "#weaveLayerSkipStart", layer_skip_on: "#weaveLayerSkipOn",
+    layer_skip_off: "#weaveLayerSkipOff", layer_skip_end: "#weaveLayerSkipEnd",
+    fade_in_layers: "#weaveFadeIn", fade_out_layers: "#weaveFadeOut",
+  };
+
+  // Saved patterns carry the points, not the preset button that produced
+  // them. Recognize a matching boost for display only. The actual values
+  // still come from the engine, and no read changes the artist's track.
+  function surfaceTrack(points, wave, sharp = 0) {
+    if (curveIsFlat(points, 1)) return "flat";
+    if (points.length !== 4) return "custom";
+    const sorted = sortedPoints(points);
+    const peak = sorted.findIndex((p) => p.value === 1.4);
+    if (peak < 0) return "custom";
+    const at = sorted[peak].u;
+    for (let i = 1; i < 4; i++) {
+      const p = sorted[(peak + i) % 4];
+      if (p.value !== (i === 2 ? 1 : 1.1) || Math.abs(p.u - (at + i / 4) % 1) > 1e-6)
+        return "custom";
+    }
+    // Image relief reads the raised tone at 0 and the recessed one at 0.5.
+    if (!wave) return at === 0 ? "ridge-boost" : at === 0.5 ? "trough-boost" : "custom";
+    if (curveIsFlat(wave)) return at === 0.25 ? "ridge-boost" : at === 0.75 ? "trough-boost" : "custom";
+    // Match wave.py's crest sampling, including asymmetric and sharp waves.
+    const key = JSON.stringify([wave, sharp]);
+    if (lastCrests?.key !== key) {
+      const phases = Array.from({ length: 2048 }, (_, i) => i / 2048);
+      const samples = waveCurveValues(wave, sharp, phases);
+      const position = (value) => samples.indexOf(value) / phases.length;
+      lastCrests = { key, ridge: position(Math.max(...samples)), trough: position(Math.min(...samples)) };
+    }
+    // Boost phases are saved to four decimal places.
+    const matches = (phase) => Math.abs(phase - at) <= 0.00005 + Number.EPSILON;
+    if (matches(lastCrests.ridge)) return "ridge-boost";
+    if (matches(lastCrests.trough)) return "trough-boost";
+    return "custom";
+  }
+  let lastCrests = null;
+
+  function surfacePattern() {
+    // Large embedded pictures belong in saved patterns, never in a repaint.
+    const pattern = readPattern(false);
+    // The on-screen controls retain the artist's chosen directions and
+    // amounts even when a zero or Off omits them from the saved recipe.
+    const selected = {};
+    for (const [key, id] of Object.entries(SURFACE_FIELDS)) {
+      if (key.endsWith("_mode") || key === "swell_axis") selected[key] = $(id).value;
+      if (key.endsWith("_amount") || key.endsWith("_repeats")) selected[key] = numberValue(id);
+    }
+    selected.stretch_ratio = stretchRatioFor(selected.stretch_mode, stretchAmount(numberValue));
+    for (const [key, id] of Object.entries(SURFACE_LAYERS)) selected[key] = numberValue(id);
+    selected.wavelength_follows_nozzle = selectedWavelengthFollows();
+    const entries = [pattern, ...(pattern.extra_weaves || [])];
+    const current = entries[S.selectedWeave] || pattern;
+    return {
+      entries: entries.map(({ name, settings, wave, extrusion }) => (
+        { name, settings, wave, extrusion }
+      )),
+      index: S.selectedWeave, limit: maxWeaves(), selected,
+      track: surfaceTrack(current.extrusion, current.wave, current.settings.wave_sharp),
+      trackFlat: extrusionIsFlat(),
+      texture: S.selectedWeave === 0 ? S.texturePreset : chosenExtraWeave()?.texture,
+      images: S.images.length,
+    };
+  }
+
+  function surfaceChange(fields, index) {
+    if (index !== S.selectedWeave) selectWeave(index);
+    const { shape, stretch_ratio: ratio, wave_on: on, hold_wave_count: hold } = fields;
+    if (shape && WAVE_PRESETS[shape]) setWavePreset(shape, { quiet: true });
+    if (ratio !== undefined || Object.keys(SURFACE_FIELDS).some((key) => key in fields)) {
+      touchWeave();
+      if ("wavelength" in fields) setSelectedWavelengthFollows(false);
+      for (const [key, id] of Object.entries(SURFACE_FIELDS)) {
+        if (!(key in fields)) continue;
+        // The pattern stores multipliers, the form fields hold changes from 1.
+        const relative = key.endsWith("_lobes") || key.endsWith("_coves");
+        setControlValue(id, relative ? fields[key] - 1 : fields[key]);
+      }
+      if ("flow_lobes" in fields || "flow_coves" in fields || "extrusion_phase_offset" in fields)
+        armAutomaticFlowColor();
+      if (ratio !== undefined) {
+        const amount = ratio >= 1 ? ratio - 1 : 1 - 1 / ratio;
+        setControlValue("#weaveStretchAmount", Math.round(amount * 10) / 10);
+      }
+    }
+    if (on !== undefined) $("#weaveUseWeave").checked = Boolean(on);
+    if (hold !== undefined) $("#weaveHoldWaveCount").checked = Boolean(hold);
+    if ("layer_skip_enabled" in fields) $("#weaveLayerSkipEnabled").checked = Boolean(fields.layer_skip_enabled);
+    for (const [key, id] of Object.entries(SURFACE_LAYERS)) {
+      if (key in fields) setControlValue(id, fields[key]);
+    }
+    if (hold !== undefined || on !== undefined || WEAVE_RHYTHM_KEYS.some((key) => key in fields))
+      writeChosenWeaveSwitches();
+  }
+
+  function editSurface(changes, dragging = false) {
+    const selected = S.selectedWeave;
+    if (!weaveHistoryGestureActive) commitPendingWeaveEdit();
+    weaveHistoryGestureActive = true;
+    try {
+      for (const { fields, index = selected } of changes) surfaceChange(fields, index);
+      if (selected !== S.selectedWeave) selectWeave(selected);
+      beginMetric();
+      syncControls();
+      drawAllEditors();
+      scheduleModulation(dragging ? "drag" : "settle");
+    } finally {
+      if (!dragging) commitWeaveStep();
+    }
+  }
+
+  // The Images window borrows this document too. Artwork bytes stay here,
+  // separate from the lightweight values used to refresh the inspector.
+  function surfaceImages() {
+    return {
+      index: S.selectedImage,
+      entries: S.images.map((image) => {
+        const { data_base64, ...settings } = {
+          ...newImage(null), repeat_size_mode: "manual", skew_deg: 0, keep_proportions: false, ...image,
+        };
+        return {
+          ...settings, track: surfaceTrack(settings.extrusion), trackFlat: curveIsFlat(settings.extrusion),
+          uploaded: Boolean(data_base64), laidHeight: imageLaidHeight(image),
+          size: imagePictureSize(image),
+        };
+      }),
+    };
+  }
+
+  function editImage(fields, dragging = false, index = S.selectedImage) {
+    const image = S.images[index];
+    if (!image) return;
+    commitPendingWeaveEdit();
+    weaveHistoryGestureActive = true;
+    try {
+      for (const [key, value] of Object.entries(fields)) {
+        writeImageValue(image, key, value);
+      }
+      if (!dragging) syncImages();
+      imageChanged(dragging ? "drag" : "settle");
+    } finally {
+      if (!dragging) commitWeaveStep();
+    }
+  }
+
+  const imageEditor = Object.freeze({
+    read: surfaceImages,
+    edit: editImage,
+    select: selectImage,
+    remove: removeImage,
+    catalogue: () => S.imageCatalogue,
+    choose: chooseCatalogueImage,
+    browse: openImageGallery,
+    closeGallery: closeImageGallery,
+    preview: () => imagePreviewBitmap,
+    upload(file, add, stillWanted) {
+      return add
+        ? addPictureImage(file, { stillWanted, center: true })
+        : replaceImagePicture(file, chosenImage(), stillWanted);
+    },
+    fitWall() {
+      const size = window.claylineTessellations?.wallPrintedSize?.();
+      return size && fitImageToWall(S.selectedImage, size.width_mm, size.height_mm);
+    },
+    bindFlow: (canvas) => bindCurveEditor(canvas, "extrusion", true),
+    flowPreset: setImageFlowPreset,
+  });
+
+  const surfaceEditor = Object.freeze({
+    ready: surfaceStarted,
+    patterns: surfacePattern,
+    images: imageEditor,
+    shapes: () => Object.entries(WAVE_PRESETS).map(([name, points]) => ({
+      name, sharp: WAVE_PRESET_SHARPNESS[name] || 0, wave: clonePoints(points),
+    })),
+    curve: waveCurveValues,
+    bindWave: (canvas) => bindCurveEditor(canvas, "wave"),
+    bindFlow: (canvas) => bindCurveEditor(canvas, "extrusion"),
+    async flowPreset(name) {
+      commitPendingWeaveEdit();
+      beginMetric();
+      await setExtrusionPreset(name);
+      commitWeaveStep();
+    },
+    textures: () => Array.from(S.textures.values(), ({ slug, label, description }) => (
+      { slug, label, description }
+    )),
+    async texture(slug) {
+      const row = S.textures.get(slug);
+      if (!row) return;
+      commitPendingWeaveEdit();
+      await applyTexturePreset(row);
+      commitWeaveStep();
+    },
+    autoSpacing() {
+      $("#weaveWavelengthFollow").click();
+      commitWeaveStep();
+    },
+    traceFlowRange,
+    transform: (action) => transformChosenWave(action, surfacePattern().track),
+    noise: requestNoisePreset,
+    edit: editSurface,
+    drop: setDroppedFile,
+    select: selectWeave,
+    add() { addWeave(); commitWeaveStep(); },
+    remove() { removeWeave(); commitWeaveStep(); },
+    slice: runSlice,
+    async tryVase(file, initialFields = null) {
+      if (S.activeMode !== "weave") return;
+      if (initialFields) {
+        // The sample is the starting point of a fresh preview. Never replace
+        // a document, or discard a real edit that arrived during startup.
+        if (S.file || S.restoreAwaitingModel || weaveHistory?.state().length > 1) return;
+        editSurface([{ fields: initialFields }]);
+      }
+      setMeshFile(file);
+      if (initialFields) weaveHistory?.seed(weaveHistoryEntry());
+      await meshUploadPromise;
+      if (S.file === file && S.mesh && !S.slice && S.activeMode === "weave") await runSlice();
+    },
+    model: () => ({
+      name: S.file?.name, mesh: S.mesh?.preview, slice: S.slice?.centerline,
+      height: S.lastDims?.height,
+      trace: S.exactResult?.trace,
+      draft: S.lastTrace,
+      layers: printedLayerCount(),
+      layer: numberValue("#weaveLayerHeight", 1.5), bead: numberValue("#weaveBeadWidth", 5),
+      open: S.lastLayersOpen === true || modelIsWallTile(), tile: modelIsWallTile(),
+      busy: S.busy, waiting: Boolean(S.restoreAwaitingModel),
+    }),
+  });
+
   window.claylineWeaveMode = Object.freeze({
+    surface: surfaceEditor,
     activate: () => activateMode("weave"),
     activateTiles: () => activateMode("tiles"),
     open: () => $("#weaveFileInput").click(),
@@ -11492,6 +12537,16 @@
     openWallTile,
     wallTileRequests,
     wallPattern,
+    meshSurfaceName,
+    copyMeshSurface() {
+      if (!meshSurfaceName() || S.activeMode !== "tessellations") return false;
+      showSurface({ ...formSurface, scope: null });
+      return true;
+    },
+    clearWallSurface() {
+      if (!window.claylineWallStudio || !startWeaves || S.activeMode !== "tessellations") return;
+      showSurface({ pattern: startWeaves });
+    },
     // Which Weave and which Image their panels show now, for the wall's
     // Amplitude sliders (requested 2026-12-07).
     wallSelection: () => ({ weaves: S.selectedWeave, images: S.selectedImage }),

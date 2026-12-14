@@ -956,6 +956,8 @@ def laid_pieces(
     handed: dict[str, Any] = {
         "patterns": tile_patterns(plan, [tile.name for tile in batch], pattern)
     }
+    if plan.laying.lifts:
+        handed["face_lifts"] = [plan.laying.lifts.get(tile.name, 0.0) for tile in batch]
     if plan.lay is not None:
         cell_across = np.array(across, copy=True)
         cell_up = np.array(upward, copy=True)

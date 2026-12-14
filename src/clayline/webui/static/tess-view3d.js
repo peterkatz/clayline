@@ -1105,6 +1105,15 @@
           rowsOf = shapedRows(shape);
           rowsOf.groove = { profile: own.groove, corners, left: sides.left, right: sides.right };
           rowsOf.cost += 2 * own.groove.length;
+        } else {
+          // A wall outline may cut through a groove. Keep the actual face
+          // and trim the back to it instead of drawing the whole tile box.
+          const cut = outlineOf(tile);
+          rowsOf = cut ? shapedRows(cut) : notchedRows(tile);
+          if (cut) {
+            rowsOf.cutBack = own.full;
+            rowsOf.cost += 2 * (cut.ring.length + own.full.length);
+          }
         }
       } else if (own) {
         const shape = outlineOf(tile);
@@ -1118,8 +1127,7 @@
       if (rowsOf) rowsOf.base = own ? 0 : flatOut;
       return {
         shaped: rowsOf,
-        // A piece with its own back drawn by its box: an outline that fills
-        // it, or one whose groove did not meet two upright sides.
+        // A rectangular piece with its own back.
         own: own ? own.full : null,
         // How many times a tile in steps was split, for its own size's back.
         size: Number.isInteger(tile.size) ? tile.size : 0,
@@ -1237,6 +1245,75 @@
       });
     }
 
+    // Sweep the back up a cut tile. A row stops on each side of the outline,
+    // with a row at every bend of either side as well as of the back. A
+    // cleat doubles back below its crest. Only the width that reaches the
+    // crest carries the hook, just as in wall_outlines.clipped_backs.
+    function clippedBack(shape, profile, put) {
+      const { ring, low, high, leftAt, rightAt, bottomEnd, topStart, topEnd } = shape;
+      const levels = [...new Set(ring.map(([, y]) => y))].sort((a, b) => a - b);
+      const rows = [];
+      const at = new Map();
+      const add = (y, z) => {
+        if (!at.has(y)) at.set(y, rows.length);
+        const xs = y === low ? ring.slice(0, bottomEnd + 1).map(([x]) => x)
+          : y === high ? ring.slice(topStart, topEnd + 1).map(([x]) => x).reverse()
+            : [leftAt(y), rightAt(y)];
+        const ids = xs.map((x) => put(x, y, z));
+        rows.push({ y, z, xs, ids });
+      };
+      add(low, 0);
+      for (let k = 1; k < profile.length; k += 1) {
+        const { y: start, z: out } = rows.at(-1);
+        const [end, z] = k === profile.length - 1 ? [high, 0] : profile[k];
+        if (end < start) {
+          // Close the two exposed ends of the undercut. Its contact with
+          // the wall resumes at the crest on the shortened side.
+          const crest = rows.at(-1);
+          const hook = [crest];
+          while (k < profile.length && profile[k][0] < start) {
+            const [v, away] = profile[k++];
+            const ids = crest.xs.map((x) => put(x, v, away));
+            hook.push({ y: v, z: away, xs: crest.xs, ids });
+          }
+          add(start, 0);
+          rows.at(-1).underCut = true;
+          hook.push(rows.at(-1));
+          const outline = hook.map(({ y, z }) => [y, z]);
+          cap(clay.facet, hook.map(({ ids }) => ids[0]), outline, false);
+          cap(clay.facet, hook.map(({ ids }) => ids[1]), outline, true);
+          for (let i = 1; i < hook.length; i += 1) {
+            stitch(clay.facet, hook[i - 1].ids, crest.xs, hook[i].ids, crest.xs);
+          }
+          k -= 1;
+          continue;
+        }
+        for (const y of levels) {
+          if (y > start && y < end) add(y, out + (z - out) * (y - start) / (end - start));
+        }
+        add(end, z);
+      }
+      for (let k = 1; k < rows.length; k += 1) {
+        const a = rows[k - 1];
+        const b = rows[k];
+        if (b.underCut) continue; // already swept round the hook
+        stitch(clay.facet, a.ids, a.xs, b.ids, b.xs);
+      }
+      const corners = ring.map(([, y], k) => {
+        const { ids } = rows[at.get(y)];
+        if (y === low) return ids[k];
+        if (y === high) return ids[topEnd - k];
+        return ids[k < topStart ? 1 : 0];
+      });
+      const side = (py, qy) => {
+        const rising = qy > py;
+        const slice = rows.slice(at.get(Math.min(py, qy)), at.get(Math.max(py, qy)) + 1);
+        if (!rising) slice.reverse();
+        return slice.map(({ ids }) => rising ? ids.at(-1) : ids[0]);
+      };
+      return { corners, side };
+    }
+
     // A tile of any other outline as its real shape, on a flat back
     // (requested 2026-12-07): the face from its rows; the back flat, the
     // outline itself; and one flat side for each edge of the outline, from
@@ -1259,7 +1336,7 @@
     // joined: { shared, alongCut }. Its points are kept in shared, one point
     // for each place, so the parts of one piece share every point where they
     // meet; and no side is drawn along a cut, which has clay either side.
-    function shapedSolid({ shape, lines, groove, base }, joined = null) {
+    function shapedSolid({ shape, lines, groove, cutBack, base }, joined = null) {
       const { ring, bottomEnd, topStart, topEnd } = shape;
       const count = ring.length;
       const spot = new Map();
@@ -1381,7 +1458,8 @@
 
       // The back, flat, facing the wall: the outline itself, or for a piece
       // with a groove the outline below the groove and the outline above it.
-      const backIds = shell ? [] : ring.map(([x, y]) => put(x, y, base));
+      const clipped = cutBack ? clippedBack(shape, cutBack, put) : null;
+      const backIds = clipped ? clipped.corners : shell ? [] : ring.map(([x, y]) => put(x, y, base));
       const flatPart = (indices) => {
         const ids = indices.map((k) => backIds[k]);
         earClip(indices.map((k) => ring[k])).forEach(([a, b, c]) => clay.facet(ids[a], ids[c], ids[b]));
@@ -1389,7 +1467,7 @@
       // Across the groove, each side's points round it, from its bottom up.
       let leftGroove = null;
       let rightGroove = null;
-      if (shell) {
+      if (shell || clipped) {
         // None: its face and its back are drawn already.
       } else if (groove) {
         const { profile, corners, left, right } = groove;
@@ -1466,7 +1544,13 @@
         const uy = (qy - py) / length;
         let ids = [backIds[p], backIds[q]];
         let outline = [[0, base], [length, base]];
-        if (groove && p === groove.corners.lowRight) {
+        if (clipped && py !== qy) {
+          ids = clipped.side(py, qy);
+          outline = ids.map((id) => {
+            const [x, y, z] = spot.get(id);
+            return [(x - px) * ux + (y - py) * uy, z];
+          });
+        } else if (groove && p === groove.corners.lowRight) {
           // Up the right side across the groove, from its bottom.
           const { profile } = groove;
           ids = rightGroove.slice();
@@ -1757,13 +1841,29 @@
     return false;
   }
 
+  // The smooth triangles come first and are drawn with the first material,
+  // the facets after them with the second. The points' leans come from the
+  // smooth triangles alone, so the relief's edges shade as the relief does
+  // where the facets share their points.
+  function geometryOf({ positions, corners, smooth = corners.length }) {
+    const THREE = window.THREE;
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+    geometry.setIndex(new THREE.BufferAttribute(corners.subarray(0, smooth), 1));
+    geometry.computeVertexNormals();
+    geometry.setIndex(new THREE.BufferAttribute(corners, 1));
+    geometry.addGroup(0, smooth, 0);
+    if (corners.length > smooth) geometry.addGroup(smooth, corners.length - smooth, 1);
+    return geometry;
+  }
+
   function open(host, options = {}) {
     const THREE = window.THREE;
     const looked = options && typeof options.looked === "function" ? options.looked : null;
     if (!host || !THREE || typeof THREE.WebGLRenderer !== "function") return null;
     let renderer = null;
     try {
-      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
+      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: !!window.claylineFinish });
     } catch {
       // No 3D on this computer: the page says so in a sentence instead.
       return null;
@@ -1772,11 +1872,11 @@
     // WKWebView loses drawing contexts under pressure: 1.5 is plenty for
     // matte clay, as in Mesh Mode.
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
-    renderer.setClearColor(PAPER, 1);
+    renderer.setClearColor(PAPER, window.claylineFinish ? 0 : 1);
     host.append(canvas);
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(PAPER);
+    if (!window.claylineFinish) scene.background = new THREE.Color(PAPER);
     const camera = new THREE.PerspectiveCamera(FIELD, 1, 1, 10000);
     camera.up.set(0, 1, 0);
     // Soft light from all round, and one light from over the viewer's left
@@ -1791,10 +1891,14 @@
 
     // Every surface is seen from its own side only: the wall from in front,
     // so from behind it the backs of the tiles and their rails show.
-    const wallMaterial = new THREE.MeshLambertMaterial({ color: WALL });
+    const wallMaterial = window.claylineFinish
+      ? new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false })
+      : new THREE.MeshLambertMaterial({ color: WALL });
     const clayMaterial = new THREE.MeshLambertMaterial({ color: CLAY });
     // A tile's sides and back, each flat piece shaded flat.
     const clayFacets = new THREE.MeshLambertMaterial({ color: CLAY, flatShading: true });
+    const finishFace = window.claylineFinish?.coat(clayMaterial, true);
+    const finishSides = window.claylineFinish?.coat(clayFacets, true);
     const woodMaterial = new THREE.MeshLambertMaterial({ color: WOOD });
     // The same clay coloured point by point, while any tile is tinted.
     const tintedMaterial = new THREE.MeshLambertMaterial({ color: 0xffffff, vertexColors: true });
@@ -1810,6 +1914,7 @@
     let shownSolid = null;
     let shownTiles = null;
     let tinted = [];
+    let selection = null;
     // The part of the wall shown up close (requested 2026-12-09): its clay,
     // what it was built from, and the whole grid's tiles it stands in for.
     let near = null;
@@ -1951,7 +2056,8 @@
             const corner = new THREE.Vector3(x, y, z);
             const sideways = Math.abs(corner.dot(right)) / (slope * aspect);
             const up = Math.abs(corner.dot(upward)) / slope;
-            distance = Math.max(distance, corner.dot(toward) + FRAME_ROOM * Math.max(sideways, up));
+            const room = window.claylineFinish ? 1.28 : FRAME_ROOM;
+            distance = Math.max(distance, corner.dot(toward) + room * Math.max(sideways, up));
           }
         }
       }
@@ -1981,21 +2087,6 @@
       drawSoon();
     }
 
-    // The smooth triangles come first and are drawn with the first material,
-    // the facets after them with the second. The points' leans come from the
-    // smooth triangles alone, so the relief's edges shade as the relief does
-    // where the facets share their points.
-    function geometryOf({ positions, corners, smooth = corners.length }) {
-      const geometry = new THREE.BufferGeometry();
-      geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
-      geometry.setIndex(new THREE.BufferAttribute(corners.subarray(0, smooth), 1));
-      geometry.computeVertexNormals();
-      geometry.setIndex(new THREE.BufferAttribute(corners, 1));
-      geometry.addGroup(0, smooth, 0);
-      if (corners.length > smooth) geometry.addGroup(smooth, corners.length - smooth, 1);
-      return geometry;
-    }
-
     // Puts `geometry` in the mesh held, or in a new one, letting go of the
     // shape it held before. No geometry takes the mesh away.
     function swap(mesh, geometry, material) {
@@ -2014,7 +2105,7 @@
       return made;
     }
 
-    function show(grid) {
+    function show(grid, layerPitch) {
       if (closed || !grid) return;
       // The part shown up close was of the wall before.
       dropNear();
@@ -2023,6 +2114,9 @@
       const whole = Array.isArray(grid.tiles) && grid.tiles.length > 0;
       const solids = whole ? wallSolids(grid) : { clay: wallGeometry(grid), wood: null };
       clay = swap(clay, geometryOf(solids.clay), [clayMaterial, clayFacets]);
+      finishFace?.(clay?.geometry, layerPitch);
+      finishSides?.(clay?.geometry, layerPitch);
+      if (finishFace) canvas.dataset.clayView = "wall";
       shownSolid = solids.clay;
       shownTiles = whole ? grid.tiles : null;
       paint();
@@ -2036,6 +2130,11 @@
       };
       // The wall the tiles hang on, a little larger than the piece, behind it.
       const margin = Math.max(next.width, next.height) * 0.08;
+      if (window.claylineFinish) {
+        wallMaterial.map?.dispose();
+        wallMaterial.map = window.claylineFinish.wallShadow(grid, margin);
+        wallMaterial.needsUpdate = true;
+      }
       const plane = new THREE.PlaneGeometry(next.width + 2 * margin, next.height + 2 * margin);
       if (wall) {
         wall.geometry.dispose();
@@ -2064,6 +2163,25 @@
     function paint() {
       [[clay, shownSolid, shownTiles], [near, nearSolid, nearTiles]].forEach(([mesh, solid, tiles]) => {
         if (!mesh) return;
+        if (finishFace) {
+          // A byte per vertex keeps the same finish for all tiles, including
+          // those raised for inspection or marked by the sag check.
+          let marks = mesh.geometry.getAttribute("clayMark");
+          if (!marks) {
+            marks = new THREE.BufferAttribute(new Uint8Array(mesh.geometry.getAttribute("position").count), 1);
+            mesh.geometry.setAttribute("clayMark", marks);
+          } else marks.array.fill(0);
+          if (tiles && solid.starts && (selection || tinted.length)) {
+            const danger = new Set(tinted.map((t) => `${t.row},${t.column}`));
+            tiles.forEach(({ row, column }, i) => {
+              const picked = selection && selection.row === row && selection.column === column;
+              const mark = (picked ? 1 : 0) + (danger.has(`${row},${column}`) ? 2 : 0);
+              if (mark) marks.array.fill(mark, solid.starts[i], solid.starts[i + 1]);
+            });
+          }
+          marks.needsUpdate = true;
+          return;
+        }
         const shades = tileShades(solid, tiles, tinted, plainShade, sagShade);
         if (shades) {
           mesh.geometry.setAttribute("color", new THREE.BufferAttribute(shades, 3));
@@ -2126,16 +2244,49 @@
       drawSoon();
     }
 
+    function select(tile) {
+      if (closed || !finishFace) return;
+      if (selection?.row === tile?.row && selection?.column === tile?.column) return;
+      selection = tile ? { row: tile.row, column: tile.column } : null;
+      paint();
+      drawSoon();
+    }
+
+    function inspect(event) {
+      if (closed || !shownTiles || !clay || typeof options?.pick !== "function") return;
+      const rect = canvas.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      const ray = new THREE.Raycaster();
+      ray.setFromCamera({
+        x: 2 * (event.clientX - rect.left) / rect.width - 1,
+        y: 1 - 2 * (event.clientY - rect.top) / rect.height,
+      }, camera);
+      const hit = ray.intersectObjects([clay, near, wood].filter(Boolean), false)[0];
+      if (!hit || hit.object === wood) return options.pick(null);
+      // Use the vertex index, not the face number. The index buffer drops
+      // whole tiles when a more detailed part is shown close to the camera.
+      const detail = hit.object === near;
+      const starts = (detail ? nearSolid : shownSolid)?.starts;
+      const tiles = detail ? nearTiles : shownTiles;
+      if (!starts || !tiles || starts.length !== tiles.length + 1) return;
+      const v = hit.face.a;
+      const i = starts.findIndex((start) => start > v) - 1;
+      if (i >= 0) options.pick(tiles[i]);
+    }
+
     // Turning, zooming and sliding. A drag turns the view round the middle of
     // the wall; a right-drag or a shift-drag slides it; the wheel zooms
     // toward the middle, never into the wall; a double-click puts the first
     // view back.
     let drag = null;
 
+    const direction = (axis) => window.claylineNavigation?.sign(axis) ?? 1;
+
     function onDown(event) {
       if (closed) return;
       event.preventDefault();
       drag = {
+        tap: event.button === 0 && !event.shiftKey && !!options?.pick,
         x: event.clientX,
         y: event.clientY,
         slide: event.button === 2 || event.button === 1 || event.shiftKey,
@@ -2148,6 +2299,8 @@
       if (!drag || closed) return;
       const dx = event.clientX - drag.x;
       const dy = event.clientY - drag.y;
+      if (drag.tap && Math.hypot(dx, dy) <= 4) return;
+      drag.tap = false;
       drag.x = event.clientX;
       drag.y = event.clientY;
       if (!dx && !dy) return;
@@ -2156,16 +2309,16 @@
         // One pixel slides the wall by one pixel's worth at its middle.
         const tall = host.clientHeight || 1;
         const away = camera.position.distanceTo(look.target);
-        const step = (2 * away * Math.tan((FIELD * Math.PI) / 360)) / tall;
+        const step = direction("pan") * (2 * away * Math.tan((FIELD * Math.PI) / 360)) / tall;
         const right = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion);
         const upward = new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion);
         look.target.addScaledVector(right, -dx * step);
         look.target.addScaledVector(upward, dy * step);
       } else {
         // All the way round, kept within one turn either way.
-        look.turn -= dx * TURN_PER_PIXEL;
+        look.turn -= dx * TURN_PER_PIXEL * direction("horizontal");
         look.turn = Math.atan2(Math.sin(look.turn), Math.cos(look.turn));
-        look.tilt = Math.max(-MOST_TILT, Math.min(MOST_TILT, look.tilt + dy * TURN_PER_PIXEL));
+        look.tilt = Math.max(-MOST_TILT, Math.min(MOST_TILT, look.tilt + dy * TURN_PER_PIXEL * direction("vertical")));
       }
       place();
       drawSoon();
@@ -2173,16 +2326,19 @@
 
     function onUp(event) {
       if (!drag) return;
+      const tap = drag.tap && event.type === "pointerup"
+        && Math.hypot(event.clientX - drag.x, event.clientY - drag.y) <= 4;
       drag = null;
       canvas.releasePointerCapture?.(event.pointerId);
       canvas.classList.remove("is-turning");
+      if (tap) inspect(event);
     }
 
     function onWheel(event) {
       if (closed || !size) return;
       event.preventDefault();
       const reach = Math.max(size.width, size.height, 1);
-      const scale = Math.exp(Math.max(-60, Math.min(60, event.deltaY)) * 0.004);
+      const scale = Math.exp(Math.max(-60, Math.min(60, event.deltaY)) * 0.004 * direction("scroll"));
       // From where the eye is now, and never into the wall.
       const least = nearest(towardEye());
       const now = Math.max(look.distance, least);
@@ -2323,6 +2479,7 @@
       tintedMaterial.dispose();
       tintedFacets.dispose();
       woodMaterial.dispose();
+      wallMaterial.map?.dispose();
       wallMaterial.dispose();
       renderer.dispose();
       // The context is handed back at once: WKWebView keeps only a few.
@@ -2331,10 +2488,10 @@
     }
 
     fit();
-    return { show, view, close, tint, showPart };
+    return { show, view, close, tint, showPart, select };
   }
 
   window.claylineTessView3d = Object.freeze({
-    open, wallGeometry, wallSolids, earClip, thinned, tileShades, sight, cornersWithout, spaceMouseMotion,
+    open, wallGeometry, wallSolids, geometryOf, earClip, thinned, tileShades, sight, cornersWithout, spaceMouseMotion,
   });
 })();

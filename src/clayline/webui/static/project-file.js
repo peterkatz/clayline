@@ -48,16 +48,27 @@
   });
   // Every settings version each mode opens, oldest first; the last is the
   // newest this release knows. Support settings require v3 so older studios
-  // refuse the job rather than drop its supports.
+  // refuse the job rather than drop its supports. A sharpened weave requires
+  // v4, with or without supports, for the same reason (requested 2026-12-10).
   const SETTINGS_SCHEMAS = Object.freeze({
     draw: Object.freeze(["clayline.draw-settings.v2"]),
     weave: Object.freeze([
       "clayline.weave-settings.v1",
       "clayline.weave-settings.v2",
       "clayline.weave-settings.v3",
+      "clayline.weave-settings.v4",
     ]),
-    tessellations: Object.freeze(["clayline.wall-settings.v1"]),
+    // A wall whose pattern, or any tile's own settings, uses a wave setting
+    // 0.25.4 cannot read is v2, so 0.25.4 refuses it rather than lay it plain.
+    tessellations: Object.freeze(["clayline.wall-settings.v1", "clayline.wall-settings.v2"]),
   });
+  // The wave settings added after 0.25.4 (requested 2026-12-10), each written
+  // only when it is set.
+  const WAVE_OPTION_KEYS = Object.freeze([
+    "wave_sharp", "wave_lean", "stretch_mode", "stretch_ratio", "stretch_repeats",
+    "swell_mode", "swell_axis", "swell_amount", "swell_repeats",
+    "twirl_mode", "twirl_amount", "twirl_repeats",
+  ]);
   const MANIFEST_NAME = "project.json";
   const SOURCE_FOLDER = "sources";
   const REFERENCE_FOLDER = "references";
@@ -440,16 +451,17 @@
   // something Clayline 0.8.3 cannot read: extra weaves, Weave 1 switched off,
   // any weave keeping the same number of waves, or Weave 1 turned by Rotate
   // (with extra weaves it is v2 already, so Weave 1's own settings are the
-  // ones left to ask).
+  // ones left to ask). Any weave sharpened is v4, asked of every weave first.
   function weaveSettingsSchemaFor(settings) {
-    if (Object.hasOwn(settings, "support_settings")) {
-      return "clayline.weave-settings.v3";
-    }
     let pattern = null;
     try {
       pattern = JSON.parse(settings.pattern_json);
     } catch (_error) {
       pattern = null;
+    }
+    if (patternNeedsV4(pattern)) return "clayline.weave-settings.v4";
+    if (Object.hasOwn(settings, "support_settings")) {
+      return "clayline.weave-settings.v3";
     }
     const weaves = pattern?.extra_weaves;
     return (Array.isArray(weaves) && weaves.length) || pattern?.settings?.wave_on === false
@@ -457,6 +469,45 @@
       || (Number(pattern?.settings?.rotate_deg) || 0) !== 0
       ? "clayline.weave-settings.v2"
       : "clayline.weave-settings.v1";
+  }
+
+  // Whether one weave's settings use a wave setting only v4 carries.
+  function usesWaveOptions(settings) {
+    return Boolean(settings) && typeof settings === "object" && WAVE_OPTION_KEYS.some((key) => {
+      const value = settings[key];
+      return value !== undefined && value !== null && value !== 0 && value !== false;
+    });
+  }
+
+  // Whether any weave of a pattern uses a setting only v4 carries.
+  function patternNeedsV4(pattern) {
+    const weaves = [pattern, ...(Array.isArray(pattern?.extra_weaves) ? pattern.extra_weaves : [])];
+    return weaves.some((weave) => usesWaveOptions(weave?.settings));
+  }
+
+  // The version a wall is written as: v2 exactly when its pattern, or any
+  // tile's own change to a weave, uses a wave setting 0.25.4 cannot read.
+  function wallSettingsSchemaFor(settings) {
+    let pattern = null;
+    try {
+      pattern = JSON.parse(settings?.weave?.pattern_json);
+    } catch (_error) {
+      pattern = null;
+    }
+    const own = settings?.job?.tile_settings;
+    const changes = own && typeof own === "object"
+      ? Object.values(own).flatMap((tile) => (Array.isArray(tile?.weaves) ? tile.weaves : []))
+      : [];
+    return patternNeedsV4(pattern) || changes.some(usesWaveOptions)
+      ? "clayline.wall-settings.v2"
+      : "clayline.wall-settings.v1";
+  }
+
+  // v3 always carries supports; v4 may or may not.
+  function supportsAllowed(schema, hasSupports) {
+    if (schema === "clayline.weave-settings.v3") return hasSupports;
+    if (schema === "clayline.weave-settings.v4") return true;
+    return !hasSupports;
   }
 
   function validSupportSettings(settings) {
@@ -497,14 +548,18 @@
     if (!settings || typeof settings !== "object" || Array.isArray(settings)) {
       throw new Error("Clayline project: settings snapshot is missing");
     }
-    const expected = mode === "weave" ? weaveSettingsSchemaFor(settings) : SETTINGS_SCHEMA[mode];
+    const expected = mode === "weave"
+      ? weaveSettingsSchemaFor(settings)
+      : mode === "tessellations"
+        ? wallSettingsSchemaFor(settings)
+        : SETTINGS_SCHEMA[mode];
     if (settings.schema !== expected) {
       throw new Error(
         `Clayline project: ${mode} settings must be ${expected}, `
         + `not ${JSON.stringify(settings.schema)}`,
       );
     }
-    if (mode === "weave" && expected === "clayline.weave-settings.v3"
+    if (mode === "weave" && Object.hasOwn(settings, "support_settings")
       && !validSupportSettings(settings.support_settings)) {
       throw new Error("Clayline project: support settings are missing or invalid");
     }
@@ -616,9 +671,8 @@
     checkSettingsSchema(settings.schema, mode);
     if (mode === "weave") {
       const hasSupports = Object.hasOwn(settings, "support_settings");
-      const requiresSupports = settings.schema === "clayline.weave-settings.v3";
-      if (hasSupports !== requiresSupports
-        || (requiresSupports && !validSupportSettings(settings.support_settings))) {
+      if (!supportsAllowed(settings.schema, hasSupports)
+        || (hasSupports && !validSupportSettings(settings.support_settings))) {
         throw refuse("support settings are missing or do not match the settings schema");
       }
     }
@@ -708,6 +762,7 @@
     MAX_WALL_MANIFEST_BYTES,
     MAX_REFERENCE_BYTES,
     ProjectFileError,
+    wallSettingsSchemaFor,
     write,
     read,
     zip: Object.freeze({ write: zipWrite, read: zipRead }),

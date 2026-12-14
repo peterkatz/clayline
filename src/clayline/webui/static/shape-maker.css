@@ -1,0 +1,351 @@
+/* Shape Maker is a sheet on Mac and a modal editor in the browser. */
+.weave-project-row:has(#weaveShapeMaker:not([hidden])) {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.weave-project-row:has(#weaveShapeMaker:not([hidden])) #weaveSaveProjectButton:disabled {
+  display: none;
+}
+.weave-project-row:has(#weaveSaveProjectButton:enabled) #weaveShapeMaker {
+  grid-column: 1 / -1;
+}
+#weaveShapeMaker {
+  color: var(--clay-dark);
+  background: #f6e7de;
+  border-color: #e7c4af;
+}
+#weaveShapeMaker:hover { background: #f0d8c9; }
+#weaveEmptyState .empty-actions { max-width: 360px; }
+#weaveEmptyState:has(#weaveEmptyShapeMaker:not([hidden])) :is(#weaveEmptyOpenProjectButton, #trySway) {
+  color: var(--clay-dark);
+  background: transparent;
+  border-color: transparent;
+  padding: 4px 9px;
+  min-height: 28px;
+  font-weight: 550;
+}
+#weaveEmptyState:has(#weaveEmptyShapeMaker:not([hidden])) :is(#weaveEmptyOpenProjectButton, #trySway):hover {
+  text-decoration: underline;
+}
+#weaveEmptyState .empty-actions svg { stroke: currentColor; fill: none; stroke-width: 1.6; }
+#weaveEmptyState .weave-empty-illustration {
+  width: min(218px, 65%);
+  margin-bottom: 16px;
+  max-height: 20vh;
+  opacity: .95;
+}
+#weaveEmptyState .sm-outline { stroke: #827568; stroke-width: 1.4; }
+#weaveEmptyState .weave-empty-illustration circle { fill: var(--canvas); }
+#shapeMaker {
+  --bg: #fcfbf8;
+  --ink: #282823;
+  --muted: #676459;
+  --clay: #a44627;
+  --deep: #80391f;
+  --line: #ded9d0;
+  --wash: #f6e7de;
+  width: min(1440px, 96vw);
+  height: min(960px, 94dvh);
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  background: var(--bg);
+  color: var(--ink);
+  overflow: hidden;
+  font: 14px/1.4 -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+  box-shadow: 0 18px 90px #3e2e2133;
+  overscroll-behavior: none;
+}
+#shapeMaker::backdrop { background: #30281960; }
+#shapeMaker.sm-sheet { width: 100vw; height: 100dvh; border-radius: 0; }
+#shapeMaker :is(h1, h2, h3, p) { margin: 0; font-family: inherit; }
+#shapeMaker h1 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 18px;
+  font-weight: 630;
+  letter-spacing: -.4px;
+}
+#shapeMaker h1 svg { width: 23px; height: 23px; stroke: var(--clay); }
+#shapeMaker h2 { font-weight: 630; font-size: 15px; letter-spacing: -.22px; }
+#shapeMaker h3 { font-size: 13px; font-weight: 600; }
+#shapeMaker p { font-size: 12px; color: var(--muted); line-height: 1.48; }
+#shapeMaker button {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  background: transparent;
+  color: inherit;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  padding: 6px 9px;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.25;
+}
+#shapeMaker button:hover:not(:disabled) { background: #eee9e0; color: var(--deep); }
+#shapeMaker button:disabled { opacity: .42; cursor: default; }
+#shapeMaker :focus-visible { outline: 2px solid var(--clay); outline-offset: 2px; }
+#shapeMaker svg {
+  width: 17px;
+  height: 17px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.65;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  flex-shrink: 0;
+}
+#shapeMaker header, #shapeMaker .sm-heading, .sm-actions, .sm-number, .sm-box, .sm-tabs {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+#shapeMaker header {
+  padding: 0 20px;
+  height: 61px;
+  border-bottom: 1px solid var(--line);
+}
+#shapeMaker [data-action="cancel"] { margin-inline: 14px 6px; }
+#shapeMaker [data-action="done"] { background: var(--clay); color: white; padding: 7px 19px; }
+#shapeMaker [data-action="done"]:hover { color: white; background: var(--deep); }
+.sm-body {
+  height: calc(100% - 61px);
+  display: grid;
+  grid-template-columns: clamp(258px, 22vw, 312px) minmax(0, 1fr) clamp(294px, 26vw, 378px);
+}
+#shapeMaker aside {
+  min-height: 0;
+  padding: 22px 20px;
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #d6cfc4 transparent;
+}
+.sm-left { border-right: 1px solid var(--line); }
+.sm-right { border-left: 1px solid var(--line); display: flex; flex-direction: column; }
+.sm-choices {
+  margin-top: 13px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+#shapeMaker .sm-choices button {
+  flex-direction: column;
+  padding: 8px 1px;
+  gap: 5px;
+  font-size: 12px;
+  background: #f7f5f0;
+  border: 1px solid #e9e5db;
+}
+#shapeMaker .sm-choices button[aria-pressed="true"] {
+  background: var(--wash);
+  color: var(--deep);
+  box-shadow: inset 0 0 0 .5px var(--clay);
+  border-color: var(--clay);
+  font-weight: 620;
+}
+#shapeMaker .sm-choices svg { width: 38px; height: 38px; fill: #dfd8c9; stroke: #645e53; }
+#shapeMaker .sm-choices button[aria-pressed="true"] svg { stroke: var(--clay); fill: #dfa68a; }
+.sm-section {
+  border-top: 1px solid var(--line);
+  margin-top: 20px;
+  padding-top: 18px;
+}
+.sm-controls { display: grid; gap: 12px; margin-top: 14px; }
+.sm-controls:not(:has(.sm-control:not([hidden]))) { display: none; }
+.sm-number { font-size: 13px; gap: 6px; }
+.sm-box {
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: white;
+  padding-right: 7px;
+  gap: 1px;
+}
+.sm-box small { font-size: 11px; color: var(--muted); }
+.sm-box:focus-within { border-color: var(--clay); }
+#shapeMaker .sm-box input {
+  min-width: 0;
+  width: 70px;
+  appearance: textfield;
+  border: none;
+  color: inherit;
+  background: transparent;
+  text-align: right;
+  height: 28px;
+  font: inherit;
+  padding: 3px 5px;
+  outline: none;
+}
+#shapeMaker .sm-box input::-webkit-inner-spin-button { appearance: none; }
+#shapeMaker .sm-box:has([aria-invalid="true"]) { border-color: #b33e28; background: #fff3ec; }
+#shapeMaker .sm-box:has(input:disabled) { opacity: .6; background: #f7f5f0; }
+#shapeMaker [type="range"] {
+  display: block;
+  margin: 3px 0 0;
+  width: 100%;
+  height: 17px;
+  appearance: none;
+  background: linear-gradient(to right, var(--clay) var(--fill), #dcd6ca var(--fill)) center/100% 3px no-repeat;
+}
+#shapeMaker [type="range"]::-webkit-slider-thumb {
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--bg);
+  border: 1.6px solid var(--clay);
+  box-shadow: 0 1px 2px #46260833;
+}
+#shapeMaker [type="range"]::-moz-range-thumb {
+  background: var(--bg);
+  border: 1.6px solid var(--clay);
+}
+#shapeMaker .sm-left .sm-section p { margin-top: 10px; }
+.sm-stage {
+  position: relative;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  background: #f3f0e9;
+  min-width: 0;
+  min-height: 0;
+  padding: 18px 12px 24px;
+}
+.sm-model { min-height: 0; }
+.sm-model canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  cursor: grab;
+}
+.sm-model canvas:active { cursor: grabbing; }
+.sm-tabs {
+  background: #e7e3db;
+  border-radius: 8px;
+  padding: 3px;
+  gap: 2px;
+  justify-self: center;
+}
+#shapeMaker .sm-tabs button { color: var(--muted); padding: 6px 14px; }
+#shapeMaker .sm-tabs [aria-pressed="true"] {
+  color: var(--ink);
+  background: var(--bg);
+  box-shadow: 0 1px 3px #38231020;
+}
+#shapeMaker .sm-cone[hidden] { display: none; }
+#shapeMaker .sm-cone { margin-top: 12px; }
+#shapeMaker .sm-cone button { flex: 1; padding-inline: 4px; gap: 6px; }
+#shapeMaker .sm-cone [aria-pressed="true"] svg { stroke: var(--clay); }
+#shapeMaker .sm-cone:not([hidden]) + .sm-section { margin-top: 14px; }
+.sm-caption { text-align: center; }
+.sm-caption strong { display: block; font-size: 14px; font-weight: 550; margin-bottom: 5px; }
+#shapeMaker [role="alert"] {
+  position: absolute;
+  inset: auto 12px 10px;
+  background: var(--bg);
+  color: var(--deep);
+  border: 1px solid #d7a189;
+  border-radius: 6px;
+  padding: 10px;
+  font-size: 13px;
+  text-align: center;
+}
+.sm-wall { display: flex; flex-direction: column; flex: 1; gap: 8px; }
+#shapeMaker .sm-heading button { color: var(--clay); font-size: 12.5px; padding: 4px; }
+.sm-plot {
+  position: relative;
+  margin: 3px 0;
+  min-height: 186px;
+  max-height: 490px;
+  flex: 1;
+  overflow: hidden;
+  user-select: none;
+  touch-action: none;
+  cursor: crosshair;
+  border: 1px solid #e4dfd3;
+  background: radial-gradient(#cec7b9 0.8px, transparent 1px) center / 14px 14px #f7f5f0;
+  border-radius: 6px;
+}
+#shapeMaker .sm-plot > svg { width: 100%; height: 100%; position: absolute; inset: 0; }
+.sm-fill { fill: #e6b69d9c; stroke: var(--clay); stroke-width: 1.8; }
+.sm-axis { stroke: #938873; stroke-width: 1; stroke-dasharray: 3 4; }
+.sm-guide { stroke: var(--clay); stroke-width: 1; stroke-dasharray: 2 3; }
+#shapeMaker .sm-plot button {
+  position: absolute;
+  padding: 0;
+  transform: translate(-50%, -50%);
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+}
+#shapeMaker .sm-plot .sm-lift {
+  left: 50%;
+  height: 25px;
+  width: 25px;
+  cursor: ns-resize;
+  background: #50685b;
+  color: #fff;
+}
+#shapeMaker .sm-plot .sm-lift:hover { background: #355345; }
+#shapeMaker .sm-plot .sm-point { cursor: move; background: transparent; }
+.sm-point::before {
+  content: "";
+  border-radius: 50%;
+  width: 10px;
+  height: 10px;
+  border: 1.7px solid var(--clay);
+  background: var(--bg);
+  box-shadow: 0 0 0 1px var(--bg);
+}
+.sm-point[aria-pressed="true"]::before, .sm-point:hover::before {
+  background: var(--clay);
+  box-shadow: 0 0 0 1.5px var(--bg), 0 0 0 3px #d69470;
+}
+.sm-coordinates { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.sm-coordinates .sm-number { display: grid; min-width: 0; font-size: 12px; }
+#shapeMaker .sm-coordinates input { width: 100%; text-align: left; padding-inline: 8px; }
+@media (max-height: 794px), (max-width: 1070px) {
+  #shapeMaker aside { padding: 14px; }
+  #shapeMaker .sm-choices button { padding: 5px 1px; gap: 2px; }
+  #shapeMaker .sm-choices svg { width: 31px; height: 31px; }
+  .sm-choices { margin-top: 8px; gap: 6px; }
+  .sm-section { margin-top: 12px; padding-top: 10px; }
+  .sm-controls { margin-top: 8px; gap: 5px; }
+  .sm-wall { gap: 5px; }
+}
+@media (max-height: 714px) and (min-width: 750px) {
+  #shapeMaker aside { padding-block: 10px; }
+  #shapeMaker header { height: 50px; }
+  .sm-body { height: calc(100% - 50px); }
+  #shapeMaker .sm-choices svg { width: 26px; height: 26px; }
+  #shapeMaker .sm-box input { height: 24px; }
+  #shapeMaker [type="range"] { margin-top: 1px; height: 15px; }
+  .sm-section { margin-top: 10px; padding-top: 8px; }
+  .sm-plot { min-height: 161px; }
+}
+@media (max-width: 890px) {
+  #shapeMaker { width: 100vw; height: 100dvh; border-radius: 0; }
+  .sm-body { grid-template-columns: 228px minmax(0, 1fr) 254px; }
+}
+@media (max-width: 749px) {
+  #shapeMaker header { padding: 0 10px; height: 50px; }
+  #shapeMaker h1 { font-size: 15px; gap: 6px; }
+  #shapeMaker h1 svg { display: none; }
+  #shapeMaker .sm-actions button { margin: 0; padding: 6px 7px; font-size: 12px; }
+  .sm-body { height: calc(100% - 50px); grid-template-columns: 1fr 1fr; grid-template-rows: 42% minmax(0, 1fr); }
+  .sm-stage { grid-row: 1; grid-column: 1 / -1; padding-block: 5px; border-bottom: 1px solid var(--line); }
+  #shapeMaker .sm-caption p { display: none; }
+  .sm-caption strong { font-size: 12px; }
+  .sm-plot { min-height: 255px; }
+}
+@media (max-width: 520px) {
+  .sm-body { display: flex; flex-direction: column; overflow: auto; }
+  .sm-stage { order: -1; position: sticky; top: 0; z-index: 1; height: 35dvh; }
+  #shapeMaker aside { overflow: visible; border: 0; }
+  .sm-body > * { flex-shrink: 0; }
+}

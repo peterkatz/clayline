@@ -14,6 +14,7 @@ from clayline import defaults
 from clayline.form_stack import build_form_move_stream
 from clayline.profiles import load_profile
 from clayline.wave import (
+    effect_fade_scale,
     pattern_layer_is_active,
     pattern_to_json,
     preset_pattern,
@@ -186,9 +187,11 @@ def test_plain_layers_are_reflected_in_swing_and_safe_amplitude_diagnostics() ->
     assert analyze_wave_sampling(sliced, undersampled_but_plain) == ()
 
 
-def test_real_http_route_and_gcode_recipe_preserve_layer_rhythm() -> None:
+@pytest.mark.parametrize("off", [0, 2])
+def test_real_http_route_and_gcode_recipe_preserve_layer_rhythm(off: int) -> None:
     app = create_app()
     pattern = _pattern(z_blend=True)
+    pattern = replace(pattern, settings=replace(pattern.settings, layer_skip_off=off))
 
     async def exercise() -> None:
         transport = httpx.ASGITransport(app=app)
@@ -241,7 +244,36 @@ def test_real_http_route_and_gcode_recipe_preserve_layer_rhythm() -> None:
             assert restored.pattern.settings.layer_skip_enabled is True
             assert restored.pattern.settings.layer_skip_start == 1
             assert restored.pattern.settings.layer_skip_on == 2
-            assert restored.pattern.settings.layer_skip_off == 2
+            assert restored.pattern.settings.layer_skip_off == off
             assert restored.pattern.settings.layer_skip_end == 1
 
     asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("vase", [True, False])
+def test_zero_off_is_one_unbroken_band_even_when_the_pattern_fades(vase: bool) -> None:
+    sliced = _slice()
+    profile = load_profile(sliced.profile_name)
+    pattern = _pattern(z_blend=vase)
+    settings = replace(
+        pattern.settings,
+        layer_skip_off=0,
+        layer_skip_start=0,
+        layer_skip_end=0,
+        fade_in_layers=2,
+        fade_out_layers=3,
+    )
+    always = replace(settings, layer_skip_enabled=False)
+
+    def stream(config):
+        return build_form_move_stream(sliced, replace(pattern, settings=config), profile).moves
+
+    assert stream(settings) == stream(always)
+    margins = replace(settings, layer_skip_start=1, layer_skip_end=2)
+    assert [pattern_layer_is_active(margins, i, 16) for i in range(16)] == (
+        [False] + [True] * 13 + [False, False]
+    )
+    assert np.all(effect_fade_scale(margins, np.arange(3.0, 11.5, 0.5), 16) == 1)
+    for invalid in ({"layer_skip_off": -1}, {"layer_skip_on": 0}):
+        with pytest.raises(ValueError):
+            replace(settings, **invalid)

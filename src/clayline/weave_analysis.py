@@ -24,6 +24,8 @@ from clayline.wave import (
     profile_amplitude_scale,
     settings_wave_count,
     shapes_clay,
+    shapes_phase,
+    shortest_wavelength,
     spiral_stand_ins,
     unheld_wave_count,
 )
@@ -34,6 +36,7 @@ from clayline.weave_models import (
     Pattern,
     RingProvenance,
     SlicedForm,
+    WeaveSettings,
 )
 
 if TYPE_CHECKING:
@@ -234,6 +237,8 @@ def _held_fineness_warnings(
     settings = pattern.settings
     lapped_end = vase_lapped_layer_end(sliced, pattern)
     judged = [layer for layer in sliced.layers if lapped_end is None or layer.index < lapped_end]
+    # The shortest wave's share of the average one, for a leaned or stretched weave.
+    squeeze = shortest_wavelength(settings) / settings.wavelength if shapes_phase(settings) else 1.0
     crowded: dict[float | None, dict[int, float]] = {}
     narrow: dict[float | None, dict[int, float]] = {}
     for layer in judged:
@@ -247,10 +252,16 @@ def _held_fineness_warnings(
                 continue
             part = ring.hold_circumference
             points_per_wave = ring.sample_count / held
+            if shapes_phase(settings):
+                # Leaned or stretched: judged at the shortest wave
+                # (requested 2026-12-10), never the average.
+                points_per_wave = points_per_wave * squeeze
             if points_per_wave < 2.0:
                 worst = crowded.setdefault(part, {})
                 worst[layer.index] = min(worst.get(layer.index, math.inf), points_per_wave)
             spacing = ring.circumference / held
+            if shapes_phase(settings):
+                spacing = spacing * squeeze
             if spacing < sliced.bead_width:
                 worst = narrow.setdefault(part, {})
                 worst[layer.index] = min(worst.get(layer.index, math.inf), spacing)
@@ -340,6 +351,8 @@ def _wave_sampling_warning(
     settings = pattern.settings
     wavelength = settings.wavelength
     sampling_floor = 2.0 * sliced.sample_spacing
+    if shapes_phase(settings):
+        return _shaped_sampling_warning(sliced, settings, sampling_floor)
     if wavelength < sampling_floor:
         return FormWarning(
             code=FormWarningCode.WAVE_UNDERSAMPLED,
@@ -360,6 +373,43 @@ def _wave_sampling_warning(
                 f"The {wavelength:g} mm wavelength is finer than the "
                 f"{sliced.bead_width:g} mm coil — the bead will smooth most of "
                 f"this texture away."
+            ),
+        )
+    return None
+
+
+def _shaped_sampling_warning(
+    sliced: SlicedForm, settings: WeaveSettings, sampling_floor: float
+) -> FormWarning | None:
+    """A leaned or stretched weave's fineness, judged at its shortest wave.
+
+    Lean and Stretch (requested 2026-12-10) make some waves shorter than
+    Wavelength, which is only their average, so the narrowest is what the
+    line's points and the coil must draw.
+    """
+
+    shortest = shortest_wavelength(settings)
+    said = f"{shortest:.1f}".removesuffix(".0")
+    if shortest < sampling_floor:
+        return FormWarning(
+            code=FormWarningCode.WAVE_UNDERSAMPLED,
+            severity=Severity.WARNING,
+            message=(
+                f"The narrowest waves, {said} mm, are finer than the "
+                f"{sliced.sample_spacing:g} mm sampling can draw — what previews "
+                f"and prints there is an interference pattern, not the wave. A "
+                f"longer Wavelength, less Stretch or Wave skew, or a shorter Sample "
+                f"spacing fixes it."
+            ),
+        )
+    if shortest < sliced.bead_width:
+        return FormWarning(
+            code=FormWarningCode.WAVE_FINER_THAN_BEAD,
+            severity=Severity.INFO,
+            message=(
+                f"The narrowest waves, {said} mm, are finer than the "
+                f"{sliced.bead_width:g} mm coil — the bead will smooth most of "
+                f"them away."
             ),
         )
     return None

@@ -18,7 +18,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func offerMoveThenStart() {
-        if MoveToApplications.offerIfNeeded() == .relaunching {
+        if !Bundle.main.isWeavePreview, MoveToApplications.offerIfNeeded() == .relaunching {
             return
         }
         coordinator.startIfNeeded()

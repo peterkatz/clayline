@@ -73,6 +73,7 @@ class FormWarningCode(StrEnum):
 
     OPEN_RING = "open_ring"
     THIN_RING = "thin_ring"
+    CONE_TIP = "cone_tip"
     OUT_OF_BED = "out_of_bed"
     OVERHANG = "overhang"
     PINCH = "pinch"
@@ -266,6 +267,8 @@ class MeshForm:
     # file, when the file has more than one; ``None`` for a file of one.  The
     # slicer joins objects that overlap into one piece of clay on a layer.
     face_bodies: IntArray | None = field(default=None, repr=False, compare=False)
+    # The actual placed apex of an upright, closed Shape Maker cone.
+    shape_maker_tip: Point | None = None
 
     def __post_init__(self) -> None:
         vertices = _readonly_float_array(self.vertices, columns=3, label="vertices")
@@ -489,6 +492,15 @@ class Ring:
     wall: WallFace | None = field(default=None, repr=False, compare=False)
     layer_mm: float = field(default=0.0, compare=False)
     rise_mm: float = field(default=0.0, compare=False)
+    # Where the printed layers start in the whole form and how many layers
+    # the whole form has, for a print of chosen layers (weave_range): Swell
+    # and Twirl run up the whole form, not the layers chosen (requested
+    # 2026-12-10).  0 and 0 for a ring of a whole form: its own count.
+    source_layer_start: int = field(default=0, compare=False)
+    source_layer_total: int = field(default=0, compare=False)
+    # The final turn and the supporting turn below it stay circular/plain.
+    tip_finish: bool = field(default=False, compare=False)
+    tip_scale: float = field(default=1.0, compare=False)
 
     def __post_init__(self) -> None:
         points = _readonly_float_array(self.points, columns=2, label="ring points")
@@ -761,6 +773,95 @@ class CurvePoint:
             raise ValueError("curve-point value must be finite")
 
 
+STRETCH_MODES = ("linear", "log", "cyclic")
+
+
+def _validate_stretch(mode: object, ratio: object, repeats: object) -> None:
+    """Stretch's three settings, one weave's (requested 2026-12-10).
+
+    Off (``mode`` None) keeps the other two at their defaults, so a weave
+    without Stretch is the weave it always was.  On, the ratio is 0.25 to 4
+    and never 1, Cyclic's at least 1, and the repeats a whole 1 to 12.
+    """
+
+    if isinstance(repeats, bool) or not isinstance(repeats, int):
+        raise ValueError("stretch_repeats must be a whole number")
+    if isinstance(ratio, bool) or not isinstance(ratio, (int, float, np.integer, np.floating)):
+        raise ValueError("stretch_ratio must be a number")
+    if mode is None:
+        if float(ratio) != 2.0 or repeats != 1:
+            raise ValueError("stretch_ratio and stretch_repeats are set only with stretch_mode")
+        return
+    if mode not in STRETCH_MODES:
+        raise ValueError("stretch_mode must be linear, log or cyclic")
+    if not 0.25 <= float(ratio) <= 4.0 or float(ratio) == 1.0:
+        raise ValueError("stretch_ratio must be in [0.25, 4] and not 1")
+    if mode == "cyclic" and float(ratio) < 1.0:
+        raise ValueError("a cyclic stretch_ratio must be at least 1")
+    if not 1 <= repeats <= 12:
+        raise ValueError("stretch_repeats must be in [1, 12]")
+
+
+SWELL_MODES = ("linear", "log", "cyclic")
+SWELL_AXES = ("round", "up")
+
+
+def _validate_swell(mode: object, axis: object, amount: object, repeats: object) -> None:
+    """Swell's four settings, one weave's (requested 2026-12-10).
+
+    Off (``mode`` None) keeps the other three at their defaults, so a weave
+    without Swell is the weave it always was.  On, it runs round the layer
+    or up the layers, its amount is -1 to 1 and never 0, and its repeats a
+    whole 1 to 12.
+    """
+
+    if isinstance(repeats, bool) or not isinstance(repeats, int):
+        raise ValueError("swell_repeats must be a whole number")
+    if isinstance(amount, bool) or not isinstance(amount, (int, float, np.integer, np.floating)):
+        raise ValueError("swell_amount must be a number")
+    if mode is None:
+        if axis != "up" or float(amount) != 0.6 or repeats != 1:
+            raise ValueError(
+                "swell_axis, swell_amount and swell_repeats are set only with swell_mode"
+            )
+        return
+    if mode not in SWELL_MODES:
+        raise ValueError("swell_mode must be linear, log or cyclic")
+    if axis not in SWELL_AXES:
+        raise ValueError("swell_axis must be round or up")
+    if not -1.0 <= float(amount) <= 1.0 or float(amount) == 0.0:
+        raise ValueError("swell_amount must be in [-1, 1] and not 0")
+    if not 1 <= repeats <= 12:
+        raise ValueError("swell_repeats must be in [1, 12]")
+
+
+TWIRL_MODES = ("linear", "log", "cyclic")
+
+
+def _validate_twirl(mode: object, amount: object, repeats: object) -> None:
+    """Twirl's three settings, one weave's (requested 2026-12-10).
+
+    Off (``mode`` None) keeps the other two at their defaults, so a weave
+    without Twirl is the weave it always was.  On, its amount is -0.5 to 0.5
+    cycles a layer and never 0, and its repeats a whole 1 to 12.
+    """
+
+    if isinstance(repeats, bool) or not isinstance(repeats, int):
+        raise ValueError("twirl_repeats must be a whole number")
+    if isinstance(amount, bool) or not isinstance(amount, (int, float, np.integer, np.floating)):
+        raise ValueError("twirl_amount must be a number")
+    if mode is None:
+        if float(amount) != 0.1 or repeats != 1:
+            raise ValueError("twirl_amount and twirl_repeats are set only with twirl_mode")
+        return
+    if mode not in TWIRL_MODES:
+        raise ValueError("twirl_mode must be linear, log or cyclic")
+    if not -0.5 <= float(amount) <= 0.5 or float(amount) == 0.0:
+        raise ValueError("twirl_amount must be in [-0.5, 0.5] and not 0")
+    if not 1 <= repeats <= 12:
+        raise ValueError("twirl_repeats must be in [1, 12]")
+
+
 @dataclass(frozen=True, slots=True)
 class WeaveSettings:
     """Frozen artist settings consumed by the M11 Stage-B engine."""
@@ -844,6 +945,40 @@ class WeaveSettings:
     # the frozen default and writes nothing, so every pattern saved before
     # keeps its bytes.
     rotate_deg: float = 0.0
+    # Sharpness (requested 2026-12-10): 0 is the smooth curve through the
+    # wave's points, 1 straight lines from point to point with a corner at
+    # each, and between them a blend of the two (clayline.wave._curve).  Only
+    # the wave is sharpened, never the clay track.  Zero is the frozen default
+    # and writes nothing, so every pattern saved before keeps its bytes.
+    wave_sharp: float = 0.0
+    # Lean (requested 2026-12-10, suggested in the plan): pushes each crest
+    # toward the front (above 0) or the back (below 0) of its own wave; the
+    # phase p becomes p + lean * 0.9 * sin(2 pi p) / 2 pi, the clay track's
+    # with it (clayline.wave.lean_phase).  Zero writes nothing.
+    wave_lean: float = 0.0
+    # Stretch (requested 2026-12-10): the waves grow longer along the layer,
+    # linearly, by the same share, or swelling and narrowing stretch_repeats
+    # times, the last (or widest) stretch_ratio times the first (or narrowest);
+    # Wavelength becomes the average (clayline.wave.stretch_turns).  None is
+    # off and writes none of the three.
+    stretch_mode: str | None = None
+    stretch_ratio: float = 2.0
+    stretch_repeats: int = 1
+    # Swell (requested 2026-12-10): the wave's depth changes along the wall,
+    # round the layer or up the layers, between 1 - |swell_amount| of
+    # Amplitude and all of it, never more (clayline.wave.swell_factor).  None
+    # is off and writes none of the four.
+    swell_mode: str | None = None
+    swell_axis: str = "up"
+    swell_amount: float = 0.6
+    swell_repeats: int = 1
+    # Twirl (requested 2026-12-10): Twist that changes up the pot, the extra
+    # turn each layer twirl_amount cycles times a share that grows, settles
+    # or swings from the bottom of the whole form to its top
+    # (clayline.wave.twirl_turns).  None is off and writes none of the three.
+    twirl_mode: str | None = None
+    twirl_amount: float = 0.1
+    twirl_repeats: int = 1
     # Laid the same on every tile of a Tessellations wall (requested
     # 2026-12-09): this weave reads each wall tile's face in its pattern cell
     # (WallFace.cell), not at its place on the wall.  Never written to a
@@ -860,6 +995,11 @@ class WeaveSettings:
             "wavelength": self.wavelength,
             "twist": self.twist,
             "rotate_deg": self.rotate_deg,
+            "wave_sharp": self.wave_sharp,
+            "wave_lean": self.wave_lean,
+            "stretch_ratio": self.stretch_ratio,
+            "swell_amount": self.swell_amount,
+            "twirl_amount": self.twirl_amount,
             "extrusion_phase_offset": self.extrusion_phase_offset,
             "pinned_seam_angle": self.pinned_seam_angle,
             "overlap_fraction": self.overlap_fraction,
@@ -930,14 +1070,23 @@ class WeaveSettings:
             raise ValueError("amplitude cannot be negative")
         if self.wavelength <= 0:
             raise ValueError("wavelength must be positive")
+        if not 0.0 <= self.wave_sharp <= 1.0:
+            raise ValueError("wave_sharp must be in [0, 1]")
+        if not -1.0 <= self.wave_lean <= 1.0:
+            raise ValueError("wave_lean must be in [-1, 1]")
+        _validate_stretch(self.stretch_mode, self.stretch_ratio, self.stretch_repeats)
+        _validate_swell(self.swell_mode, self.swell_axis, self.swell_amount, self.swell_repeats)
+        _validate_twirl(self.twirl_mode, self.twirl_amount, self.twirl_repeats)
         if self.bottom_layers < 0:
             raise ValueError("bottom_layers cannot be negative")
         if self.layer_skip_start < 0 or self.layer_skip_end < 0:
             raise ValueError("plain start/end layer counts cannot be negative")
         if self.fade_in_layers < 0 or self.fade_out_layers < 0:
             raise ValueError("fade layer counts cannot be negative")
-        if self.layer_skip_on < 1 or self.layer_skip_off < 1:
-            raise ValueError("pattern on/off layer counts must be at least one")
+        if self.layer_skip_on < 1:
+            raise ValueError("pattern on layer count must be at least one")
+        if self.layer_skip_off < 0:
+            raise ValueError("pattern off layer count cannot be negative")
         if not 0.0 <= self.overlap_fraction <= 1.0:
             raise ValueError("overlap_fraction must be in [0, 1]")
         if min(self.follow_lobes, self.follow_coves, self.flow_lobes, self.flow_coves) < 0.0:
@@ -987,6 +1136,11 @@ class WeaveSettings:
         # Any finite turn is kept as typed: 270 and -90 lay the same crests,
         # and wrapping it would rewrite what the potter set.
         object.__setattr__(self, "rotate_deg", float(self.rotate_deg))
+        object.__setattr__(self, "wave_sharp", float(self.wave_sharp))
+        object.__setattr__(self, "wave_lean", float(self.wave_lean))
+        object.__setattr__(self, "stretch_ratio", float(self.stretch_ratio))
+        object.__setattr__(self, "swell_amount", float(self.swell_amount))
+        object.__setattr__(self, "twirl_amount", float(self.twirl_amount))
         object.__setattr__(self, "extrusion_phase_offset", float(self.extrusion_phase_offset) % 1.0)
         object.__setattr__(self, "pinned_seam_angle", float(self.pinned_seam_angle) % 360.0)
         object.__setattr__(self, "overlap_fraction", float(self.overlap_fraction))
@@ -1186,8 +1340,9 @@ class ExtraWeave:
     """Weave 2 or 3: a wave of its own, summed onto the same wall.
 
     It holds only what a weave owns: its wave and clay track, amplitude,
-    wavelength and its Auto switch, twist, rotate, the clay track's phase, Wave depth
-    on lobes and coves, Clay along the wall (its flow on lobes and in coves),
+    wavelength and its Auto switch, twist, rotate, Sharpness, the clay
+    track's phase, Wave depth on lobes and coves, Clay along the wall (its
+    flow on lobes and in coves),
     the Skip layers rhythm, Use this weave, and Keep the same number of
     waves.  The rest is the whole wall's and stays on the pattern's own
     settings.
@@ -1221,6 +1376,22 @@ class ExtraWeave:
     hold_wave_count: bool = False
     # Rotate, this weave's own (requested 2026-12-07); zero writes nothing.
     rotate_deg: float = 0.0
+    # Sharpness, this weave's own (requested 2026-12-10); zero writes nothing.
+    wave_sharp: float = 0.0
+    # Lean and Stretch, this weave's own (requested 2026-12-10).
+    wave_lean: float = 0.0
+    stretch_mode: str | None = None
+    stretch_ratio: float = 2.0
+    stretch_repeats: int = 1
+    # Swell, this weave's own (requested 2026-12-10).
+    swell_mode: str | None = None
+    swell_axis: str = "up"
+    swell_amount: float = 0.6
+    swell_repeats: int = 1
+    # Twirl, this weave's own (requested 2026-12-10).
+    twirl_mode: str | None = None
+    twirl_amount: float = 0.1
+    twirl_repeats: int = 1
     # Laid the same on every tile of a wall (WeaveSettings.wall_cell).
     wall_cell: bool = False
     # Its Skip layers and fades counted along the wall (WeaveSettings.wall_rhythm).
@@ -1244,6 +1415,11 @@ class ExtraWeave:
             "wavelength",
             "twist",
             "rotate_deg",
+            "wave_sharp",
+            "wave_lean",
+            "stretch_ratio",
+            "swell_amount",
+            "twirl_amount",
             "extrusion_phase_offset",
             "follow_lobes",
             "follow_coves",
@@ -1264,6 +1440,18 @@ class ExtraWeave:
                 wavelength=self.wavelength,
                 twist=self.twist,
                 rotate_deg=self.rotate_deg,
+                wave_sharp=self.wave_sharp,
+                wave_lean=self.wave_lean,
+                stretch_mode=self.stretch_mode,
+                stretch_ratio=self.stretch_ratio,
+                stretch_repeats=self.stretch_repeats,
+                swell_mode=self.swell_mode,
+                swell_axis=self.swell_axis,
+                swell_amount=self.swell_amount,
+                swell_repeats=self.swell_repeats,
+                twirl_mode=self.twirl_mode,
+                twirl_amount=self.twirl_amount,
+                twirl_repeats=self.twirl_repeats,
                 extrusion_phase_offset=self.extrusion_phase_offset,
                 follow_lobes=self.follow_lobes,
                 follow_coves=self.follow_coves,

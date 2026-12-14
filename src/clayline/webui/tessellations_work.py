@@ -1217,6 +1217,36 @@ def _with_laying(plan: relief_tiles.WallPlan, sent: Any) -> relief_tiles.WallPla
     on every plan its tiles are built from (requested 2026-12-09)."""
 
     laying = same_pattern.laying_of(plan, sent)
+    if laying and laying.own and not plan.problems:
+        # A deeper local pattern needs clay behind its troughs. Only the
+        # affected face moves out. Replanning the whole wall at the maximum
+        # depth would change the files for all of its unchanged neighbors.
+        job = plan.job
+        _room_in, _room_out, room = relief_tiles.pattern_room(plan)
+        lifts: dict[str, float] = {}
+        reach = job.swing_out_mm
+        measured: dict[str, tuple[float, float]] = {}
+        for name in laying.own:
+            tile = laying.of(name)
+            if not tile.own:
+                continue
+            if tile.key not in measured:
+                measured[tile.key] = _swing(plan.relief, job, tile.pattern, plan)
+            inward, outward = measured[tile.key]
+            lift = max(0.0, inward - job.swing_in_mm) if room is not None else 0.0
+            if room is not None and lift + job.swing_in_mm + outward > room + 1e-6:
+                raise ValueError(f"Tile {name} is too deep for the bed. Reduce its surface depth.")
+            if job.stand_out_mm is not None and lift + outward > job.swing_out_mm + 1e-6:
+                height = plan.body + plan.relief_depth + lift + outward
+                if plan.fired(height) > job.stand_out_mm + 1e-6:
+                    raise ValueError(
+                        f"Tile {name} exceeds the wall's depth limit. Reduce its surface depth "
+                        "or raise the limit."
+                    )
+            if lift > 1e-6:
+                lifts[name] = lift
+            reach = max(reach, lift + outward)
+        laying = dataclasses.replace(laying, lifts=lifts, front_reach=reach)
     plan = dataclasses.replace(plan, laying=laying)
     if plan.edge_plans:
         plan = dataclasses.replace(
@@ -1855,6 +1885,18 @@ class Tessellations:
         if job is None or problems:
             return relief, None, problems, pattern, None
         sent = payload.get("pattern")
+        if pattern is None and job.tile_settings and isinstance(sent, dict):
+            # A plain wall can have its first active layer on a single tile.
+            # Keep the plain base for every other tile and let Laying resolve
+            # only the overrides that still belong to this layout.
+            from clayline.wall_pattern import lays_anything
+
+            try:
+                local = same_pattern.laying_of(relief_tiles.plan_wall(relief, job), sent)
+                if local and any(lays_anything(local.of(name).pattern) for name in local.own):
+                    pattern = local.wall().pattern
+            except ValueError as exc:
+                return relief, None, [str(exc)], pattern, None
         if pattern is None:
             # With nothing laid there is nothing to lay tile by tile.
             job = dataclasses.replace(

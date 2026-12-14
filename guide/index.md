@@ -4,22 +4,25 @@
 
 # Clayline Toolpath Studio
 
-<p class="cl-promise">Drawings and 3D models in.<br>Print files for clay paste printers out.</p>
+<p class="cl-promise">Draw in clay, shape a vessel or tile a wall.<br>See the path your printer will follow.</p>
 
 <div class="cl-hero-actions" markdown>
 [Download for Mac](https://github.com/peterkatz/clayline/releases/latest){ .md-button .md-button--primary }
 [Read the guide](install.md){ .cl-quiet }
 </div>
 
-<p class="cl-fineprint">Version 0.25.4. For Apple silicon Macs running macOS 14 or later. Free and open source.</p>
+<p class="cl-fineprint">Version 0.27.0. For Apple silicon Macs running macOS 14 or later. Free and open source.</p>
 
 </div>
 
 <figure class="cl-demo" markdown>
 
-![Clayline's studio with a drawing on the bed and its finished toolpath](assets/clayline-demo.gif)
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="images/shape-maker.png">
+  <img src="assets/clayline-demo.gif" width="1184" height="768" alt="Shape Maker, a woven vase, an individual wall tile and a flower drawing in Clayline">
+</picture>
 
-<figcaption>A drawing on the bed, and the path the nozzle will follow through it.</figcaption>
+<figcaption>Shape a star vase, add a weave, decorate one wall tile and follow the path of a flower drawing.</figcaption>
 </figure>
 
 ## Three ways to work
@@ -44,7 +47,7 @@ Draw directly on the bed, bring a line drawing from any vector app as an SVG, or
 
 ### Mesh Mode {#mesh-mode}
 
-Open a 3D model and shape its wall with up to three Weaves and three Images together. Draw a wave for ribs and spirals, wrap one of 189 relief tiles around the form, or place your own image as a single stamp. Adjust depth and clay flow independently, choose a hollow, solid or ribbed interior, and inspect the resulting nozzle path.
+Start in [Shape Maker](weave.md#shape-maker) or open a model. Give a star a vase profile, pull a cone to a point or shape a bowl by dragging the wall. Add ribs, wrap an image around the form or stamp one motif. [Try Mesh Mode](weave.md).
 
 Hold up the parts that lean out with a wider base, with thin curtains of clay round the piece, or with one support placed where you click. Every support is part of the one line the nozzle draws. [Explore Supports](weave.md#07-supports).
 
@@ -58,9 +61,9 @@ Hold up the parts that lean out with a wider base, with thin curtains of clay ro
 
 ### Tessellations
 
-Give Clayline a relief sculpture as a 3D model, or a picture to lay across a blank wall, and the size it should be on the wall. It cuts the relief into a grid of tiles, gives each one a back to hang by, and saves a file for every tile with its print file beside it. Print them one at a time and hang them side by side: the relief at any size, far larger than the printer. Or start from a blank relief and lay Mesh Mode's Weaves and Images across the whole wall.
+Set the size of the finished wall and the tiles. Bring in a relief or start with a blank wall. Run a pattern across the joints, repeat it on each tile or [make a single tile different](tessellations.md#one-tile).
 
-New in 0.19.0. No wall has been printed and fired from it yet. [Explore Tessellations](tessellations.md).
+The full wall workflow still awaits a physical print and firing test. [Explore Tessellations](tessellations.md).
 
 </div>
 
@@ -76,12 +79,13 @@ Draw in Clay and Mesh Mode show the nozzle path in 2D and 3D, with a move-by-mov
 |---|---|
 | Draw a tile, ornament or open lacework | A drawing surface with editable lines and curves, shapes, mirroring, repeats, photo references and 98 gallery drawings. [Draw in Clay](tiles.md) |
 | Build height from a drawing | Ordered, repeatable passes, filled areas, conventional layer heights or raised-nozzle drape settings. [Passes and layers](tiles.md#03-passes) |
-| Shape the surface of a vessel | Three independent Weaves: editable waveforms, ribs, spirals, Noise and textures traced from real prints. [Pattern controls](weave.md#04-pattern) |
+| Make a vessel from scratch | [Shape Maker](weave.md#shape-maker) combines six footprints with six wall profiles. Choose an open or closed cone, adjust the dimensions and drag the wall to reshape it. |
+| Shape the surface of a vessel | Layer up to three [weaves](weave.md#04-pattern) with independent depth, spacing, clay flow and layer settings. |
 | Put a motif or an all-over relief on a form | Three Images with 189 catalogue depth maps, including 20 paisleys, plus grayscale and color uploads. Repeat around the wall or place a single stamp, then move, resize, rotate, flip or invert it. [Images](weave.md#05-images) |
 | Control the wall and its interior | Depth and clay flow, skips and fades for each effect; spiral Vase mode; hollow walls, solid fill or sparse ribs, with floors and roof skins where needed. [Mesh Mode workflow](weave.md#the-workflow-top-to-bottom) |
 | Hold up a wall that leans out | A wider base, radial curtains, or one support where you click, each laid as part of the wall's own line and trimmed off afterwards. [Supports](weave.md#07-supports) |
 | Make a relief larger than the printer | A wall of tiles cut from a relief sculpture, or a blank wall with a picture laid on it, each tile with a groove for a wooden rail, a notch for a strip, or a flat back, saved one file to a tile with its print file beside it. [Tessellations](tessellations.md) |
-| Cover a wall with a pattern | A blank relief of any size, cut into any grid of tiles, with Weaves and Images running on from tile to tile. [Tessellations](tessellations.md#07-weaves-and-images) |
+| Decorate a wall or a single tile | [Edit the surface](tessellations.md#08-weaves-and-images) across the whole wall, repeat it per tile or open just one tile in Mesh Mode. |
 | Keep working on a design later | Portable projects include the drawings or model, settings and uploaded artwork. Save a surface pattern separately to use it on another form, or export G-code and the sliced coils as an OBJ. [Saving your work](weave.md#saving-your-project) |
 
 ## Out of the kiln
@@ -134,6 +138,15 @@ Tiles and vessels printed from Clayline files on a PotterBot 10 XL, then fired a
 
 </div>
 
+## From star to vase
+
+<figure class="cl-demo" markdown>
+
+![Five-point star footprint with a 48-degree twist and a draggable vase wall](images/shape-maker.png)
+
+<figcaption>Choose Star and Vase in <a href="weave/#shape-maker">Shape Maker</a>. Pull the dots to open the rim or fill out the belly.</figcaption>
+</figure>
+
 ## Images that follow the wall
 
 A repeating Image keeps its repeat count as the form narrows or widens. Turn the whole design and Clayline fits an angle and spacing that close around the wall, showing the applied values beside the controls. A single stamp follows the surface in millimeters and can move across the wrap in one piece. Both stay attached to the original form when the nozzle's print start changes.
@@ -142,9 +155,9 @@ Middle gray preserves the wall, light pushes it out and dark pulls it in. Each I
 
 <figure class="cl-demo" markdown>
 
-![Clayline showing Hex Truchet relief on a tapered, lobed vase, with proportional Pattern size and editable Amplitude controls](images/clayline-images-vase.png)
+![The Images editor showing lighter and darker clay on a tapered flower vase](images/edit-images-flow.png)
 
-<figcaption>A toolpath preview on a tapered, lobed form. A requested 40 mm square fits to 39.58 × 39.58 mm, and 17° rotation fits to 15.9° so the repeating field closes around the wall.</figcaption>
+<figcaption>Hex Truchet on a flower vase. In Clay flow, lighter clay shows higher flow and darker clay shows lower flow.</figcaption>
 </figure>
 
 ## Start from a drawing

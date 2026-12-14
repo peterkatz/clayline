@@ -70,6 +70,9 @@ input[type="range"] {
 .palette-toggle[aria-expanded="true"] .palette-summary { display: none; }
 .palette-content { display: grid; gap: 12px; margin-top: 12px; min-width: 0; }
 .palette-content[hidden] { display: none; }
+/* The standard studio uses these fields directly. The preview switches to
+   the window only after its styles and the shared document have loaded. */
+.weave-inline-controls { display: contents; }
 .palette-closed .section-body { gap: 0; }
 .slider-original-output { display: none; }
 .field > span .slider-value-editor, .slider-value-editor {
@@ -345,6 +348,15 @@ select:focus-visible,
 
 .weave-flow-legend {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.weave-flow-legend .flow-scale {
+  display: inline-block;
+  width: 34px;
+  height: 7px;
+  border-radius: 3px;
+  vertical-align: middle;
+  background: linear-gradient(to right, #6c3e2c, #b47654, #edc39e);
 }
 
 .icon-button svg,

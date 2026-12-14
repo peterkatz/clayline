@@ -4030,6 +4030,7 @@ function amendDrawMeasurements() {
 }
 
 function activeHistoryAction(direction) {
+  if (window.claylineShapeMaker?.isOpen()) return window.claylineShapeMaker.step(direction);
   if (wallModeShowing()) return Boolean(window.claylineTessellations?.[direction]?.());
   if (document.body.dataset.claylineMode === "weave") {
     return window.claylineWeaveMode?.[direction]?.();
@@ -4071,6 +4072,7 @@ function commitFieldBeforePress(event) {
 // One Undo or Redo, wherever it came from: the header buttons, the keys, or
 // the Mac app's Edit menu. "native" hands it back to the shell for free text.
 function historyCommand(direction) {
+  window.claylineSurfaceEditor?.commit?.();
   if (nativeEditingTarget(document.activeElement)) return "native";
   commitFocusedField();
   return activeHistoryAction(direction) ? "done" : "none";
@@ -4079,6 +4081,7 @@ function historyCommand(direction) {
 // The header buttons always step the studio, whatever has focus; a number
 // still sitting in a field is committed first, as its own step.
 function historyButton(direction) {
+  window.claylineSurfaceEditor?.commit?.();
   commitFocusedField();
   return activeHistoryAction(direction);
 }
@@ -4094,6 +4097,7 @@ function handleHistoryKeydown(event) {
   // menu and the page answers the key itself. Either way exactly one of the
   // two runs, whichever order the shell offers the key in.
   if (window.claylineNativeHistoryMenu === true) return;
+  window.claylineSurfaceEditor?.commit?.();
   const committed = commitFocusedField();
   const changed = activeHistoryAction(event.shiftKey ? "redo" : "undo");
   if (changed || committed) event.preventDefault();
@@ -4368,6 +4372,8 @@ function buildDrawTracePayload(trace, warnings, beadWidth) {
     // Finalized report truth, not the live rail: the artist may already have
     // typed the next job's width while this exact result remains on screen.
     beadWidth: Number(beadWidth),
+    layerHeight: Number(trace?.meta?.layer_height),
+    openWork: true,
     start: [norm.startX, norm.startY, norm.startZ],
     warnings: warningPoints,
   };
@@ -6006,6 +6012,7 @@ window.claylineDesktop = Object.freeze({
     return window.claylineWeaveMode?.importPrintFile?.(payload) || false;
   },
   saveProject: () => {
+    window.claylineSurfaceEditor?.commit?.();
     if (wallModeShowing()) return Boolean(window.claylineTessellations?.saveProject());
     if (document.body.dataset.claylineMode === "weave") {
       return Boolean(window.claylineWeaveMode?.saveProject?.());

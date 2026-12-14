@@ -75,6 +75,7 @@ function weigh({ positions, corners, smooth }) {
   const key = (index) => at(index).join(",");
   const edges = new Map();
   let volume = 0;
+  let faceArea = 0;
   let flat = 0;
   let backward = 0;
   // The least height of the smooth points (the face, and a one-line piece's
@@ -90,6 +91,7 @@ function weigh({ positions, corners, smooth }) {
     const n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
     if (Math.hypot(...n) < 1e-9) flat += 1;
     if (k < smooth && n[2] <= 0) backward += 1;
+    if (k < smooth) faceArea += n[2] / 2;
     if (k < smooth) lowest = Math.min(lowest, p[2], q[2], r[2]);
     volume += (p[0] * (q[1] * r[2] - q[2] * r[1]) - p[1] * (q[0] * r[2] - q[2] * r[0])
       + p[2] * (q[0] * r[1] - q[1] * r[0])) / 6;
@@ -105,7 +107,7 @@ function weigh({ positions, corners, smooth }) {
   }
   return {
     triangles: corners.length / 3, smooth, points: positions.length / 3, open, flat, volume,
-    backward, lowest, least,
+    backward, lowest, least, faceArea,
   };
 }
 
@@ -359,6 +361,55 @@ def _asked(studio: tw.Tessellations, asks: dict[str, dict[str, Any]]) -> dict[st
         assert answer["ok"] is True, (name, answer["problems"])
         answers[name] = answer
     return answers
+
+
+@pytest.mark.parametrize("design", ["cleat", "ledge"])
+def test_oval_trims_the_groove_and_face_at_the_same_edge(tmp_path: Path, design: str) -> None:
+    """Four cuts run through the groove of this 18-tile wall, at both ends of both rows."""
+    body = {
+        "blank": {"height_mm": 300},
+        "job": {
+            "wall_width_mm": 600,
+            "columns": 6,
+            "rows": 3,
+            "shrinkage_percent": 0,
+            "outline": "oval",
+            "design": design,
+        },
+    }
+    answers = _asked(tw.Tessellations(), {"oval": body})
+    tiles = answers["oval"]["tiles"]
+    assert len(tiles) == 18
+    probes = {}
+    for at in (1, 4, 13, 16):
+        tile = tiles[at]
+        # The outside corner of the old full box, then a point well in
+        # the groove and one on the lip, on the long side of the piece.
+        x = tile["x_mm"]
+        left = at in (1, 13)
+        y = 14 if at < 6 else 286
+        inside = x + (85 if left else 12)
+        probes[at] = [
+            [x + (5 if left else 92), y, True],
+            [inside, 55 if at < 6 else 246, True],
+            [inside, 92 if at < 6 else 210, True],
+        ]
+    (tmp_path / "answers.json").write_text(json.dumps(answers))
+    (tmp_path / "probes.json").write_text(json.dumps({"oval": probes}))
+    drawn = _node(
+        _DRAW,
+        str(STATIC / "tess-view3d.js"),
+        str(tmp_path / "answers.json"),
+        str(tmp_path / "probes.json"),
+    )["oval"]
+    for at, (tile, solid) in enumerate(zip(tiles, drawn["tiles"], strict=True)):
+        assert solid["open"] == solid["flat"] == solid["backward"] == 0, tile["name"]
+        assert solid["faceArea"] == pytest.approx(abs(_area(tile["outline_mm"])), abs=0.01)
+        if at in probes:
+            outside, groove, lip = solid["inWall"]
+            assert outside == []
+            assert groove[0] == pytest.approx(max(z for _, z in tile["back_mm"]))
+            assert lip[0] == 0
 
 
 # ---------------------------------------------------------------------------

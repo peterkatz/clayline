@@ -127,7 +127,10 @@ def test_web_shell_exposes_range_and_pattern_restore_without_touching_tiles() ->
     assert "Range selection is Stage B only" in WEAVE
     assert "exactPattern: null" in WEAVE
     assert "if (S.exactPattern || (S.texturePreset && S.texturePattern))" in WEAVE
-    assert "JSON.parse(JSON.stringify(S.exactPattern || S.texturePattern))" in WEAVE
+    # The saved wave keeps its precision. Images come from the current
+    # editor, so removing one cannot bring back a stale catalogue image.
+    assert "cloneJson({ ...(S.exactPattern || S.texturePattern), images: undefined })" in WEAVE
+    assert "if (includeImages && S.images.length) pattern.images = cloneJson(S.images)" in WEAVE
     assert "pattern.settings.wavelength_follows_nozzle = S.wavelengthFollows" in WEAVE
     assert "S.exactPattern = JSON.parse(JSON.stringify(pattern))" in WEAVE
     assert 'file.name.toLowerCase().endsWith(".gcode")' in WEAVE

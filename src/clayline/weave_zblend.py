@@ -8,6 +8,7 @@ MoveStream adapter consume exactly the same path used by previews and tests.
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from itertools import pairwise
 
@@ -18,18 +19,28 @@ from clayline.emit_core import coordinate_rounding_allowance
 from clayline.wave import (
     effect_fade_scale,
     evaluate_curve,
+    evaluate_wave,
     has_wall_clay,
     held_flow,
     held_phase_shift,
     image_ring_fields,
+    lap_phases,
+    lap_twirl,
+    layer_twist,
+    lean_phase,
     modulate_ring,
     pattern_layer_is_active,
+    phase_offset,
     printed_weaves,
     profile_amplitude_scale,
     profile_blend_progress,
     ring_curvature_scales,
     settings_wave_count,
+    shaped_phase_between,
     shapes_clay,
+    shapes_phase,
+    sharp_corner_points,
+    swell_layer_scale,
     turned_phase,
 )
 from clayline.weave_bottom import takes_turns
@@ -129,6 +140,9 @@ class ZBlendPoint:
     unheld_extrusion_multiplier: float | None = None
     weave_one_extrusion_multiplier: float | None = None
     extra_flow_delta: float = 0.0
+    # The way every weave pushes the wall here, kept only on a lap where a
+    # weave is sharpened, so its corners can be laid (:func:`_with_sharp_corners`).
+    push: tuple[float, float] | None = None
 
     def __post_init__(self) -> None:
         numeric = (
@@ -756,8 +770,26 @@ def _wall_revolutions(
                 holds_source_outline=hold_outline,
             )
         )
-        phase_cursor = points[-1].wave_phase
-        extra_cursors = tuple(extra.wave_phase for extra in points[-1].extra_weaves)
+        if shapes_phase(weave_one.settings):
+            # A leaned weave's points hold the leaned phase; the next lap
+            # starts from the phase before Lean (requested 2026-12-10).
+            phase_cursor = _lap_end(
+                weave_one.settings,
+                phase_cursor,
+                wave_count,
+                _lap_climb(source, target, weave_one.settings, source.provenance.layer_index),
+            )
+        else:
+            phase_cursor = points[-1].wave_phase
+        if any(shapes_phase(lap.weave.settings) for lap in laps):
+            extra_cursors = tuple(
+                _lap_end(lap.weave.settings, lap.phase_start, lap.wave_count, lap.climb)
+                if shapes_phase(lap.weave.settings)
+                else extra.wave_phase
+                for lap, extra in zip(laps, points[-1].extra_weaves, strict=True)
+            )
+        else:
+            extra_cursors = tuple(extra.wave_phase for extra in points[-1].extra_weaves)
     return revolutions, phase_cursor, extra_cursors
 
 
@@ -772,7 +804,8 @@ def _seeded_cursor(first: Ring, settings: WeaveSettings, source_layer_offset: in
     """
 
     layer = float(first.provenance.layer_index + source_layer_offset)
-    cursor = layer * settings.twist
+    # Twist's turn there, with Twirl's when it is set (requested 2026-12-10).
+    cursor = layer_twist(first, settings, layer)
     if settings.rotate_deg != 0.0:
         # A turned weave starts where its height up the pot puts its waves.
         cursor = cursor + turned_phase(first, settings, layer)
@@ -798,6 +831,8 @@ class _ExtraLap:
     line_count: int
     # Its Twist over the lap, and its climb when turned (_lap_climb).
     climb: float
+    # Where a held weave's count starts on the lap's ring (phase_offset).
+    offset: float = 0.0
 
 
 def _extra_lap(
@@ -837,6 +872,7 @@ def _extra_lap(
         line_index=line_index,
         line_count=pattern_line_count,
         climb=_lap_climb(ring, target, weave.settings, line_index),
+        offset=phase_offset(ring, weave.settings),
     )
 
 
@@ -859,9 +895,17 @@ def _extra_lap_samples(
     """
 
     settings = lap.weave.settings
-    phases = lap.phase_start + u * (lap.wave_count + lap.climb)
+    if shapes_phase(settings):
+        # Leaned or stretched (requested 2026-12-10), as Weave 1's lap is.
+        phases = lap_phases(
+            settings, lap.phase_start, u, lap.wave_count, lap.climb, offset=lap.offset
+        )
+        if settings.wave_lean != 0.0:
+            phases = lean_phase(settings, phases)
+    else:
+        phases = lap.phase_start + u * (lap.wave_count + lap.climb)
     extrusion_phases = phases + settings.extrusion_phase_offset
-    values = np.asarray(evaluate_curve(lap.weave.wave, phases), dtype=np.float64)
+    values = np.asarray(evaluate_wave(lap.weave, phases), dtype=np.float64)
     if lap.previous_pattern_active == lap.pattern_active:
         pattern_scales = [1.0 if lap.pattern_active else 0.0] * len(u)
     else:
@@ -893,6 +937,20 @@ def _extra_lap_samples(
             strict=True,
         )
     ]
+
+
+def _lap_depth(
+    ring: Ring, lap: Ring, settings: WeaveSettings, climbed: np.ndarray
+) -> tuple[np.ndarray, np.ndarray]:
+    """``ring``'s Wave depth and Clay along the wall for one Vase lap, a
+    Swell up the layers (requested 2026-12-10) read where the spiral is,
+    ``climbed`` layers up ``lap``'s form, as the fades are; every other
+    weave's are :func:`ring_curvature_scales`, unchanged."""
+
+    depth, flow = ring_curvature_scales(ring, settings, up=False)
+    if settings.swell_mode is None or settings.swell_axis != "up":
+        return depth, flow
+    return np.asarray(depth, dtype=np.float64) * swell_layer_scale(lap, settings, climbed), flow
 
 
 def _extra_samples_by_point(
@@ -1045,7 +1103,10 @@ def build_zblend_path(
         else ({}, False)
     )
     profile_shapes, profile_slope_clamped = profile_shape_result
-    pattern_line_count = max(0, len(rings) - 1) + int(pattern.settings.level_rim)
+    # Reaching the apex along a spiral only touches the closing radius at
+    # one point. Finish the turn even when an open vessel's level rim is off.
+    finish_turn = pattern.settings.level_rim or rings[-1].tip_finish
+    pattern_line_count = max(0, len(rings) - 1) + int(finish_turn)
     if follow_top:
         raw_revolutions, _, _ = _wall_revolutions(
             rings,
@@ -1087,7 +1148,7 @@ def build_zblend_path(
         hold_outline_layers=hold_outline_layers,
     )
 
-    if pattern.settings.level_rim:
+    if finish_turn:
         top = rings[-1]
         wave_count = _closed_wave_count(top, pattern.settings)
         if pattern.settings.layer_skip_enabled:
@@ -1156,11 +1217,16 @@ def build_zblend_path(
         revolutions = _with_image_relief(revolutions, pattern, rings)
     if not follow_top:
         revolutions = _with_level_base(revolutions, rings, sliced, pattern)
-    return ZBlendPath(
+    path = ZBlendPath(
         form_id=sliced.id,
         revolutions=tuple(revolutions),
         top_follow=top_follow_plan,
     )
+    if any(revolution.points[0].push is not None for revolution in revolutions):
+        # Only a lap with a sharpened weave kept its push: corners last, once
+        # every other pass has read the laps sample by sample.
+        path = _with_sharp_corners(path, pattern)
+    return path
 
 
 def _track_rings(sliced: SlicedForm, crown_layer_index: int | None) -> tuple[Ring, ...]:
@@ -1340,6 +1406,10 @@ def _with_image_relief(
             continuous=True,
             layer_count=len(revolutions),
         )
+        if source.tip_scale != 1.0 or target.tip_scale != 1.0:
+            scale = (1.0 - blend) * source.tip_scale + blend * target.tip_scale
+            displacement *= scale
+            flow *= scale
         if revolution.is_level_rim:
             displacement *= 1.0 - u
             flow *= 1.0 - u
@@ -1516,6 +1586,26 @@ def _with_wall_face(path: ZBlendPath, sliced: SlicedForm, pattern: Pattern) -> Z
     bottom_z = sliced.layers[0].z
     top_z = sliced.layers[-1].z
     faces: dict[int, np.ndarray] = {}
+    # A sharpened weave's corners are laid on the face as laid (Sharpness,
+    # requested 2026-12-10): each sample then keeps the way one unit of
+    # wave moves it, the tile's push without the face share its depth holds.
+    sharpened = weave_one.settings.wave_sharp != 0.0 or any(
+        extra.settings.wave_sharp != 0.0 for extra in extras
+    )
+    pushes: dict[int, np.ndarray] = {}
+
+    def push(layer_index: int) -> np.ndarray:
+        if layer_index not in pushes:
+            ring = rings[layer_index]
+            assert ring.wall is not None
+            weight = np.asarray(ring.wall.weight, dtype=np.float64)[:, None]
+            pushes[layer_index] = np.divide(
+                np.asarray(ring.wall.push, dtype=np.float64),
+                weight,
+                out=np.zeros((len(ring.points), 2), dtype=np.float64),
+                where=weight > 0.0,
+            )
+        return pushes[layer_index]
 
     def face(layer_index: int) -> np.ndarray:
         if layer_index not in faces:
@@ -1549,12 +1639,18 @@ def _with_wall_face(path: ZBlendPath, sliced: SlicedForm, pattern: Pattern) -> Z
         else:
             blend = u
         laid = (1.0 - blend)[:, None] * source + blend[:, None] * target
+        laid_push = (
+            (1.0 - blend)[:, None] * push(revolution.source_layer_index)
+            + blend[:, None] * push(revolution.target_layer_index)
+            if sharpened
+            else None
+        )
         wave_values = np.asarray(
-            evaluate_curve(weave_one.wave, laid[:, _FACE_WAVE_PHASE]), dtype=np.float64
+            evaluate_wave(weave_one, laid[:, _FACE_WAVE_PHASE]), dtype=np.float64
         )
         extra_values = tuple(
             np.asarray(
-                evaluate_curve(extra.wave, laid[:, _FACE_COLUMNS + position * _FACE_EXTRA_COLUMNS]),
+                evaluate_wave(extra, laid[:, _FACE_COLUMNS + position * _FACE_EXTRA_COLUMNS]),
                 dtype=np.float64,
             )
             for position, extra in enumerate(extras)
@@ -1590,6 +1686,11 @@ def _with_wall_face(path: ZBlendPath, sliced: SlicedForm, pattern: Pattern) -> Z
                     image_displacement=float(row[_FACE_IMAGE_MOVE]),
                     image_flow_delta=float(row[_FACE_IMAGE_FLOW]),
                     extra_weaves=tuple(records),
+                    push=(
+                        None
+                        if laid_push is None
+                        else (float(laid_push[index, 0]), float(laid_push[index, 1]))
+                    ),
                 )
             )
         if revolutions:
@@ -1626,7 +1727,10 @@ def _with_wall_face(path: ZBlendPath, sliced: SlicedForm, pattern: Pattern) -> Z
             slope_clamped=top_follow.slope_clamped,
             slope_headroom=top_follow.slope_headroom,
         )
-    return ZBlendPath(form_id=path.form_id, revolutions=tuple(revolutions), top_follow=top_follow)
+    laid_face = ZBlendPath(
+        form_id=path.form_id, revolutions=tuple(revolutions), top_follow=top_follow
+    )
+    return _with_sharp_corners(laid_face, pattern) if sharpened else laid_face
 
 
 def _outline_blend(u: np.ndarray) -> np.ndarray:
@@ -1669,16 +1773,17 @@ def _blend_revolution(
     climb = _lap_climb(source, target, pattern.settings, source.provenance.layer_index)
     # ``pattern`` is Weave 1 as it prints (clayline.wave.printed_weaves), so
     # its Clay along the wall is silent while it is switched off.
-    source_scale, source_flow_scale = ring_curvature_scales(source, pattern.settings)
-    target_scale, target_flow_scale = ring_curvature_scales(target, pattern.settings)
+    lap_u = np.asarray(source.u, dtype=np.float64)
+    climbed = source.provenance.layer_index + lap_u
+    source_scale, source_flow_scale = _lap_depth(source, source, pattern.settings, climbed)
+    target_scale, target_flow_scale = _lap_depth(target, source, pattern.settings, climbed)
     # Each extra weave's own Wave depth and Clay along the wall, blended from
     # one ring to the next as Weave 1's are.
-    lap_u = np.asarray(source.u, dtype=np.float64)
     outline_u = _outline_blend(lap_u) if hold_source_outline else lap_u
     extra_scales = tuple(
         (
-            ring_curvature_scales(source, lap.weave.settings),
-            ring_curvature_scales(target, lap.weave.settings),
+            _lap_depth(source, source, lap.weave.settings, climbed),
+            _lap_depth(target, source, lap.weave.settings, climbed),
         )
         for lap in extra_laps
     )
@@ -1698,6 +1803,8 @@ def _blend_revolution(
             for lap, (from_ring, to_ring) in zip(extra_laps, extra_scales, strict=True)
         ),
     )
+    sharpened = _lap_sharpened(pattern, extra_laps)
+    shaped = _shaped_lap(pattern.settings, source, phase_start, lap_u, wave_count, climb)
     points: list[ZBlendPoint] = []
     for index, u_value in enumerate(source.u):
         u = float(u_value)
@@ -1754,7 +1861,11 @@ def _blend_revolution(
                 layer_coordinate=(float(source.provenance.layer_index + source_layer_offset) + u),
                 revolution_u=u,
                 wave_count=wave_count,
-                phase=phase_start + u * (wave_count + climb),
+                phase=(
+                    phase_start + u * (wave_count + climb)
+                    if shaped is None
+                    else float(shaped[index])
+                ),
                 amplitude_scale=(1.0 - wall_u) * source_scale[index] + wall_u * target_scale[index],
                 profile_scale=profile_amplitude_scale(
                     nominal_z,
@@ -1779,7 +1890,9 @@ def _blend_revolution(
                     source.provenance.layer_index + u,
                     fade_layer_count or source.layer_count,
                 ),
+                tip_scale=(1.0 - wall_u) * source.tip_scale + wall_u * target.tip_scale,
                 extras=extra_samples[index],
+                keep_push=sharpened,
             )
         )
     return tuple(points)
@@ -1801,13 +1914,14 @@ def _level_rim_revolution(
     fade_layer_count: int = 0,
 ) -> tuple[ZBlendPoint, ...]:
     # Weave 1 as it prints, as on every lap below it.
-    form_scale, form_flow_scale = ring_curvature_scales(top, pattern.settings)
-    climb = _lap_climb(top, None, pattern.settings, top.provenance.layer_index)
     rim_u = np.asarray(top.u, dtype=np.float64)
+    climbed = top.provenance.layer_index + rim_u
+    form_scale, form_flow_scale = _lap_depth(top, top, pattern.settings, climbed)
+    climb = _lap_climb(top, None, pattern.settings, top.provenance.layer_index)
     extra_fades: list[np.ndarray] = []
     extra_lobes: list[np.ndarray] = []
     for lap in extra_laps:
-        depth, lobes = ring_curvature_scales(top, lap.weave.settings)
+        depth, lobes = _lap_depth(top, top, lap.weave.settings, climbed)
         fade = depth * (1.0 - rim_u)
         # Every weave fades out together over the last lap, to nothing at its end.
         fade[top.sample_count] = 0.0
@@ -1817,6 +1931,8 @@ def _level_rim_revolution(
     extra_samples = _extra_samples_by_point(
         extra_laps, rim_u, tuple(extra_fades), tuple(extra_lobes)
     )
+    sharpened = _lap_sharpened(pattern, extra_laps)
+    shaped = _shaped_lap(pattern.settings, top, phase_start, rim_u, wave_count, climb)
     points: list[ZBlendPoint] = []
     layer = top.provenance.layer_index
     for index, u_value in enumerate(top.u):
@@ -1851,7 +1967,11 @@ def _level_rim_revolution(
                 layer_coordinate=float(layer + source_layer_offset) + u,
                 revolution_u=u,
                 wave_count=wave_count,
-                phase=phase_start + u * (wave_count + climb),
+                phase=(
+                    phase_start + u * (wave_count + climb)
+                    if shaped is None
+                    else float(shaped[index])
+                ),
                 amplitude_scale=amplitude_scale,
                 profile_scale=profile_amplitude_scale(
                     top.z,
@@ -1872,7 +1992,9 @@ def _level_rim_revolution(
                 * effect_fade_scale(
                     pattern.settings, layer + u, fade_layer_count or top.layer_count
                 ),
+                tip_scale=top.tip_scale,
                 extras=extra_samples[index],
+                keep_push=sharpened,
             )
         )
     final = points[-1]
@@ -1899,8 +2021,205 @@ def _level_rim_revolution(
         unheld_extrusion_multiplier=final.unheld_extrusion_multiplier,
         weave_one_extrusion_multiplier=final.weave_one_extrusion_multiplier,
         extra_flow_delta=final.extra_flow_delta,
+        push=final.push,
     )
     return tuple(points)
+
+
+def _shaped_lap(
+    settings: WeaveSettings,
+    ring: Ring,
+    phase_start: float,
+    u: np.ndarray,
+    wave_count: int,
+    climb: float,
+) -> np.ndarray | None:
+    """A leaned or stretched weave's phase at every sample of one lap; None otherwise.
+
+    Stretch runs the count's part of the lap at the stretched rate from the
+    part's own start, and Lean is taken on the whole phase last
+    (:func:`clayline.wave.lap_phases`, requested 2026-12-10).  None for every
+    other weave, which takes today's own arithmetic, a sample at a time.
+    """
+
+    if not shapes_phase(settings):
+        return None
+    phases = lap_phases(
+        settings, phase_start, u, wave_count, climb, offset=phase_offset(ring, settings)
+    )
+    return lean_phase(settings, phases) if settings.wave_lean != 0.0 else phases
+
+
+def _lap_end(settings: WeaveSettings, phase_start: float, wave_count: int, climb: float) -> float:
+    """Where a leaned or stretched weave's lap ends, before Lean: the next lap's start."""
+
+    return phase_start + (wave_count + climb)
+
+
+def _lap_sharpened(pattern: Pattern, extra_laps: tuple[_ExtraLap, ...]) -> bool:
+    """Whether any weave on this lap is sharpened, so its corners are laid."""
+
+    return pattern.settings.wave_sharp != 0.0 or any(
+        lap.weave.settings.wave_sharp != 0.0 for lap in extra_laps
+    )
+
+
+def _with_sharp_corners(path: ZBlendPath, pattern: Pattern) -> ZBlendPath:
+    """The spiral with a sharpened weave's corners laid as points of their own.
+
+    A lap is sampled where its rings are, wherever the wave's points fall, so
+    a corner between two samples would be cut by the straight stretch joining
+    them (Sharpness, requested 2026-12-10).  Each lap's corners are found as a
+    layered ring's are (:func:`clayline.wave.sharp_corner_points`), from every
+    sharpened weave's phase and push along the lap as laid, and each goes in
+    between its two samples, every other fact read that far along.  Only a lap
+    whose points kept their push (:func:`_lap_sharpened`) is read, so a path
+    with no sharpened weave is returned as it is.
+    """
+
+    weave_one, extras = printed_weaves(pattern)
+    revolutions: list[ZBlendRevolution] = []
+    changed = False
+    for revolution in path.revolutions:
+        points = revolution.points
+        if len(points) < 2 or any(point.push is None for point in points):
+            revolutions.append(revolution)
+            continue
+        xy = np.asarray([(point.x, point.y) for point in points], dtype=np.float64)
+        pushes = np.asarray([point.push for point in points], dtype=np.float64)
+        sharpened = []
+        if weave_one.settings.wave_sharp != 0.0:
+            sharpened.append(
+                (
+                    weave_one,
+                    np.asarray([point.wave_phase for point in points], dtype=np.float64),
+                    weave_one.settings.amplitude
+                    * np.asarray([point.amplitude_scale for point in points], dtype=np.float64),
+                )
+            )
+        for position, view in enumerate(extras):
+            if view.settings.wave_sharp == 0.0:
+                continue
+            sharpened.append(
+                (
+                    view,
+                    np.asarray(
+                        [point.extra_weaves[position].wave_phase for point in points],
+                        dtype=np.float64,
+                    ),
+                    view.settings.amplitude
+                    * np.asarray(
+                        [point.extra_weaves[position].amplitude_scale for point in points],
+                        dtype=np.float64,
+                    ),
+                )
+            )
+        corners = sharp_corner_points(xy, pushes, sharpened) if sharpened else ()
+        if not corners:
+            revolutions.append(revolution)
+            continue
+        by_stretch: dict[int, list[tuple[float, float, float]]] = {}
+        for stretch, along, x, y in corners:
+            by_stretch.setdefault(stretch, []).append((along, x, y))
+        laid: list[ZBlendPoint] = [points[0]]
+        for stretch in range(len(points) - 1):
+            start, end = points[stretch], points[stretch + 1]
+            for along, x, y in by_stretch.get(stretch, ()):
+                laid.append(
+                    _corner_point(
+                        start, end, along, x, y, weave_one, extras, points=points, stretch=stretch
+                    )
+                )
+            laid.append(end)
+        revolutions.append(replace(revolution, points=tuple(laid)))
+        changed = True
+    if not changed:
+        return path
+    return replace(path, revolutions=tuple(revolutions))
+
+
+def _corner_point(
+    start: ZBlendPoint,
+    end: ZBlendPoint,
+    along: float,
+    x: float,
+    y: float,
+    weave_one: Pattern,
+    extras: tuple[Pattern, ...],
+    *,
+    points: tuple[ZBlendPoint, ...] | None = None,
+    stretch: int = 0,
+) -> ZBlendPoint:
+    """A corner ``along`` the stretch from ``start`` to ``end``, laid at (x, y).
+
+    A leaned or stretched weave's phase there is read as the corner was found
+    (:func:`clayline.wave.shaped_phase_between`), not straight between the
+    two samples, so the corner keeps its wave's own value (requested
+    2026-12-10).
+    """
+
+    def at(first: float, last: float) -> float:
+        return first + along * (last - first)
+
+    def phase_at(view: Pattern, phases: Callable[[ZBlendPoint], float]) -> float:
+        if points is None or not shapes_phase(view.settings):
+            return at(phases(start), phases(end))
+        laid = np.asarray([phases(point) for point in points], dtype=np.float64)
+        return float(shaped_phase_between(laid, stretch, along))
+
+    wave_phase = phase_at(weave_one, lambda point: point.wave_phase)
+    offset_one = start.extrusion_phase - start.wave_phase
+    records = tuple(
+        replace(
+            last,
+            wave_phase=(
+                extra_phase := phase_at(
+                    view, lambda point, i=index: point.extra_weaves[i].wave_phase
+                )
+            ),
+            extrusion_phase=(
+                at(first.extrusion_phase, last.extrusion_phase)
+                if points is None or not shapes_phase(view.settings)
+                else extra_phase + (first.extrusion_phase - first.wave_phase)
+            ),
+            wave_value=float(evaluate_wave(view, extra_phase)),
+            amplitude_scale=at(first.amplitude_scale, last.amplitude_scale),
+            pattern_scale=at(first.pattern_scale, last.pattern_scale),
+            curvature_flow_scale=at(first.curvature_flow_scale, last.curvature_flow_scale),
+        )
+        for index, (first, last, view) in enumerate(
+            zip(start.extra_weaves, end.extra_weaves, extras, strict=True)
+        )
+    )
+    return replace(
+        end,
+        x=x,
+        y=y,
+        z=at(start.z, end.z),
+        layer_coordinate=at(start.layer_coordinate, end.layer_coordinate),
+        revolution_u=at(start.revolution_u, end.revolution_u),
+        wave_phase=wave_phase,
+        extrusion_phase=(
+            at(start.extrusion_phase, end.extrusion_phase)
+            if points is None or not shapes_phase(weave_one.settings)
+            else wave_phase + offset_one
+        ),
+        wave_value=float(evaluate_wave(weave_one, wave_phase)),
+        extrusion_multiplier=at(start.extrusion_multiplier, end.extrusion_multiplier),
+        amplitude_scale=at(start.amplitude_scale, end.amplitude_scale),
+        curvature_flow_scale=at(start.curvature_flow_scale, end.curvature_flow_scale),
+        thickness_flow_scale=at(start.thickness_flow_scale, end.thickness_flow_scale),
+        profile_z_offset=at(start.profile_z_offset, end.profile_z_offset),
+        pattern_scale=at(start.pattern_scale, end.pattern_scale),
+        extra_weaves=records,
+        image_displacement=at(start.image_displacement, end.image_displacement),
+        image_flow_delta=at(start.image_flow_delta, end.image_flow_delta),
+        push=(
+            None
+            if start.push is None or end.push is None
+            else (at(start.push[0], end.push[0]), at(start.push[1], end.push[1]))
+        ),
+    )
 
 
 def _top_silhouette_height_field(
@@ -2123,15 +2442,20 @@ def _pattern_point(
     pattern: Pattern,
     profile_z_offset: float = 0.0,
     pattern_scale: float = 1.0,
+    tip_scale: float = 1.0,
     extras: tuple[_ExtraSample, ...] = (),
+    keep_push: bool = False,
 ) -> ZBlendPoint:
     """One sample of the whole wall.
 
     ``pattern`` is Weave 1 as it prints.  ``extras`` gives each printed extra
     weave's sample here, read a lap at a time (:func:`_extra_lap_samples`).
+    ``keep_push`` records ``normal`` on the point, for a lap whose corners
+    are laid (Sharpness, requested 2026-12-10).
     """
 
-    wave_value = float(evaluate_curve(pattern.wave, phase))
+    wave_value = float(evaluate_wave(pattern, phase))
+    pattern_scale *= tip_scale
     amplitude_scale *= profile_scale
     displacement = pattern.settings.amplitude * amplitude_scale * pattern_scale * wave_value
     extra_weaves: tuple[ZBlendExtraWeave, ...] = ()
@@ -2151,6 +2475,7 @@ def _pattern_point(
             extra_clay,
             extra_lobes,
         ) in extras:
+            extra_pattern_scale *= tip_scale
             extra_amplitude_scale *= profile_scale
             displacement += (
                 extra_amplitude * extra_amplitude_scale * extra_pattern_scale * extra_value
@@ -2204,6 +2529,7 @@ def _pattern_point(
         unheld_extrusion_multiplier=unheld_extrusion_multiplier if pattern.images else None,
         weave_one_extrusion_multiplier=weave_one_extrusion_multiplier if pattern.images else None,
         extra_flow_delta=extra_flow if pattern.images else 0.0,
+        push=(float(normal[0]), float(normal[1])) if keep_push else None,
     )
 
 
@@ -2254,6 +2580,17 @@ def _lap_climb(source: Ring, target: Ring | None, settings: WeaveSettings, layer
     the same count for both rings, one layer apart.
     """
 
+    if settings.twirl_mode is not None:
+        # Twirl's gain over the lap, counted up the whole form as the layered
+        # print counts it (requested 2026-12-10).
+        climbed = float(source.provenance.layer_index + source.source_layer_start)
+        return _turned_climb(source, target, settings, layer) + lap_twirl(source, settings, climbed)
+    return _turned_climb(source, target, settings, layer)
+
+
+def _turned_climb(
+    source: Ring, target: Ring | None, settings: WeaveSettings, layer: float
+) -> float:
     if settings.rotate_deg == 0.0 or target is None:
         return settings.twist
     return (

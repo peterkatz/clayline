@@ -40,7 +40,9 @@ Words as Clayline uses them, in the order you're likely to meet them.
 
 **SVG.** The file type for drawings from apps such as Illustrator, Inkscape, or Affinity Designer. Clayline prints the lines in it, and makes lines from its filled shapes and text.
 
-**Mesh, 3D model.** The file for a solid form: STL, OBJ, PLY, or 3MF. In Mesh Mode, Clayline cuts it into rings.
+**Mesh, 3D model.** The surface of a solid form. Make one in **Shape Maker** or open an STL, OBJ, PLY or 3MF. Mesh Mode cuts it into rings.
+
+**Shape Maker.** The form editor inside Mesh Mode. Combine a footprint with a wall profile, then drag the profile points to reshape the vessel.
 
 **Ring.** One horizontal slice of the model's wall. Each ring becomes one layer of coil.
 
@@ -48,11 +50,15 @@ Words as Clayline uses them, in the order you're likely to meet them.
 
 **Vase mode.** The wall climbs in one continuous coil with no layer seams at all.
 
-**Amplitude.** In Mesh Mode, how far the wall moves in and out from the original form.
+**Depth (amplitude).** How far a weave or image moves the wall in and out from the original form.
 
-**Wavelength.** The distance from one crest of the wave to the next, in millimetres.
+**Spacing (wavelength).** The distance from one wave crest to the next.
 
-**Twist.** How much the pattern turns from one layer to the next. Zero stacks crests into ribs; half a cycle alternates them into a weave; a small value makes a rising spiral.
+**Base layer shift.** How far a wave advances from one layer to the next. Zero aligns crests into ribs. Half a cycle staggers them.
+
+**Twist.** In Shape Maker, the angle through which the footprint turns from base to rim.
+
+**Wave skew.** Changes which part of the wave is narrower. Zero keeps the original curve.
 
 **Relief.** A sculpture that stands out from a flat back, made to hang on a wall. In Tessellations, the form Clayline cuts into tiles.
 

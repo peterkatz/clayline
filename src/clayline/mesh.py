@@ -219,7 +219,38 @@ def load_mesh_form(
         warnings=warnings,
         source_sha256=source_sha256,
         face_bodies=face_bodies,
+        shape_maker_tip=(
+            _vessel_apex(source, vertices)
+            if source_format == "obj"
+            and watertight
+            and up_axis is UpAxis.Z
+            and resolved_rotation_x % 360.0 == 0.0
+            and resolved_rotation_y % 360.0 == 0.0
+            else None
+        ),
     )
+
+
+def _vessel_apex(source: Path, vertices: np.ndarray) -> Point | None:
+    """Only Shape Maker's explicit zero rim requests a closing turn.
+
+    Geometry determines the center, including on asymmetric stars. Never infer
+    a cap merely because an imported model happens to have a pointed feature.
+    """
+    prefix = b"# Clayline vessel v1 "
+    with source.open("rb") as stream:
+        header = stream.readline(4096)
+    if not header.startswith(prefix) or not header.endswith(b"\n"):
+        return None
+    try:
+        spec = json.loads(header[len(prefix) :])
+    except (ValueError, RecursionError):
+        return None
+    points = spec.get("points") if isinstance(spec, dict) else None
+    if not isinstance(points, list) or not 2 <= len(points) <= 12 or points[-1] != [1, 0]:
+        return None
+    top = vertices[vertices[:, 2] == vertices[:, 2].max()]
+    return Point(float(top[0, 0]), float(top[0, 1])) if len(top) == 1 else None
 
 
 def _face_objects(

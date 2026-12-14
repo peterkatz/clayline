@@ -1,0 +1,448 @@
+/* The preview uses the original studio header and all three workspaces.
+ * Changing the view of a surface never moves the mode switcher. */
+.preview-studio {
+  --studio-header: 66px;
+  --paper: #fcfbf8;
+  --paper-deep: #f0ede6;
+  --canvas: #fcfbf8;
+  --ink: #282823;
+  --muted: #66645b;
+  --clay: #a44627;
+  --clay-dark: #80391f;
+  --line: #ded9d0;
+  --line-strong: #d3cdc2;
+  --studio-type: -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
+  --studio-title: "Iowan Old Style", "Palatino Linotype", Georgia, serif;
+  font-family: var(--studio-type);
+  color: var(--ink);
+  -webkit-font-smoothing: antialiased;
+}
+
+.preview-studio .app-header {
+  position: relative;
+  z-index: 5;
+  height: var(--studio-header);
+  padding: 0 21px;
+  background: var(--paper);
+  display: grid;
+  align-items: center;
+  grid-template-columns: 1fr auto 1fr;
+  gap: 8px;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+.preview-studio .app-header .brand {
+  width: max-content;
+  gap: 9px;
+  font-size: 20px;
+  font-weight: 690;
+  letter-spacing: -0.76px;
+  user-select: none;
+}
+.preview-studio .app-header .brand-mark {
+  width: 32px;
+  height: 32px;
+  stroke-width: 2.9;
+}
+.preview-studio .brand small {
+  display: block;
+  margin-left: 7px;
+  padding-left: 16px;
+  border-left: 1px solid var(--line);
+  font: 500 13px/18px var(--studio-type);
+  letter-spacing: 0;
+  color: var(--muted);
+  text-transform: none;
+}
+.preview-studio .app-header button {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  padding: 7px 8px;
+  color: var(--ink);
+  background: transparent;
+  font: 500 13px/1.25 var(--studio-type);
+  border: 1px solid transparent;
+  border-radius: 6px;
+  letter-spacing: normal;
+  transition:
+    background 150ms,
+    color 150ms,
+    border-color 150ms;
+}
+.preview-studio .app-header button svg {
+  width: 17px;
+  height: 17px;
+  flex: none;
+  stroke: currentColor;
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.65;
+}
+.preview-studio .app-header button:disabled {
+  opacity: 0.38;
+  cursor: default;
+}
+.preview-studio .app-header button:hover:not(:disabled) {
+  color: var(--clay-dark);
+  background: #e9e4db;
+}
+.preview-studio .app-header button:active:not(:disabled) {
+  transform: translateY(0.7px);
+}
+.preview-studio .app-header [hidden] {
+  display: none !important;
+}
+.preview-studio .mode-switcher {
+  display: flex;
+  border: 0;
+  background: var(--paper-deep);
+  border-radius: 8px;
+  padding: 3px;
+  gap: 2px;
+}
+.preview-studio .mode-switcher .mode-choice {
+  min-width: 126px;
+  padding: 7px 14px;
+  font-weight: 550;
+  color: var(--muted);
+}
+.preview-studio .mode-switcher .mode-choice.is-active,
+.preview-studio .app-header .mode-switcher button.is-active:hover {
+  background: var(--paper);
+  box-shadow: 0 1px 3px #38231020;
+  color: var(--ink);
+  border-color: #35210712;
+}
+.preview-studio .mode-choice.is-active svg {
+  color: var(--clay);
+}
+.preview-studio .header-meta {
+  justify-self: end;
+  gap: 8px;
+}
+.preview-studio .header-history {
+  align-items: center;
+  gap: 0;
+}
+.preview-studio .header-history::before {
+  content: "";
+  height: 20px;
+  border-left: 1px solid var(--line);
+  margin-right: 6px;
+}
+.preview-studio .header-history button {
+  width: 32px;
+  height: 32px;
+  padding: 6px;
+}
+.preview-studio .app-header :is(#weaveEditorButton, #imageEditorButton) {
+  color: #fff;
+  background: #a44627;
+  border: 1px solid #a44627;
+  font-weight: 600;
+  padding: 7px 11px;
+}
+.preview-studio .app-header :is(#weaveEditorButton, #imageEditorButton):hover:not(:disabled) {
+  color: #fff;
+  background: #80391f;
+}
+.preview-studio .unit-switch {
+  border-radius: 6px;
+  padding: 2px;
+  background: var(--paper-deep);
+  border: 0;
+}
+.preview-studio .unit-switch button {
+  font-size: 11px;
+  padding: 4px 6px;
+  min-width: 29px;
+}
+.preview-studio .unit-switch button.is-active {
+  background: var(--paper);
+  box-shadow: 0 1px 3px #38231020;
+  color: var(--clay-dark);
+  font-weight: 600;
+}
+.preview-surface .unit-switch {
+  display: none;
+}
+#studioFiles {
+  display: flex;
+  position: relative;
+  gap: 2px;
+}
+#studioMenu {
+  position: absolute;
+  top: calc(100% + 5px);
+  left: 0;
+  min-width: 184px;
+  padding: 5px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  box-shadow: 0 7px 35px #41230021;
+}
+#studioMenu button {
+  display: flex;
+  width: 100%;
+  justify-content: flex-start;
+  padding: 9px 10px;
+}
+
+/* Keep the original rails measurable for slicing and drawing. Only the
+ * current mode's editor is exposed to the keyboard and pointer. */
+.preview-studio.preview-surface {
+  overflow: hidden;
+}
+.preview-studio.preview-surface [data-mode-panel] {
+  position: absolute;
+  inset: var(--studio-header) 0 0;
+  z-index: 0;
+  visibility: hidden;
+  pointer-events: none;
+  overflow: hidden;
+}
+@media (min-width: 761px) {
+  .preview-studio .workspace {
+    height: calc(100dvh - var(--studio-header));
+  }
+}
+.preview-studio .rail-heading h1,
+.preview-studio .inspector-heading h2,
+.preview-studio .empty-state h2 {
+  font: 500 26px/1.12 var(--studio-title);
+  letter-spacing: -0.8px;
+}
+.preview-studio .rail-heading h1 {
+  font-size: 23px;
+}
+.preview-studio .eyebrow {
+  letter-spacing: 1.25px;
+  font: 600 10px/1.35 var(--studio-type);
+  color: var(--clay);
+}
+.preview-studio .preview-toolbar,
+.preview-studio .preview-footer {
+  background: #f6f3ed;
+}
+.preview-studio .primary-button,
+.preview-studio .secondary-button,
+.preview-studio .drop-zone,
+.preview-studio .icon-button {
+  border-radius: 6px;
+}
+.preview-studio .empty-actions button {
+  font-size: 12.5px;
+  font-weight: 550;
+}
+.preview-studio .empty-state p {
+  font-size: 12px;
+}
+.preview-studio .empty-illustration {
+  width: 145px;
+  height: 145px;
+}
+
+@media (max-width: 1420px) {
+  .preview-studio .app-header {
+    grid-template-columns: minmax(max-content, 1fr) auto minmax(max-content, 1fr);
+  }
+  .preview-studio .brand small {
+    display: none;
+  }
+}
+@media (max-width: 1210px) {
+  .preview-studio .app-header {
+    padding: 0 14px;
+  }
+  .preview-studio .mode-switcher .mode-choice {
+    min-width: 109px;
+    padding: 7px 10px;
+  }
+  .preview-studio .header-meta {
+    gap: 4px;
+  }
+  .preview-studio .header-meta button {
+    padding-inline: 6px;
+  }
+  .preview-studio .header-meta :is(#weaveEditorButton, #imageEditorButton) {
+    padding-inline: 8px;
+  }
+  .preview-studio .header-history button {
+    width: 29px;
+  }
+}
+@media (max-width: 1120px) {
+  .preview-studio .editVerb {
+    display: none;
+  }
+  .preview-studio .mode-switcher .mode-choice {
+    min-width: 0;
+    font-size: 12.5px;
+  }
+}
+@media (max-width: 1010px) {
+  .preview-studio .app-header {
+    padding: 0 9px;
+  }
+  .preview-studio .app-header .brand {
+    font-size: 17px;
+    gap: 6px;
+  }
+  .preview-studio .app-header .brand-mark {
+    height: 27px;
+    width: 27px;
+  }
+  .preview-studio .app-header .mode-choice {
+    padding: 7px 8px;
+    gap: 5px;
+  }
+  .preview-studio .app-header button {
+    font-size: 12px;
+  }
+  .preview-studio .header-meta :is(#weaveEditorButton, #imageEditorButton) svg,
+  .preview-studio .header-history::before {
+    display: none;
+  }
+  .preview-studio .header-meta button {
+    padding-inline: 4px;
+  }
+}
+@media (min-width: 761px) and (max-width: 938px) {
+  .preview-studio .app-header .brand span,
+  .preview-studio .app-header .mode-choice svg {
+    display: none;
+  }
+}
+@media (max-width: 760px) {
+  .preview-studio {
+    --studio-header: 98px;
+  }
+  .preview-studio .app-header {
+    grid-template-columns: auto 1fr;
+    gap: 4px;
+    padding-block: 6px;
+  }
+  .preview-studio .mode-switcher {
+    grid-column: 1 / -1;
+    width: 100%;
+  }
+  .preview-studio .mode-switcher .mode-choice {
+    flex: 1;
+  }
+  .preview-studio .app-header .brand span {
+    display: none;
+  }
+  .preview-studio .header-meta {
+    gap: 3px;
+  }
+}
+@media (max-width: 440px) {
+  .preview-studio .app-header {
+    padding-inline: 4px;
+  }
+  .preview-studio .app-header .mode-choice {
+    padding-inline: 4px;
+  }
+  .preview-studio .app-header .mode-choice svg,
+  .preview-studio .header-meta :is(#weaveEditorButton, #imageEditorButton) span,
+  .preview-studio #studioOpen svg {
+    display: none;
+  }
+  .preview-studio .header-meta :is(#weaveEditorButton, #imageEditorButton) svg {
+    display: block;
+  }
+  .preview-studio .app-header .brand {
+    display: none;
+  }
+  .preview-studio .app-header .header-meta {
+    grid-column: 1/-1;
+    justify-self: center;
+  }
+  .preview-studio .header-meta .header-history button {
+    width: 24px;
+  }
+}
+
+/* A single document, presented in a dedicated sheet on the Mac. */
+.preview-studio.preview-surface .app-header {
+  display: none;
+}
+.preview-studio .weave-rail [data-weave-section="pattern"] .palette-summary { display: block; }
+.preview-studio :is(#weaveRailEditor, #imageRailEditor) {
+  width: 100%;
+  background: #f6e7de;
+  border-color: #e7c4af;
+  color: #80391f;
+  font-size: 12px;
+}
+.preview-studio :is(#weaveRailEditor, #imageRailEditor):hover {
+  background: #f0d8c9;
+}
+.preview-studio .artRailItem {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 0;
+  font: 12px/1.5 var(--studio-type);
+}
+.preview-studio .artRailItem + .artRailItem { border-top: 1px solid var(--line); }
+.artRailItem span { min-width: 0; }
+.artRailItem strong {
+  display: block;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.artRailItem small { color: var(--muted); font-size: 11px; }
+.artRailItem img, .artRailItem svg {
+  width: 36px;
+  height: 36px;
+  border-radius: 5px;
+  flex: none;
+  stroke: var(--clay);
+  fill: none;
+  stroke-width: 1.5;
+}
+.studio-seam {
+  max-width: 490px;
+  padding: 24px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  color: var(--ink);
+  background: var(--paper);
+  box-shadow: 0 12px 60px #422d1921;
+}
+.studio-seam::backdrop {
+  background: #30281942;
+}
+.studio-seam h2 {
+  font: 500 24px/1.15 var(--studio-title);
+  margin: 0;
+}
+.studio-seam p {
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.5;
+  margin: 12px 0 20px;
+}
+.studio-seam form {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+}
+.studio-seam button {
+  font: 500 13px var(--studio-type);
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--clay-dark);
+}
+.studio-seam button:hover {
+  background: var(--paper-deep);
+}

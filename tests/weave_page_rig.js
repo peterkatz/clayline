@@ -614,7 +614,8 @@ if (!WEAVE_SOURCE.includes(marker)) throw new Error("weave.js no longer ends the
 const exposed = WEAVE_SOURCE.replace(
   marker,
   "\n  window.__weavePage = { S, patternObject, weaveSettingsSnapshot, validWeaveSettings,"
-  + " applyWeaveSettings, settingsSnapshotFromRestore, renderPatternVisuals, renderWarnings };"
+  + " applyWeaveSettings, settingsSnapshotFromRestore, renderPatternVisuals, renderWarnings,"
+  + " waveCurveValues, waveEditorSamples, settingRowText, editorPlace, curvePlace };"
   + marker,
 );
 vm.runInThisContext(exposed, { filename: "weave.js" });

@@ -361,7 +361,7 @@ def build_parser() -> argparse.ArgumentParser:
     weave.add_argument(
         "--layer-skip-off",
         type=int,
-        help="plain wall layers in each rhythm cycle",
+        help="plain wall layers in each cycle (0 keeps the pattern continuous)",
     )
     weave.add_argument(
         "--layer-skip-end",

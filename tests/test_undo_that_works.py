@@ -630,9 +630,43 @@ def test_defect_2_reset_in_both_modes_is_one_undoable_step_with_no_dialog() -> N
     assert draw_reset.index("commitPendingDrawEdit();") < draw_reset.index("suspend(")
     assert "drawStateWriter?.flush();" in draw_reset
     assert "confirm(" not in draw_reset
-    # The only seeds left are the two at start-up.
-    assert WEAVE.count("weaveHistory?.seed(") == 1
+    # Only startup and the built-in sample on an untouched preview can
+    # establish a new baseline. Reset and opening a real file must not.
+    sample = WEAVE.split("async tryVase(", 1)[1].split("model: () =>", 1)[0]
+    guard = "if (S.file || S.restoreAwaitingModel || weaveHistory?.state().length > 1) return;"
+    assert sample.index(guard) < sample.index("editSurface(") < sample.index("setMeshFile(file)")
+    assert "if (initialFields) weaveHistory?.seed(weaveHistoryEntry());" in sample
+    assert "weaveHistory?.seed(weaveHistoryEntry(weaveSettingsSnapshot()));" in WEAVE
+    assert WEAVE.count("weaveHistory?.seed(") == 2
     assert APP.count("drawHistory?.seed(") == 1
+
+
+def test_preview_sample_cannot_erase_an_edit_or_the_undo_step_that_restores_it() -> None:
+    from test_shape_maker_page import _run
+
+    out = _run("""
+      const api = weaveMode.surface;
+      const state = () => [api.model().name || null, view().pattern.settings.amplitude,
+                           weaveMode.historyState().index, weaveMode.historyState().length];
+      api.edit([{fields:{shape:"sine", amplitude:2.7}}]);
+      await settle(1000);
+      weaveMode.commitPending();
+      out.before = state();
+      await api.tryVase(file(star), {shape:"triangle", amplitude:0.4});
+      await settle(1000);
+      out.after = state();
+      click("#weaveResetButton");
+      await settle(1000);
+      out.reset = state();
+      weaveMode.undo();
+      await settle(1000);
+      out.undo = state();
+    """)
+    assert out["before"][:2] == [None, 2.7]
+    assert out["after"] == out["before"]
+    assert out["reset"][1] != 2.7
+    assert out["reset"][2] == out["before"][2] + 1
+    assert out["undo"][:3] == out["before"][:3]
 
 
 def test_defect_5_a_slice_writes_its_bookkeeping_into_its_step_and_makes_none_of_its_own() -> None:
@@ -663,7 +697,9 @@ def test_defect_5_a_slice_writes_its_bookkeeping_into_its_step_and_makes_none_of
 def test_defect_6_loading_a_model_is_one_step_that_undo_reverses() -> None:
     entry = _weave_function("weaveHistoryEntry", "function settingsOfEntry")
     assert "model: S.modelToken || null," in entry
-    assert "texture: S.texturePreset || null," in entry
+    # The texture recorded here belongs to the form, tested in both modes below.
+    assert "texture: formSurface ? formSurface.texture : S.texturePreset || null," in entry
+    assert "const textures = formSurface?.textures ?? S.extraWeaves.map(" in entry
     # The model reference never reaches storage or a project file.
     snapshot = _weave_function("weaveSettingsSnapshot", "function validWeaveSettings")
     assert "modelToken" not in snapshot
@@ -690,6 +726,46 @@ def test_defect_6_loading_a_model_is_one_step_that_undo_reverses() -> None:
     switch = _weave_function("switchWeaveModel", "function historyLanding")
     assert "weaveModelShelf?.get(token)" in switch
     assert 'showWeaveState("empty");' in switch
+
+
+def test_form_history_keeps_its_texture_while_the_wall_uses_the_editor() -> None:
+    from weave_page_rig import run_page
+
+    # Read the entry the history writer would use, without committing an edit.
+    source = WEAVE.replace(
+        "  function weaveHistoryEntry(",
+        "  window.readFormHistory = weaveHistoryEntry;\n  function weaveHistoryEntry(",
+    )
+    out = run_page(
+        """
+        window.claylineWallStudio = {};
+        const api = weaveMode.surface;
+        const show = async mode => { click("#" + mode + "ModeButton"); await settle(1000); };
+        const read = () => [page.S.texturePreset || null, window.readFormHistory().texture];
+        await show("weave");
+        await show("tessellations");
+        await api.texture("dripper-weave");
+        await settle(800);
+        out.wall = read();
+        await show("weave");
+        out.plain = read();
+        await api.texture("dripper-weave");
+        await settle(800);
+        await show("tessellations");
+        api.edit([{fields: {shape: "sine"}}]);
+        await settle(1000);
+        out.changed = read();
+        await show("weave");
+        out.restored = read();
+        """,
+        weave_source=source,
+        studio_controls=True,
+        tessellations=True,
+    )
+    assert out["wall"] == ["dripper-weave", None]
+    assert out["plain"] == [None, None]
+    assert out["changed"] == [None, "dripper-weave"]
+    assert out["restored"] == ["dripper-weave", "dripper-weave"]
 
 
 def test_defect_9_restoring_every_setting_from_a_print_file_is_one_step() -> None:

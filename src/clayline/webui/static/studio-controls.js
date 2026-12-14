@@ -10,6 +10,9 @@
   // A slider's limit as a potter reads it: a size to the tenth of a
   // millimetre or the hundredth of an inch, never twelve digits.
   const limit = (range, value) => {
+    // Cyclic reads Stretch's Amount as a size alone, from even up.
+    if (timesIds.has(range.id) && cyclic(range) && value === Number(range.min)) return "1";
+    if (endless(range) && value === Number(range.min)) return "0";
     const shown = displayed(range, value);
     return dimension(range) ? String(Number(shown.toFixed(units().label() === "in" ? 2 : 1))) : precise(shown);
   };
@@ -19,22 +22,71 @@
       || range.dataset.imageKey === "amplitude";
   }
 
+  // Sliders a potter reads in per cent of their full reach (requested
+  // 2026-12-10): kept from 0 to 1, or from -1 to 1, and shown as 0 to 100.
+  const percentIds = new Set(["weaveWaveSharp", "weaveWaveLean", "weaveSwellAmount"]);
+  // Stretch's Amount is kept either side of 0 and read as so many times: 2 is
+  // a last wave twice the first, -2 a first wave twice the last, 1 even.
+  // Cyclic has no first or last wave, so it reads the size alone.
+  const timesIds = new Set(["weaveStretchAmount"]);
+  const cyclic = (range) => document.getElementById(range.id.replace(/Amount$/, "Mode"))?.value === "cyclic";
+
+  // Swell's Amount names an end only when its own line does ("shallowest at
+  // the top"); round a layer or in a cycle it reads the size alone.
+  const endless = (range) => range.id === "weaveSwellAmount"
+    && !/shallowest at the/.test(range.closest("label")?.querySelector("output")?.textContent || "");
+
   function displayed(range, value) {
+    if (endless(range)) return Math.abs(value) * 100;
+    if (percentIds.has(range.id)) return value * 100;
+    if (timesIds.has(range.id)) {
+      if (cyclic(range)) return 1 + Math.abs(value);
+      return value < 0 ? value - 1 : value + 1;
+    }
     return dimension(range) && range.dataset.unit !== "mm" ? units().fromMm(value) : value;
   }
 
   function stored(range, value) {
+    if (endless(range)) return (Number(range.value) < 0 ? -1 : 1) * Math.abs(value) / 100;
+    if (percentIds.has(range.id)) return value / 100;
+    if (timesIds.has(range.id)) {
+      // Between -1 and 1 there is no such stretch: 1 either way is even.
+      if (Math.abs(value) < 1) return NaN;
+      if (cyclic(range)) return (Number(range.value) < 0 ? -1 : 1) * (Math.abs(value) - 1);
+      return value < 0 ? value + 1 : value - 1;
+    }
     return dimension(range) && range.dataset.unit !== "mm" ? units().toMm(value) : value;
   }
 
   function suffix(range) {
     if (dimension(range)) return units().label();
-    if (range.id === "weaveTwist") return `cycles · ${precise(Number(range.value) * 360)}°`;
+    if (range.id === "weaveTwist" || range.id === "weaveTwirlAmount") {
+      return `cycles · ${precise(Number(range.value) * 360)}°`;
+    }
     if (range.dataset.imageKey === "rotation_deg" || range.id === "weaveWaveRotate") return "°";
     if (range.id === "drawArrangeFade") return "%";
     if (/follow|coves|lobes/i.test(range.id + (range.dataset.imageKey || ""))) return "(0 = unchanged)";
+    // The new wave sliders say what their number means (requested 2026-12-10).
+    if (range.id === "weaveWaveSharp") return "% sharp";
+    if (range.id === "weaveWaveLean") return "%";
+    if (range.id === "weaveStretchAmount") {
+      if (cyclic(range)) return "× widest to narrowest";
+      const amount = Number(range.value);
+      return amount < 0 ? "× first wave longest" : amount > 0 ? "× last wave longest" : "× even";
+    }
+    if (range.id === "weaveSwellAmount") {
+      // The end the waves get shallower toward is the one its own line names.
+      if (Number(range.value) === 0) return "% · even";
+      const words = range.closest("label")?.querySelector("output")?.textContent || "";
+      const place = /shallowest at the (\w+)/.exec(words)?.[1];
+      return place ? `% shallower at the ${place}` : "% shallower at its shallowest";
+    }
+    if (/^weave(Stretch|Swell|Twirl)Repeats$/.test(range.id)) return Number(range.value) === 1 ? "time" : "times";
     return "×";
   }
+
+  // A range of values is so many "times", whatever the one chosen reads.
+  const many = (words) => (words === "time" ? "times" : words);
 
   function syncEditor(range) {
     const entry = editors.get(range);
@@ -44,7 +96,7 @@
     if (document.activeElement !== entry.input || !entry.editing) {
       entry.input.value = precise(displayed(range, Number(range.value)));
     }
-    entry.input.title = `Type a value from ${limit(range, Number(range.min || 0))} to ${limit(range, Number(range.max || 100))} ${suffix(range)}`;
+    entry.input.title = `Type a value from ${limit(range, Number(range.min || 0))} to ${limit(range, Number(range.max || 100))} ${many(suffix(range))}`;
   }
 
   function attachEditor(range) {
@@ -80,7 +132,8 @@
     // The thumb remains continuous; its old increment is retained for keyboard
     // nudging. A browser range with step=.1 otherwise destroys typed 2.35.
     const dragStep = range.step;
-    const integer = range.id === "drawArrangeFade";
+    const integer = range.id === "drawArrangeFade"
+      || /^weave(Stretch|Swell|Twirl)Repeats$/.test(range.id);
     if (!integer) range.step = "any";
     const entry = { input, unit, editing: false };
     editors.set(range, entry);
@@ -103,7 +156,7 @@
       if (!validNumber || !Number.isFinite(value) || value < min || value > max
           || (integer && !Number.isInteger(value))) {
         input.setAttribute("aria-invalid", "true");
-        error.textContent = `Use ${integer ? "a whole number" : "a number"} from ${limit(range, min)} to ${limit(range, max)} ${suffix(range)}.`;
+        error.textContent = `Use ${integer ? "a whole number" : "a number"} from ${limit(range, min)} to ${limit(range, max)} ${many(suffix(range))}.`;
         error.hidden = false;
         return;
       }
@@ -190,11 +243,21 @@
     if (key === "printer") return `${size("#weaveNozzle")} mm nozzle · ${size("#weaveLayerHeight")} ${units().label()} layers`;
     if (key === "wall") return document.querySelector("#weaveZBlend")?.checked ? "Vase mode" : "Layer by layer";
     if (key === "pattern") {
-      const active = [...document.querySelectorAll("[data-weave-tab]")].filter((tab) => !tab.classList.contains("is-off")).length;
-      return `${active} active · ${text("#weaveWaveState") || "Wave shape, depth and rhythm"}`;
+      const tabs = [...document.querySelectorAll("[data-weave-tab]")];
+      const active = tabs.filter((tab) => !tab.classList.contains("is-off")).length;
+      if (tabs.length > 1) return `${active} active · ${tabs.length} weaves`;
+      const shape = text("#weaveWaveState");
+      return (active ? "" : "Hidden · ") + (shape === "Flat" ? "Flat weave" : shape || "No weaves");
     }
     if (key === "images") {
       if (document.querySelector("#weaveImageControls")?.hidden) return "No images";
+      if (document.querySelector("#imageRailEditor")) {
+        const images = [...document.querySelectorAll("[data-image-tab]")];
+        const active = images.filter((tab) => !tab.classList.contains("is-off")).length;
+        return images.length === 1
+          ? (active ? "" : "Hidden · ") + text("#weaveImageSourceName")
+          : `${active} active · ${images.length} images`;
+      }
       // On a wall in Tessellations the fit round a form says nothing.
       return document.querySelector("#tessPatternHost #weaveImagesPanel")
         ? text("#weaveImageSourceName")
@@ -265,6 +328,7 @@
     // Warning links often call focus() or scrollIntoView() directly. Reveal
     // their containing panels before the browser tries to focus a hidden field.
     const reveal = (target) => {
+      window.claylineWallStudio?.reveal(target);
       panels.forEach((panel) => { if (panel.section.contains(target)) panel.reveal(); });
       let parent = target.parentElement;
       while (parent) {

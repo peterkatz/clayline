@@ -21,6 +21,7 @@ from clayline.wall_pattern import (
     SWING_TOLERANCE_MM,
     _measure,
     amplitude_most,
+    face_room,
     pattern_swing,
     tile_swing,
     wall_field,
@@ -487,6 +488,43 @@ def test_no_face_goes_behind_its_floor_and_the_stand_off_is_the_furthest_point(
     assert nearest >= plan.floor - 1e-6
     assert furthest <= standing + 1e-6
     assert furthest > standing - 1.0
+
+
+@pytest.mark.parametrize(("column", "kind"), [(1, "obj"), (4, "stl")])
+def test_a_cut_cleat_side_does_not_use_up_the_faces_room(column: int, kind: str) -> None:
+    from clayline.webui.app import UiRequestError, _modulate_weave_payload
+
+    # These mirror pieces stand on opposite edges. Where the groove runs
+    # out of the oval, the side joining the back to the face slopes slightly.
+    plan = blank_wall(
+        600,
+        300,
+        6,
+        3,
+        outline="oval",
+        design="cleat",
+        joint_mm=3,
+        shrinkage_percent=0,
+        swing_in_mm=1.0,
+    )
+    sliced = sliced_tile(plan, 0, column, kind)
+    assert face_room(sliced) == pytest.approx(1.0, abs=1e-3)
+    wall = wall_plane(sliced)
+    for layer in sliced.layers:
+        for ring in layer.rings:
+            out = ring.points[:, 1] - wall
+            # Only the face gets the full displacement. A turn at either
+            # end must taper towards the groove, including across the seam.
+            assert np.all(out[ring.wall.weight == 1] >= plan.floor - 1e-6)
+            assert ring.wall.weight[0] == ring.wall.weight[-1]
+            assert ring.wall.room_mm == pytest.approx(1.0, abs=1e-3)
+
+    # The same piece can take a 1 mm weave, and must still refuse a deeper one.
+    _modulate_weave_payload(sliced, {"pattern": as_sent(weaves(amplitude=1.0)), "quality": "drag"})
+    with pytest.raises(UiRequestError, match=r"drawn with room for 1\.0 mm"):
+        _modulate_weave_payload(
+            sliced, {"pattern": as_sent(weaves(amplitude=1.5)), "quality": "drag"}
+        )
 
 
 @pytest.mark.parametrize(("design", "stand_on"), [("flat", "bottom"), ("cleat", "left")])

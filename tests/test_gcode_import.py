@@ -437,5 +437,5 @@ def test_a_print_file_without_its_model_says_so_in_the_middle_of_the_window() ->
     assert out["model"] == "cylinder.obj"
     assert out["uploads"] == 1
     assert out["lineShown"] is False
-    assert out["titleAfter"] == "Load a base mesh"
+    assert out["titleAfter"] == "Start with a form"
     assert out["chooseAfter"] is False

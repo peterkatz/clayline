@@ -238,6 +238,7 @@ class WeaveNudge:
     # Laid the same on every tile (requested 2026-12-09); across the wall it
     # keeps its numbers, ``now`` being ``was``.
     same: bool = True
+    refusal: str | None = None
 
     @property
     def moved(self) -> bool:
@@ -336,6 +337,44 @@ def _solved(
     return 1.0 / reach, math.degrees(math.atan2(-turned, up)), twist
 
 
+def _rows_line_up(lattice: Lattice) -> bool:
+    """Whether each row of tiles sits straight above the one below, or a
+    whole number of steps along, never part of a step."""
+
+    steps = lattice.shift / lattice.across
+    return abs(steps - round(steps)) * lattice.across < 1e-9
+
+
+def _repeat_refusal(settings: Any, lattice: Lattice, angle: float) -> str | None:
+    """Test the non-linear terms *after* the nearest whole-wave fit.
+
+    The fit rounds the linear part of the phase on both lattice translations.
+    Stretch adds a periodic difference measured along the turned height.
+    That difference must also return to its starting value on both steps.
+    A quarter turn on a square cell works, as do many cyclic fits.
+    """
+
+    if settings.twirl_mode is not None and not _rows_line_up(lattice):
+        return TWIRLED_WEAVE
+    if settings.stretch_mode is not None:
+        turns = settings.stretch_repeats if settings.stretch_mode == "cyclic" else 1
+        radians = math.radians(angle)
+        scale = turns / lattice.up
+        steps = _counts((math.cos(radians) * scale, -math.sin(radians) * scale), lattice)
+        if any(abs(step - round(step)) > _SAME_NUMBER for step in steps):
+            return STRETCHED_WEAVE
+    if settings.swell_mode is not None:
+        if settings.swell_mode != "cyclic":
+            return FADING_WEAVE
+        if settings.swell_axis == "up":
+            # This Swell runs across the wall. Offset rows must move it
+            # by whole periods too. Two cycles can span a half-brick shift.
+            steps_across = settings.swell_repeats * lattice.shift / lattice.across
+            if abs(steps_across - round(steps_across)) > _SAME_NUMBER:
+                return SHIFTED_SWELL
+    return None
+
+
 def _nudged_numbers(
     wavelength: float, rotate: float, twist: float, layer_mm: float, lattice: Lattice
 ) -> tuple[tuple[float, float, float], tuple[float, float, float] | None]:
@@ -406,6 +445,7 @@ def nudge(
     """
 
     from clayline.wall_pattern import lays_anything
+    from clayline.wave import twirl_mean
 
     def chosen(lays: tuple[str, ...] | None, index: int) -> bool:
         if lays is None:
@@ -422,13 +462,27 @@ def nudge(
         was = (wavelength, rotate, twist)
         view = views[index] if index < len(views) else pattern
         alone = replace(view, extra_weaves=(), images=())
+        refusal = None
         if same:
-            now, other = _nudged_numbers(wavelength, rotate, twist, layer_mm, lattice)
+            if view.settings.twirl_mode is None:
+                now, other = _nudged_numbers(wavelength, rotate, twist, layer_mm, lattice)
+            else:
+                # Twirl turns the waves on by its own share across each step
+                # (requested 2026-12-10): the step's whole turn is Twist's and
+                # Twirl's together, so the nudge counts both and gives Twist.
+                bend = twirl_mean(view.settings)
+                now, other = _nudged_numbers(wavelength, rotate, twist + bend, layer_mm, lattice)
+                now = (now[0], now[1], now[2] - bend)
+                if other is not None:
+                    other = (other[0], other[1], other[2] - bend)
             if all(
                 abs(a - b) <= _SAME_NUMBER * max(1.0, abs(a)) for a, b in zip(was, now, strict=True)
             ):
                 now = was
-        else:
+            refusal = _repeat_refusal(view.settings, lattice, now[1])
+            if refusal:
+                same = False
+        if not same:
             now, other = was, None
         spacing, angle = _ridges(now, layer_mm)
         return WeaveNudge(
@@ -440,6 +494,7 @@ def nudge(
             spacing_mm=spacing,
             ridge_deg=angle,
             same=same,
+            refusal=refusal,
         )
 
     first = one(
@@ -760,8 +815,8 @@ def read_tile_settings(sent: Any) -> dict[str, dict[str, list[dict[str, Any] | N
         return None
     if not isinstance(sent, dict) or len(sent) > 10_000:
         raise ValueError("a wall's tile settings are an object")
-    weave_keys = weave_setting_keys() | set(WEAVE_PARTS) | {"lay"}
-    picture_keys = image_keys() | {"lay"}
+    weave_keys = weave_setting_keys() | set(WEAVE_PARTS) | {"lay", "local"}
+    picture_keys = image_keys() | {"lay", "local"}
     found: dict[str, dict[str, list[dict[str, Any] | None]]] = {}
     for name, own in sent.items():
         if not isinstance(name, str) or not isinstance(own, dict):
@@ -784,6 +839,8 @@ def read_tile_settings(sent: Any) -> dict[str, dict[str, list[dict[str, Any] | N
                     raise ValueError("a tile's own Weave or Image changes what it owns")
                 if "lay" in entry and entry["lay"] not in LAYS:
                     raise ValueError("a tile's own choice is across or same")
+                if "local" in entry and not isinstance(entry["local"], bool):
+                    raise ValueError("a tile's local layer flag must be true or false")
                 changes.append(dict(entry))
             while changes and changes[-1] is None:
                 changes.pop()
@@ -797,8 +854,8 @@ def read_tile_settings(sent: Any) -> dict[str, dict[str, list[dict[str, Any] | N
 def apply_own(sent: dict[str, Any], own: Any) -> dict[str, Any]:
     """A wall's pattern, as its JSON holds it, with one tile's own changes made.
 
-    ``sent`` is not changed.  A change to a Weave or Image the wall no longer
-    has is let go.
+    ``sent`` is not changed. Only complete layers explicitly added on a tile
+    may extend the stack. Stale edits to deleted wall layers are ignored.
     """
 
     import copy
@@ -815,20 +872,44 @@ def apply_own(sent: dict[str, Any], own: Any) -> dict[str, Any]:
             top = pattern
         elif index - 1 < len(extras):
             top = extras[index - 1]
+        elif change.get("local") and index == len(extras) + 1:
+            top = {"settings": {}, "seed": None}
+            extras.append(top)
+            pattern["extra_weaves"] = extras
         else:
             continue
         settings = top.setdefault("settings", {})
         for key, value in change.items():
-            if key in WEAVE_PARTS:
-                top[key] = copy.deepcopy(value)
-            elif key in keys:
-                settings[key] = copy.deepcopy(value)
+            if key not in WEAVE_PARTS and key not in keys:
+                continue
+            target = top if key in WEAVE_PARTS else settings
+            if value is None and key in keys:
+                target.pop(key, None)
+            else:
+                target[key] = copy.deepcopy(value)
+        if index == 0:
+            # A tile can be the first place a project uses either feature.
+            version = pattern.get("version", 1)
+            for number, prefix in ((3, "flow"), (2, "follow")):
+                pair = (f"{prefix}_lobes", f"{prefix}_coves")
+                if any(key in settings for key in pair):
+                    version = max(number, version)
+                if version >= number:
+                    for key in pair:
+                        settings.setdefault(key, 1.0)
+            if version > 1:
+                pattern["version"] = version
     images = pattern.get("images") or []
     for index, change in enumerate(own.get("images") or ()):
-        if not change or index >= len(images):
+        if not change:
+            continue
+        if change.get("local") and index == len(images):
+            images.append({})
+            pattern["images"] = images
+        if index >= len(images):
             continue
         for key, value in change.items():
-            if key != "lay":
+            if key not in ("lay", "local"):
                 images[index][key] = copy.deepcopy(value)
     return pattern
 
@@ -936,6 +1017,10 @@ class Laying:
     # wall's own: a tile has none of its own (requested 2026-12-10).
     weave_skips: tuple[str, ...] = ()
     image_skips: tuple[str, ...] = ()
+    # Extra face depth, in printed mm, only on tiles whose own artwork needs
+    # more room than the wall base provides. The shared back stays in place.
+    lifts: dict[str, float] = field(default_factory=dict)
+    front_reach: float = 0.0
     _seen: dict[str, TileLaid] = field(default_factory=dict, compare=False, repr=False)
 
     def wall(self) -> TileLaid:
@@ -1596,6 +1681,24 @@ SMOOTH_LINE = (
     "Smoothly makes every tile its own size, so the pattern can't repeat tile by tile. "
     "All the same or In steps under Tile sizes brings it back."
 )
+# A twirled weave on rows set along by part of a tile (requested 2026-12-10):
+# its turn bends across the wall, so it can't meet the row above tile by tile.
+TWIRLED_WEAVE = (
+    "On rows set this far along, a weave with Twirl can't repeat tile by tile, so it runs "
+    "across the wall. Twirl at Off brings it back."
+)
+STRETCHED_WEAVE = (
+    "Stretch and this rotation would leave mismatched ridges at the joints. "
+    "The weave runs across the wall."
+)
+FADING_WEAVE = (
+    "This Swell ends at a different depth than it starts. "
+    "The weave runs across the wall so the depth stays continuous."
+)
+SHIFTED_SWELL = (
+    "The rows shift this Swell by part of a repeat. "
+    "The weave runs across the wall so the depth stays continuous."
+)
 RELIEF_LINE = "Your relief makes every tile different, so each still has its own print file."
 ONCE_LINE = "It is laid once on each tile, so it doesn't run across the joints."
 ONCE_SPILLS_LINE = "It is laid once on each tile, and only part of it fits on a tile."
@@ -1660,6 +1763,9 @@ def weave_words(
         return SMOOTH_LINE, "", SMOOTH_LINE
     if nudged is None or not nudged.lays:
         return "", "", None
+    if not nudged.same:
+        reason = nudged.refusal or TWIRLED_WEAVE
+        return reason, "", reason
     if not nudged.moved:
         return "It meets at the joints as it is.", _tail(along), None
     title = f"{_as(nudged.was)} as set, {_as(nudged.now)} on each tile."

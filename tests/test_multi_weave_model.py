@@ -349,8 +349,11 @@ def test_an_extra_weave_is_checked_against_weave_ones_own_limits() -> None:
         ExtraWeave(wavelength=0.0)
     with pytest.raises(ValueError, match="curvature multipliers cannot be negative"):
         ExtraWeave(follow_coves=-1.0)
-    with pytest.raises(ValueError, match="on/off layer counts must be at least one"):
+    with pytest.raises(ValueError, match="pattern on layer count must be at least one"):
         ExtraWeave(layer_skip_enabled=True, layer_skip_on=0)
+    with pytest.raises(ValueError, match="pattern off layer count cannot be negative"):
+        ExtraWeave(layer_skip_enabled=True, layer_skip_off=-1)
+    assert ExtraWeave(layer_skip_enabled=True, layer_skip_off=0).layer_skip_off == 0
     with pytest.raises(ValueError, match="layer skip counts must be integers"):
         ExtraWeave(layer_skip_start=1.5)
     with pytest.raises(ValueError, match=r"extrusion values must stay in \[0.25, 3.0\]"):

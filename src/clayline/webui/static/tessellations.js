@@ -457,7 +457,10 @@
     "amplitude", "wavelength", "twist", "extrusion_phase_offset", "follow_lobes", "follow_coves",
     "layer_skip_enabled", "layer_skip_start", "layer_skip_on", "layer_skip_off", "layer_skip_end",
     "fade_in_layers", "fade_out_layers", "flow_lobes", "flow_coves", "wavelength_follows_nozzle",
-    "wave_on", "hold_wave_count", "rotate_deg",
+    "wave_on", "hold_wave_count", "rotate_deg", "wave_sharp", "wave_lean",
+    "stretch_mode", "stretch_ratio", "stretch_repeats",
+    "swell_mode", "swell_axis", "swell_amount", "swell_repeats",
+    "twirl_mode", "twirl_amount", "twirl_repeats",
   ];
   const LAY_SMOOTH = "Smoothly makes every tile its own size, so the pattern can't repeat tile by tile. "
     + "All the same or In steps under Tile sizes brings it back.";
@@ -1496,6 +1499,8 @@
   }
 
   const isBlank = () => Boolean(S.relief) && S.relief.blank === true;
+  const previewWallName = () => isBlank()
+    ? window.claylineWallStudio?.layoutName?.(S.job.shape) || BLANK_TITLE : S.relief?.name;
 
   // How tall a relief is for its width. A blank one is as tall as it was typed.
   function aspectOf(relief) {
@@ -1520,14 +1525,14 @@
 
   // The whole number of rows that leaves the tiles nearest to square, or for
   // hexagons and diamonds nearest to the shape they start as.
-  function squareRows() {
-    if (scales(S.job)) return scaleRows();
-    if (wideDiamonds(S.job)) return wideDiamondRows();
-    if (SHAPE_EDGES[S.job.shape]) return shapeRows();
-    const { wall_width_mm: width, columns, joint_mm: gap } = S.job;
+  function squareRows(job = S.job) {
+    if (scales(job)) return scaleRows();
+    if (wideDiamonds(job)) return wideDiamondRows();
+    if (SHAPE_EDGES[job.shape]) return shapeRows(job);
+    const { wall_width_mm: width, columns, joint_mm: gap } = job;
     const height = wallHeight();
     if (height === null || !(width > 0 && height > 0 && columns >= 1)) return null;
-    if (triangles(S.job)) return triangleRows(width, height, columns, gap);
+    if (triangles(job)) return triangleRows(width, height, columns, gap);
     const guess = ((height + gap) * columns) / (width + gap);
     if (!Number.isFinite(guess)) return null;
     const fewer = Math.max(1, Math.floor(guess));
@@ -1602,11 +1607,11 @@
   // Hexagons start regular, 1.15 times as tall as wide; diamonds start 1.4
   // times as tall as wide (docs/plan-shaped-tiles.md). Near enough to choose
   // the rows by: the tile maker works the true sizes out.
-  function shapeRows() {
-    const { wall_width_mm: width, columns, joint_mm: gap } = S.job;
+  function shapeRows(job = S.job) {
+    const { wall_width_mm: width, columns, joint_mm: gap } = job;
     const height = wallHeight();
     if (height === null || !(width > 0 && height > 0 && columns >= 1)) return null;
-    const hexagon = S.job.shape === "hexagon";
+    const hexagon = job.shape === "hexagon";
     const flat = triangleFlat();
     const wide = hexagon
       ? (width + gap) / columns - gap
@@ -2074,14 +2079,15 @@
       chip.className = on ? "is-active" : "";
       chip.setAttribute("aria-pressed", on ? "true" : "false");
       chip.title = `${PLACE_KIND_WORDS[place.kind] || "A place"}${PLACE_CHIP_TITLE}`;
-      chip.textContent = `Place ${k + 1}`;
+      const area = { point: "Point", oval: "Oval", box: "Box", polygon: "Polygon", shape: "Shape" };
+      chip.textContent = (window.claylineWallStudio ? area[place.kind] || "Place" : "Place") + " " + (k+1);
       return chip;
     });
     const add = document.createElement("button");
     add.type = "button";
     add.id = "tessAddPlace";
     add.title = ADD_PLACE_TITLE;
-    add.textContent = "Add place";
+    add.textContent = window.claylineWallStudio ? "Add point" : "Add place";
     box.replaceChildren(...chips, add);
   }
 
@@ -2186,6 +2192,7 @@
     }
     // A number outside its range goes as typed: the plan says what is wrong with it.
     const wall = wallSize();
+    if (key === "rows" && number !== S.job.rows) delete heldLayout.rows;
     S.job[key] = number;
     if (key === "wall_width_mm") keepRingReachable(wall);
     showSizes();
@@ -2503,9 +2510,10 @@
     const wall = wallSize();
     if (file !== S.file) {
       S.selected = null;
-      // A sculpture arrives as itself: its wall carries Weaves and Images
-      // once they are switched on for it.
-      S.patternOn = false;
+      if (!landed) clearWallArtwork();
+      // A new studio wall starts with a clean surface, ready for edits on
+      // either the wall or one tile. A saved wall restores its own switch.
+      S.patternOn = Boolean(window.claylineWallStudio && !landed);
       readPattern();
       // A new wall, not the one a file was opened as.
       if (!landed) wallArrives(file);
@@ -2577,12 +2585,37 @@
   }
 
   // A blank wall is one step of the wall's (requested 2026-12-09).
+  function clearWallArtwork() {
+    if (!window.claylineWallStudio) return;
+    window.claylineWeaveMode.clearWallSurface();
+    Object.assign(S.job, {
+      tile_settings: null, weave_lays: [], image_lays: [], weave_skips: [], image_skips: [],
+    });
+  }
+
   function newBlank() {
     recordStep(true);
     wallArrives(null);
+    clearWallArtwork();
     startBlank(null);
     showAll();
     askSoon(true);
+    recordStep(true);
+  }
+
+  function copyMeshSurface() {
+    const mesh = window.claylineWeaveMode;
+    if (!S.relief || !S.showing || S.reading || S.saving || !mesh.meshSurfaceName()) return;
+    recordStep(true);
+    if (!mesh.copyMeshSurface()) return;
+    Object.assign(S.job, {
+      tile_settings: null, weave_lays: [], image_lays: [], weave_skips: [], image_skips: [],
+    });
+    S.patternOn = true;
+    $("#tessPattern").checked = true;
+    readPattern();
+    openPatternPanels();
+    changed(true);
     recordStep(true);
   }
 
@@ -2616,6 +2649,7 @@
     // what was changed in Mesh Mode meanwhile.
     let meshBefore = null;
     const beforeAdding = () => {
+      if (window.claylineWallStudio) return clearWallArtwork();
       if (S.showing) return;
       try {
         meshBefore = mesh.readWallStep(() => mesh.wallSnapshot(), true).pattern_json;
@@ -2628,7 +2662,10 @@
     placingPicture = true;
     try {
       if (!mesh || typeof mesh.addPictureImage !== "function") throw new Error("");
-      added = await mesh.addPictureImage(file, { beforeAdding });
+      added = await mesh.addPictureImage(file, {
+        beforeAdding, freshWall: Boolean(window.claylineWallStudio),
+        stillWanted: () => turn === readTurn && (!window.claylineWallStudio || S.showing),
+      });
     } catch (error) {
       failure = error;
     } finally {
@@ -2734,7 +2771,7 @@
   // Mesh Mode's Weaves and Images as they stand, taken while the wall's
   // switch is on. The same pattern keeps the object it had, so the wall that
   // answers it still does. Says whether the pattern has changed.
-  function readPattern() {
+  function readPattern(wallEdit = false) {
     const mesh = window.claylineWeaveMode;
     let held = null;
     if (S.patternOn && mesh && typeof mesh.wallPattern === "function") {
@@ -2754,6 +2791,8 @@
     S.patternLimits = { supports: Boolean(held.supports) };
     const json = JSON.stringify(held.pattern);
     if (S.pattern && json === patternJson) return false;
+    if (wallEdit && window.claylineWallStudio && S.pattern && S.job.tile_settings)
+      overrideTileFields(S.pattern, held.pattern);
     patternJson = json;
     S.pattern = held.pattern;
     patternCount += 1;
@@ -2779,8 +2818,8 @@
     const kept = {};
     Object.entries(all).forEach(([name, own]) => {
       const cleaned = cleanOwn({
-        weaves: (own && Array.isArray(own.weaves) ? own.weaves : []).slice(0, counts.weaves),
-        images: (own && Array.isArray(own.images) ? own.images : []).slice(0, counts.images),
+        weaves: (own?.weaves || []).map((row, i) => i < counts.weaves || row?.local ? row : null),
+        images: (own?.images || []).map((row, i) => i < counts.images || row?.local ? row : null),
       });
       if (cleaned) kept[name] = cleaned;
     });
@@ -2791,7 +2830,7 @@
   // a pause; a finished change asks at once.
   function lookAtPattern(atOnce) {
     if (!S.patternOn) return;
-    if (readPattern()) changed(atOnce);
+    if (readPattern(true)) changed(atOnce);
     else render();
   }
 
@@ -2845,6 +2884,8 @@
   // The first of the two borrowed panels is opened when the switch goes on,
   // so its settings are there to see.
   function openPatternPanels() {
+    // Start on the wall. The dedicated Surface tab has its own pattern controls.
+    if (window.claylineWallStudio) return;
     const strip = $("#weaveStrip");
     if (strip) window.claylinePalette?.reveal(strip);
     const row = $("#tessPatternRow");
@@ -2977,7 +3018,7 @@
     const toggle = $("#tessSupports");
     const on = Boolean(job.supports) && !line;
     if (toggle.checked !== on) toggle.checked = on;
-    const patterned = Boolean(S.patternOn && S.pattern);
+    const patterned = hasWallPattern();
     // Off and greyed where the wall can't have them; on, it stays usable, so
     // they can always be turned off.
     toggle.disabled = line || (patterned && !on);
@@ -3018,7 +3059,20 @@
       const place = document.createTextNode("");
       home.insertBefore(place, panel);
       host.append(panel);
-      if (whose) wordsBefore.push(tagHeading(panel, whose));
+      if (whose) wordsBefore.push(tagHeading(panel,
+        window.claylineWallStudio && hostSelector === "#tessPatternHost" ? OWN : whose));
+      if (window.claylineWallStudio && panel.dataset.weaveSection === "pattern") {
+        const title = panelTitle(panel);
+        if (title) {
+          const toggle = title.closest("button");
+          const label = toggle?.getAttribute("aria-label");
+          wordsBefore.push(swapWords(title, "Detailed weave controls"));
+          if (toggle && label) {
+            toggle.setAttribute("aria-label", title.textContent);
+            wordsBefore.push(() => toggle.setAttribute("aria-label", label));
+          }
+        }
+      }
       // Another Weave or Image picked in the panel: its own far end.
       if (!panel.dataset.depthWatch) {
         panel.dataset.depthWatch = "1";
@@ -3078,6 +3132,10 @@
     const printerNew = printerMoved() && Boolean(S.relief);
     const tileNew = tileCameBack;
     tileCameBack = false;
+    // Opening a project activates this mode before takeWallSettings restores
+    // its layers. Reading the previous surface now would prune the incoming
+    // per-tile placement, skips and local edits. landWall plans once it's ready.
+    if (landing) return;
     if (readPattern() || printerNew || tileNew) {
       changed(true);
     } else {
@@ -3180,7 +3238,7 @@
   // The 3D view is asked for at the same moments as the wall's plan, with
   // the same pause after typing, and only while it is showing.
   function askSurfaceSoon(atOnce) {
-    if (!threeShowing() || !S.relief || S.reading) return;
+    if ((!threeShowing() && !window.claylineSurfaceEditor?.wallVisible?.()) || !S.relief || S.reading) return;
     const wanted = keyOf(surfaceRequest());
     if (S.surface && S.surface.asked === wanted) {
       // The 3D view on screen already answers these settings.
@@ -3396,6 +3454,25 @@
     }
   }
 
+  function canPickSolid() {
+    return Boolean(window.claylineWallStudio && S.look === "3d" && S.grid?.tiles?.length
+      && viewer && viewerShows === S.grid && S.surface?.kind === "grid"
+      && !S.working && !S.surfaceWorking && view() === "wall");
+  }
+
+  function clearSelection() {
+    if (S.tileBusy || !S.selected) return;
+    S.selected = null;
+    S.tileNote = "";
+    render();
+  }
+
+  function pickSolid(tile) {
+    if (!canPickSolid() || S.saving || S.tileBusy) return;
+    if (tile) pick(tile.row, tile.column);
+    else clearSelection();
+  }
+
   // The newest grid in the round, in a view opened the first time it is
   // needed. A page that cannot draw in 3D says so in a sentence instead.
   function drawSolid() {
@@ -3405,7 +3482,10 @@
       const maker = window.claylineTessView3d;
       let made = null;
       try {
-        made = maker && typeof maker.open === "function" ? maker.open($("#tess3dView"), { looked: lookedAt }) : null;
+        made = maker && typeof maker.open === "function" ? maker.open($("#tess3dView"), {
+          looked: lookedAt,
+          pick: window.claylineWallStudio ? pickSolid : undefined,
+        }) : null;
       } catch {
         made = null;
       }
@@ -3417,7 +3497,7 @@
         // The part shown up close was of the grid before; the view says
         // where it looks again once it has drawn the new one.
         dropNear(false);
-        viewer.show(grid);
+        viewer.show(grid, window.claylineWeaveMode?.surface?.model()?.layer);
         viewerShows = grid;
       } catch {
         closeViewer();
@@ -3435,6 +3515,7 @@
         // The wall stays drawn in its own clay.
       }
     }
+    viewer?.select?.(S.selected?.left ? null : S.selected);
     hide("#tess3dView", !viewer);
     hide("#tess3dViews", !viewer);
     hide("#tess3dNote", Boolean(viewer));
@@ -4781,7 +4862,9 @@
     $$('input[name="' + ids.name + '"]').forEach((radio) => {
       const greyed = Boolean(why);
       if (radio.disabled !== greyed) radio.disabled = greyed;
-      const picked = radio.value === shown;
+      const paused = window.claylineWallStudio && lay?.[kind]?.[index]?.choice === shown
+        && lay[kind][index].refused;
+      const picked = radio.value === (paused ? "across" : shown);
       if (radio.checked !== picked) radio.checked = picked;
     });
     box.querySelector("fieldset")?.classList.toggle("is-greyed", Boolean(why));
@@ -4951,6 +5034,8 @@
   // Everything on screen is worked out here from what the page holds, in one
   // place, so no line is left saying what was true a moment ago.
   function render() {
+    window.claylineWallStudio?.notify?.();
+    window.claylineSurfaceEditor?.notify?.();
     const now = view();
     const relief = S.relief;
     const plan = S.plan;
@@ -5081,12 +5166,18 @@
     NEEDS_RELIEF.forEach((selector) => able(selector, Boolean(relief)));
 
     let title = MARKUP.title;
-    if (relief) title = facts ? `${relief.name} · ${facts.columns} × ${facts.rows} tiles` : relief.name;
-    if (relief && steps) title = `${relief.name} · ${count(facts.tiles, "tile")} in steps`;
-    else if (relief && facts && OUTLINE_TITLES[facts.outline]) {
-      title = `${relief.name} · ${count(facts.tiles, "tile")} in ${OUTLINE_TITLES[facts.outline]}`;
+    if (relief && window.claylineWallStudio) {
+      // The inputs describe the grid. Offset edges, cutouts and omitted tiles
+      // change the number of pieces, so use the same count as the print plan.
+      title = facts ? `${previewWallName()} · ${tilesCount(facts)}` : previewWallName();
+    } else if (relief) {
+      title = facts ? `${relief.name} · ${facts.columns} × ${facts.rows} tiles` : relief.name;
+      if (steps) title = `${relief.name} · ${count(facts.tiles, "tile")} in steps`;
+      else if (facts && OUTLINE_TITLES[facts.outline]) {
+        title = `${relief.name} · ${count(facts.tiles, "tile")} in ${OUTLINE_TITLES[facts.outline]}`;
+      }
+      if (smooth) title = `${relief.name} · ${count(facts.tiles, "tile")} changing size smoothly`;
     }
-    if (relief && smooth) title = `${relief.name} · ${count(facts.tiles, "tile")} changing size smoothly`;
     // Save project is greyed until there is a wall to keep (requested 2026-12-08).
     able("#tessSaveProjectButton", wallToKeep());
     const keepTitle = wallToKeep() ? ABOUT_PROJECTS : LOAD_FIRST;
@@ -5098,7 +5189,7 @@
     say("#tessPreviewTitle", title);
 
     const saving = S.saving;
-    able("#tessSaveAllButton", wall && !S.working && !saving);
+    able("#tessSaveAllButton", wall && !S.working && !saving && !(window.claylineWallStudio && supportConflict()));
     say("#tessSaveAllLabel", saving ? "Saving…" : MARKUP.saveAll);
     hide("#tessStopButton", !saving);
     able("#tessStopButton", Boolean(saving) && Boolean(saving.id) && !saving.stopping);
@@ -5203,7 +5294,6 @@
           : "");
     }
     say("#tessTilePlace", place);
-    // Tiles are picked on the flat picture, so 3D says where to go for one.
     say("#tessTileHint", S.look === "wall" ? MARKUP.tileHint : TILE_HINT_3D);
     // A tile left out says so where its edge would be (requested 2026-12-08).
     let edgeWords = tile ? tileEdgeWords(facts, own ? own.edge : "", own ? own.angle : null) : "";
@@ -5298,7 +5388,10 @@
 
     // The wall is drawn last, so nothing above waits on it.
     if (wall) drawWall(plan);
-    if (shows === "solid") drawSolid();
+    if (shows === "solid") {
+      drawSolid();
+      if (canPickSolid()) say("#tessTileHint", "Click a tile to see its settings and print options.");
+    }
     if (shows === "outline") drawOutline();
   }
 
@@ -7824,13 +7917,13 @@
     return name.split(/[\\/]/).pop();
   }
 
-  async function tileFile(plan, tile, fileType) {
+  async function tileFile(plan, tile, fileType, signal) {
     const response = await send("/tile", {
       ...wallOnly(plan.request),
       row: tile.row,
       column: tile.column,
       file_type: fileType,
-    });
+    }, signal);
     if (!response.ok) throw await refusalOf(response);
     const blob = await response.blob();
     return {
@@ -7884,6 +7977,27 @@
   }
 
   // Mesh Mode takes the tile as a file, and is told the coil it was drawn for.
+  // The editor may deepen a tile beyond its original face allowance.
+  // Ask the same builder used by Save all tiles for the updated source.
+  // This is a dry run until the tile is handed back to its original wall.
+  function tileSource(tile) {
+    const ground = wallHistory.ground;
+    const { name, row, column } = tile;
+    const linked = () => ground === wallHistory.ground;
+    const prepare = (base, now, lays) => {
+      if (!linked() || !S.relief || !S.patternOn) return null;
+      const request = surfaceRequest();
+      const own = ownChanges(base, now, lays);
+      request.job.tile_settings = own ? { [name]: own } : null;
+      request.pattern = base;
+      return {
+        key: JSON.stringify(request),
+        draw: (signal) => tileFile({ request }, { name, row, column }, "obj", signal),
+      };
+    };
+    return { linked, prepare, key: null };
+  }
+
   function openTile() {
     withTile("obj", ({ blob, name, lay }, plan, tile) => {
       const file = new File([blob], name, { type: "application/octet-stream" });
@@ -7892,7 +8006,8 @@
       // choice for it, from the plan, or on a wall laid all across it from
       // what came with the tile (requested 2026-12-08 and 2026-12-09).
       const handed = tileHandOver(plan, tile.name)
-        || (lay && plan.pattern ? { ...copied(lay), ...tileLaysNow(tile.name) } : null);
+        || (lay && (plan.pattern || (window.claylineWallStudio && S.pattern))
+          ? { ...copied(lay), ...tileLaysNow(tile.name) } : null);
       // Each one's Skip layers and fades as the wall counts them now
       // (requested 2026-12-10).
       const skips = handed ? tileSkipsNow() : null;
@@ -7900,10 +8015,11 @@
       else if (handed) delete handed.skips;
       const opened = Boolean(mesh) && mesh.openWallTile(file, {
         name: tile.name,
+        ...(window.claylineWallStudio ? { source: tileSource(tile) } : {}),
         coilMm: plan.request.job.coil_mm,
         layerMm: plan.request.job.layer_mm,
         // A wall with Weaves and Images keeps them on when its tile is opened.
-        patterned: Boolean(plan.pattern),
+        patterned: Boolean(plan.pattern || (window.claylineWallStudio && S.pattern)),
         // A one-line tile is one open line a layer: Mesh Mode turns off for
         // it what needs a closed loop, as its print files do (requested 2026-12-07).
         oneLine: Boolean(plan.facts && plan.facts.design === "line"),
@@ -7944,7 +8060,8 @@
     });
   }
 
-  const saveReady = () => view() === "wall" && !S.working && !S.saving;
+  const saveReady = () => view() === "wall" && !S.working && !S.saving
+    && !(window.claylineWallStudio && supportConflict());
 
   function saveAll() {
     if (!saveReady() || patternMoved()) return false;
@@ -8348,7 +8465,7 @@
     // An opened wall keeps the bar it was made with while its shrinkage
     // still stands; otherwise the studio's bar is the one it is made for.
     const bar = S.made && S.job.shrinkage_percent === S.made.shrinkage ? S.made.bar : barFigures();
-    return {
+    const settings = {
       schema: WALL_SETTINGS_SCHEMA,
       relief: reliefFacing(),
       blank: isBlank() ? { height_mm: S.blankHeight } : null,
@@ -8361,6 +8478,11 @@
       test_bar: copyOf(bar),
       weave: mesh.wallSnapshot(),
     };
+    // A wall that uses a wave setting added after 0.25.4 is the next version
+    // (requested 2026-12-10), so an older Clayline refuses it as newer.
+    const codec = window.ClaylineProjectFile;
+    if (codec && codec.wallSettingsSchemaFor) settings.schema = codec.wallSettingsSchemaFor(settings);
+    return settings;
   }
 
   // The wall as it stands, to keep: its settings and its relief, taken at
@@ -8710,7 +8832,10 @@
       kept.push(charge === null ? "the printer's own start charge" : "a start charge of " + String(charge));
     }
     const printed = kept.length ? " It was printed with " + kept.join(" and ") + "." : "";
-    projectStatus("Opened " + name + ". " + OPENED_WORDS + printed);
+    const applied = window.claylineWallStudio
+      ? "The wall keeps its own weaves, images and tile settings. "
+      : OPENED_WORDS;
+    projectStatus("Opened " + name + ". " + applied + printed);
   }
 
   // The wall file goes into the folder Save all tiles writes, beside the
@@ -9010,6 +9135,7 @@
     return {
       ...wall,
       ground: wallHistory.ground,
+      heldLayout: copyOf(heldLayout),
       bar: { ...pick(copyOf(S.bar), ["printed", "fired", "set", "ways"]), start: S.start.shrinkage_percent },
       weaves,
       printer: { slice: pick(weave.slice, STEP_SLICE), export: pick(weave.export, STEP_EXPORT) },
@@ -9123,6 +9249,7 @@
   // A relief, a picture's blank wall, a blank wall or a wall file has
   // arrived: a wall of its own to Undo, kept with its file.
   function wallArrives(file) {
+    heldLayout = {};
     leaveGround();
     groundCount += 1;
     wallHistory.ground = `wall-${groundCount}`;
@@ -9563,6 +9690,7 @@
     try {
       typingIn = "";
       if (has("job")) S.job = copyOf(step.job);
+      if (has("heldLayout")) heldLayout = copyOf(step.heldLayout);
       if (has("blank") && step.blank && isBlank()) S.blankHeight = step.blank.height_mm;
       if (has("outline_for")) S.outlineFor = step.outline_for ? [...step.outline_for] : null;
       if (has("inside")) S.inside = step.inside ? copyOf(step.inside) : null;
@@ -9966,7 +10094,9 @@
     }
     if (outlineTools && (outlineTools.tool() !== "points" || outlineTools.picked() !== null)) return S.outlineToolWords;
     if (S.job.outline === "drawn") return hasLine() || !drawnShapes().length ? OUTLINE_DRAWN_WORDS : OUTLINE_SHAPES_WORDS;
-    return OUTLINE_START_WORDS;
+    return window.claylineWallStudio
+      ? "Choose Start from to edit the edge, or draw an oval, box or polygon to cut an opening."
+      : OUTLINE_START_WORDS;
   }
 
   // Every way an outline comes to cut the wall goes through here: sizes come
@@ -11029,7 +11159,12 @@
       start: "tiles",
       words: {
         ...shapeWords,
-        tiles: { label: "Tiles", title: WALL_TILES_TITLE, hint: () => (placesOf(S.job).length ? WALL_TILES_HINT : WALL_FIRST_HINT) },
+        tiles: { label: "Tiles", title: WALL_TILES_TITLE, hint: () => {
+          if (!window.claylineWallStudio) return placesOf(S.job).length ? WALL_TILES_HINT : WALL_FIRST_HINT;
+          return placesOf(S.job).length
+            ? "Click a tile or shape to select it. Drag the dot to move it or pull the dashed line to resize."
+            : "Click where you want the biggest tiles, or draw an area using the tools above.";
+        } },
         dot: { label: "Dot", title: WALL_DOT_TITLE, hint: WALL_DOT_HINT },
         picked: WALL_PICKED_WORDS,
       },
@@ -11237,6 +11372,7 @@
     });
     $$('input[name="tessDesign"]').forEach((radio) => radio.addEventListener("change", () => {
       if (!radio.checked) return;
+      delete heldLayout.design;
       S.job.design = radio.value;
       // A cleat or a ledge cannot stand on its bottom or top edge: one chosen
       // for another design goes back to the left edge.
@@ -11246,6 +11382,7 @@
     }));
     $$('input[name="tessStandOn"]').forEach((radio) => radio.addEventListener("change", () => {
       if (!radio.checked || radio.disabled) return;
+      delete heldLayout.stand_on;
       S.job.stand_on = radio.value;
       showDesign();
       changed(true);
@@ -11267,6 +11404,7 @@
         while (lays.length <= index) lays.push("across");
         lays[index] = radio.value;
         S.job[key] = lays;
+        if (window.claylineWallStudio) clearTileFields(kind, index, ["lay"]);
         changed(true);
       }));
       // How its Skip layers and fades count (requested 2026-12-10).
@@ -11328,6 +11466,7 @@
       if (!near(before * wall[0]) && !near(startAt(point, wall, before))) return;
       setDot([point[0], point[1], startAt(point, wall, start) / wall[0]]);
     };
+    followRing = ringFollows;
     const shapeChosen = () => {
       if (flatOnly(S.job)) {
         const allowed = shapeEdges(S.job);
@@ -11359,6 +11498,11 @@
     };
     $$('input[name="tessShape"]').forEach((radio) => radio.addEventListener("change", () => {
       if (!radio.checked) return;
+      if (window.claylineWallStudio) {
+        showShape();
+        window.claylineWallStudio.requestLayout(radio.value, "shape");
+        return;
+      }
       const before = ringStart(S.job);
       S.job.shape = radio.value;
       sizesStillTaken();
@@ -11375,6 +11519,11 @@
     }));
     $$('input[name="tessBrickKind"]').forEach((radio) => radio.addEventListener("change", () => {
       if (!radio.checked) return;
+      if (window.claylineWallStudio) {
+        showShape();
+        window.claylineWallStudio.requestLayout(radio.value, "brick_kind");
+        return;
+      }
       const before = ringStart(S.job);
       S.job.brick_kind = radio.value;
       sizesStillTaken();
@@ -11385,6 +11534,11 @@
     // the edge moved to one the kind stands on (Bottom for tall, Left for wide).
     $$('input[name="tessDiamondKind"]').forEach((radio) => radio.addEventListener("change", () => {
       if (!radio.checked) return;
+      if (window.claylineWallStudio) {
+        showShape();
+        window.claylineWallStudio.requestLayout(radio.value, "diamond_kind");
+        return;
+      }
       const before = ringStart(S.job);
       S.job.diamond_kind = radio.value;
       // Wide diamonds stay one size: Smoothly lets go of the point.
@@ -11402,6 +11556,10 @@
     // and Smoothly share them.
     $$('input[name="tessTileSizes"]').forEach((radio) => radio.addEventListener("change", () => {
       if (!radio.checked || radio.disabled) return;
+      if (heldLayout.sizing) {
+        const { sizing, ...remaining } = heldLayout;
+        heldLayout = remaining;
+      }
       S.job.tile_sizes = radio.value;
       if (radio.value === "same") {
         S.job.grow_fields = null;
@@ -11437,6 +11595,7 @@
     // (requested 2026-12-09). The printer is Mesh Mode's and stays as it is.
     // One step: Undo brings all of it back.
     $("#tessResetButton").addEventListener("click", () => {
+      heldLayout = {};
       S.job = { ...S.start };
       S.outlineFor = null;
       S.outlinePicked = null;
@@ -11566,15 +11725,56 @@
   }
 
   // ------------------------------------------------ a tile's own settings
-  // A tile keeps only what it changes of the wall's Weaves and Images, so it
-  // keeps up with every change made to the wall that it has not made its own
-  // (requested 2026-12-09).
+  // A tile stores only its differences. A later wall edit wins for the
+  // fields it touches, without losing unrelated local changes or pictures.
   const ownOf = (name) => {
     const all = S.job.tile_settings;
     return all && typeof all === "object" && all[name] ? all[name] : null;
   };
   const copied = (value) => JSON.parse(JSON.stringify(value));
   const alike = (a, b) => JSON.stringify(a === undefined ? null : a) === JSON.stringify(b === undefined ? null : b);
+  // A version upgrade writes the neutral partner of a flow or contour
+  // multiplier. That must not look like an edit to the other multiplier.
+  const sameSurfaceValue = (key, a, b) => /^(flow|follow)_(lobes|coves)$/.test(key)
+    ? (a ?? 1) === (b ?? 1) : alike(a, b);
+
+  function clearTileFields(kind, index, fields) {
+    if (!S.job.tile_settings || fields?.length === 0) return;
+    const all = {};
+    for (const [name, own] of Object.entries(S.job.tile_settings)) {
+      const row = own[kind]?.[index];
+      if (!row) { all[name] = own; continue; }
+      const keep = fields ? { ...row } : {};
+      for (const key of fields || []) delete keep[key];
+      const list = own[kind].slice();
+      list[index] = keep;
+      const cleaned = cleanOwn({ ...own, [kind]: list });
+      if (cleaned) all[name] = cleaned;
+    }
+    S.job.tile_settings = Object.keys(all).length ? all : null;
+  }
+
+  function overrideTileFields(before, after) {
+    for (const kind of ["weaves", "images"]) {
+      const rows = (p) => kind === "images" ? p.images || [] : [p, ...(p.extra_weaves || [])];
+      const was = rows(before);
+      rows(after).forEach((entry, index) => {
+        if (!was[index]) {
+          // A new wall layer replaces a tile-only layer in that slot.
+          clearTileFields(kind, index, null);
+          return;
+        }
+        const fields = (item) => kind === "images" ? item : { ...item.settings,
+          wave: item.wave, name: item.name, seed: item.seed, extrusion: item.extrusion };
+        const a = fields(was[index]), b = fields(entry);
+        const keys = [...new Set([...Object.keys(a), ...Object.keys(b)])]
+          .filter((k) => !sameSurfaceValue(k, a[k], b[k]));
+        const linked = kind === "images" ? ["name", "source_id", "data_base64"] : ["name", "wave", "seed"];
+        if (keys.some((key) => linked.includes(key))) keys.push(...linked);
+        clearTileFields(kind, index, keys);
+      });
+    }
+  }
 
   // The wall's pattern, as its JSON holds it, with a tile's own changes made
   // (clayline.same_pattern.apply_own says the same).
@@ -11583,19 +11783,36 @@
     const laid = copied(pattern);
     const extras = Array.isArray(laid.extra_weaves) ? laid.extra_weaves : [];
     (Array.isArray(own.weaves) ? own.weaves : []).forEach((change, index) => {
+      if (change?.local && index === extras.length + 1) {
+        extras.push({ settings: {}, seed: null });
+        laid.extra_weaves = extras;
+      }
       const top = index === 0 ? laid : extras[index - 1];
       if (!change || !top) return;
       top.settings = top.settings || {};
       Object.entries(change).forEach(([key, value]) => {
-        if (WEAVE_PARTS.includes(key)) top[key] = copied(value);
-        else if (WEAVE_OWN_KEYS.includes(key)) top.settings[key] = copied(value);
+        const target = WEAVE_PARTS.includes(key) ? top : WEAVE_OWN_KEYS.includes(key) ? top.settings : null;
+        if (!target) return;
+        if (value === null && target === top.settings) delete target[key];
+        else target[key] = copied(value);
       });
+      if (index === 0) {
+        for (const [version, prefix] of [[3, "flow"], [2, "follow"]]) {
+          const keys = [prefix + "_lobes", prefix + "_coves"];
+          if (keys.some((key) => key in top.settings)) laid.version = Math.max(laid.version || 1, version);
+          if (laid.version >= version) for (const key of keys) top.settings[key] ??= 1;
+        }
+      }
     });
     const images = Array.isArray(laid.images) ? laid.images : [];
     (Array.isArray(own.images) ? own.images : []).forEach((change, index) => {
+      if (change?.local && index === images.length) {
+        images.push({});
+        laid.images = images;
+      }
       if (!change || !images[index]) return;
       Object.entries(change).forEach(([key, value]) => {
-        if (key !== "lay") images[index][key] = copied(value);
+        if (key !== "lay" && key !== "local") images[index][key] = copied(value);
       });
     });
     return laid;
@@ -11619,28 +11836,42 @@
   // goes back, ``lays`` its own choices.
   function ownChanges(base, now, lays) {
     const own = { weaves: [], images: [] };
-    for (let index = 0; index < termCount(base, "weaves"); index += 1) {
-      const was = index === 0 ? base : base.extra_weaves[index - 1];
+    const privateTile = Boolean(window.claylineWallStudio);
+    const count = (kind) => Math.max(termCount(base, kind), privateTile ? termCount(now, kind) : 0);
+    for (let index = 0; index < count("weaves"); index += 1) {
+      const was = index === 0 ? base : base.extra_weaves?.[index - 1];
       const is = index === 0 ? now : (Array.isArray(now.extra_weaves) ? now.extra_weaves[index - 1] : null);
       const change = {};
-      if (was && is) {
+      if (privateTile && !was && is) {
+        change.local = true;
+        for (const key of WEAVE_PARTS) if (key in is) change[key] = copied(is[key]);
+        for (const key of WEAVE_OWN_KEYS) if (key in is.settings) change[key] = copied(is.settings[key]);
+      } else if (privateTile && was && !is) {
+        if (was.settings?.wave_on !== false) change.wave_on = false;
+      } else if (was && is) {
         WEAVE_PARTS.forEach((key) => {
           if (key in is && !alike(was[key], is[key])) change[key] = copied(is[key]);
+          else if (privateTile && key in was && !(key in is)) change[key] = null;
         });
         WEAVE_OWN_KEYS.forEach((key) => {
           const after = (is.settings || {})[key];
-          if (after !== undefined && !alike((was.settings || {})[key], after)) change[key] = copied(after);
+          if (sameSurfaceValue(key, was.settings?.[key], after)) return;
+          if (after !== undefined) change[key] = copied(after);
+          else if (privateTile && after === undefined && key in was.settings) change[key] = null;
         });
       }
       const chosen = lays && Array.isArray(lays.weaves) ? lays.weaves[index] : undefined;
       if (LAYS.includes(chosen) && chosen !== layOf(S.job, "weaves", index)) change.lay = chosen;
       own.weaves.push(change);
     }
-    for (let index = 0; index < termCount(base, "images"); index += 1) {
-      const was = base.images[index];
+    for (let index = 0; index < count("images"); index += 1) {
+      const was = base.images?.[index];
       const is = Array.isArray(now.images) ? now.images[index] : null;
       const change = {};
-      if (was && is) {
+      if (privateTile && !was && is) Object.assign(change, copied(is), { local: true });
+      else if (privateTile && was && !is) {
+        if (was.enabled !== false) change.enabled = false;
+      } else if (was && is) {
         Object.keys(is).forEach((key) => {
           if (!alike(was[key], is[key])) change[key] = copied(is[key]);
         });
@@ -11671,13 +11902,13 @@
     const top = kind === "weaves"
       ? (index === 0 ? pattern : (pattern.extra_weaves || [])[index - 1])
       : (pattern.images || [])[index];
-    if (!top) return;
-    const wallOn = kind === "weaves" ? !(top.settings && top.settings.wave_on === false) : top.enabled !== false;
     const own = copied(ownOf(name) || {});
+    if (!top && !own[kind]?.[index]?.local) return;
+    const wallOn = kind === "weaves" ? top?.settings?.wave_on !== false : top?.enabled !== false;
     const part = Array.isArray(own[kind]) ? own[kind] : [];
     while (part.length <= index) part.push(null);
     const change = { ...(part[index] || {}) };
-    if (on === wallOn) delete change[key];
+    if (top && on === wallOn) delete change[key];
     else change[key] = on;
     part[index] = change;
     own[kind] = part;
@@ -11694,11 +11925,11 @@
     const own = ownOf(tile.name);
     const laid = applyOwn(pattern, own);
     const items = [];
-    for (let index = 0; index < termCount(pattern, "weaves"); index += 1) {
+    for (let index = 0; index < termCount(laid, "weaves"); index += 1) {
       const entry = index === 0 ? laid : laid.extra_weaves[index - 1];
       items.push(["weaves", index, "Weave " + (index + 1), !(entry && entry.settings && entry.settings.wave_on === false)]);
     }
-    for (let index = 0; index < termCount(pattern, "images"); index += 1) {
+    for (let index = 0; index < termCount(laid, "images"); index += 1) {
       items.push(["images", index, "Image " + (index + 1), Boolean(laid.images[index]) && laid.images[index].enabled !== false]);
     }
     const list = $("#tessTileTermList");
@@ -11731,7 +11962,7 @@
   // own where it has one, else the wall's; all across the wall under Smoothly.
   function tileLaysNow(name) {
     const own = ownOf(name) || {};
-    const pick = (kind) => Array.from({ length: termCount(S.pattern, kind) }, (_, index) => {
+    const pick = (kind) => Array.from({ length: Math.max(termCount(S.pattern, kind), own[kind]?.length || 0) }, (_, index) => {
       if (inSmooth(S.job)) return "across";
       const mine = ((Array.isArray(own[kind]) ? own[kind] : [])[index] || {}).lay;
       return LAYS.includes(mine) ? mine : layOf(S.job, kind, index);
@@ -11881,7 +12112,179 @@
     return { own: ownOf(name), lay: S.pattern && !inSmooth(S.job) ? tileLaysNow(name) : null };
   }
 
+  let followRing = null;
+  // Retain choices made unavailable by a shape only for this wall's edit
+  // history. Nothing dormant enters a request, project, estimate or print.
+  let heldLayout = {};
+  const sizeKeys = ["tile_sizes", "grow_fields", "sizes", "smallest_mm"];
+  const canSize = (job, mode) => mode === "steps" ? grades(job) : mode === "smooth" ? smooths(job) : true;
+  const automaticRows = (job) => triangles(job) || Boolean(SHAPE_EDGES[job.shape]);
+
+  function planLayout(value, key = "shape") {
+    const allowed = { shape: SHAPES, brick_kind: BRICK_KINDS, diamond_kind: DIAMOND_KINDS };
+    if (!Object.hasOwn(allowed, key) || !allowed[key].includes(value) || value === S.job[key]) return null;
+    const job = { ...S.job, [key]: value };
+    const held = { ...heldLayout };
+    const changes = [];
+    const label = (name) => ({
+      left:"Left", right:"Right", top:"Top", bottom:"Bottom", cleat:"Cleat", ledge:"Ledge",
+      flat:"Flat", line:"One-line", steps:"In steps", smooth:"Smoothly", same:"All the same",
+    }[name] ?? String(name));
+
+    // Only restore an untouched automatic value. Choosing a different edge,
+    // backing or row count in the meantime always takes precedence.
+    function resolve(field, title, constrain) {
+      const before = S.job[field];
+      const previous = held[field];
+      const wanted = previous && previous.applied === before ? previous.wanted : before;
+      const result = constrain(wanted);
+      job[field] = result;
+      if (result === wanted) delete held[field];
+      else held[field] = { wanted, applied: result };
+      if (result !== before) changes.push({ title, from: label(before), to: label(result),
+        restores: Boolean(previous && result === previous.wanted) });
+    }
+    resolve("design", "Backing", (wanted) => designGreyed(job, wanted) ? "flat" : wanted);
+    resolve("stand_on", "Print edge", (wanted) => {
+      const edges = triangles(job) ? ["bottom"] : shapeEdges(job)
+        || (HANGERS.includes(job.design) ? HANGER_EDGES : null);
+      return edges && !edges.includes(wanted) ? edges[0] : wanted;
+    });
+    resolve("rows", "Rows", (wanted) => {
+      if (key === "brick_kind" || !automaticRows(job) || !S.relief) return wanted;
+      return squareRows(job) ?? wanted;
+    });
+    if (held.sizing && job.tile_sizes !== "same") delete held.sizing;
+    if (held.sizing && canSize(job, held.sizing.tile_sizes)) {
+      Object.assign(job, held.sizing);
+      delete held.sizing;
+    } else if (!canSize(job, job.tile_sizes)) {
+      held.sizing = Object.fromEntries(sizeKeys.map((key) => [key, job[key]]));
+      Object.assign(job, { tile_sizes: "same", grow_fields: null, sizes: null, smallest_mm: null });
+    }
+    if (S.job.tile_sizes !== job.tile_sizes) {
+      const places = placesOf(held.sizing || job).length;
+      changes.push({ title: "Tile sizes", from: label(S.job.tile_sizes), to: label(job.tile_sizes),
+        places, restores: !held.sizing });
+    }
+    return { key, value, job, held, changes };
+  }
+
+  function editorLayout(value, key = "shape") {
+    const plan = planLayout(value, key);
+    if (!plan || S.saving || S.reading) return;
+    recordStep(true);
+    const start = ringStart(S.job);
+    const oldMode = S.job.tile_sizes;
+    S.job = plan.job;
+    heldLayout = plan.held;
+    if (oldMode !== S.job.tile_sizes) placesLetGo();
+    else followRing?.(start);
+    showAll();
+    changed(true);
+    recordStep(true);
+  }
+
+  function wallStudioState() {
+    const plan = S.plan;
+    const job = S.job;
+    const ready = view() === "wall" && !S.working && plan?.ok;
+    const lay = ready ? layNow() : null;
+    return {
+      shape: job.shape, rows: job.rows, columns: job.columns, sizing: job.tile_sizes,
+      stand: job.stand_on, design: job.design, backing: ready ? plan.facts?.design : null,
+      outline: job.outline, fileType: S.fileType, printFiles: S.printFiles,
+      patternOn: S.patternOn, patterned: Boolean(S.patternOn && S.pattern),
+      customized: Object.keys(job.tile_settings || {}).length,
+      conflict: supportConflict(), fileCount: ready ? (lay && sharedFiles(plan)?.files) || plan.facts?.tiles : null,
+      tiles: ready ? plan.facts?.tiles : null, held: Object.keys(heldLayout),
+      pickSolid: canPickSolid(),
+      selected: S.selected?.name, own: Boolean(S.selected && ownOf(S.selected.name)),
+      source: S.relief?.name, blank: isBlank(), showing: S.showing, look: S.look,
+      busy: S.reading || S.working, saving: Boolean(S.saving),
+      ready: !!ready, error: S.refusal || (!ready && !S.working && plan?.problems?.[0]),
+      placements: lay ? { weaves: lay.weaves, images: lay.images } : null,
+      requested: [...laysOf(job, "weaves")],
+    };
+  }
+
+  // A new wall has an editable flat layer. Use the planner's result so
+  // supports stay available until the surface changes the clay.
+  function hasWallPattern() {
+    const actual = S.plan?.request?.pattern === S.pattern ? S.plan?.pattern : S.pattern;
+    return Boolean(S.patternOn && actual);
+  }
+
+  function supportConflict() {
+    return S.printFiles && S.job.supports && S.job.design !== "line" && hasWallPattern();
+  }
+
+  function editorWall(kind = "weaves") {
+    const { shape, columns, rows, wall_width_mm, joint_mm, design, stand_on } = S.job;
+    const height = wallHeight();
+    const current = !S.working && !S.reading && S.plan;
+    return {
+      name: previewWallName(), size: wallSize(), columns, rows, shape, design, stand_on,
+      triangleRows: height && triangleRows(wall_width_mm, height, columns, joint_mm),
+      flatBack: HANGERS.includes(design), patternOn: S.patternOn, smooth: inSmooth(S.job),
+      supports: Boolean(S.job.supports) && design !== "line",
+      reading: S.reading, busy: S.reading || S.working || S.surfaceWorking,
+      saving: S.saving, blank: isBlank(), requested: [...laysOf(S.job, kind)],
+      skip: skipGreyed(S.job) ? "tile" : skipOf(S.job, kind, shownTerms()[kind]),
+      skipReason: skipGreyed(S.job),
+      decisions: current ? layNow()?.[kind] : null,
+      facts: current?.facts, error: current?.problems?.[0] || S.refusal,
+      grid: !S.reading && S.surface?.kind === "grid" ? S.surface.grid : null,
+      problem: S.surfaceWorking ? "" : S.surface?.words,
+    };
+  }
+
+  const surfaceEditor = Object.freeze({
+    read: editorWall,
+    copyMeshSurface,
+    drop: take,
+    refresh: () => askSurfaceSoon(true),
+    layout: editorLayout,
+    describeLayout: (value, key) => planLayout(value, key)?.changes ?? [],
+    studio: wallStudioState,
+    clearSelection,
+    look: pickLook,
+    commit: () => recordStep(true),
+    example(shape = "rectangle") {
+      if (S.relief || S.reading || S.saving) return;
+      recordStep(true);
+      wallArrives(null);
+      const hex = shape === "hexagon";
+      // A fresh example uses the same printer and its own surface.
+      S.job = { ...S.start, shape: hex ? "hexagon" : "rectangle", columns: 4,
+        design: "flat", stand_on: "left", wall_width_mm: hex ? 356 : 240 };
+      clearWallArtwork();
+      startBlank(hex ? 238 : 180);
+      showAll();
+      askSoon(true);
+      recordStep(true);
+    },
+    countLayers(choice, kind = "weaves") {
+      const radio = $('input[name="' + TERM_LAYS[kind].skipName + '"][value="' + choice + '"]');
+      if (radio && !radio.disabled) radio.click();
+      recordStep(true);
+    },
+    place(choice, kind = "weaves") {
+      const radio = $('input[name="' + TERM_LAYS[kind].name + '"][value="' + choice + '"]');
+      if (radio && !radio.disabled) {
+        // Across is already drawn active during a fallback. Explicitly choosing
+        // to keep it must also change the recipe saved with the wall.
+        if (radio.checked && layOf(S.job, kind, shownTerms()[kind]) !== choice)
+          radio.dispatchEvent(new Event("change", { bubbles: true }));
+        else radio.click();
+      }
+      recordStep(true);
+    },
+  });
+
   window.claylineTessellations = Object.freeze({
+    surface: surfaceEditor,
+    applyOwn,
     open,
     saveAll,
     explain,

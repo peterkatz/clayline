@@ -10,14 +10,21 @@ struct ClaylineCommands: Commands {
         // Under About Clayline, as in other Mac apps. What's New opens the
         // guide's page of what each version changed.
         CommandGroup(after: .appInfo) {
-            Button("Check for Updates…") {
-                updater.checkForUpdates()
+            if !Bundle.main.isWeavePreview {
+                Button("Check for Updates…") {
+                    updater.checkForUpdates()
+                }
+                .disabled(!updater.canCheckForUpdates)
             }
-            .disabled(!updater.canCheckForUpdates)
 
             Button("What’s New in Clayline") {
                 updater.showWhatsNew()
             }
+        }
+
+        CommandGroup(after: .appSettings) {
+            Button("Settings…") { actions.navigationSettings.show() }
+                .keyboardShortcut(",", modifiers: .command)
         }
 
         CommandGroup(replacing: .newItem) {

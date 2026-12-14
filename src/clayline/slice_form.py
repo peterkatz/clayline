@@ -45,6 +45,8 @@ class _RawRing:
     length: float
     area: float
     centroid: np.ndarray
+    tip_finish: bool = False
+    tip_scale: float = 1.0
 
 
 @dataclass(slots=True)
@@ -305,6 +307,8 @@ def slice_mesh_form(
         else TOP_LAYER_BELOW
     )
 
+    if form.shape_maker_tip is not None:
+        _finish_cone(raw_layers, warnings, form.shape_maker_tip, bead_width)
     band_ranges = _order_corresponding_rings(raw_layers)
     layers, bands = _resample_bands(
         raw_layers, band_ranges, resolved_spacing, layer_mm=layer_height
@@ -1003,9 +1007,7 @@ def _overlapping_objects_joined(
             and second is not None
             and first.intersection(second).area > _OBJECT_OVERLAP_MM2
             for first, second in itertools.combinations(clay, 2)
-        ) and not _upright_walls_meet(
-            per_object, walls, reach=bead_width * _LOOSE_END_JOIN_BEADS
-        ):
+        ) and not _upright_walls_meet(per_object, walls, reach=bead_width * _LOOSE_END_JOIN_BEADS):
             return None
         solid = [area for area in clay if area is not None]
         joined = shapely.union_all(solid) if solid else Polygon()
@@ -1131,6 +1133,75 @@ def _filled_pieces(areas: list[BaseGeometry]) -> list[Polygon]:
         if len(_polygon_parts(joined)) == len(pieces):
             return pieces
         shape = joined
+
+
+def _finish_cone(
+    layers: list[_RawLayer], warnings: list[FormWarning], tip: Point, bead_width: float
+) -> None:
+    """Close a taper with one supported turn instead of little empty layers.
+
+    The usual four-bead circumference cutoff leaves an opening. Replace only
+    the consecutive sub-bead sections at this particular apex, never an empty
+    section, a branch or a different piece. No move goes to a zero radius.
+    """
+    first = len(layers)
+    while first and not layers[first - 1].rings:
+        first -= 1
+    thin = {
+        w.ring.layer_index
+        for w in warnings
+        if w.code == FormWarningCode.THIN_RING and w.ring is not None
+    }
+    if not 0 < first < len(layers) or any(
+        layer.section_failed or layer.index not in thin for layer in layers[first:]
+    ):
+        return
+    below = layers[first - 1].rings
+    if len(below) != 1 or not below[0].closed or below[0].is_hole:
+        return
+    support = Polygon(below[0].points)
+    if not support.is_valid or not support.contains(ShapelyPoint(tip.x, tip.y)):
+        return
+    # Radius just under half a bead closes the center with a small overlap.
+    angles = np.linspace(0.0, math.tau, 65)
+    circle = 0.48 * bead_width * np.column_stack((np.cos(angles), np.sin(angles)))
+    circle += (tip.x, tip.y)
+    circle[-1] = circle[0]
+    if shapely.distance(shapely.points(circle), support.exterior).max() > bead_width * 0.5:
+        warnings.append(
+            FormWarning(
+                code=FormWarningCode.CONE_TIP,
+                severity=Severity.WARNING,
+                message="This taper is too steep to close. Make the cone taller or narrower.",
+            )
+        )
+        return
+    finish = _classify_rings([(circle, True)])[0]
+    finish.tip_finish = True
+    finish.tip_scale = 0.0
+    layers[first].rings = [finish]
+    del layers[first + 1 :]
+    # Ease the relief off the last few layers so a weave cannot pull the
+    # finishing turn away from its support, or open it back up.
+    for step, layer in enumerate(reversed(layers[max(0, first - 3) : first])):
+        if len(layer.rings) != 1:
+            break
+        layer.rings[0].tip_scale = step / 3.0
+    warnings[:] = [
+        w
+        for w in warnings
+        if not (w.code == FormWarningCode.THIN_RING and w.ring and w.ring.layer_index >= first)
+    ]
+    warnings.append(
+        FormWarning(
+            code=FormWarningCode.CONE_TIP,
+            severity=Severity.INFO,
+            message=(
+                f"The cone closes with one plain turn at {layers[-1].z:.2f} mm. "
+                "The coil rounds the point and the texture fades just below it."
+            ),
+        )
+    )
 
 
 def _degenerate_ring_floor(ring: _RawRing, bead_width: float) -> tuple[bool, str]:
@@ -1550,6 +1621,8 @@ def _resample_bands(
                     hold_u_offset=band_offsets[track_index],
                     surface_height_mm=surface_height,
                     layer_count=len(raw_layers),
+                    tip_finish=raw.tip_finish,
+                    tip_scale=raw.tip_scale,
                     # A turned Weave climbs round the pot by it (Rotate,
                     # requested 2026-12-07).
                     layer_mm=layer_mm,

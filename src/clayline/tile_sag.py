@@ -361,7 +361,13 @@ def what_brings_it_back(
     climbing = upright and rotated
     skipped = any(view.settings.layer_skip_enabled for view in weaves)
     # A whole cycle of Twist lays each layer's wave where the last one lay.
-    turned = any(abs(float(view.settings.twist)) % 1.0 > 1e-9 for view in weaves)
+    # Twirl (requested 2026-12-10) changes Twist from layer to layer, so its
+    # layers never all lie where the last one lay.
+    turned = any(
+        abs(float(view.settings.twist)) % 1.0 > 1e-9
+        or getattr(view.settings, "twirl_mode", None) is not None
+        for view in weaves
+    )
     twisted = turned and upright
     said: list[str] = []
     if skipped:

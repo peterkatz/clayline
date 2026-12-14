@@ -2,6 +2,46 @@
 
 What changed in each release of Clayline, newest first. Dates are release dates.
 
+## 0.27.0 — 2026-12-13
+
+### Start with a shape
+
+Open **Mesh Mode → Shape Maker** to make a form from scratch. Try a star footprint with a vase wall, drag the profile points and turn the rim. A cone starts open. Choose **Closed top** for a point. Clayline shows where the final coil closes the tip. Reopen the form from a saved project to reshape it with its surface artwork in place.
+
+### Edit the surface in one window
+
+- **Edit Weaves** and **Edit Images** each keep the preview, layer list, clay flow and skip settings together. The sidebar summarizes your choices. Save the project to keep them with the form.
+- **Shade by flow** shows higher flow in lighter clay and lower flow in darker clay. The scale shows the combined effect of all active layers.
+- **Pattern off** accepts zero. The pattern runs continuously between any plain layers you set at the start and end.
+- **Wave skew** narrows the middle or the ends of each repeat. Try **Vary spacing**, **Vary depth** and **Curve the ridges** with the new Square, Scallop, Steps and Double waves.
+- Use **Frame piece** for a close view of your work. On Mac you can adjust navigation in Settings.
+
+### Work across a wall or on one tile
+
+- Tessellations groups the controls under **Wall**, **Tiles**, **Surface** and **Print**. New walls start with a clean surface. **Copy surface from Mesh Mode** brings over a design when you choose it.
+- Lay artwork **Across wall** or **Repeat per tile**. To change one tile, select it in 3D, choose **Open in Mesh Mode**, edit its weaves or images, then choose **Back to the wall**.
+- Later wall edits take precedence for each setting you change. Changing a weave’s depth across the wall updates that depth on every tile while keeping a picture you added to just one tile.
+- Saved walls keep their artwork placement when opened from any mode. Plain tiles can use Supports.
+- The 3D preview clips the backs of cut tiles to the outline. Where a cleat groove ends at a curved edge, Clayline now measures the space for artwork on the tile’s face without counting the sloping side.
+
+## 0.26.0 — 2026-12-10
+
+### Mesh Mode and Tessellations
+- Four new wave shapes: Square, Scallop, Steps and Double. Noise leaves a
+  noisy wave you already have alone; New noise deals another.
+- Sharpness turns a wave from a flowing curve into straight lines with
+  corners, and the corners print as corners. Square, Scallop and Steps
+  arrive sharp.
+- Lean tips each crest forward or back, like a breaking wave, keeping its
+  height and its number of waves.
+- Changing waves, a fold under Rotate, makes the waves change as they go.
+  Stretch makes them grow or shrink along each coil. Swell makes them
+  deeper and shallower, up the pot or round each layer, never deeper than
+  Amplitude. Twirl changes Twist from the bottom of the pot to the top, so
+  the ridges curl or sway.
+- Each weave has its own of all of these, and a project or print file that
+  uses any of them opens only in this version or newer.
+
 ## 0.25.4 — 2026-12-10
 
 ### Tessellations

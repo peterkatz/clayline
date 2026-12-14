@@ -205,7 +205,7 @@ def test_pass_rows_repeat_by_button_or_count_and_size_keeps_full_precision() -> 
     # longest side while its lines wait on a size, and the row's old words
     # while it is measured.
     assert "`Size (${window.claylineUnits.label()})`" in box
-    assert '`${word} (${window.claylineUnits.label()})`' in box
+    assert "`${word} (${window.claylineUnits.label()})`" in box
     assert 'view.placeholder = "Measuring design…"' in box
     assert "field.control.placeholder = view.placeholder;" in box
     # A typed Width or Height is stored as the longest side, unrounded and pinned.

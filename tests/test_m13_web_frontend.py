@@ -364,7 +364,7 @@ def test_flow_shaping_edits_default_to_color_without_fighting_a_manual_choice() 
     assert "const active = flowColorRequested();" in sync
     assert "legend.hidden = !active;" in sync
 
-    assert "flowColorRequested() ? traceFlowRange(trace) : null" in WEAVE
+    assert "flowColorRequested() ? range : null" in WEAVE
     assert "S.flowColorUserOverride = !flowColorRequested();" in WEAVE
     assert 'if (name !== "flat") armAutomaticFlowColor();' in WEAVE
     for selector in ("#weaveFlowLobes", "#weaveFlowCoves", "#weaveTopFollowSlope"):
@@ -416,8 +416,11 @@ def test_wave_extrusion_pattern_and_capability_rules_are_all_live() -> None:
         assert f'data-twist-preset="{value}"' in HTML
     assert "[data-twist-preset]" in WEAVE
     assert 'canvas.addEventListener("contextmenu"' in WEAVE
-    assert "S[key].push(closest)" in WEAVE
-    assert "S[key].length <= 2" in WEAVE
+    curve = _function("bindCurveEditor", "function applyCanonicalPattern")
+    assert "picture ? chosenImage()?.extrusion || [] : S[key]" in curve
+    assert "const points = pointsNow()" in curve
+    assert "points.push(closest)" in curve
+    assert "pointsNow().length <= 2" in curve
     assert "Math.min(3, Math.max(0.25" in WEAVE
     for hint in (
         "How far the wall moves inward and outward",
@@ -1356,7 +1359,14 @@ def test_a_fitted_texture_is_a_wave_and_never_rewrites_the_interior() -> None:
     # only while the pot's Inside is held aside for the tile. The thirteenth,
     # Mesh Mode's Reset on a wall tile held there (tileBackToItsWall), runs
     # while it is held too.
-    assert WEAVE.count("applyCanonicalPattern(") == 13
+    # Switching between the mesh and wall surfaces also preserves Inside.
+    swap = WEAVE[WEAVE.index("function showSurface(") : WEAVE.index("function enterWallSurface(")]
+    assert (
+        swap.index("insideRecord()")
+        < swap.index("applyCanonicalPattern(")
+        < swap.index("writeInsideRaw(")
+    )
+    assert WEAVE.count("applyCanonicalPattern(") == 14
     wall = _function("takeWallSettings", "function wallClaySettings")
     assert wall.index("const inside = insideRecord();") < wall.index("applyCanonicalPattern(")
     assert wall.index("applyCanonicalPattern(") < wall.index("writeInsideRaw(inside);")

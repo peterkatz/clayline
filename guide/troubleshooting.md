@@ -59,11 +59,40 @@ Vase mode is on. Turn it off under 03 Wall first.
 **Download G-code is greyed out.**
 It unlocks after the final path passes every check, and so does **File → Export G-code…**. Look at Warnings in Before you print for what's holding it.
 
-**I want the pattern off a print file I made last month.**
-Use **Restore pattern from G-code…** under 04 Pattern: only the pattern comes back, and the form on the table, its size, the layers and the range stay exactly as you have them. Drop the print file on the box under 02 Form instead and every setting of that job comes back, pattern and printer included; with no model loaded, the form is made from the print file's printed surface when Clayline can, and the button under the form's name swaps in the original model when you have it. A project you saved beside the print file still opens as one piece.
+**I want to change a pattern from a previous print.**
+Open the saved **.clayline** project and choose **Edit Weaves…** or
+**Edit Images…**. Save the project as well as the print file so you can
+return to the original form and its separate surface layers.
+
+**Ripple looks blurry in three horizontal bands.**
+The preset reduces the depth by 85% three times up the wall. Choose
+**Edit Weaves → Wave → Vary depth → Off** for even ridges, or reduce
+**Depth reduction** for subtler bands.
+
+**I only want plain layers at the bottom and top.**
+In **Skip & fade**, turn on **Skip layers**, set **Pattern off** to
+**0**, then enter the **Start plain** and **End plain** counts. The
+pattern stays on between them.
+
+**The cone closes below its design height.**
+A coil has width. The last turn reaches the center before a pointed model
+reaches its mathematical tip. Check the finishing height under **Before you print**.
 
 **My weaves are off after I dropped a print file.**
 Clayline made the form from the print file's printed surface, so the pattern is already in it, and switched the weaves off so it isn't laid on twice. Choose the original model with the button under the form's name in 02 Form and they come back on. After a saved project is opened again the button is gone; drop the print file on the box under 02 Form once more and it comes back. Switching a weave on by hand lays it over the printed pattern.
+
+## In Tessellations
+
+**I want the weave from my vessel.**
+A new wall starts clean. Choose **Surface → Copy surface from Mesh Mode**
+to bring over the vessel’s weaves and pictures. The two projects remain
+independent.
+
+**A tile changed after I edited the wall.**
+A later wall-wide edit applies that setting to every tile. To make an
+exception, select the tile, choose **Open in Mesh Mode**, edit the surface
+and choose **Back to the wall**. To remove all of that tile’s exceptions,
+choose **Use the wall’s settings** on its card.
 
 ## The app
 

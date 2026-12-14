@@ -21,6 +21,7 @@ final class ClaylineUpdater: NSObject, ObservableObject {
 
     override init() {
         super.init()
+        guard !Bundle.main.isWeavePreview else { return }
         let controller = SPUStandardUpdaterController(
             startingUpdater: true,
             updaterDelegate: self,

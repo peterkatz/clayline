@@ -50,6 +50,7 @@ final class WebActions: ObservableObject {
     @Published private(set) var isReady = false
     /// File → Open Recent. The menu watches it itself.
     let recentFiles: RecentFilesStore
+    lazy var navigationSettings = NavigationSettingsWindow()
     var onMeshSelected: ((URL) -> Void)?
     /// The project the page has just taken, so the shell can remember the
     /// folder and put the name in the window title.
@@ -75,6 +76,7 @@ final class WebActions: ObservableObject {
 
     func markReady() {
         isReady = true
+        navigationSettings.preferences.attach(webView)
         let queued = pendingImports
         pendingImports = []
         queued.forEach(deliver)

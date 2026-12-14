@@ -213,6 +213,8 @@ def test_write_and_read_round_trip_both_modes_in_the_page() -> None:
         "ProjectFileError",
         "SETTINGS_SCHEMA",
         "read",
+        # Which wall version a wall is written as (requested 2026-12-10).
+        "wallSettingsSchemaFor",
         "write",
         "zip",
     ]

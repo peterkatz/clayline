@@ -191,8 +191,9 @@ def test_the_reader_takes_v1_for_pots_and_drawings_and_v2_for_walls_only(
         # A wall written as v1 never came from Clayline.
         "wall-as-v1": (archive("v1.clayline", wall("clayline.project.v1")), DAMAGED),
         # A later wall-settings, or a later project schema, is a newer Clayline's.
+        # (v2 is a wall using a wave setting added 2026-12-10, so v3 is newer.)
         "newer-wall-settings": (
-            archive("ws2.clayline", wall(settings="clayline.wall-settings.v2")),
+            archive("ws3.clayline", wall(settings="clayline.wall-settings.v3")),
             NEWER,
         ),
         "project-v3": (archive("v3.clayline", wall("clayline.project.v3")), NEWER),

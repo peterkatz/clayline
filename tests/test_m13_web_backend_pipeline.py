@@ -84,6 +84,7 @@ def test_stage_a_returns_stats_centerline_and_exact_zblend_hint() -> None:
             assert response["stats"]["slice"]["point_count"] > 0
             assert response["centerline"]["source_point_count"] > 0
             assert response["centerline"]["meta"]["bead_width"] == sliced.bead_width
+            assert response["centerline"]["meta"]["layer_height"] == sliced.layer_height
 
     asyncio.run(exercise())
 

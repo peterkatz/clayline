@@ -143,6 +143,8 @@ def select_layer_range(
                 provenance=RingProvenance(local_index, ring.provenance.island_index),
                 z=z,
                 layer_count=len(source_layers),
+                source_layer_start=first - 1,
+                source_layer_total=sliced.source_layer_total or 0,
             )
             for ring in layer.rings
         )

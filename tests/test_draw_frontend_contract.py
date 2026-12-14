@@ -681,7 +681,9 @@ def test_opening_a_project_is_one_undo_step_and_routes_by_the_file_itself() -> N
     assert "sliceOpenedProjectWhenReady();" in APP[APP.index("function endLoading") : guard]
     # A printer this Clayline does not have is said out loud, not swallowed —
     # and the one in use is named the way the picker names it.
-    assert "This project was made for a printer Clayline doesn't have, so it's using ${inUse}." in APP
+    assert (
+        "This project was made for a printer Clayline doesn't have, so it's using ${inUse}." in APP
+    )
     assert "const inUse = state.profiles.get(profile)?.label || profile;" in APP
 
 

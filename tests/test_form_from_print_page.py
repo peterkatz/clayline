@@ -445,7 +445,7 @@ def test_undo_reset_or_a_project_opened_while_the_form_is_made_drops_it_quietly(
         assert view["error"] is False
         assert view["line"] is None
         assert view["title"] != "Making the form from swap.gcode…"
-    assert reset["view"]["title"] == "Load a base mesh"
+    assert reset["view"]["title"] == "Start with a form"
     assert reset["view"]["emptyChoose"] is False
     assert opened["opened"] is True
     assert opened["uploads"] == 1

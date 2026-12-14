@@ -32,6 +32,7 @@ EXCLUDED_PREFIXES = (
     "artifacts/",  # outputs of the maintainer's own jobs
     ".claude/",  # local agent configuration with machine paths
     "docs/",  # handoffs, PRDs, verification bundles (re-included selectively below)
+    "tools/release/",  # the maintainer's own release scripts, with machine paths
 )
 
 # Individual files under excluded prefixes that are still published.

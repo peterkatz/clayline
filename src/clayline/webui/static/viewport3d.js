@@ -136,6 +136,20 @@
   let sourceMeshGhostActive = false;
   let traceGroup = null; // THREE.Group: deposit + tail + travel + markers
   let traceDeposit = null; // {mesh, geometry, colorArray, pointPairs:Int32Array}
+  let finishedClay = null;
+  let inspectPath = false;
+  let fitCoating = null;
+
+  // Both representations live in this same camera and coordinate system.
+  // Hiding just the deposit lines keeps travel, tails and warnings present.
+  function presentPath() {
+    if (!traceDeposit || !finishedClay) return;
+    const path = inspectPath;
+    finishedClay.visible = !path;
+    traceDeposit.mesh.visible = path;
+    renderer.domElement.dataset.clayView = path ? "path" : "clay";
+    requestRender();
+  }
   let traceTail = null; // {mesh, geometry}
   let traceTravel = null; // {mesh, geometry}
   let traceWarnings = null; // THREE.Points | null
@@ -285,6 +299,8 @@
     };
   }
 
+  const direction = (axis) => window.claylineNavigation?.sign(axis) ?? 1;
+
   function onPointerDown(event) {
     if (!hostEl) return;
     if (surfacePick) {
@@ -302,8 +318,9 @@
       event.preventDefault();
       return;
     }
-    const isPan = event.button === 2 || event.shiftKey;
-    if (event.button !== 0 && event.button !== 2) return;
+    const middle = event.button === 1 && !!window.claylineNavigation;
+    const isPan = event.button === 2 || event.shiftKey || middle;
+    if (event.button !== 0 && event.button !== 2 && !middle) return;
     pointer.active = true;
     pointer.mode = isPan ? "pan" : "rotate";
     pointer.pointerId = event.pointerId;
@@ -326,12 +343,12 @@
     if (pointer.mode === "rotate") {
       const rect = hostEl.getBoundingClientRect();
       const speed = Math.PI / Math.max(1, rect.width || rect.height || 400);
-      cam.azimuth -= dx * speed;
-      cam.elevation = clamp(cam.elevation + dy * speed, -ELEVATION_LIMIT, ELEVATION_LIMIT);
+      cam.azimuth -= dx * speed * direction("horizontal");
+      cam.elevation = clamp(cam.elevation + dy * speed * direction("vertical"), -ELEVATION_LIMIT, ELEVATION_LIMIT);
     } else if (pointer.mode === "pan") {
       const rect = hostEl.getBoundingClientRect();
       const fovRad = (camera.fov * Math.PI) / 180;
-      const panScale = (2 * cam.radius * Math.tan(fovRad / 2)) / Math.max(1, rect.height || 400);
+      const panScale = direction("pan") * (2 * cam.radius * Math.tan(fovRad / 2)) / Math.max(1, rect.height || 400);
       const { right, up } = cameraBasis();
       cam.target.x += -dx * panScale * right.x + dy * panScale * up.x;
       cam.target.y += -dx * panScale * right.y + dy * panScale * up.y;
@@ -360,7 +377,7 @@
 
   function onWheel(event) {
     event.preventDefault();
-    const factor = Math.exp(event.deltaY * 0.0015);
+    const factor = Math.exp(event.deltaY * 0.0015 * direction("scroll"));
     cam.radius = clamp(cam.radius * factor, MIN_RADIUS, MAX_RADIUS);
     applyCameraPose();
   }
@@ -384,12 +401,12 @@
   function spaceMouseDeltas(motion) {
     const [tx, ty, tz, rx, ry, rz] = motion;
     return {
-      orbitX: rz * SPACE_MOUSE.orbitGain, // twist -> yaw
-      orbitY: rx * SPACE_MOUSE.orbitGain, // tilt forward/back -> pitch
-      roll: ry * SPACE_MOUSE.orbitGain, // tilt left/right -> roll
-      panX: tx * SPACE_MOUSE.panGain, // slide left/right -> across
-      panY: tz * SPACE_MOUSE.panGain, // lift -> view content up
-      zoom: -ty * SPACE_MOUSE.zoomGain, // push/pull -> zoom
+      orbitX: rz * SPACE_MOUSE.orbitGain * direction("twist"), // twist -> yaw
+      orbitY: rx * SPACE_MOUSE.orbitGain * direction("tilt"), // tilt forward/back -> pitch
+      roll: ry * SPACE_MOUSE.orbitGain * direction("roll"), // tilt left/right -> roll
+      panX: tx * SPACE_MOUSE.panGain * direction("slide"), // slide left/right -> across
+      panY: tz * SPACE_MOUSE.panGain * direction("lift"), // lift -> view content up
+      zoom: -ty * SPACE_MOUSE.zoomGain * direction("push"), // push/pull -> zoom
     };
   }
 
@@ -1395,9 +1412,12 @@
   // move from point i-1 to point i); kind[0], if present, is unused — there
   // is no segment before the first point. Missing kind defaults every
   // segment to deposit.
-  function collectSegmentsByKind(kinds, count) {
+  function collectSegmentsByKind(kinds, count, breaks) {
     const counts = [0, 0, 0];
-    for (let i = 1; i < count; i += 1) counts[kinds ? kindCode(kinds[i]) : TRACE_KIND.DEPOSIT] += 1;
+    for (let i = 1; i < count; i += 1) {
+      if (breaks?.[i]) continue;
+      counts[kinds ? kindCode(kinds[i]) : TRACE_KIND.DEPOSIT] += 1;
+    }
     const buckets = [
       new Int32Array(counts[0] * 2),
       new Int32Array(counts[1] * 2),
@@ -1405,6 +1425,7 @@
     ];
     const cursors = [0, 0, 0];
     for (let i = 1; i < count; i += 1) {
+      if (breaks?.[i]) continue;
       const kind = kinds ? kindCode(kinds[i]) : TRACE_KIND.DEPOSIT;
       const c = cursors[kind];
       buckets[kind][c] = i - 1;
@@ -1761,6 +1782,9 @@
       traceGroup = null;
     }
     traceDeposit = null;
+    finishedClay = null; // released with traceGroup
+    inspectPath = false;
+    if (renderer?.domElement?.dataset) delete renderer.domElement.dataset.clayView;
     traceTail = null;
     traceTravel = null;
     traceWarnings = null;
@@ -1822,6 +1846,11 @@
   // to fetch once via getScrubSurface() and hold across setTrace() calls
   // (its methods read the current module-level overlay state at call time).
   const scrubSurface = {
+    setInspecting(on) {
+      if (inspectPath === on) return;
+      inspectPath = on;
+      presentPath();
+    },
     setGhost(on) {
       const opacity = on ? GHOST_OPACITY : 1;
       for (const entry of (traceDeposit ? [traceDeposit] : []).concat(traceTail ? [traceTail] : []).concat(traceTravel ? [traceTravel] : [])) {
@@ -1998,6 +2027,7 @@
           scene.remove(meshObject);
           disposeObject3D(meshObject);
           meshObject = null;
+          fitCoating = null;
         }
         lastMeshBounds = null;
         disposeGizmo();
@@ -2036,9 +2066,12 @@
           flatShading: true,
           side: THREE.DoubleSide,
         });
+        fitCoating = window.claylineFinish?.coat(material);
         meshObject = new THREE.Mesh(geometry, material);
         scene.add(meshObject);
       }
+      fitCoating?.(geometry);
+      if (fitCoating) renderer.domElement.dataset.clayView = "model";
       resetLiveMeshTransform();
       hoverTarget = null;
       // The gizmo (rings + scale handle) is always rebuilt against the
@@ -2072,7 +2105,7 @@
         throw new Error("clayline trace payload requires a positive canonical bead width");
       }
       const colorsFlat = normalizeColorArray(payload.colors, count);
-      const buckets = collectSegmentsByKind(payload.kind, count);
+      const buckets = collectSegmentsByKind(payload.kind, count, payload.breaks);
 
       traceGroup = new THREE.Group();
 
@@ -2082,7 +2115,20 @@
         buckets[TRACE_KIND.DEPOSIT],
         beadWidth,
       );
-      if (depositEntry) { traceDeposit = depositEntry; traceGroup.add(depositEntry.mesh); }
+      if (depositEntry) {
+        traceDeposit = depositEntry;
+        traceGroup.add(depositEntry.mesh);
+        if (window.claylineFinish && payload.layerHeight > 0) {
+          finishedClay = window.claylineFinish.deposits(
+            positions, depositEntry.pointPairs, beadWidth, payload.layerHeight, payload.openWork, payload.support,
+            payload.flow, payload.flowRange,
+          );
+          if (finishedClay) {
+            traceGroup.add(finishedClay);
+            this.setInspectionColors(payload.inspectionColors, payload.colorSupports);
+          }
+        }
+      }
 
       const tailEntry = buildFixedFatLine(positions, buckets[TRACE_KIND.TAIL], TAIL_LINEWIDTH_PX, TAIL_COLOR);
       if (tailEntry) { traceTail = tailEntry; traceGroup.add(tailEntry.mesh); }
@@ -2180,6 +2226,13 @@
       applyCameraPose();
     },
 
+    setInspectionColors(on, colorSupports) {
+      if (!finishedClay) return;
+      finishedClay.material.uniforms.colorSupports.value = Boolean(colorSupports);
+      finishedClay.material.uniforms.showFlow.value = Boolean(on);
+      presentPath();
+    },
+
     // Flow-color toggle: rewrites the deposit line's per-point color buffer
     // in place from a fresh colors array (same shape as setTrace's
     // payload.colors) without rebuilding geometry or touching topology.
@@ -2227,6 +2280,39 @@
       window.setTimeout(() => {
         try { ext.restoreContext(); } catch { /* renderer torn down meanwhile */ }
       }, 500);
+    },
+
+    framePiece() {
+      if (!camera || !hostEl || !window.claylineFinish) return;
+      // Frame only the clay, leaving travel, printer bed and gizmos out of
+      // the calculation. The current orbit remains, as does the actual path.
+      const geometry = finishedClay?.geometry || traceDeposit?.geometry;
+      if (geometry && !geometry.boundingBox) geometry.computeBoundingBox();
+      const box = traceActive ? geometry?.boundingBox
+        : meshObject && new THREE.Box3().setFromObject(meshObject);
+      if (!box || box.isEmpty()) return;
+      const center = box.getCenter(new THREE.Vector3());
+      const { right, up, view } = cameraBasis();
+      const vertical = Math.tan(camera.fov * Math.PI / 360);
+      const horizontal = vertical * Math.max(0.1, camera.aspect);
+      let distance = MIN_RADIUS;
+      // Account for foreshortening at each of the eight corners, including
+      // when zoomed in on a low, wide drawing in a narrow viewport.
+      const point = new THREE.Vector3();
+      for (const x of [box.min.x, box.max.x]) {
+        for (const y of [box.min.y, box.max.y]) {
+          for (const z of [box.min.z, box.max.z]) {
+            point.set(x, y, z).sub(center);
+            const span = Math.max(Math.abs(point.dot(right)) / horizontal, Math.abs(point.dot(up)) / vertical);
+            distance = Math.max(distance, 1.12 * span + point.dot(view));
+          }
+        }
+      }
+      if (!Number.isFinite(distance)) return;
+      clearSpaceMouseTurn();
+      cam.target = { x: center.x, y: center.y, z: center.z };
+      cam.radius = clamp(distance, MIN_RADIUS, MAX_RADIUS);
+      applyCameraPose();
     },
 
     resetView() {
@@ -2335,6 +2421,7 @@
       wrapperEl = null;
       bedGroup = null;
       meshObject = null;
+      fitCoating = null;
       lastBedBounds = null;
       lastMeshBounds = null;
       unitFormatter = null;
@@ -2355,9 +2442,14 @@
   // When this view is not showing, the Tessellations wall's 3D view takes
   // the motion if it is (requested 2026-12-10).
   window.claylineSpaceMouse = Object.freeze({
-    motion: (...report) => spaceMouseMotion(...report)
-      || Boolean(window.claylineTessView3d && typeof window.claylineTessView3d.spaceMouseMotion === "function"
-        && window.claylineTessView3d.spaceMouseMotion(...report)),
+    motion: (...report) => {
+      // Never move the studio behind the editor, including in a 2D swatch.
+      const editor = window.claylineSurfaceEditor;
+      if (editor?.isOpen?.()) return editor.spaceMouseMotion(...report);
+      return spaceMouseMotion(...report)
+        || Boolean(window.claylineTessView3d && typeof window.claylineTessView3d.spaceMouseMotion === "function"
+          && window.claylineTessView3d.spaceMouseMotion(...report));
+    },
     deltas: (tx, ty, tz, rx, ry, rz) => spaceMouseDeltas([tx, ty, tz, rx, ry, rz].map(Number)),
     tuning: SPACE_MOUSE,
   });

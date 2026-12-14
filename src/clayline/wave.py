@@ -99,6 +99,23 @@ _OPTIONAL_SETTINGS_KEYS = {
     "hold_wave_count",
     # Rotate (requested 2026-12-07): written only when the weave is turned.
     "rotate_deg",
+    # Sharpness (requested 2026-12-10): written only above 0.
+    "wave_sharp",
+    # Lean (requested 2026-12-10): written only when not 0.
+    "wave_lean",
+    # Stretch (requested 2026-12-10): all three or none.
+    "stretch_mode",
+    "stretch_ratio",
+    "stretch_repeats",
+    # Swell (requested 2026-12-10): all four or none.
+    "swell_mode",
+    "swell_axis",
+    "swell_amount",
+    "swell_repeats",
+    # Twirl (requested 2026-12-10): all three or none.
+    "twirl_mode",
+    "twirl_amount",
+    "twirl_repeats",
     # Written from 0.13.1 to 0.13.4, when how a bottom is laid was a switch.
     # It is how every bottom is laid now (Pete asked, 2026-11-11), so a file
     # that carries the key opens and the key is ignored; nothing writes it.
@@ -134,7 +151,22 @@ _OPTIONAL_EXTRA_WEAVE_SETTINGS_KEYS = _EXTRA_WEAVE_SKIP_KEYS | {
     "wave_on",
     "hold_wave_count",
     "rotate_deg",
+    "wave_sharp",
+    "wave_lean",
+    "stretch_mode",
+    "stretch_ratio",
+    "stretch_repeats",
+    "swell_mode",
+    "swell_axis",
+    "swell_amount",
+    "swell_repeats",
+    "twirl_mode",
+    "twirl_amount",
+    "twirl_repeats",
 }
+_STRETCH_KEYS = ("stretch_mode", "stretch_ratio", "stretch_repeats")
+_SWELL_KEYS = ("swell_mode", "swell_axis", "swell_amount", "swell_repeats")
+_TWIRL_KEYS = ("twirl_mode", "twirl_amount", "twirl_repeats")
 _CURVE_KEYS = {"u", "value"}
 # Clay held by the extra weaves (2026-10-18, multi-weave plan §2): their swell
 # or thinning adds to Weave 1's flow, and only then is the total held inside a
@@ -151,8 +183,20 @@ _PRESET_NAMES = (
     "sawtooth",
     "rounded-square",
     "pulse",
+    # Four more shapes (requested 2026-12-10); Scallop, Steps and Double were
+    # the planner's suggestions.
+    "square",
+    "scallop",
+    "steps",
+    "double",
     "noise",
 )
+# The Sharpness each shape was drawn for (requested 2026-12-10): Square and
+# Steps run straight between their points; Scallop's single point at each
+# crease turns a corner while its many points keep the bumps round.  Every
+# other shape is smooth and writes no Sharpness.  The page's
+# WAVE_PRESET_SHARPNESS holds the same.
+_PRESET_SHARPNESS = {"square": 1.0, "scallop": 1.0, "steps": 1.0}
 
 
 @dataclass(frozen=True, slots=True)
@@ -191,6 +235,10 @@ class ModulatedRing:
     pattern_scale: float = 1.0
     image_flow_delta: FloatArray | None = None
     image_displacement: FloatArray | None = None
+    # Where a sharpened weave turns a corner between two of the ring's samples
+    # (:func:`sharp_corner_points`): each is (the sample the stretch starts
+    # at, how far along it, x, y).  Empty unless a printed weave is sharpened.
+    corner_points: tuple[tuple[int, float, float, float], ...] = ()
 
     def __post_init__(self) -> None:
         arrays = (
@@ -373,12 +421,32 @@ class _PeriodicCurve:
         return totals
 
 
-def evaluate_curve(points: tuple[CurvePoint, ...], phase: ArrayLike) -> float | FloatArray:
-    """Evaluate a periodic shape-preserving C1 cubic at scalar/vector phases."""
+def evaluate_curve(
+    points: tuple[CurvePoint, ...], phase: ArrayLike, *, sharp: float = 0.0
+) -> float | FloatArray:
+    """Evaluate a periodic shape-preserving C1 cubic at scalar/vector phases.
+
+    ``sharp`` above 0 bends it toward straight lines between its points
+    (:func:`_curve`); only a weave's wave is ever sharpened, never its clay
+    track, so a wave is read through :func:`evaluate_wave`.
+    """
 
     scalar = np.asarray(phase).ndim == 0
-    result = _curve(tuple(points)).evaluate(phase)
+    curve = _curve(tuple(points)) if sharp == 0.0 else _curve(tuple(points), float(sharp))
+    result = curve.evaluate(phase)
     return float(result) if scalar else result
+
+
+def evaluate_wave(weave: Pattern, phase: ArrayLike) -> float | FloatArray:
+    """One weave's wave at scalar/vector phases, as it prints.
+
+    ``weave`` is a single weave (a :func:`printed_weaves` or
+    :meth:`Pattern.weave_views` view, or a pattern of one weave): its wave is
+    read at that weave's own Sharpness (requested 2026-12-10).  Every reader
+    of a weave's wave goes through here, so none is left on the smooth curve.
+    """
+
+    return evaluate_curve(weave.wave, phase, sharp=weave.settings.wave_sharp)
 
 
 def average_curve(points: tuple[CurvePoint, ...], start_phase: float, end_phase: float) -> float:
@@ -521,7 +589,7 @@ def turned_phase(ring: Ring, settings: WeaveSettings, layer: float) -> float:
     return _height_up_the_surface(ring, layer) * slope
 
 
-def weave_climb(ring: Ring, settings: WeaveSettings) -> float:
+def weave_climb(ring: Ring, settings: WeaveSettings, layer: float | None = None) -> float:
     """How many waves one weave gains over one lap of the spiral from ``ring`` up.
 
     Twist alone on an unturned weave, the very number it always was.  A
@@ -532,6 +600,15 @@ def weave_climb(ring: Ring, settings: WeaveSettings) -> float:
     the lean; a turn keeps them a wavelength apart across it.
     """
 
+    if settings.twirl_mode is not None:
+        # Twirl's gain over this lap, from ``layer`` up (requested 2026-12-10).
+        if layer is None:
+            raise ValueError("a twirled weave climbs by its layer")
+        return _plain_climb(ring, settings) + lap_twirl(ring, settings, layer)
+    return _plain_climb(ring, settings)
+
+
+def _plain_climb(ring: Ring, settings: WeaveSettings) -> float:
     slope = _waves_up_the_pot(ring, settings)
     if slope is None:
         return settings.twist
@@ -542,6 +619,89 @@ def weave_climb(ring: Ring, settings: WeaveSettings) -> float:
     else:
         raise ValueError("a turned weave needs the layer height its pot is sliced at")
     return settings.twist + rise * slope
+
+
+def twirl_share(settings: WeaveSettings, t: Any) -> Any:
+    """Twirl's extra turn a layer, in cycles, at ``t`` from the bottom of the
+    whole form (0) to its top (1): amount ``d`` times ``t`` (Linear), times
+    ``ln(1 + 9t) / ln 10`` (Logarithmic) or times ``sin 2 pi R t`` (Cyclic).
+    Requested 2026-12-10."""
+
+    t = np.maximum(np.asarray(t, dtype=np.float64), 0.0)
+    d = settings.twirl_amount
+    if settings.twirl_mode == "linear":
+        return d * t
+    if settings.twirl_mode == "log":
+        return d * np.log1p(9.0 * t) / math.log(10.0)
+    if settings.twirl_mode == "cyclic":
+        return d * np.sin(2.0 * math.pi * settings.twirl_repeats * t)
+    raise ValueError("this weave does not twirl")
+
+
+def _twirl_integral(settings: WeaveSettings, t: Any) -> Any:
+    """:func:`twirl_share` summed from the bottom up to ``t``, exactly."""
+
+    t = np.maximum(np.asarray(t, dtype=np.float64), 0.0)
+    d = settings.twirl_amount
+    if settings.twirl_mode == "linear":
+        return d * t * t / 2.0
+    if settings.twirl_mode == "log":
+        grown = 1.0 + 9.0 * t
+        return d * (grown * np.log(grown) - 9.0 * t) / (9.0 * math.log(10.0))
+    if settings.twirl_mode == "cyclic":
+        turns = 2.0 * math.pi * settings.twirl_repeats
+        return d * (1.0 - np.cos(turns * t)) / turns
+    raise ValueError("this weave does not twirl")
+
+
+def twirl_mean(settings: WeaveSettings) -> float:
+    """Twirl's extra turn a layer, in cycles, on average from the bottom of
+    its run to the top: what it adds to Twist over the whole run, a layer at
+    a time.  A Cyclic Twirl's whole swings add up to nothing."""
+
+    return float(_twirl_integral(settings, 1.0))
+
+
+def twirl_turns(settings: WeaveSettings, layer: Any, layers: float) -> Any:
+    """How many waves Twirl has turned a weave by ``layer`` layers up a form
+    of ``layers`` layers, a fraction of a layer where Vase mode's spiral is.
+
+    The exact sum of each layer's extra turn from the bottom up
+    (requested 2026-12-10): one function of the layer, so a Vase lap gains
+    its difference across the lap and every lap starts where the layered
+    print lays that layer.
+    """
+
+    count = max(float(layers), 1.0)
+    value = count * _twirl_integral(settings, np.asarray(layer, dtype=np.float64) / count)
+    return float(value) if np.ndim(value) == 0 else value
+
+
+def twirl_layers(ring: Ring, wall: Any = None) -> float:
+    """How many layers Twirl runs over: the whole form's (not the layers
+    chosen to print), or, on a Tessellations wall, the layers across the
+    face read (the whole wall, or one pattern cell)."""
+
+    if wall is not None:
+        layer = ring.layer_mm if ring.layer_mm > 0.0 else wall.layer_mm
+        return wall.wall_w / layer if layer > 0.0 else 1.0
+    return float(ring.source_layer_total or ring.layer_count or 1)
+
+
+def layer_twist(ring: Ring, settings: WeaveSettings, layer: Any, wall: Any = None) -> Any:
+    """Twist's turn at ``layer`` (layers across a wall's face when ``wall``),
+    with Twirl's when it is set; otherwise ``layer * twist``, unchanged."""
+
+    if settings.twirl_mode is None:
+        return layer * settings.twist
+    return layer * settings.twist + twirl_turns(settings, layer, twirl_layers(ring, wall))
+
+
+def lap_twirl(ring: Ring, settings: WeaveSettings, layer: float, wall: Any = None) -> float:
+    """What Twirl adds over one lap of the spiral from ``layer`` up."""
+
+    layers = twirl_layers(ring, wall)
+    return float(twirl_turns(settings, layer + 1.0, layers) - twirl_turns(settings, layer, layers))
 
 
 def term_wall(wall: Any, marked: bool) -> Any:
@@ -598,6 +758,136 @@ def settings_wave_count(ring: Ring, settings: WeaveSettings) -> int | float:
     return max(1, math.floor(ring.hold_circumference / wavelength + 0.5))
 
 
+def shapes_phase(settings: WeaveSettings) -> bool:
+    """Whether a weave's phase is leaned or stretched (requested 2026-12-10).
+
+    False for every weave saved before, which then takes today's arithmetic
+    everywhere its phase is made.
+    """
+
+    return settings.wave_lean != 0.0 or settings.stretch_mode is not None
+
+
+def stretch_fraction(settings: WeaveSettings, t: Any) -> FloatArray:
+    """How far through a layer's waves a stretched weave is at ``t`` of the way along.
+
+    Stretch (requested 2026-12-10), ratio ``X``: Linear makes each wave longer
+    than the one before by the same amount, Logarithmic by the same share,
+    and Cyclic swells and narrows ``stretch_repeats`` times.  Each runs from 0
+    at ``t = 0`` to 1 at ``t = 1`` and never back, so the layer keeps its whole
+    count and Wavelength is the average.  Linear's and Logarithmic's last wave
+    is ``X`` times the first; Cyclic's widest ``X`` times its narrowest.
+    """
+
+    t = np.asarray(t, dtype=np.float64)
+    ratio = settings.stretch_ratio
+    if settings.stretch_mode == "linear":
+        return (np.sqrt(1.0 + (ratio * ratio - 1.0) * t) - 1.0) / (ratio - 1.0)
+    if settings.stretch_mode == "log":
+        return np.log1p((ratio - 1.0) * t) / math.log(ratio)
+    if settings.stretch_mode == "cyclic":
+        repeats = float(settings.stretch_repeats)
+        share = (ratio - 1.0) / (ratio + 1.0)
+        return t - share * np.sin(2.0 * math.pi * repeats * t) / (2.0 * math.pi * repeats)
+    raise ValueError("this weave is not stretched")
+
+
+def stretch_turns(settings: WeaveSettings, x: Any) -> FloatArray:
+    """Waves passed by ``x`` layers' worth along, stretched: whole layers plus the rest.
+
+    :func:`stretch_fraction` carried on past each whole layer, so it runs on
+    without a break where the count starts again (a held weave's part start,
+    or past a layer's end).
+    """
+
+    x = np.asarray(x, dtype=np.float64)
+    whole = np.floor(x)
+    return whole + stretch_fraction(settings, x - whole)
+
+
+def stretch_rate(settings: WeaveSettings, t: Any) -> FloatArray:
+    """How fast a stretched weave's waves pass at ``t`` (0 to 1), 1 being the average.
+
+    The local wavelength is Wavelength divided by this.
+    """
+
+    t = np.asarray(t, dtype=np.float64)
+    ratio = settings.stretch_ratio
+    if settings.stretch_mode == "linear":
+        return (ratio + 1.0) / (2.0 * np.sqrt(1.0 + (ratio * ratio - 1.0) * t))
+    if settings.stretch_mode == "log":
+        return (ratio - 1.0) / ((1.0 + (ratio - 1.0) * t) * math.log(ratio))
+    if settings.stretch_mode == "cyclic":
+        share = (ratio - 1.0) / (ratio + 1.0)
+        return 1.0 - share * np.cos(2.0 * math.pi * float(settings.stretch_repeats) * t)
+    raise ValueError("this weave is not stretched")
+
+
+# The most Lean bends a wave: at 1 a crest sits 0.9 of the way to touching the
+# trough beside it, so the phase never runs backwards.
+LEAN_REACH = 0.9
+
+
+def lean_phase(settings: WeaveSettings, phase: Any) -> FloatArray:
+    """A leaned weave's phase: ``p + lean * 0.9 * sin(2 pi p) / 2 pi``.
+
+    Lean (requested 2026-12-10, suggested in the plan) pushes each crest
+    toward the front or the back of its own wave.  It is ``p`` at every whole
+    number, so counts and seams are untouched.  Taken last, once everything
+    else has made the phase, and read by the wave and the clay track alike.
+    """
+
+    phase = np.asarray(phase, dtype=np.float64)
+    return phase + settings.wave_lean * LEAN_REACH * np.sin(2.0 * math.pi * phase) / (2.0 * math.pi)
+
+
+def lean_rate(settings: WeaveSettings, phase: Any) -> FloatArray:
+    """How fast a leaned weave's phase runs, against the phase it leans: never below 0.1."""
+
+    phase = np.asarray(phase, dtype=np.float64)
+    return 1.0 + settings.wave_lean * LEAN_REACH * np.cos(2.0 * math.pi * phase)
+
+
+def lap_phases(
+    settings: WeaveSettings,
+    phase_start: float,
+    u: Any,
+    wave_count: int | float,
+    climb: float,
+    *,
+    offset: float = 0.0,
+) -> FloatArray:
+    """One weave's phase over a lap of Vase mode's spiral, before Lean.
+
+    Today's ``phase_start + u * (wave_count + climb)`` for a weave that is not
+    stretched.  Stretched, only the count's part runs at the stretched rate,
+    from the part's own start ``offset`` (Keep the same number of waves), and
+    the climb stays plain: ``phase_start + count * (W(u - offset) - W(-offset))
+    + u * climb``.  The lap ends exactly where the next starts.
+    """
+
+    u = np.asarray(u, dtype=np.float64)
+    if settings.stretch_mode is None:
+        return phase_start + u * (wave_count + climb)
+    count = float(wave_count)
+    phases = (
+        phase_start
+        + count * (stretch_turns(settings, u - offset) - stretch_turns(settings, -offset))
+        + u * climb
+    )
+    if len(u) and u[-1] == 1.0:
+        phases[-1] = phase_start + (wave_count + climb)
+    return phases
+
+
+def phase_offset(ring: Ring, settings: WeaveSettings) -> float:
+    """Where on ``ring`` a held weave's count starts (``Ring.hold_u_offset``), else 0."""
+
+    if not settings.hold_wave_count or not ring.closed or not ring.hold_u_offset:
+        return 0.0
+    return float(ring.hold_u_offset)
+
+
 def held_phase_shift(ring: Ring, settings: WeaveSettings, wave_count: int | float) -> float:
     """How far back a held weave's phase sits on ``ring``, so its crests carry on.
 
@@ -613,6 +903,10 @@ def held_phase_shift(ring: Ring, settings: WeaveSettings, wave_count: int | floa
 
     if not settings.hold_wave_count or not ring.closed or not ring.hold_u_offset:
         return 0.0
+    if settings.stretch_mode is not None:
+        # A stretched held weave counts from the part's start at the stretched
+        # rate, so the waves before that start are W(-offset) of a layer.
+        return -float(wave_count) * float(stretch_turns(settings, -ring.hold_u_offset))
     return ring.hold_u_offset * float(wave_count)
 
 
@@ -632,6 +926,11 @@ def ring_phase(
     layer = float(ring.provenance.layer_index) if layer_coordinate is None else layer_coordinate
     if not math.isfinite(layer):
         raise ValueError("layer coordinate must be finite")
+    if shapes_phase(settings):
+        # Leaned or stretched (requested 2026-12-10): one helper makes it.
+        return _readonly_vector(
+            shaped_phase(ring, settings, ring.u, layer=layer, spiral=spiral), label="wave_phase"
+        )
     # A weave laid the same on every tile of a wall reads its pattern cell.
     wall = term_wall(ring.wall, settings.wall_cell)
     if wall is not None:
@@ -645,23 +944,27 @@ def ring_phase(
         # place across the wall of its own, and so its own layers across.
         offset = wall.layer_offset if wall.layer_offset_each is None else wall.layer_offset_each
         if settings.rotate_deg == 0.0:
-            phase = wall.along_mm / wavelength + (offset + layer) * settings.twist
+            phase = wall.along_mm / wavelength + layer_twist(ring, settings, offset + layer, wall)
         else:
             across = offset + layer + (ring.u if spiral else 0.0)
-            phase = (
-                wall_turned_height(wall, across, settings.rotate_deg) / wavelength
-                + (offset + layer) * settings.twist
-            )
+            phase = wall_turned_height(
+                wall, across, settings.rotate_deg
+            ) / wavelength + layer_twist(ring, settings, offset + layer, wall)
         if spiral:
-            phase = phase + ring.u * settings.twist
+            if settings.twirl_mode is None:
+                phase = phase + ring.u * settings.twist
+            else:
+                phase = phase + ring.u * (
+                    settings.twist + lap_twirl(ring, settings, offset + layer, wall)
+                )
         return _readonly_vector(phase, label="wave_phase")
     wave_count = settings_wave_count(ring, settings)
     if spiral:
         # Twist over the lap, and a turned weave's climb with it (weave_climb).
-        climb = weave_climb(ring, settings)
-        phase = ring.u * (float(wave_count) + climb) + layer * settings.twist
+        climb = weave_climb(ring, settings, layer)
+        phase = ring.u * (float(wave_count) + climb) + layer_twist(ring, settings, layer)
     else:
-        phase = ring.u * float(wave_count) + layer * settings.twist
+        phase = ring.u * float(wave_count) + layer_twist(ring, settings, layer)
     if settings.rotate_deg != 0.0:
         # A turned weave's waves stand where its height up the pot puts them.
         phase = phase + turned_phase(ring, settings, layer)
@@ -672,6 +975,119 @@ def ring_phase(
     if shift:
         phase = phase - shift
     return _readonly_vector(phase, label="wave_phase")
+
+
+def shaped_phase(
+    ring: Ring,
+    settings: WeaveSettings,
+    u: Any,
+    *,
+    layer: float,
+    spiral: bool = False,
+    lean: bool = True,
+) -> FloatArray:
+    """A leaned or stretched weave's phase at ``u`` of the way round ``ring``.
+
+    The one place such a phase is made (requested 2026-12-10); every reader
+    asks here, at the ring's own samples or anywhere between.  Stretch takes
+    the part that runs along the layer: on a pot the layer's whole count times
+    :func:`stretch_turns` of the way round from where the count starts
+    (``Ring.hold_u_offset`` with Keep the same number of waves on), Twist,
+    the spiral's climb and a turned weave's height left plain; on a wall tile
+    the height up the whole wall, or up the pattern cell for a weave laid the
+    same on every tile.  Lean is taken last, on the whole phase; with
+    ``lean`` False it is left for a caller that adds to the phase first.
+    """
+
+    u = np.asarray(u, dtype=np.float64)
+    wavelength = settings.wavelength
+    if not math.isfinite(wavelength) or wavelength <= 0.0:
+        raise ValueError("wavelength must be finite and positive")
+    wall = term_wall(ring.wall, settings.wall_cell)
+    if wall is not None:
+        same = u is ring.u
+
+        def at(values: Any) -> FloatArray:
+            return values if same else np.interp(u, ring.u, values)
+
+        along = at(wall.along_mm)
+        offset = wall.layer_offset if wall.layer_offset_each is None else at(wall.layer_offset_each)
+        if settings.rotate_deg == 0.0:
+            height = along
+        else:
+            across = offset + layer + (u if spiral else 0.0)
+            height = _turned_height(wall, along, across, settings.rotate_deg)
+        if settings.stretch_mode is None:
+            run = height / wavelength
+        else:
+            run = (wall.wall_h / wavelength) * stretch_turns(settings, height / wall.wall_h)
+        phase = run + layer_twist(ring, settings, offset + layer, wall)
+        if spiral:
+            if settings.twirl_mode is None:
+                phase = phase + u * settings.twist
+            else:
+                phase = phase + u * (
+                    settings.twist + lap_twirl(ring, settings, offset + layer, wall)
+                )
+    else:
+        count = float(settings_wave_count(ring, settings))
+        start = phase_offset(ring, settings)
+        if settings.stretch_mode is None:
+            phase = u * count - start * count
+        else:
+            phase = count * stretch_turns(settings, u - start)
+        if spiral:
+            phase = phase + u * weave_climb(ring, settings, layer)
+        phase = phase + layer_twist(ring, settings, layer)
+        if settings.rotate_deg != 0.0:
+            phase = phase + turned_phase(ring, settings, layer)
+    if lean and settings.wave_lean != 0.0:
+        phase = lean_phase(settings, phase)
+    return np.asarray(phase, dtype=np.float64)
+
+
+def shortest_wavelength(settings: WeaveSettings) -> float:
+    """The shortest wave one weave makes, in millimetres.
+
+    Wavelength for a weave neither leaned nor stretched.  A stretched weave's
+    waves run from Wavelength over the fastest rate down, and Lean squeezes
+    half of each wave into as little as a tenth of it (requested 2026-12-10),
+    so every check that reads how fine a wave is reads this, never the
+    average.
+    """
+
+    shortest = settings.wavelength
+    if settings.stretch_mode is not None:
+        fine = np.linspace(0.0, 1.0, 2049)
+        shortest = shortest / float(np.max(stretch_rate(settings, fine)))
+    if settings.wave_lean != 0.0:
+        shortest = shortest / (1.0 + abs(settings.wave_lean) * LEAN_REACH)
+    return shortest
+
+
+def longest_wavelength(settings: WeaveSettings) -> float:
+    """The longest wave a stretched weave makes, in millimetres (Wavelength otherwise)."""
+
+    if settings.stretch_mode is None:
+        return settings.wavelength
+    fine = np.linspace(0.0, 1.0, 2049)
+    return settings.wavelength / float(np.min(stretch_rate(settings, fine)))
+
+
+def _turned_height(wall: WallFace, along: Any, layers_across: Any, rotate_deg: float) -> FloatArray:
+    """:func:`wall_turned_height` at heights ``along`` up the wall."""
+
+    if wall.layer_mm <= 0.0:
+        raise ValueError("a turned weave needs the layer height its wall tile is laid at")
+    turn = math.radians(rotate_deg)
+    middle_across = 0.5 * wall.wall_w
+    middle_up = 0.5 * wall.wall_h
+    across = np.asarray(layers_across, dtype=np.float64) * wall.layer_mm
+    return (
+        middle_up
+        + (np.asarray(along, dtype=np.float64) - middle_up) * math.cos(turn)
+        - (across - middle_across) * math.sin(turn)
+    )
 
 
 def wall_turned_height(wall: WallFace, layers_across: Any, rotate_deg: float) -> FloatArray:
@@ -745,6 +1161,9 @@ def modulate_ring(
         raise ValueError("pattern_scale must be finite and in [0, 1]")
     weave_one, extras = printed_weaves(pattern)
     extra_scales = _extra_scales(extras, extra_pattern_scales)
+    if ring.tip_scale != 1.0:
+        pattern_scale *= ring.tip_scale
+        extra_scales = tuple(scale * ring.tip_scale for scale in extra_scales)
     if not pattern.settings.z_blend and (
         pattern.settings.fade_in_layers or pattern.settings.fade_out_layers
     ):
@@ -757,7 +1176,7 @@ def modulate_ring(
         for view, scale in zip(extras, extra_scales, strict=True)
     )
     phase = ring_phase(ring, pattern.settings, layer_coordinate=layer_coordinate, spiral=spiral)
-    wave_values = np.asarray(evaluate_curve(weave_one.wave, phase), dtype=np.float64)
+    wave_values = np.asarray(evaluate_wave(weave_one, phase), dtype=np.float64)
     # Weave 1's Wave depth and Clay along the wall as it prints: switched off,
     # its Clay along the wall is silent (:func:`printed_weaves`).  On, these
     # are the pattern's own settings.
@@ -765,7 +1184,7 @@ def modulate_ring(
     # Every ring but a wall tile's moves along its own outward normals, the
     # very array it always did.
     normals = pattern_push(ring)
-    if pattern.settings.follow_lobes == 1.0 and pattern.settings.follow_coves == 1.0:
+    if not reads_depth(pattern.settings):
         # This is intentionally the pre-W13 arithmetic expression.  Existing
         # v1 patterns must retain bit-exact geometry and G-code.
         points = ring.points + (
@@ -794,9 +1213,9 @@ def modulate_ring(
         extra_phase = ring_phase(
             ring, view.settings, layer_coordinate=layer_coordinate, spiral=spiral
         )
-        extra_values = np.asarray(evaluate_curve(view.wave, extra_phase), dtype=np.float64)
+        extra_values = np.asarray(evaluate_wave(view, extra_phase), dtype=np.float64)
         extra_amplitude_scale, extra_flow_scale = ring_curvature_scales(ring, view.settings)
-        if view.settings.follow_lobes == 1.0 and view.settings.follow_coves == 1.0:
+        if not reads_depth(view.settings):
             points += (
                 view.settings.amplitude
                 * profile_scale
@@ -819,12 +1238,36 @@ def modulate_ring(
     image_displacement = image_flow_delta = None
     if pattern.images and not ring.is_hole:
         image_displacement, image_flow_delta = image_ring_fields(ring, pattern)
+        if ring.tip_scale != 1.0:
+            image_displacement = image_displacement * ring.tip_scale
+            image_flow_delta = image_flow_delta * ring.tip_scale
         points += image_displacement[:, np.newaxis] * normals
     if ring.closed:
         # A whole wave count makes the values mathematically periodic.  Copying
         # the first coordinate removes any last-bit arithmetic drift too.
         points[-1] = points[0]
         wave_values[-1] = wave_values[0]
+    corner_points: tuple[tuple[int, float, float, float], ...] = ()
+    if weave_one.settings.wave_sharp != 0.0 or any(
+        view.settings.wave_sharp != 0.0 for view in extras
+    ):
+        # Only a sharpened weave has corners to keep; a smooth job never gets here.
+        sharpened = []
+        if weave_one.settings.wave_sharp != 0.0:
+            reach = pattern.settings.amplitude * profile_scale * pattern_scale
+            if reads_depth(pattern.settings):
+                reach = reach * amplitude_scale
+            sharpened.append((weave_one, phase, reach))
+        for view, scale, extra_phase, extra_amplitude_scale in zip(
+            extras, extra_scales, extra_phases, extra_amplitude_scales, strict=True
+        ):
+            if view.settings.wave_sharp == 0.0:
+                continue
+            reach = view.settings.amplitude * profile_scale * scale
+            if reads_depth(view.settings):
+                reach = reach * extra_amplitude_scale
+            sharpened.append((view, extra_phase, reach))
+        corner_points = sharp_corner_points(points, normals, sharpened)
     extrusion_phase = phase + pattern.settings.extrusion_phase_offset
     extrusion_multiplier = np.asarray(
         evaluate_curve(weave_one.extrusion, extrusion_phase), dtype=np.float64
@@ -910,7 +1353,111 @@ def modulate_ring(
         pattern_scale=pattern_scale,
         image_displacement=image_displacement,
         image_flow_delta=image_flow_delta,
+        corner_points=corner_points,
     )
+
+
+# A corner is laid as a point of its own only where the straight stretch
+# between two samples would miss the wave by more than this many millimetres.
+CORNER_TOLERANCE_MM = 0.01
+
+
+def sharp_corner_points(
+    points: FloatArray,
+    normals: FloatArray,
+    sharpened: Sequence[tuple[Pattern, FloatArray, Any]],
+) -> tuple[tuple[int, float, float, float], ...]:
+    """Points to lay where a sharpened weave turns a corner between two samples.
+
+    A ring is sampled at its own spacing, wherever the wave's points fall, so
+    a corner between two samples would be cut by the straight stretch joining
+    them (Sharpness, requested 2026-12-10).  At each of a sharpened weave's
+    points that falls strictly inside a stretch, the wall is placed where the
+    wave puts it: the stretch's own straight line, moved out by how far each
+    sharpened weave stands from its own straight line there.  ``sharpened``
+    holds each sharpened weave with its phase and its push at every sample
+    (Amplitude and every scale on it, a number or one per sample).  A corner
+    the stretch already meets within :data:`CORNER_TOLERANCE_MM` adds nothing.
+    Each is (the sample the stretch starts at, how far along it, x, y), in
+    order along the ring.
+    """
+
+    found: dict[tuple[int, float], None] = {}
+    for weave, phase, _reach in sharpened:
+        nodes = np.asarray([point.u for point in weave.wave], dtype=np.float64)
+        start, end = phase[:-1], phase[1:]
+        low, high = np.minimum(start, end), np.maximum(start, end)
+        curved = shapes_phase(weave.settings)
+        for node in nodes:
+            # Every copy of this point, node + a whole number, strictly inside.
+            first = np.floor(low - node) + 1.0
+            for stretch in np.flatnonzero(node + first < high):
+                at = node + first[stretch]
+                while at < high[stretch]:
+                    if at > low[stretch]:
+                        along = (at - start[stretch]) / (end[stretch] - start[stretch])
+                        if curved:
+                            along = _along_to(phase, int(stretch), float(at), float(along))
+                        found[(int(stretch), float(along))] = None
+                    at += 1.0
+    corners: list[tuple[int, float, float, float]] = []
+    for stretch, along in sorted(found):
+        offset = 0.0
+        for weave, phase, reach in sharpened:
+            if shapes_phase(weave.settings):
+                here = shaped_phase_between(phase, stretch, along)
+            else:
+                here = phase[stretch] + along * (phase[stretch + 1] - phase[stretch])
+            ends = evaluate_wave(weave, phase[stretch : stretch + 2])
+            line = ends[0] + along * (ends[1] - ends[0])
+            push = np.broadcast_to(np.asarray(reach, dtype=np.float64), (len(phase),))
+            depth = push[stretch] + along * (push[stretch + 1] - push[stretch])
+            offset += depth * (float(evaluate_wave(weave, here)) - line)
+        if abs(offset) <= CORNER_TOLERANCE_MM:
+            continue
+        normal = normals[stretch] + along * (normals[stretch + 1] - normals[stretch])
+        chord = points[stretch] + along * (points[stretch + 1] - points[stretch])
+        x, y = chord + offset * normal
+        corners.append((stretch, along, float(x), float(y)))
+    return tuple(corners)
+
+
+def shaped_phase_between(phase: FloatArray, stretch: int, along: float) -> float:
+    """A leaned or stretched phase ``along`` a stretch between two samples.
+
+    Such a phase is not straight between samples, so it is read off the
+    smooth cubic through the stretch's ends with slopes from their neighbours
+    (requested 2026-12-10).
+    """
+
+    last = len(phase) - 1
+    p0, p1 = float(phase[stretch]), float(phase[stretch + 1])
+    before = float(phase[stretch - 1]) if stretch > 0 else 2.0 * p0 - p1
+    after = float(phase[stretch + 2]) if stretch + 2 <= last else 2.0 * p1 - p0
+    m0, m1 = 0.5 * (p1 - before), 0.5 * (after - p0)
+    t = along
+    t2, t3 = t * t, t * t * t
+    return (
+        (2.0 * t3 - 3.0 * t2 + 1.0) * p0
+        + (t3 - 2.0 * t2 + t) * m0
+        + (-2.0 * t3 + 3.0 * t2) * p1
+        + (t3 - t2) * m1
+    )
+
+
+def _along_to(phase: FloatArray, stretch: int, target: float, guess: float) -> float:
+    """How far along a stretch a leaned or stretched phase reaches ``target``."""
+
+    along = guess
+    p0, p1 = float(phase[stretch]), float(phase[stretch + 1])
+    for _ in range(12):
+        here = shaped_phase_between(phase, stretch, along)
+        step = 1e-7
+        slope = (shaped_phase_between(phase, stretch, min(1.0, along + step)) - here) / step
+        if slope == 0.0:
+            slope = p1 - p0
+        along = min(1.0, max(0.0, along - (here - target) / slope))
+    return along
 
 
 def _clay_pushed_by(
@@ -1107,10 +1654,113 @@ def pattern_layer_is_active(
         return False
     if layer_index >= max(settings.layer_skip_start, layer_count - settings.layer_skip_end):
         return False
+    if not settings.layer_skip_off:
+        return True
     middle_index = layer_index - settings.layer_skip_start
     return (
         middle_index % (settings.layer_skip_on + settings.layer_skip_off) < settings.layer_skip_on
     )
+
+
+def reads_depth(settings: WeaveSettings) -> bool:
+    """Whether a weave's depth changes along its ring: Wave depth on curves or Swell.
+
+    False keeps a layered ring on today's own arithmetic, which never reads
+    the depth field (requested 2026-12-10 for Swell).
+    """
+
+    return (
+        settings.follow_lobes != 1.0
+        or settings.follow_coves != 1.0
+        or settings.swell_mode is not None
+    )
+
+
+def swell_factor(settings: WeaveSettings, t: Any) -> FloatArray:
+    """How much of Amplitude a swelled weave lays at ``t`` along its run, 0 to 1.
+
+    Swell (requested 2026-12-10), amount ``a`` (its size): Linear ``1 - a t``,
+    Logarithmic ``1 - a ln(1 + 9t) / ln 10``, most of the change early,
+    Cyclic ``1 - a (1 - cos 2 pi R t) / 2``.  A negative amount runs the
+    other way, reading ``1 - t`` for ``t``.  Never above 1, so every limit
+    worked out at full Amplitude still holds.
+    """
+
+    t = np.clip(np.asarray(t, dtype=np.float64), 0.0, 1.0)
+    amount = settings.swell_amount
+    if amount < 0.0:
+        t = 1.0 - t
+    size = abs(amount)
+    if settings.swell_mode == "linear":
+        return 1.0 - size * t
+    if settings.swell_mode == "log":
+        return 1.0 - size * np.log1p(9.0 * t) / math.log(10.0)
+    if settings.swell_mode == "cyclic":
+        repeats = float(settings.swell_repeats)
+        return 1.0 - size * (1.0 - np.cos(2.0 * math.pi * repeats * t)) / 2.0
+    raise ValueError("this weave does not swell")
+
+
+# The house refusal for a Swell that would step at a closed layer's seam.
+SWELL_SEAM_REFUSAL = (
+    "Round a closed layer only Cyclic closes at the seam, so this Swell would step "
+    "the wall in or out there on every layer. Choose Cyclic for Swell, or run it up "
+    "the layers."
+)
+
+
+def swell_round_scale(ring: Ring, settings: WeaveSettings, u: Any) -> FloatArray:
+    """A weave's Swell round the layer at ``u`` of the way round ``ring``.
+
+    ``t`` is the place along the layer Stretch reads (from where a held
+    weave's count starts, Ring.hold_u_offset), plain, never stretched; up a
+    wall tile it is the height up the whole wall, or up the pattern cell for
+    a weave laid the same on every tile.  Round a closed layer only Cyclic,
+    which comes back to where it began, closes at the seam: Linear and
+    Logarithmic there are refused (requested 2026-12-10).
+    """
+
+    u = np.asarray(u, dtype=np.float64)
+    wall = term_wall(ring.wall, settings.wall_cell)
+    if wall is not None:
+        along = wall.along_mm if u is ring.u else np.interp(u, ring.u, wall.along_mm)
+        return swell_factor(settings, np.asarray(along, dtype=np.float64) / wall.wall_h)
+    if ring.closed and settings.swell_mode != "cyclic":
+        raise ValueError(SWELL_SEAM_REFUSAL)
+    if not ring.closed:
+        return swell_factor(settings, u)
+    t = (u - phase_offset(ring, settings)) % 1.0
+    if u is ring.u and len(t):
+        # The seam's closing sample reads the place it closes on, so the
+        # ring meets itself to the last digit.
+        t = t.copy()
+        t[-1] = t[0]
+    return swell_factor(settings, t)
+
+
+def swell_layer_scale(ring: Ring, settings: WeaveSettings, position: Any) -> Any:
+    """A weave's Swell up the layers at ``position`` layers up ``ring``'s form, or 1.0.
+
+    ``t`` is the place in the whole form, not in the layers chosen to print
+    (Ring.source_layer_start and source_layer_total), read at the fraction
+    of a layer where Vase mode's spiral is; on a Tessellations wall it runs
+    across the whole wall, or across the pattern cell for a weave laid the
+    same on every tile (WallFace.wall_layer).  It multiplies with Skip layers
+    and the fades wherever they are read (requested 2026-12-10).
+    """
+
+    if settings.swell_mode is None or settings.swell_axis != "up":
+        return 1.0
+    wall = term_wall(ring.wall, settings.wall_cell)
+    counted = None if wall is None or settings.z_blend else wall.wall_layer()
+    if counted is not None:
+        index, count = counted
+        t = (index + 0.5) / max(1, count)
+    else:
+        total = ring.source_layer_total or ring.layer_count or 1
+        t = (ring.source_layer_start + np.asarray(position, dtype=np.float64)) / total
+    factor = swell_factor(settings, t)
+    return float(factor) if np.ndim(factor) == 0 else factor
 
 
 def effect_fade_scale(settings: WeaveSettings, position: Any, layer_count: int) -> Any:
@@ -1126,10 +1776,14 @@ def effect_fade_scale(settings: WeaveSettings, position: Any, layer_count: int) 
     count = max(1, layer_count)
     if settings.layer_skip_enabled:
         start = float(settings.layer_skip_start)
-        period = settings.layer_skip_on + settings.layer_skip_off
-        block = np.floor(np.maximum(0.0, p - start) / period)
-        starts = start + block * period
-        ends = np.minimum(starts + settings.layer_skip_on, count - settings.layer_skip_end)
+        if settings.layer_skip_off:
+            period = settings.layer_skip_on + settings.layer_skip_off
+            block = np.floor(np.maximum(0.0, p - start) / period)
+            starts = start + block * period
+            ends = np.minimum(starts + settings.layer_skip_on, count - settings.layer_skip_end)
+        else:
+            # Without a gap there is only one band. Never restart its fades.
+            starts, ends = start, float(count - settings.layer_skip_end)
     else:
         starts, ends = 0.0, float(count)
     scale = np.ones_like(p)
@@ -1328,6 +1982,38 @@ def profile_blend_progress(
 
 
 def ring_curvature_scales(
+    ring: Ring,
+    settings: WeaveSettings,
+    *,
+    up: bool = True,
+) -> tuple[FloatArray, FloatArray]:
+    """Return amplitude and flow multipliers from one shared curvature field.
+
+    A swelled weave (requested 2026-12-10) has its depth swelled here too,
+    round the layer as each sample's place along it gives (:func:`swell_round_scale`),
+    or up the layers as this layer's place in the whole form gives
+    (:func:`swell_layer_scale`), so it goes wherever Wave depth on curves
+    goes; its clay is never swelled.  Every other weave's are
+    :func:`_form_curvature_scales`, unchanged.  ``up=False`` leaves out a
+    Swell up the layers, for Vase mode, which reads it where its spiral is.
+    """
+
+    scales = _form_curvature_scales(ring, settings)
+    if settings.swell_mode is None or (not up and settings.swell_axis == "up"):
+        return scales
+    depth, flow = scales
+    if settings.swell_axis == "round":
+        swell = swell_round_scale(ring, settings, ring.u)
+    else:
+        # Up the layers: this layer's own place, at its middle, as Skip
+        # layers and the fades read a layer; Vase mode's laps blend from one
+        # layer's to the next as they climb.
+        swell = swell_layer_scale(ring, settings, ring.provenance.layer_index + 0.5)
+    swelled = _readonly_vector(np.asarray(depth, dtype=np.float64) * swell, label="curvature_scale")
+    return swelled, flow
+
+
+def _form_curvature_scales(
     ring: Ring,
     settings: WeaveSettings,
 ) -> tuple[FloatArray, FloatArray]:
@@ -1574,6 +2260,69 @@ def preset_pattern(name: str, *, seed: int | None = None) -> Pattern:
                 (0.80, -1.0),
             )
         )
+    elif normalized == "square":
+        # Flat tops and flat bottoms with steep sides.
+        wave = _points(((0.0, 0.0), (0.04, 1.0), (0.46, 1.0), (0.54, -1.0), (0.96, -1.0)))
+    elif normalized == "scallop":
+        # Round bumps outward meeting in a crease at 0: many points along each
+        # bump, one at the crease.  Invert wave turns it into flutes.
+        wave = _points(
+            (
+                (0.0, -1.0),
+                (0.0625, -0.6098),
+                (0.125, -0.2346),
+                (0.1875, 0.1111),
+                (0.25, 0.4142),
+                (0.3125, 0.6629),
+                (0.375, 0.8478),
+                (0.4375, 0.9616),
+                (0.5, 1.0),
+                (0.5625, 0.9616),
+                (0.625, 0.8478),
+                (0.6875, 0.6629),
+                (0.75, 0.4142),
+                (0.8125, 0.1111),
+                (0.875, -0.2346),
+                (0.9375, -0.6098),
+            )
+        )
+    elif normalized == "steps":
+        # Three flat levels, up and back down, the top one centred where a
+        # sine crests.
+        wave = _points(
+            (
+                (0.05, 0.0),
+                (0.08, 1.0),
+                (0.42, 1.0),
+                (0.45, 0.0),
+                (0.55, 0.0),
+                (0.58, -1.0),
+                (0.92, -1.0),
+                (0.95, 0.0),
+            )
+        )
+    elif normalized == "double":
+        # A tall crest, then a short one.
+        wave = _points(
+            (
+                (0.0, -1.0),
+                (0.0625, -0.7071),
+                (0.125, 0.0),
+                (0.1875, 0.7071),
+                (0.25, 1.0),
+                (0.3125, 0.7071),
+                (0.375, 0.0),
+                (0.4375, -0.7071),
+                (0.5, -1.0),
+                (0.5625, -0.8243),
+                (0.625, -0.4),
+                (0.6875, 0.0243),
+                (0.75, 0.2),
+                (0.8125, 0.0243),
+                (0.875, -0.4),
+                (0.9375, -0.8243),
+            )
+        )
     else:
         resolved_seed = 0 if seed is None else _valid_seed(seed)
         wave = tuple(
@@ -1581,6 +2330,12 @@ def preset_pattern(name: str, *, seed: int | None = None) -> Pattern:
         )
         seed = resolved_seed
 
+    sharp = _PRESET_SHARPNESS.get(normalized)
+    if sharp is not None:
+        # The Sharpness the shape was drawn for (requested 2026-12-10).
+        return Pattern(
+            wave=wave, name=normalized, seed=seed, settings=WeaveSettings(wave_sharp=sharp)
+        )
     return Pattern(wave=wave, name=normalized, seed=seed)
 
 
@@ -1617,12 +2372,13 @@ def extrusion_preset(name: str, *, base: Pattern | None = None, weave: int = 0) 
     if not 0 <= weave <= len(source.extra_weaves):
         raise ValueError(f"this pattern has no weave {weave + 1}")
     wave = source.wave if weave == 0 else source.extra_weaves[weave - 1].wave
+    sharp = source.settings.wave_sharp if weave == 0 else source.extra_weaves[weave - 1].wave_sharp
     normalized = name.strip().lower().replace("_", "-").replace(" ", "-")
     if normalized == "flat":
         extrusion = _points(((0.0, 1.0), (0.5, 1.0)))
     elif normalized in ("ridge-boost", "trough-boost"):
         lowest = normalized == "trough-boost"
-        shift = (_wave_crest_phase(wave, lowest=lowest) - 0.25) % 1.0
+        shift = (_wave_crest_phase(wave, lowest=lowest, sharp=sharp) - 0.25) % 1.0
         extrusion = _points(
             tuple(
                 sorted(
@@ -1747,6 +2503,10 @@ def pattern_to_json(pattern: Pattern) -> str:
     # saved before it existed keeps its bytes; a turned weave writes its turn.
     if pattern.settings.rotate_deg != 0.0:
         payload["settings"]["rotate_deg"] = float(pattern.settings.rotate_deg)
+    # Sharpness likewise: smooth is the frozen default and writes nothing.
+    if pattern.settings.wave_sharp != 0.0:
+        payload["settings"]["wave_sharp"] = float(pattern.settings.wave_sharp)
+    payload["settings"].update(_phase_shaping_payload(pattern.settings))
     if pattern.wavelength_follows_nozzle is not None:
         payload["settings"]["wavelength_follows_nozzle"] = pattern.wavelength_follows_nozzle
     # One weave writes no key at all, so its file is the one 0.8.3 wrote.
@@ -2001,6 +2761,12 @@ def pattern_from_json(text: str) -> Pattern:
             if "rotate_deg" not in settings_payload
             else _strict_number(settings_payload["rotate_deg"], "settings.rotate_deg")
         ),
+        wave_sharp=(
+            0.0
+            if "wave_sharp" not in settings_payload
+            else _strict_number(settings_payload["wave_sharp"], "settings.wave_sharp")
+        ),
+        **_phase_shaping_from(settings_payload, "settings"),
         fade_in_layers=_strict_int(settings_payload.get("fade_in_layers", 0), "fade_in_layers"),
         fade_out_layers=_strict_int(settings_payload.get("fade_out_layers", 0), "fade_out_layers"),
     )
@@ -2060,7 +2826,20 @@ def load_pattern(value: Pattern | str | Path) -> Pattern:
 
 
 @lru_cache(maxsize=128)
-def _curve(points: tuple[CurvePoint, ...]) -> _PeriodicCurve:
+def _curve(points: tuple[CurvePoint, ...], sharp: float = 0.0) -> _PeriodicCurve:
+    """The periodic cubic through ``points``, ``sharp`` of the way to straight lines.
+
+    Each piece is a cubic set by the height and slope at its two ends.  A
+    straight line between two points is the same piece with both end slopes
+    equal to the line's own, so Sharpness (requested 2026-12-10) builds each
+    piece with its end slopes ``(1 - sharp)`` of the smooth curve's and
+    ``sharp`` of its own line's: exactly that blend of the two curves, and
+    still a cubic, so every exact average taken of it still holds.  A point
+    then has one slope arriving and another leaving, which is the corner.
+    The blend stays inside the region where a piece never passes its two
+    ends, so the curve still never overshoots its points.  At 0 it is today's
+    curve, built by today's own arithmetic.
+    """
     if len(points) < 2:
         raise ValueError("a periodic curve needs at least two control points")
     nodes = tuple(point.u for point in points)
@@ -2092,6 +2871,11 @@ def _curve(points: tuple[CurvePoint, ...]) -> _PeriodicCurve:
         h = widths[index]
         m0 = derivatives[index]
         m1 = derivatives[(index + 1) % count]
+        if sharp != 0.0:
+            # Toward this piece's own straight line; skipped at 0, so a smooth
+            # wave keeps today's bits exactly.
+            m0 = (1.0 - sharp) * m0 + sharp * slopes[index]
+            m1 = (1.0 - sharp) * m1 + sharp * slopes[index]
         segments.append(
             _Segment(
                 x0=nodes[index],
@@ -2139,15 +2923,18 @@ def _points(values: tuple[tuple[float, float], ...]) -> tuple[CurvePoint, ...]:
     return tuple(CurvePoint(u, value) for u, value in values)
 
 
-def _wave_crest_phase(wave: tuple[CurvePoint, ...], *, lowest: bool = False) -> float:
+def _wave_crest_phase(
+    wave: tuple[CurvePoint, ...], *, lowest: bool = False, sharp: float = 0.0
+) -> float:
     """Cycle position of the wave's outward crest; 0.25 for a flat wave.
 
     ``lowest=True`` finds the trough (argmin) instead of the crest
     (argmax) — the trough-boost variant.  A flat wave then returns 0.75
-    (0.25 + 0.5), trough-boost's legacy placement.
+    (0.25 + 0.5), trough-boost's legacy placement.  ``sharp`` is the weave's
+    Sharpness, so the crest is found on the wave as it prints.
     """
     u = np.linspace(0.0, 1.0, 2048, endpoint=False)
-    values = np.asarray(evaluate_curve(wave, u), dtype=np.float64)
+    values = np.asarray(evaluate_curve(wave, u, sharp=sharp), dtype=np.float64)
     if float(values.max() - values.min()) <= 1e-9:
         return 0.75 if lowest else 0.25
     index = int(np.argmin(values)) if lowest else int(np.argmax(values))
@@ -2208,6 +2995,9 @@ def _extra_weave_payload(extra: ExtraWeave) -> dict[str, Any]:
         settings["hold_wave_count"] = True
     if extra.rotate_deg != 0.0:
         settings["rotate_deg"] = float(extra.rotate_deg)
+    if extra.wave_sharp != 0.0:
+        settings["wave_sharp"] = float(extra.wave_sharp)
+    settings.update(_phase_shaping_payload(extra))
     for key in ("fade_in_layers", "fade_out_layers"):
         if getattr(extra, key):
             settings[key] = getattr(extra, key)
@@ -2310,9 +3100,80 @@ def _extra_weave_from_payload(value: Any, label: str) -> ExtraWeave:
             else _strict_bool(settings["hold_wave_count"], f"{settings_label}.hold_wave_count")
         ),
         rotate_deg=0.0 if "rotate_deg" not in settings else number("rotate_deg"),
+        wave_sharp=0.0 if "wave_sharp" not in settings else number("wave_sharp"),
+        **_phase_shaping_from(settings, settings_label),
         name=name,
         seed=seed,
     )
+
+
+def _phase_shaping_payload(settings: Any) -> dict[str, Any]:
+    """One weave's Lean and Stretch as its JSON holds them: only what is set.
+
+    Lean is written when it is not 0; Stretch's three keys together, when it
+    is on, and none of them when it is off (requested 2026-12-10).
+    """
+
+    payload: dict[str, Any] = {}
+    if settings.wave_lean != 0.0:
+        payload["wave_lean"] = float(settings.wave_lean)
+    if settings.stretch_mode is not None:
+        payload["stretch_mode"] = settings.stretch_mode
+        payload["stretch_ratio"] = float(settings.stretch_ratio)
+        payload["stretch_repeats"] = int(settings.stretch_repeats)
+    if settings.swell_mode is not None:
+        payload["swell_mode"] = settings.swell_mode
+        payload["swell_axis"] = settings.swell_axis
+        payload["swell_amount"] = float(settings.swell_amount)
+        payload["swell_repeats"] = int(settings.swell_repeats)
+    if settings.twirl_mode is not None:
+        payload["twirl_mode"] = settings.twirl_mode
+        payload["twirl_amount"] = float(settings.twirl_amount)
+        payload["twirl_repeats"] = int(settings.twirl_repeats)
+    return payload
+
+
+def _phase_shaping_from(settings: dict[str, Any], label: str) -> dict[str, Any]:
+    """One weave's Lean and Stretch read back; Stretch is all three keys or none."""
+
+    found: dict[str, Any] = {}
+    if "wave_lean" in settings:
+        found["wave_lean"] = _strict_number(settings["wave_lean"], f"{label}.wave_lean")
+    present = [key for key in _STRETCH_KEYS if key in settings]
+    if present and len(present) != len(_STRETCH_KEYS):
+        missing = ", ".join(key for key in _STRETCH_KEYS if key not in settings)
+        raise ValueError(f"{label} sets Stretch without {missing}")
+    if present:
+        mode = settings["stretch_mode"]
+        if not isinstance(mode, str):
+            raise ValueError(f"{label}.stretch_mode must be a string")
+        found["stretch_mode"] = mode
+        found["stretch_ratio"] = _strict_number(settings["stretch_ratio"], f"{label}.stretch_ratio")
+        found["stretch_repeats"] = _strict_int(
+            settings["stretch_repeats"], f"{label}.stretch_repeats"
+        )
+    present = [key for key in _SWELL_KEYS if key in settings]
+    if present and len(present) != len(_SWELL_KEYS):
+        missing = ", ".join(key for key in _SWELL_KEYS if key not in settings)
+        raise ValueError(f"{label} sets Swell without {missing}")
+    if present:
+        for key in ("swell_mode", "swell_axis"):
+            if not isinstance(settings[key], str):
+                raise ValueError(f"{label}.{key} must be a string")
+            found[key] = settings[key]
+        found["swell_amount"] = _strict_number(settings["swell_amount"], f"{label}.swell_amount")
+        found["swell_repeats"] = _strict_int(settings["swell_repeats"], f"{label}.swell_repeats")
+    present = [key for key in _TWIRL_KEYS if key in settings]
+    if present and len(present) != len(_TWIRL_KEYS):
+        missing = ", ".join(key for key in _TWIRL_KEYS if key not in settings)
+        raise ValueError(f"{label} sets Twirl without {missing}")
+    if present:
+        if not isinstance(settings["twirl_mode"], str):
+            raise ValueError(f"{label}.twirl_mode must be a string")
+        found["twirl_mode"] = settings["twirl_mode"]
+        found["twirl_amount"] = _strict_number(settings["twirl_amount"], f"{label}.twirl_amount")
+        found["twirl_repeats"] = _strict_int(settings["twirl_repeats"], f"{label}.twirl_repeats")
+    return found
 
 
 def _curve_from_payload(value: Any, label: str) -> tuple[CurvePoint, ...]:
@@ -2412,6 +3273,7 @@ __all__ = [
     "average_curve",
     "average_curve_spans",
     "evaluate_curve",
+    "evaluate_wave",
     "extrusion_preset",
     "has_clay_track",
     "has_wall_clay",
@@ -2434,6 +3296,7 @@ __all__ = [
     "ring_wave_count",
     "settings_wave_count",
     "shapes_clay",
+    "sharp_corner_points",
     "spiral_stand_ins",
     "turned_phase",
     "turned_wave_count",

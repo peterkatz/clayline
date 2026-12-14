@@ -429,7 +429,10 @@ def test_texture_catalog_backend_and_frontend_keep_provenance_and_pattern_scope(
     assert "applyCanonicalPattern(row.pattern.canonical_json, row.pattern)" in script
     assert "setActiveTexture(row.slug, JSON.parse(row.pattern.canonical_json))" in script
     assert "if (S.exactPattern || (S.texturePreset && S.texturePattern))" in script
-    assert "JSON.parse(JSON.stringify(S.exactPattern || S.texturePattern))" in script
+    # The saved wave keeps its precision. Images come from the current
+    # editor, so removing one cannot bring back a stale catalogue image.
+    assert "cloneJson({ ...(S.exactPattern || S.texturePattern), images: undefined })" in script
+    assert "if (includeImages && S.images.length) pattern.images = cloneJson(S.images)" in script
     assert "pattern.settings.wavelength_follows_nozzle = S.wavelengthFollows" in script
     assert 'S.extrusionPreset = extrusionIsFlat() ? "flat" : "custom";' in script
     assert "button.title = `${row.description} ${row.provenance}" in script

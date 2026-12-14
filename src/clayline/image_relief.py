@@ -152,7 +152,7 @@ class ImageEffect:
             value = getattr(self, key)
             if isinstance(value, bool) or not isinstance(value, int):
                 raise ValueError(f"Image {key} must be an integer")
-            minimum = 1 if key in {"repeats", "layer_skip_on", "layer_skip_off"} else 0
+            minimum = 1 if key in {"repeats", "layer_skip_on"} else 0
             if value < minimum:
                 raise ValueError(f"Image {key} must be at least {minimum}")
         if self.repeats > 4096:
