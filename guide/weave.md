@@ -55,6 +55,8 @@ Slicing divides the model into horizontal rings. The nozzle follows each ring to
 <figcaption>Shift it half a wave each layer for a weave.</figcaption>
 </figure>
 
+</div>
+
 After slicing, changes to a weave or image update the print path automatically.
 
 ## Using the controls
