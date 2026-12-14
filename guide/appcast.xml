@@ -6,6 +6,36 @@
     <description>New versions of Clayline.</description>
     <language>en</language>
     <item>
+      <title>Clayline 0.28.0</title>
+      <link>https://github.com/peterkatz/clayline/releases/tag/v0.28.0</link>
+      <sparkle:version>92</sparkle:version>
+      <sparkle:shortVersionString>0.28.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0.0</sparkle:minimumSystemVersion>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+      <sparkle:fullReleaseNotesLink>https://peterkatz.github.io/clayline/whats-new/</sparkle:fullReleaseNotesLink>
+      <pubDate>Mon, 14 Dec 2026 12:00:00 +0000</pubDate>
+      <description sparkle:format="markdown">## 0.28.0
+
+### Close the gap above the base
+
+In **Vase mode**, Clayline now finishes a level loop before the spiral climbs. Flow increases gradually over the first rising turn. With zero bottom layers, the centre stays open. Clayline checks the loop before export and also eases deep weaves around tight bends.
+
+If you saved G-code for a vase with a gap above the base, reopen the project and **export fresh G-code**. Files you already saved keep the old path.
+
+### Turn the whole weave
+
+Try **Sway** in **Edit Weaves…**, choose **Unwrapped** and set **Rotate pattern** to **90°**. The bends turn with the ridges. On a tiled wall, **Across wall** turns the design about the centre of the wall. Older designs keep their original rotation until you change the angle.
+
+**Spacing** now reaches across the wall or around the widest part of a vessel. On a wall, **Keep ridge angle** lets you spread diagonal ridges apart without changing their slant.
+
+### See the latest shape and wall
+
+- **Edit Images…** and **Edit Weaves…** slice the current shape automatically when needed. **Shade by flow** keeps the usual clay finish when flow is even.
+- Change the tile layout under **Tiles**. On walls with **Smooth** sizing, the preview updates as you edit the surface. **Along the wall** lines up skips and fades across angled tiles.
+- In **Wall details**, see which tiles fit a level cleat and which need separate support. If a smaller rail would fit more tiles, you can compare the counts before changing hardware.</description>
+      <enclosure url="https://github.com/peterkatz/clayline/releases/download/v0.28.0/Clayline-0.28.0.zip" length="215618755" type="application/octet-stream" sparkle:edSignature="YGhrrEd6AqJ1wPIBbvHVveaoJWjpHKBEo2jrmWiTsg4wAwZS6h3UtXQ6NNUwsRsY3HIrNlGj79Qq8PvYA1vrCw==" />
+    </item>
+    <item>
       <title>Clayline 0.27.2</title>
       <link>https://github.com/peterkatz/clayline/releases/tag/v0.27.2</link>
       <sparkle:version>91</sparkle:version>
