@@ -177,6 +177,32 @@ def test_flow_modulates_the_clay_finish_until_manually_disabled() -> None:
     )
 
 
+def test_flow_key_path_and_both_clay_shaders_share_a_high_contrast_scale() -> None:
+    _run(
+        EDITOR
+        + r"""
+        vm.runInContext(fs.readFileSync(STATIC + "/clay-finish.js", "utf8"), s.ctx);
+        const clay = s.ctx.claylineFinish;
+        const range = {min: 0.35, max: 6.63};
+        const rgb = t => clay.flowColorRgb(range.min + t * (range.max - range.min), range);
+        const brightness = ([r, g, b]) => .2126*r + .7152*g + .0722*b;
+        const levels = Array.from({length: 256}, (_, i) => brightness(rgb(i / 255)));
+        assert.ok(levels.every((value, i) => !i || value > levels[i - 1]));
+        assert.ok(levels[255] - levels[0] > .75, "dark to light across the cone");
+        for (const instanced of [false, true]) {
+          const uniforms = clay.coilMaterial(instanced).uniforms;
+          assert.equal(uniforms.showFlow.value, false);
+          for (const [i, key] of ["flowLow", "flowMid", "flowHigh"].entries()) {
+            const stop = uniforms[key].value.toArray();
+            assert.ok(clay.flowGradient.includes("rgb(" + stop.join(",") + ")"));
+            near(stop, rgb(i / 2).map(v => v * 255), 1, key);
+          }
+        }
+        """
+        + END
+    )
+
+
 def test_first_slice_uses_coil_dimensions_and_does_not_cross_between_islands() -> None:
     _run(
         EDITOR

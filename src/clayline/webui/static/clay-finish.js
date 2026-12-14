@@ -5,10 +5,13 @@
 (() => {
 
   const finish = `
-  vec3 stoneware(float l) {
+  float grainNoise() {
     float grain = fract(52.982 * fract(dot(gl_FragCoord.xy, vec2(.06711,.005838))));
+    return (grain-.5)*8.;
+  }
+  vec3 stoneware(float l) {
     vec3 clay = vec3(65.,29.,18.) + vec3(170.,141.,109.) * l + vec3(0.,19.,25.) * l*l;
-    return (min(clay, vec3(253.,244.,233.)) + (grain-.5)*8.) / 255.;
+    return (min(clay, vec3(253.,244.,233.)) + grainNoise()) / 255.;
   }
   float clayLight(vec3 direction, float roll, float ratio, float facing) {
     vec3 n = normalize(direction);
@@ -34,12 +37,26 @@
       varying float isSupport;
     #endif`;
 
-  // Same scale for the studio's rings and the main preview's individual
-  // deposits. The midpoint keeps the original lit clay exactly.
+  // One scale for the editor rings, the inspection path and both legends.
+  const flowStops = [[43, 16, 28], [232, 104, 44], [255, 244, 196]];
+  const flowGradient = "linear-gradient(to right, " +
+    flowStops.map((rgb) => "rgb(" + rgb.join(",") + ")").join(", ") + ")";
+
   function flowTone(amount, range) {
     if (!range || !(range.max > range.min)) return 128;
     const value = ((amount ?? 1) - range.min) / (range.max - range.min);
     return Math.round(255 * Math.max(0, Math.min(1, value)));
+  }
+
+  // The path can have millions of moves. Reuse the shader's 256 tones
+  // instead of allocating a new RGB triple for every deposit.
+  const flowPalette = Array.from({ length: 256 }, (_, tone) => {
+    const t = tone / 255 * 2;
+    const i = t < 1 ? 0 : 1;
+    return flowStops[i].map((v, k) => (v + (flowStops[i + 1][k] - v) * (t - i)) / 255);
+  });
+  function flowColorRgb(amount, range) {
+    return flowPalette[flowTone(amount, range)];
   }
 
   // Bodies are in millimetres and Z-up. Use a second pair of vertex
@@ -55,6 +72,9 @@
         openWork: { value: false },
         colorSupports: { value: false },
         showFlow: { value: false },
+        flowLow: { value: new THREE.Vector3(...flowStops[0]) },
+        flowMid: { value: new THREE.Vector3(...flowStops[1]) },
+        flowHigh: { value: new THREE.Vector3(...flowStops[2]) },
       },
       defines: instanced ? { PATH_COIL: 1 } : {},
       vertexShader:
@@ -95,13 +115,18 @@
         `
         uniform bool colorSupports;
         uniform bool showFlow;
+        uniform vec3 flowLow, flowMid, flowHigh;
         void main() {
           float l = clayLight(viewNormal,roll,ratio,facing);
+          vec3 color;
           if (showFlow) {
-            float bias = 2. * flow - 1.;
-            l = mix(l, bias < 0. ? .0 : 1.12, abs(bias)*.48);
-          }
-          vec3 color = stoneware(l);
+            // Flow sets the color. Limit the influence of the lamp so a
+            // low-flow ridge stays dark even when it faces the light.
+            vec3 base = flow < .5 ? mix(flowLow, flowMid, 2.*flow)
+                                  : mix(flowMid, flowHigh, 2.*flow - 1.);
+            float relief = 38.*(clamp(l, 0., 1.) - .55) + 9.*roll - 14.*pow(abs(roll), 4.);
+            color = (base + relief + grainNoise()) / 255.;
+          } else color = stoneware(l);
           #ifdef PATH_COIL
             if (colorSupports && isSupport > .5) {
               color = vec3(.184,.435,.561) * (.4 + lightClay(viewNormal,roll,ratio,facing).r);
@@ -318,5 +343,7 @@
     return new THREE.CanvasTexture(result);
   }
 
-  window.claylineFinish = Object.freeze({ coat, coilMaterial, deposits, flowTone, wallShadow });
+  window.claylineFinish = Object.freeze({
+    coat, coilMaterial, deposits, flowTone, flowColorRgb, flowGradient, wallShadow,
+  });
 })();

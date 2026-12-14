@@ -138,14 +138,19 @@
         <div class="sm-controls">${["count", "depth", "roundness", "twist"].map(slider).join("")}</div>
         <div class="sm-section"><h2>Size</h2>
           <div class="sm-controls">${slider("height")}${slider("diameter")}</div>
-          <p>Diameter is the size of the circle that fits around the widest part.</p>
+          <p>Diameter measures the circle around the widest part.</p>
         </div>
+        <label class="switch-row sm-floor">
+          <span><strong>Add a bottom</strong><small id="smBottomHint"></small></span>
+          <input type="checkbox" role="switch" id="smBottom" aria-label="Add a bottom" aria-describedby="smBottomHint">
+        </label>
       </aside>
       <section class="sm-stage" aria-label="Vessel preview">
         <div class="sm-tabs" role="group" aria-label="View">
           <button data-view="perspective" aria-pressed="true">3D</button>
           <button data-view="front" aria-pressed="false">Front</button>
           <button data-view="top" aria-pressed="false">Top</button>
+          <button data-view="bottom" aria-pressed="false">Bottom</button>
         </div>
         <div class="sm-model"><canvas tabindex="0" aria-label="Drag or use the arrow keys to turn the vessel. Double-click to reset."></canvas></div>
         <div class="sm-caption"><strong></strong><p class="sm-note">Drag to turn · Double-click to reset the view</p></div>
@@ -172,7 +177,7 @@
     </div>`;
   }
 
-  let dialog, preview, history, observer, session, spec, selected, drag;
+  let dialog, preview, history, observer, session, spec, bottom, selected, drag;
   const $ = (selector) => dialog.querySelector(selector);
   const all = (selector) => dialog.querySelectorAll(selector);
   const isOpen = () => Boolean(dialog?.open);
@@ -181,9 +186,9 @@
     $("[role=alert]").textContent = message;
     $("[role=alert]").hidden = !message;
   };
-  function request(file, placement, apply) {
+  function request(file, placement, apply, floor) {
     if (isOpen() || waiting || file !== observed || (file && !recipe)) return;
-    session = { source: file, placement, apply, original: recipe };
+    session = { source: file, placement, apply, original: recipe, floor };
     if (bridge) bridge.postMessage("shapemaker");
     else present();
   }
@@ -191,6 +196,7 @@
   function present() {
     if (!session || session.source !== observed || waiting || isOpen()) return false;
     spec = copy(session.original || cylinder);
+    bottom = session.floor.on;
     selected = Math.floor(spec.points.length / 2);
     dialog = document.createElement("dialog");
     dialog.id = "shapeMaker";
@@ -205,7 +211,7 @@
         action("redo").disabled = !canRedo;
       },
     });
-    history.seed(spec);
+    history.seed({ spec, bottom });
     const p = session.placement;
     if (session.source) {
       $(".sm-note").textContent = p.fit_height
@@ -237,12 +243,14 @@
       $('[aria-invalid="true"]').focus();
       return;
     }
-    if (same(session.original, spec)) return close();
+    const reshaped = !same(session.original, spec);
+    if (!reshaped && bottom === session.floor.on) return close();
     const name = `${outlineName(spec)}-${pointed(spec) ? "Closed-Cone" : profileName(spec) || "Vessel"}.obj`;
     try {
-      const file = new File([geometry.obj(spec)], name, { type: "model/obj" });
-      recipes.set(file, Promise.resolve(copy(spec)));
-      if (!session.apply(file)) {
+      // The floor is a slicing setting. The OBJ remains a closed volume.
+      const file = reshaped ? new File([geometry.obj(spec)], name, { type: "model/obj" }) : session.source;
+      if (reshaped) recipes.set(file, Promise.resolve(copy(spec)));
+      if (!session.apply(file, bottom)) {
         alert("The model changed while Shape Maker was open. Cancel to return to Mesh Mode.");
         return;
       }
@@ -258,7 +266,7 @@
     clearInvalid();
     const next = history[direction]();
     if (next) {
-      spec = next;
+      ({ spec, bottom } = next);
       selected = Math.min(selected, spec.points.length - 1);
     }
     render();
@@ -266,7 +274,7 @@
   }
 
   function commit() {
-    history.push(spec);
+    history.push({ spec, bottom });
     render();
   }
   function setButtons(group, key) {
@@ -277,6 +285,12 @@
     const polygon = footprint === "polygon", star = footprint === "star", flower = footprint === "flower";
     setButtons("outline", outlineName(spec));
     setButtons("profile", profileName(spec));
+    const { count, reason } = session.floor;
+    $("#smBottom").checked = bottom;
+    $("#smBottom").disabled = Boolean(reason);
+    $(".sm-floor").title = reason || "Change the layer count under Inside and floor in Mesh Mode.";
+    $("#smBottomHint").textContent = reason || (bottom
+      ? `${count} ${count === 1 ? "layer" : "layers"}` : "Open base");
     const cone = spec.coneRim !== undefined;
     $(".sm-cone").hidden = !cone;
     setButtons("top", pointed(spec) ? "closed" : "open");
@@ -293,7 +307,7 @@
     $(".sm-caption strong").textContent = `${mm(height)} ${units.label()} tall · Ø ${mm(diameter)} ${units.label()}`;
     drawProfile();
     showValues();
-    preview.update(spec);
+    preview.update(spec, bottom);
   }
 
   // Keep the other handles at their physical widths, even when the widest
@@ -597,6 +611,10 @@
     });
     dialog.addEventListener("change", (e) => {
       const input = e.target;
+      if (input.id === "smBottom") {
+        bottom = input.checked;
+        commit();
+      }
       if (input.dataset.range) commit();
       if (input.dataset.number) typed(input);
     });

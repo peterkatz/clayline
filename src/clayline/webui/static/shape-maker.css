@@ -206,6 +206,10 @@
   border: 1.6px solid var(--clay);
 }
 #shapeMaker .sm-left .sm-section p { margin-top: 10px; }
+#shapeMaker .sm-floor { margin-top: 16px; padding-top: 14px; cursor: pointer; }
+#shapeMaker .sm-floor strong { font-size: 14px; font-weight: 600; }
+#shapeMaker .sm-floor small { color: var(--muted); font-size: 12px; }
+#shapeMaker .sm-floor:has(:disabled) { cursor: default; }
 .sm-stage {
   position: relative;
   display: grid;
@@ -232,6 +236,9 @@
   justify-self: center;
 }
 #shapeMaker .sm-tabs button { color: var(--muted); padding: 6px 14px; }
+@media (max-width: 935px) {
+  #shapeMaker .sm-stage .sm-tabs button { padding-inline: 7px; }
+}
 #shapeMaker .sm-tabs [aria-pressed="true"] {
   color: var(--ink);
   background: var(--bg);
@@ -309,16 +316,17 @@
 .sm-coordinates { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .sm-coordinates .sm-number { display: grid; min-width: 0; font-size: 12px; }
 #shapeMaker .sm-coordinates input { width: 100%; text-align: left; padding-inline: 8px; }
-@media (max-height: 794px), (max-width: 1070px) {
+@media (max-height: 890px), (max-width: 1070px) {
   #shapeMaker aside { padding: 14px; }
   #shapeMaker .sm-choices button { padding: 5px 1px; gap: 2px; }
   #shapeMaker .sm-choices svg { width: 31px; height: 31px; }
   .sm-choices { margin-top: 8px; gap: 6px; }
   .sm-section { margin-top: 12px; padding-top: 10px; }
   .sm-controls { margin-top: 8px; gap: 5px; }
+  #shapeMaker .sm-floor { margin-top: 10px; padding-top: 9px; }
   .sm-wall { gap: 5px; }
 }
-@media (max-height: 714px) and (min-width: 750px) {
+@media (max-height: 778px) and (min-width: 750px) {
   #shapeMaker aside { padding-block: 10px; }
   #shapeMaker header { height: 50px; }
   .sm-body { height: calc(100% - 50px); }

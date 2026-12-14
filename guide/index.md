@@ -11,7 +11,7 @@
 [How to install](install.md){ .cl-quiet }
 </div>
 
-<p class="cl-fineprint">Version 0.27.1 · Apple silicon · macOS 14 or later</p>
+<p class="cl-fineprint">Version 0.27.2 · Apple silicon · macOS 14 or later</p>
 
 </div>
 

@@ -1,11 +1,10 @@
 "use strict";
 
-// Only vessels with a mouth need an inner skin and a rounded lip here.
-// The slicer gets the original closed volume and determines the actual
-// wall and floor from the print settings.
+// The slicer gets the original closed volume. This preview shows the
+// opening and floor chosen for printing, including the view from below.
 (() => {
   const { sin, cos, PI, min, max } = Math;
-  const views = { perspective: [0.42, 0.36], front: [0, 0], top: [0, PI / 2] };
+  const views = { perspective: [0.42, 0.36], front: [0, 0], top: [0, PI / 2], bottom: [0, -PI / 2] };
 
   function surface(xyz, inside, faces) {
     const geometry = new THREE.BufferGeometry();
@@ -16,22 +15,20 @@
     return geometry;
   }
 
-  function shell({ positions, indices, sideCount, ringSize: n, pointed }, spec) {
-    if (pointed) {
-      return surface(positions, new Float32Array(positions.length / 3), indices.subarray(0, sideCount));
-    }
-    const size = positions.length / 3 - 2; // Omit both cap centres.
-    const lip = 6;
-    const floor = 2 * size + (lip - 1) * n;
-    const xyz = new Float32Array(3 * (floor + n + 1));
+  function shell({ positions, indices, sideCount, ringSize: n, pointed }, spec, bottom) {
+    // A cone uses its top centre as the apex. Otherwise omit both cap centres.
+    const size = positions.length / 3 - (pointed ? 0 : 2);
+    const lip = pointed ? 0 : 6;
+    const floor = 2 * size + max(0, lip - 1) * n;
+    const xyz = new Float32Array(3 * (floor + 2 * n + (bottom ? 2 : 0)));
     const inside = new Float32Array(xyz.length / 3);
-    const faces = new Uint32Array(2 * sideCount + (lip * 6 + 3) * n);
-    const mouth = spec.points.at(-1)[1] * spec.diameter / 2;
+    const faces = new Uint32Array(2 * sideCount + (lip + 1) * 6 * n);
+    const mouth = spec.points.at(pointed ? 0 : -1)[1] * spec.diameter / 2;
     const thickness = min(mouth * 0.13, spec.diameter * 0.023, spec.height * 0.04);
     const inner = 1 - thickness / mouth;
 
     xyz.set(positions.subarray(0, size * 3));
-    inside.fill(1, size);
+    inside.fill(1, size, 2 * size);
     faces.set(indices.subarray(0, sideCount));
     for (let i = 0; i < size * 3; i++) {
       xyz[3 * size + i] = positions[i] * (i % 3 === 2 ? 1 : inner);
@@ -57,9 +54,19 @@
       }
       start = next;
     }
+    // Cap each side of a floor, or join just the two edges of the wall.
+    const outer = floor + n, center = outer + n;
     xyz.set(xyz.subarray(3 * size, 3 * (size + n)), 3 * floor);
-    for (let i = 0; i < n; i++, k += 3) {
-      faces.set([floor + n, floor + i, floor + ((i + 1) % n)], k);
+    xyz.set(positions.subarray(0, 3 * n), 3 * outer);
+    if (bottom) {
+      inside.fill(1, floor, outer);
+      inside[center] = 1;
+    }
+    for (let i = 0; i < n; i++, k += 6) {
+      const j = (i + 1) % n;
+      faces.set(bottom
+        ? [center, floor + i, floor + j, center + 1, outer + j, outer + i]
+        : [outer + i, floor + i, floor + j, floor + j, outer + j, outer + i], k);
     }
     return surface(xyz, inside, faces);
   }
@@ -111,7 +118,7 @@
     plane.position.z = -0.01;
     return {
       plane,
-      update({ positions, ringSize }, radius) {
+      update({ positions, ringSize }, radius, bottom) {
         plane.scale.setScalar(4 * radius);
         ctx.clearRect(0, 0, 384, 384);
         ctx.beginPath();
@@ -125,6 +132,12 @@
           ctx.shadowColor = "#543321";
           ctx.shadowBlur = blur;
           ctx.fill();
+        }
+        if (!bottom) {
+          ctx.save();
+          ctx.clip();
+          ctx.clearRect(0, 0, 384, 384);
+          ctx.restore();
         }
         map.needsUpdate = true;
       },
@@ -144,13 +157,14 @@
     const shadow = ground();
     scene.add(model, shadow.plane);
     return {
-      update(mesh, spec) {
+      update(mesh, spec, bottom) {
         model.geometry.dispose();
-        model.geometry = shell(mesh, spec);
+        model.geometry = shell(mesh, spec, bottom);
         model.material.uniforms.height.value = spec.height;
-        shadow.update(mesh, (spec.diameter / 2) * spec.points[0][1]);
+        shadow.update(mesh, (spec.diameter / 2) * spec.points[0][1], bottom);
       },
       draw({ width, height, scale, center, turn, tilt }) {
+        shadow.plane.visible = tilt > 0;
         if (canvas.width !== width || canvas.height !== height) renderer.setSize(width, height, false);
         camera.left = -width / (2 * scale);
         camera.right = -camera.left;
@@ -176,7 +190,7 @@
   function drawingView(canvas) {
     const ctx = canvas.getContext("2d");
     return {
-      draw({ width, height, scale, center, turn, tilt, radius }, { positions, ringSize: n, pointed }) {
+      draw({ width, height, scale, center, turn, tilt, radius, bottom }, { positions, ringSize: n, pointed }) {
         if (!ctx) return;
         if (canvas.width !== width || canvas.height !== height) {
           canvas.width = width;
@@ -201,9 +215,11 @@
           ctx.lineTo(s, t);
           ctx.closePath();
         }
+        const below = tilt < 0, openings = [];
         let previous;
         for (let r = 0; r < rows; r++) {
-          const first = Math.round(((count - 1) * r) / (rows - 1)) * n;
+          const row = below ? rows - 1 - r : r;
+          const first = Math.round(((count - 1) * row) / (rows - 1)) * n;
           const ring = new Path2D(), points = [];
           for (let i = first * 3; i < (first + n) * 3; i += 3) {
             const x = positions[i], y = positions[i + 1], z = positions[i + 2];
@@ -218,14 +234,15 @@
             ctx.fillStyle = wash;
             ctx.beginPath();
             for (let j = 0; j < n; j++) {
-              const next = (j + 1) % n;
+              const next = (j + (below ? n - 1 : 1)) % n;
               triangle(previous[j], previous[next], points[next]);
               triangle(previous[j], points[next], points[j]);
             }
             ctx.fill();
           }
           previous = points;
-          const rim = !pointed && r === rows - 1;
+          if (!bottom && !pointed) openings.push(ring);
+          const rim = (below ? !bottom : !pointed) && r === rows - 1;
           ctx.fillStyle = rim ? "#763b26" : wash;
           ctx.fill(ring);
           if (rim) {
@@ -234,11 +251,19 @@
           }
           ctx.stroke(ring);
         }
-        if (pointed) {
+        if (pointed && !below) {
           const tip = [0, positions.at(-1) * c];
           ctx.beginPath();
           for (let i = 0; i < n; i++) triangle(previous[i], previous[(i + 1) % n], tip);
           ctx.fill();
+        }
+        // Light passes through an open vessel wherever all rings overlap.
+        if (openings.length) {
+          ctx.save();
+          for (const ring of openings) ctx.clip(ring);
+          ctx.resetTransform();
+          ctx.clearRect(0, 0, width, height);
+          ctx.restore();
         }
       },
     };
@@ -249,7 +274,7 @@
     const gl = window.THREE && (canvas.getContext("webgl2", options) || canvas.getContext("webgl", options));
     const viewer = gl ? sceneView(canvas, gl) : drawingView(canvas);
     let [turn, tilt] = views.perspective;
-    let drag, mesh, pending, frame, radius;
+    let drag, mesh, pending, frame, radius, bottom;
 
     function schedule() {
       if (!frame) frame = requestAnimationFrame(draw);
@@ -262,7 +287,7 @@
       if (pending) {
         mesh = window.ClaylineVesselGeometry.mesh(pending);
         radius = pending.diameter / 2;
-        viewer.update?.(mesh, pending);
+        viewer.update?.(mesh, pending, bottom);
         pending = null;
       }
       if (!mesh) return;
@@ -271,18 +296,18 @@
       const { positions, ringSize } = mesh;
       let low = Infinity, high = positions.at(-1) * cos(tilt);
       for (let i = 0; i < positions.length - 6; i += 3 * ringSize) {
-        const r = Math.hypot(positions[i], positions[i + 1]) * sin(tilt);
+        const r = Math.hypot(positions[i], positions[i + 1]) * Math.abs(sin(tilt));
         const z = positions[i + 2] * cos(tilt);
         low = min(low, z - r);
         high = max(high, z + r);
       }
       const scale = 0.84 * min(width / (radius * 2), height / (high - low));
       const center = (high + low) / 2 - (high - low) * 0.015 * sin(tilt * 2);
-      viewer.draw({ width, height, scale, center, turn, tilt, radius }, mesh);
+      viewer.draw({ width, height, scale, center, turn, tilt, radius, bottom }, mesh);
     }
     function change(azimuth, elevation, name = "perspective") {
       turn = azimuth;
-      tilt = max(0, min(PI / 2, elevation));
+      tilt = max(-PI / 2, min(PI / 2, elevation));
       canvas.dispatchEvent(new CustomEvent("vesselview", { detail: name }));
       schedule();
     }
@@ -315,8 +340,9 @@
     });
     return {
       view,
-      update(spec) {
+      update(spec, hasBottom = true) {
         pending = spec;
+        bottom = hasBottom;
         schedule();
       },
       dispose() {

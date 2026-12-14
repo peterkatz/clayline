@@ -3267,23 +3267,6 @@
     return [((value >> 16) & 255) / 255, ((value >> 8) & 255) / 255, (value & 255) / 255];
   }
   const CLAY_RGB = hexToRgb01("#a94f32");
-  // Same three-stop gradient traceFigure used to hand Plotly's colorscale —
-  // reproduced here as plain RGB interpolation for viewport3d's per-point
-  // vertex colors (no new hues, per the interface charter's aesthetic law).
-  const FLOW_STOPS = [hexToRgb01("#6c3e2c"), hexToRgb01("#b47654"), hexToRgb01("#edc39e")];
-
-  function clamp01(value) {
-    return Math.min(1, Math.max(0, value));
-  }
-
-  function lerpRgb(a, b, t) {
-    return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
-  }
-
-  function flowColorRgb(flow, range) {
-    const t = range.max > range.min ? clamp01((flow - range.min) / (range.max - range.min)) : 0.5;
-    return t <= 0.5 ? lerpRgb(FLOW_STOPS[0], FLOW_STOPS[1], t / 0.5) : lerpRgb(FLOW_STOPS[1], FLOW_STOPS[2], (t - 0.5) / 0.5);
-  }
 
   // Per-point deposit colors for a normalized trace (see
   // window.claylineNormalizeTraceMoves — the SAME columnar extraction the
@@ -3304,7 +3287,7 @@
     for (let i = 0; i < norm.n; i += 1) {
       const o = (i + 1) * 3;
       const rgb = supportColor && norm.SUPPORT?.[i] ? SUPPORT_RGB
-        : flowRange && norm.KIND[i] === 1 ? flowColorRgb(norm.FLOW[i], flowRange) : CLAY_RGB;
+        : flowRange && norm.KIND[i] === 1 ? window.claylineFinish.flowColorRgb(norm.FLOW[i], flowRange) : CLAY_RGB;
       colors[o] = rgb[0]; colors[o + 1] = rgb[1]; colors[o + 2] = rgb[2];
     }
     // Point 0 is the true start (no preceding move to classify it by) —
@@ -5596,21 +5579,26 @@
       const keptUse = $("#weaveUseWeave").checked;
       // So is Keep the same number of waves: it describes the pot's taper.
       const keptHold = $("#weaveHoldWaveCount").checked;
-      applyCanonicalPattern(row.pattern.canonical_json, row.pattern);
+      const fitted = JSON.parse(row.pattern.canonical_json);
+      // A texture from a print often has no floor. Don't let it open the
+      // bottom of a vessel, or replace a floor the artist has adjusted.
+      if (S.activeMode === "weave" && window.claylineShapeMaker?.owns(S.file)) {
+        fitted.settings.bottom_layers = heldFromControls().bottom_layers;
+      }
+      applyCanonicalPattern(fitted, row.pattern);
       setInteriorControls(keptInterior);
       $("#weaveUseWeave").checked = keptUse;
       $("#weaveHoldWaveCount").checked = keptHold;
       S.extraWeaves = keptWeaves;
       if (keptWeaves.length) drawUnrolled(S.unrolled);
-      setActiveTexture(row.slug, JSON.parse(row.pattern.canonical_json));
+      setActiveTexture(row.slug, fitted);
       // Some textures are fitted WITH vase mode, which a filled interior cannot
       // climb. The wave still loads, but the print is no longer the fitted
       // preset, so the chip is retired by name — the same adaptation
       // applyCapabilities makes when the mesh takes vase mode away.
       // The snapshot now always names an interior — "hollow" included — so the
       // test is which interior it names, not whether the key is there.
-      const vaseDropped = keptInterior.interior !== "hollow"
-        && Boolean(JSON.parse(row.pattern.canonical_json).settings?.z_blend);
+      const vaseDropped = keptInterior.interior !== "hollow" && Boolean(fitted.settings?.z_blend);
       if (vaseDropped) setActiveTexture(null);
       syncControls();
       weaveStateWriter?.schedule();
@@ -8817,11 +8805,10 @@
     if (wallTile) standWallTile(patterned, oneLine, inside);
     if (shapeMaker) {
       S.supportedRestore = null;
-      if (shapeMaker === "create") {
-        // A new vessel starts in its own units on the bed. Keep the artist's
-        // surface settings. A later edit keeps placement as well.
-        weaveStateWriter?.suspend(() => placeAtSourceSize(weaveSwitchesOf(patternObject())));
-      }
+      weaveStateWriter?.suspend(() => {
+        if (shapeMaker.layers != null) setVesselFloor(shapeMaker.layers);
+        if (shapeMaker.create) placeAtSourceSize(weaveSwitchesOf(patternObject()));
+      });
       setWeaveProjectStatus("");
     }
     S.file = file;
@@ -10223,6 +10210,29 @@
     window.claylineShapeMaker?.sync(S.file, waiting);
   }
 
+  const vesselFloorCounts = new WeakMap();
+  function vesselFloor(source) {
+    const { interior, baseLayers } = interiorValues();
+    if (interior === "solid") return { on: true, reason: "Solid fills the entire form." };
+    if (interior === "infill") {
+      return { on: baseLayers > 0, reason: "For infill, use Base layers in Inside and floor." };
+    }
+    if (source && $("#weaveBottomLayers").disabled) {
+      return { on: false, reason: $("#weaveBottomLayersHint").textContent };
+    }
+    const layers = source && heldFromControls().bottom_layers;
+    return { on: !source || layers > 0, count: layers || vesselFloorCounts.get(source) || 3 };
+  }
+
+  function setVesselFloor(layers) {
+    setControlValue("#weaveBottomLayers", layers);
+    // Fitted and restored patterns supply the print settings in place of
+    // the controls. Keep their other values at full precision.
+    for (const pattern of [S.exactPattern, S.texturePattern]) {
+      if (pattern?.settings) pattern.settings.bottom_layers = layers;
+    }
+  }
+
   async function openShapeMaker() {
     const source = S.file;
     const generation = S.formGeneration;
@@ -10230,12 +10240,26 @@
       && generation === S.formGeneration && !S.restoreRebuilding && !S.restoreAwaitingModel;
     await surfaceStarted;
     if (!current()) return;
-    window.claylineShapeMaker.request(source, weaveSettingsSnapshot().placement, (file) => {
+    const floor = vesselFloor(source);
+    window.claylineShapeMaker.request(source, weaveSettingsSnapshot().placement, (file, on = floor.on) => {
       // A Finder open may have changed the document while the sheet was up.
       if (!current()) return false;
-      setMeshFile(file, { shapeMaker: source ? "edit" : "create" });
+      const layers = floor.reason ? null : on ? floor.count : 0;
+      if (floor.count) vesselFloorCounts.set(file, floor.count);
+      if (file === source) {
+        // Toggling the floor alone can reuse the sliced rings.
+        if (layers == null || on === floor.on) return true;
+        commitPendingWeaveEdit();
+        setVesselFloor(layers);
+        beginMetric();
+        syncControls();
+        scheduleModulation("settle");
+        commitWeaveStep();
+      } else {
+        setMeshFile(file, { shapeMaker: { create: !source, layers } });
+      }
       return true;
-    });
+    }, floor);
   }
 
   function bindMeshControls() {
@@ -11689,15 +11713,18 @@
     const height = Number(fit?.applied_height_mm ?? fit?.height_mm);
     if (fit && Number.isFinite(angle)) {
       const copies = Number(fit.applied_copies);
-      const count = Number.isFinite(copies) && Number(fit.n || 0) === 0 ? `${copies} copies · ` : "";
+      const count = Number.isFinite(copies) && Number(fit.n || 0) === 0
+        ? (copies === 1 ? "1 copy · " : `${copies} copies · `) : "";
       const size = Number.isFinite(width) && Number.isFinite(height)
         ? `${window.claylineUnits.fmtBare(width, 2)} × ${window.claylineUnits.fmt(height, 2)}`
         : "spacing closes around the form";
       output.textContent = `${count}fitted ${size} · ${angle.toFixed(1)}° at the widest ring. Narrower parts compress the wrap.`;
+    } else if (S.slice) {
+      output.textContent = "Fitting whole copies around the widest ring…";
     } else {
       output.textContent = image.repeat_size_mode === "proportional"
-        ? "Pattern size is a target width. Whole copies keep the artwork's proportions; slice the form to measure the fit."
-        : "Copies around sets width; Repeat height stretches vertically. Slice the form to measure the seamless fit.";
+        ? "Pattern size sets a target width. Slice the form to see how many whole copies fit."
+        : "Copies around sets the width. Slice the form to see the fitted size.";
     }
   }
 
@@ -12503,6 +12530,8 @@
     model: () => ({
       name: S.file?.name, mesh: S.mesh?.preview, slice: S.slice?.centerline,
       height: S.lastDims?.height,
+      span: S.lastDims && Math.max(S.lastDims.width, S.lastDims.depth),
+      imageWrap: S.imageFits[S.selectedImage]?.reference_circumference_mm,
       trace: S.exactResult?.trace,
       draft: S.lastTrace,
       layers: printedLayerCount(),

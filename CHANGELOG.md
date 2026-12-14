@@ -2,6 +2,20 @@
 
 What changed in each release of Clayline, newest first. Dates are release dates.
 
+## 0.27.2 — 2026-12-14
+
+### Give a vase a bottom
+
+New hollow vessels in **Shape Maker** start with three bottom layers. For an open base, switch off **Add a bottom**. Choose **Bottom** to look underneath. You can change the layer count in **Mesh Mode → Inside and floor**. Saved vessels keep the count you chose, including zero.
+
+### See where the clay goes
+
+**Shade by flow** now uses dark brown for less clay, orange in the middle and pale cream for more. The scale shows the combined effect of your weaves and images. While Clayline recalculates, the last set of colors stays visible.
+
+### Wrap a larger image around a pot
+
+The **Pattern size** slider used to stop at 160 mm. Slice the form and you can now drag the slider far enough to wrap one copy around its widest point. In Tessellations, the sliders reach across the full width and height of the printed wall. You can also type a larger size.
+
 ## 0.27.1 — 2026-12-14
 
 ### Fit the rail to the edges

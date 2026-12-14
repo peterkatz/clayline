@@ -68,6 +68,21 @@ def wait_editor(page: Page) -> None:
     )
 
 
+def bottom_views(page: Page) -> None:
+    """Show the same footprint with and without a floor, then restore the draft."""
+    toggle = page.locator("#smBottom")
+    assert toggle.is_checked()
+    page.click('#shapeMaker [data-view="bottom"]')
+    for closed, name in ((True, "bottom-on"), (False, "bottom-off")):
+        toggle.set_checked(closed)
+        page.mouse.move(1, 1)
+        page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => resolve()))")
+        page.locator("#shapeMaker .sm-model").screenshot(path=OUT / f"{name}.png")
+    page.click('#shapeMaker [data-action="undo"]')
+    assert toggle.is_checked()
+    page.click('#shapeMaker [data-view="perspective"]')
+
+
 def make(page: Page, outline: str, profile: str, twist: int = 0, capture: bool = False) -> None:
     page.click("#weaveModeButton")
     if capture:
@@ -79,6 +94,7 @@ def make(page: Page, outline: str, profile: str, twist: int = 0, capture: bool =
         number(page, '#shapeMaker [data-number="twist"]', twist)
     if capture:
         shot(page, "shape-maker")
+        bottom_views(page)
     page.click('#shapeMaker [data-action="done"]')
     page.wait_for_function(f"() => !!{API}.model().mesh && !{API}.model().busy", timeout=90000)
 

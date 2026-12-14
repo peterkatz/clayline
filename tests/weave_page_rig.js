@@ -619,6 +619,7 @@ const exposed = WEAVE_SOURCE.replace(
   + marker,
 );
 vm.runInThisContext(exposed, { filename: "weave.js" });
+vm.runInThisContext(fs.readFileSync(`${STATIC}/clay-finish.js`, "utf8"), { filename: "clay-finish.js" });
 if (TESSELLATIONS) {
   // Draw in Clay's SVG reading, which the wall's Outline view reads an SVG
   // shape with (requested 2026-12-07), loaded before it as index.html does.

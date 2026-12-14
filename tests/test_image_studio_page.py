@@ -1,6 +1,39 @@
 """Edit Images overlays the same pattern, history and artwork as Mesh Mode."""
 
-from weave_page_rig import run_page
+from weave_page_rig import STATIC, run_page
+
+
+def test_image_sliders_reach_a_full_wrap_and_printed_wall() -> None:
+    result = run_page(
+        (STATIC / "image-studio.js").read_text(encoding="utf-8")
+        + """
+        const slider = {};
+        const panel = window.claylineImageStudio({
+          api: {catalogue: () => []}, button: () => "", esc: String, infoRow: () => "",
+          range(label, key, lo, hi) { slider[key] = hi; return ""; },
+        }).panel;
+        const image = {placement: "repeat", repeat_size_mode: "proportional",
+          source_id: "51-hex-truchet", size: {width: 1, height: 1}, rotation_deg: 0};
+        const cone = {wide: 557.6, tall: 246};
+        const wall = {wide: 914.4, tall: 609.6};
+        panel(image, null, cone);
+        out.wrap = slider.pattern_size_mm;
+        panel({...image, repeat_size_mode: "manual"}, null, cone);
+        out.repeatHeight = slider.height_mm;
+        panel({...image, placement: "once"}, {}, wall);
+        out.wall = [slider.width_mm, slider.height_mm];
+        panel({...image, rotation_deg: 90, size: {width: 2, height: 1}}, null, cone);
+        out.rotated = slider.pattern_size_mm;
+        panel({...image, placement: "once", keep_proportions: true,
+          size: {width: 2, height: 1}}, {}, wall);
+        out.locked = slider.width_mm;
+        """
+    )
+    assert result["wrap"] >= 557.6
+    assert result["repeatHeight"] >= 246
+    assert result["wall"][0] >= 914.4 and result["wall"][1] >= 609.6
+    assert result["rotated"] >= 2 * 557.6
+    assert result["locked"] >= 2 * 609.6
 
 
 def test_browsing_does_not_add_an_image_until_a_picture_is_chosen() -> None:

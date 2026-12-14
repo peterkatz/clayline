@@ -10,10 +10,28 @@ Use **Shape Maker** to build a pot in Clayline, or choose **Open model** if you 
 
 1. Choose **Mesh Mode → Shape Maker**. On the left, choose **Star**. On the right, choose **Vase**.
 2. Set **Twist** to **48°**. Drag a dot on the right to change the curve of the wall. Pull the green arrow up to make the vase taller.
-3. Choose **Done**. In **06 Inside and floor**, leave **Hollow** selected. Set **Bottom layers** to **3** for a base or **0** to leave the bottom open.
+3. Leave **Add a bottom** on for three layers of clay, or switch it off for an open base. Choose **Bottom** above the vase to look underneath, then click **Done**.
 4. Click **Slice form**. Turn the vase to check the shape. To add the spiral ribs in the picture, follow [the Sine example](#04-pattern).
 
 ![Shape Maker with a five-pointed footprint, a vase profile and 48 degrees of twist](images/shape-maker.png)
+
+<div class="cl-pair" markdown>
+
+<figure markdown>
+
+![The star vase seen from below with clay covering the base](images/bottom-on.png)
+
+<figcaption>The default three-layer bottom</figcaption>
+</figure>
+
+<figure markdown>
+
+![The same vase seen from below with an opening through the centre](images/bottom-off.png)
+
+<figcaption>The same vase with the bottom switched off</figcaption>
+</figure>
+
+</div>
 
 To change it later, choose **Edit in Shape Maker**. The vase keeps its position, weaves and images. **Cancel** discards the draft. After **Done**, a single **Undo** in Mesh Mode takes back the edit.
 
@@ -70,7 +88,8 @@ Once you have a form on the bed, **Edit Weaves…** and **Edit Images…** appea
 
 In [Shape Maker](#shape-maker), **Footprint** is the shape you see from above. **Wall shape** is the side view. Try a star with a straight cylinder, then switch to a vase. Each wall shape gives you a new curve and a starting height.
 
-- **Top** lets you check the opening. **Twist** turns the footprint as the wall rises.
+- Use **Top** to check the rim and **Bottom** to check the base. The cone’s top and the vessel’s bottom are independent.
+- **Twist** turns the footprint as the wall rises.
 - **Shape the wall** lets you drag dots or type a diameter and distance from the base. Click between dots to add one. **+ Point** splits the longest section. Use the arrow keys for small changes. The base and rim stay at the ends.
 - **Diameter** is the diameter of a circle around the widest part. A star or polygon may occupy less space on the bed.
 
@@ -138,7 +157,7 @@ Select **Clay flow** and drag a point on the graph up for more clay or down for 
 
 ![Hex Truchet on a flower vase with Ridge boost and a combined flow scale](images/edit-images-flow.png)
 
-After slicing, **Shade by flow** shows how all active weaves and images affect the flow together. Lighter clay marks higher flow and darker clay marks lower flow. The scale below the form shows the lowest and highest values. Switching the colours off only changes the preview.
+After slicing, **Shade by flow** shows how all active weaves and images affect the flow together. Dark brown marks the lowest flow, orange the middle and pale cream the highest. The scale below the form gives the actual multipliers. While **Updating flow…** appears, the colours show the last preview. Switching the colours off only changes the preview.
 
 #### Skip layers and fade a pattern
 
@@ -218,6 +237,8 @@ Light areas push the wall out. Dark areas pull it in. Middle grey leaves the sha
 
 For a repeat, Clayline fits a whole number of copies around the widest ring. If it measures 240 mm around and you ask for a 50 mm square, you get five 48 mm squares. Nearby settings can look identical when they fit the same number of copies. At the neck, the copies squeeze closer together.
 
+After slicing, the **Pattern size** slider reaches at least one full wrap around the form. For a larger target, type the width in the number box.
+
 Use **Around**, **Up** and **Rotate** to position the picture. Turn the pot to check narrow areas. **Skew** slants a stamp and **Edge feather** softens its border. **Flip left/right**, **Flip up/down** and **Invert** change the orientation or relief.
 
 To find a visible seam in a repeating picture, choose **Artwork → Show joins**. Try **Blend edges** and check the join again. Your project keeps the original file.
@@ -226,7 +247,9 @@ Each image has its own [Clay flow](#clay-flow) and [Skip & fade](#skip-layers-an
 
 ### 06 Inside and floor
 
-For a cup or vase, choose **Hollow**. Set **Bottom layers** to **3** to print a floor, or **0** for an open base. Slice the form and use the layer buttons below the preview to inspect the first few layers.
+New hollow vessels in **Shape Maker** start with **Add a bottom** on and **3** bottom layers. To change the count, set **Bottom layers** here. A value of **0** turns the switch off. Reopening a saved vessel keeps your choice, including an open base.
+
+Slice the form and use the layer buttons below the preview to inspect the first few layers. Imported models keep their usual settings.
 
 **Solid** and **Infill** have their own bases. Turn off **Vase mode** before choosing either.
 

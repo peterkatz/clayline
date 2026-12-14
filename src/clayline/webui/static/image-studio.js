@@ -59,22 +59,29 @@ window.claylineImageStudio = function ({ api, $, button, ic, esc, range, infoRow
     return '<label class="toggle"><input type="checkbox" id="art-' + field + '" data-art="' + field + '" ' +
       (checked ? "checked" : "") + ">" + text + "</label>";
   }
-  function panel(w, wall, height) {
+  function panel(w, wall, { wide, tall: height }) {
     const once = w.placement === "once";
     const auto = w.repeat_size_mode === "proportional";
     const locked = once && w.keep_proportions;
-    const size = once ? range("Width", "width_mm", 0.1, 200, 0.1, "mm") +
+    // A slider should reach a full wrap or the full height of the piece.
+    // Leave room for cropping small pieces. The number boxes can go further.
+    const reach = (mm) => Math.max(300, Math.ceil(mm / 10) * 10);
+    const aspect = w.size?.width / w.size?.height || 1;
+    const width = locked ? Math.max(wide, height * aspect) : wide;
+    // A rotated repeat can run the short side of a wide picture around the form.
+    const across = wide * Math.max(1, aspect * Math.abs(Math.sin((w.rotation_deg || 0) * Math.PI / 180)));
+    const size = once ? range("Width", "width_mm", 0.1, reach(width), 0.1, "mm") +
         toggle("keep_proportions", "Keep proportions", locked) +
         (locked
           ? '<p id="artHeight" class="hint"></p>'
-          : range("Height", "height_mm", 0.1, 200, 0.1, "mm") +
+          : range("Height", "height_mm", 0.1, reach(height), 0.1, "mm") +
             range("Scale both", "scale", 25, 400, 1, "%"))
       : '<div class="tabs sizing">' +
         button("sizing:proportional", "Fit to size", auto) +
         button("sizing:manual", "Set copies", !auto) + "</div>" +
-        (auto ? range("Pattern size", "pattern_size_mm", 0.1, 160, 0.1, "mm")
+        (auto ? range("Pattern size", "pattern_size_mm", 0.1, reach(across), 0.1, "mm")
               : range(wall ? "Copies across" : "Copies around", "repeats", 1, 48, 1) +
-                range("Repeat height", "height_mm", 0.1, 200, 0.1, "mm")) +
+                range("Repeat height", "height_mm", 0.1, reach(height), 0.1, "mm")) +
         '<p class="hint" id="artFit"></p>';
     return (
       '<div class="artSource"><canvas id="artThumb" width="112" height="112"></canvas>' +

@@ -22,7 +22,7 @@ def _run(script: str) -> dict:
       let draft;
       window.claylineShapeMaker = {
         ...window.claylineShapeMaker,
-        request(source, placement, apply) { draft = {source, placement, apply}; },
+        request(source, placement, apply, floor) { draft = {source, placement, apply, floor}; },
       };
       const open = async button => {
         draft = null;
@@ -60,7 +60,9 @@ def test_create_at_source_size_then_edit_as_one_undoable_step_with_decoration():
       out.created = start.apply(file(cylinder));
       await settle(1000);
       out.initial = view();
+      out.floor = Number($("#weaveBottomLayers").value);
 
+      type("#weaveBottomLayers", 0);
       type("#weaveRotate", 23);
       type("#weaveScale", 1.25);
       click("#weaveAddImage");
@@ -87,6 +89,8 @@ def test_create_at_source_size_then_edit_as_one_undoable_step_with_decoration():
     assert initial["mesh"] and initial["editable"] and initial["height"] == 40
     assert initial["placement"]["scale"] == 1 and initial["placement"]["offset_x"] == 0
     assert initial["pattern"]["settings"]["amplitude"] == 0.4
+    assert out["floor"] == initial["pattern"]["settings"]["bottom_layers"] == 3
+    assert before["pattern"]["settings"]["bottom_layers"] == 0
     assert out["editing"] and out["applied"] and out["steps"] == 1
     assert before["placement"]["rotation_deg"] == 23 and before["height"] == 50
     assert after["mesh"] and after["editable"] and after["height"] == 67.5
@@ -94,6 +98,120 @@ def test_create_at_source_size_then_edit_as_one_undoable_step_with_decoration():
     assert before["pattern"]["images"][0]["source_id"]
     assert after["pattern"] == before["pattern"]
     assert out["undo"] == before and out["redo"] == after
+
+
+def test_floor_belongs_to_new_vessel_and_undo_restores_the_previous_settings():
+    out = _run("""
+      const floor = () => [Number($("#weaveBottomLayers").value),
+        view().pattern.settings.bottom_layers];
+      const start = await open("#weaveEmptyShapeMaker");
+      out.draft = floor();
+      start.apply(file(cylinder));
+      await settle(1000);
+      out.created = floor();
+      weaveMode.undo();
+      await settle(1000);
+      out.undone = [!page.S.file, ...floor()];
+      weaveMode.redo();
+      await settle(1000);
+      out.redone = [!!page.S.file, ...floor()];
+    """)
+    assert out["draft"] == [0, 0]
+    assert out["created"] == [3, 3]
+    assert out["undone"] == [True, 0, 0]
+    assert out["redone"] == [True, 3, 3]
+
+
+def test_bottom_switch_uses_the_vessels_own_count_and_preserves_an_open_base():
+    out = _run("""
+      const start = await open("#weaveEmptyShapeMaker");
+      out.start = start.floor;
+      start.apply(file(cylinder), false);
+      await settle(1000);
+      const floor = () => view().pattern.settings.bottom_layers;
+      out.open = floor();
+      const saved = [];
+      const url = URL.createObjectURL;
+      URL.createObjectURL = blob => { saved.push(blob); return url(blob); };
+      await weaveMode.saveProject();
+      click("#weaveRemoveModel");
+      await settle(1000);
+      await weaveMode.openProject(await codec.read(saved[0]), "open.clayline");
+      await settle(1000);
+      const edit = await open("#weaveShapeMaker");
+      out.reopened = edit.floor;
+      edit.apply(edit.source, true);
+      await settle(1000);
+      out.enabled = floor();
+      type("#weaveBottomLayers", 5);
+      await settle(1000);
+      const custom = await open("#weaveShapeMaker");
+      out.custom = custom.floor;
+      custom.apply(custom.source, false);
+      await settle(1000);
+      out.disabled = floor();
+      weaveMode.undo();
+      await settle(1000);
+      out.undo = floor();
+      weaveMode.redo();
+      await settle(1000);
+      out.redo = floor();
+      const again = await open("#weaveShapeMaker");
+      again.apply(again.source, true);
+      await settle(1000);
+      out.restored = floor();
+      out.same = page.S.file === edit.source;
+    """)
+    assert out["start"] == {"on": True, "count": 3}
+    assert out["reopened"] == {"on": False, "count": 3}
+    assert out["open"] == out["disabled"] == out["redo"] == 0
+    assert out["enabled"] == 3
+    assert out["custom"] == {"on": True, "count": 5}
+    assert out["undo"] == out["restored"] == 5
+    assert out["same"]
+
+
+def test_texture_and_vessel_keep_their_own_surface_and_floor():
+    out = _run("""
+      const texture = async () => {
+        await weaveMode.surface.texture("dripper-weave");
+        await settle(1000);
+      };
+      const read = () => [Number($("#weaveBottomLayers").value),
+        view().pattern.settings.bottom_layers, view().pattern.settings.amplitude];
+      await texture();
+      out.original = read();
+      (await open("#weaveEmptyShapeMaker")).apply(file(star));
+      await settle(1000);
+      out.created = read();
+      await texture();
+      out.decorated = read();
+      type("#weaveBottomLayers", 5);
+      await texture();
+      out.adjusted = read();
+    """)
+    amplitude = out["original"][2]
+    assert amplitude > 0
+    assert out["created"] == out["decorated"] == [3, 3, amplitude]
+    assert out["adjusted"] == [5, 5, amplitude]
+
+
+def test_shape_maker_preserves_an_infill_base():
+    out = _run("""
+      click('input[name="weaveInterior"][value="infill"]');
+      type("#weaveInfillBaseLayers", 5);
+      await settle(1000);
+      const start = await open("#weaveEmptyShapeMaker");
+      out.floor = start.floor;
+      start.apply(file(star));
+      await settle(1000);
+      out.settings = view().pattern.settings;
+      out.bottom = Number($("#weaveBottomLayers").value);
+    """)
+    assert out["floor"]["on"] and out["floor"]["reason"]
+    assert out["settings"]["interior"] == "infill"
+    assert out["settings"]["infill_base_layers"] == 5
+    assert out["bottom"] == out["settings"]["bottom_layers"] == 0
 
 
 def test_closed_cone_and_original_rim_survive_project_reopen():
@@ -111,10 +229,11 @@ def test_closed_cone_and_original_rim_survive_project_reopen():
       out.opened = await weaveMode.openProject(await codec.read(saved[0]), "cone.clayline");
       await settle(1000);
       out.pointed = window.claylineShapeMaker.pointed(page.S.file);
+      out.floor = view().pattern.settings.bottom_layers;
       const edit = await open("#weaveShapeMaker");
       out.same = await edit.source.text() === obj(cone);
     """)
-    assert out == {"opened": True, "pointed": True, "same": True}
+    assert out == {"opened": True, "pointed": True, "floor": 3, "same": True}
 
 
 def test_project_reopen_restores_recipe_and_stale_editor_cannot_replace_an_import():

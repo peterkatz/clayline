@@ -8,6 +8,7 @@
     drawing = window.claylineSurfaceDrawing;
   const el = (id) => document.getElementById(id);
   const host = document.createElement("div");
+  document.documentElement.style.setProperty("--flow-gradient", window.claylineFinish.flowGradient);
   host.id = "weaveEditor";
   host.hidden = true;
   const root = host.attachShadow({ mode: "open" });
@@ -350,8 +351,11 @@
     const artwork = images ? pictures.read() : null;
     const previous = model;
     model = api.model();
-    if (model.trace) model.flowRange = model.trace === previous?.trace
-      ? previous.flowRange : api.traceFlowRange(model.trace);
+    // Keep the flow scale and the displayed path together while a new
+    // calculation is in flight. Only model.trace is the checked result.
+    model.previewTrace = model.trace || (model.slice && model.draft?.moves ? model.draft : null);
+    if (model.previewTrace) model.flowRange = model.previewTrace === previous?.previewTrace
+      ? previous.flowRange : api.traceFlowRange(model.previewTrace);
     const isWall = app.currentMode() === "tessellations";
     wall = isWall ? tiles.read(kind()) : null;
     if (model.slice !== lastSlice || !dims || model.layer !== dims.layer) {
@@ -389,6 +393,7 @@
       model.open,
       model.tile,
       model.layers,
+      images && imageSurfaceSize(),
       wall && [
         wall.shape,
         wall.columns,
@@ -421,6 +426,7 @@
     return keys.every((k) => abs(w[k] - look[k]) < 0.00001);
   }
 
+  const imageLengths = new Set(["width_mm", "height_mm", "pattern_size_mm", "feather_mm"]);
   function range(name, key, lo, hi, step, unit = "", mult = 1, beside = "") {
     if (unit === "mm" && units.label() === "in") {
       unit = "in";
@@ -442,11 +448,10 @@
         v +
         '" min="' +
         lo +
-        '" max="' +
-        hi +
         '" step="' +
         step +
-        '"';
+        '"',
+      limit = ' max="' + hi + '"';
     return (
       '<div class="ctrl"><div class="between"><label for="sl-' +
       key +
@@ -458,12 +463,14 @@
       key +
       '"' +
       a +
+      (images && imageLengths.has(key) ? "" : limit) +
       ">" +
       unit +
       '</span></div><input type="range" id="sl-' +
       key +
       '"' +
       a +
+      limit +
       ' style="--pos:' +
       p +
       '%"></div>'
@@ -894,6 +901,17 @@
     return notice("Tile repeat paused", reason, fixes[why] + button("across", "Keep across wall"));
   }
 
+  // Use the same printed dimensions as Fit to wall. Before slicing a mesh
+  // we can only estimate a lap from the size of the placed form.
+  function imageSurfaceSize() {
+    if (wall) {
+      const printed = wallMode.wallPrintedSize();
+      return { wide: printed?.width_mm || wall.size?.[0] || 0, tall: printed?.height_mm || wall.size?.[1] || 300 };
+    }
+    const wrap = model.slice ? model.imageWrap : PI * model.span;
+    return { wide: wrap || dims.wide, tall: model.height || dims.tall };
+  }
+
   function inspector(w) {
     if (newImage()) return (state.images ? "" : warning()) + art.empty(state.images);
     const rhythm = w.rhythm;
@@ -917,7 +935,7 @@
       warning() +
       (panel === "flow" ? flowPanel(w) : panel === "rhythm" ? rhythmPanel(w) :
         images ? (wall ? placement(w) : tilePlacement()) +
-          art.panel(w, wall, wall?.size?.[1] || model.height || dims.tall) : wavePanel(w))
+          art.panel(w, wall, imageSurfaceSize()) : wavePanel(w))
     );
   }
 
@@ -1449,12 +1467,12 @@
       colors.disabled = !model.flowRange;
       colors.setAttribute("aria-pressed", String(!!showingFlow()));
       colors.title = !model.slice ? "Slice the form to compare flow."
-        : !model.trace ? "Waiting for the path to update."
+        : !model.previewTrace ? "Waiting for the path to update."
         : !model.flowRange ? "Flow is even across this path."
         : "Darker clay shows less flow. Lighter clay shows more. Includes all active weaves and images.";
     }
     if (showingFlow()) {
-      top = "Combined flow";
+      top = model.trace ? "Combined flow" : "Combined flow · Last preview";
       sub = "Less " + model.flowRange.min.toFixed(2) + '× <i class="flowScale"></i> ' +
         model.flowRange.max.toFixed(2) + "× More";
     }
@@ -1484,7 +1502,8 @@
     if (wall) {
       if (wall.busy) progress = "Updating wall…";
     } else if (model.slice) {
-      if (!model.trace) progress = images ? "Updating the image on the form…" : "Draft · Updating path…";
+      if (!model.trace) progress = showingFlow() ? "Updating flow…"
+        : images ? "Updating the image on the form…" : "Draft · Updating path…";
       else if (model.busy) progress = "Checking the print file…";
       else if (response.classList.contains("is-warning")) progress = response.textContent;
     } else if (model.busy) progress = el("weaveLoadingLabel").textContent;
@@ -1541,9 +1560,9 @@
     }
     try {
       if (!viewer) viewer = drawing.createViewer($("model"), $("shadow"));
-      // Image relief is sampled by the engine. Keep its most recent draft
-      // visible until the next one arrives, without marking it as printable.
-      const trace = plain ? null : model.trace || (images && model.slice && model.draft?.moves ? model.draft : null);
+      // Images and flow both need the engine's samples, even during a drag.
+      const sampled = images || panel === "flow";
+      const trace = plain ? null : sampled ? model.previewTrace : model.trace;
       const key = wall ? wall.grid : !model.slice ? model.mesh : trace || (plain ? model.slice : stagedKey);
       viewer.paint({ model, dims, weaves: ws, trace, plain, key, grid: wall?.grid,
         showFlow: showingFlow() }, orbit.pose, fast);
@@ -2130,7 +2149,7 @@
         slider.max = max(48 * mult, value);
       }
       if (key === "turn") slider.max = 180;
-      if (images && ["width_mm", "height_mm", "pattern_size_mm", "feather_mm"].includes(key))
+      if (images && imageLengths.has(key))
         slider.max = max(+slider.max, value);
       if (images && ["offset_around_deg", "offset_height_mm"].includes(key)) {
         slider.max = max(+slider.max, value);

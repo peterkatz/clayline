@@ -356,7 +356,8 @@ select:focus-visible,
   height: 7px;
   border-radius: 3px;
   vertical-align: middle;
-  background: linear-gradient(to right, #6c3e2c, #b47654, #edc39e);
+  background: var(--flow-gradient);
+  box-shadow: inset 0 0 0 1px rgb(63 38 24 / 16%);
 }
 
 .icon-button svg,
