@@ -4,61 +4,61 @@
 
 ### The nozzle scrapes the work surface
 
-If you print on a board, canvas or slab, check **Work surface above Z zero** first. It’s the distance between the printer’s zero and the top of the surface. Then adjust [First layer height](printing.md#the-four-first-layer-settings).
+You’re probably printing on something that sits above the bare bed, and Clayline hasn’t been told. Set **Work surface above Z zero** to the distance between the printer’s zero and the top of your board, canvas or slab, so the whole print is raised by that much. Then adjust [First layer height](printing.md#the-four-first-layer-settings).
 
 ### No clay comes out at the start
 
-Check that there’s clay in the barrel. Leave **Start charge** blank to use the printer’s usual amount. On the PotterBot 10 XL that’s 3000.
+The barrel wasn’t under pressure when the first line began. Check that there’s clay in it, then leave **Start charge** blank so the printer pushes out its usual amount. On the PotterBot 10 XL that’s 3000, and a much smaller number can start a print dry.
 
 ### The first few lines are thin or broken
 
-Choose **Printer → Start → Lead-in ring**. This lets the clay start flowing outside the piece. If two loops aren’t enough, increase **Ring laps**.
+The barrel is still building pressure as the piece starts. Choose **Printer → Start → Lead-in ring**, which gets the clay flowing in a loop outside the piece before the piece begins. If two loops aren’t enough, increase **Ring laps**.
 
-If the ring doesn’t appear, check the first move in the preview. A ring can only run into a line that starts at the outside edge. A floor that starts in the middle, a support base or **Protect the thread** in Draw in Clay can change the start. [See when a ring will fit](printing.md#when-to-use-a-lead-in-ring).
+If the ring doesn’t appear, look at the first move in the preview. A ring can only run into a line that starts at the outside edge, so a floor that starts in the middle, a support base or **Protect the thread** in Draw in Clay will send the print back to the pile. [See when a ring will fit](printing.md#when-to-use-a-lead-in-ring).
 
 ### A large pile of clay gets in the way
 
-Reduce **Start charge**. If the barrel is already primed, enter **0** to skip the charge. A lead-in ring moves the pile outside the piece.
+That pile is the start charge. Reduce **Start charge**, or enter **0** to skip it when the barrel is already primed. To keep the charge but move it out of the way, use a lead-in ring, which puts the pile outside the piece.
 
 ### The clay breaks between strokes
 
-Look at **Travels** in **Before you print**. Each trip between lines is a place where the clay has to stop and start.
+Every trip between lines is a place where the clay has to stop and start again, so the real fix is fewer trips. Look at **Travels** in **Before you print** to see how many there are.
 
-In Draw in Clay, overlap the ends you want to join or bring them within about 0.8 mm of one another. Try **Draw touching rings in one stroke** and check the travel count again. **05 Path → Protect the thread** adds clay at starts, ends and bridges.
+In Draw in Clay, overlap the ends you want to join or bring them within about 0.8 mm of one another. Try **Draw touching rings in one stroke** and look at the travel count again. For the trips that remain, **05 Path → Protect the thread** adds clay at starts, ends and bridges.
 
 ### A whole line looks ragged or smeared
 
-Print one pass and [adjust clay flow](calibration.md#2-clay-flow). If only the first pass smears, check the [first layer](calibration.md#3-first-layer).
+That’s clay flow. Print one pass and [adjust it](calibration.md#2-clay-flow). If only the first pass smears, the problem is the [first layer](calibration.md#3-first-layer) height.
 
 ## In Draw in Clay
 
 ### Where are the examples?
 
-Choose **02 Design → Browse the gallery** or **File → Open from Gallery…**. Both go straight to the examples even if you last opened a drawing from another folder.
+Choose **02 Design → Browse the gallery** or **File → Open from Gallery…**. Both go straight to the examples, even if the last drawing you opened came from a folder of your own.
 
 ### Part of the drawing is missing
 
-Read the note under the pass. Clayline skips embedded photos and details smaller than the coil. If you selected **Use original**, click **Make lines again** to restore the lines Clayline made from text and filled shapes.
+Read the note under the pass. Embedded photos and details smaller than the coil are left out, because neither can be printed as a line. If you selected **Use original**, only the lines in your file print; click **Make lines again** to restore the ones made from text and filled shapes.
 
 ### The drawing is the wrong size
 
-Set **Width** and **Height** under **03 Passes**. For future drawings, save the SVG at its intended size in millimetres.
+The file wasn’t saved at its real size. Set **Width** and **Height** under **03 Passes**, and for future drawings save the SVG at its intended size in millimetres.
 
 ### Two lines are too close
 
-Click **Show me** to find them. Move them farther apart for a gap or overlap them so they join.
+Two separate lines sit closer than the coil can keep apart, so they would smear into one. Click **Show me** to find them, then either move them farther apart for a clean gap or overlap them so they join on purpose.
 
 ### Seamless spiral is unavailable
 
-Choose **Calibrated** and check that every stroke is a closed loop. A single open line disables the spiral.
+The spiral needs **Calibrated** mode and every stroke closed into a loop. A single open line anywhere in the design disables it.
 
 ### Settle into valleys says there’s nothing below
 
-This option needs a previous layer. Choose **Repeat pass** to add one.
+This option lowers the nozzle into gaps in the layer below, so there has to be a layer below. Choose **Repeat pass** to add one.
 
 ### The preview doesn’t change when I edit
 
-**Sliced** shows the last calculated print path. Switch to **Draw** to see your edits or click **Slice job** again.
+You’re looking at **Sliced**, which shows the path from the last slice. Switch to **Draw** to see your edits, or click **Slice job** again.
 
 <div id="in-weave" aria-hidden="true"></div>
 
@@ -66,23 +66,23 @@ This option needs a previous layer. Choose **Repeat pass** to add one.
 
 ### My model is sideways or the layers look tangled
 
-Check **02 Form → Advanced → Up axis**. For a Rhino export, try **Y up**.
+The model’s up axis is wrong. Change **02 Form → Advanced → Up axis**. For a Rhino export, try **Y up**.
 
 ### The model is the wrong size
 
-Clayline reads one model unit as one millimetre. Enter the intended height in **02 Form**. The width and depth scale with it.
+One unit in the file is read as one millimetre, so a model drawn in inches or centimetres comes in at the wrong scale. Enter the intended height in **02 Form** and the width and depth scale with it.
 
 ### Solid and Infill are unavailable
 
-Turn off **Vase mode** under **03 Wall** first.
+**Vase mode** is on. Turn it off under **03 Wall** first.
 
 ### I can’t download G-code
 
-Wait for the final path to finish. If the button is still grey, open **Before you print → Warnings** to see what’s blocking the export.
+The button unlocks once the final path has finished and passed its checks. If it’s still grey after that, open **Before you print → Warnings** to see what’s blocking the export.
 
 ### I want to change the pattern on a previous print
 
-Open the **.clayline** project and choose **Edit Weaves…** or **Edit Images…**. Keep the project alongside the G-code so you can edit the original shape and each texture separately.
+Open the **.clayline** project and choose **Edit Weaves…** or **Edit Images…**. This is the reason to keep the project alongside the G-code: the project still holds the original shape and each texture separately, and the G-code doesn’t.
 
 ### Ripple looks blurry in three bands
 
@@ -94,11 +94,11 @@ Open **Skip & fade**, turn on **Skip layers**, then set **Pattern off** to **0**
 
 ### My cone ends below the point
 
-The last coil reaches the centre before the model reaches its tip. Look in **Before you print** for the height of that last turn.
+A coil has width, so the last turn reaches the centre before the model reaches its tip. Look in **Before you print** for the height of that last turn.
 
 ### My weaves switched off when I opened G-code
 
-The reconstructed shape already includes the printed texture. Turning the weave back on adds a second pattern over it.
+The shape was rebuilt from the printed surface, and that surface already includes the texture. The weaves switch off so the pattern isn’t laid on twice; turning one back on adds a second pattern over the first.
 
 To edit the original weave, choose the original model under the name in **02 Form**. If that choice has disappeared after reopening a project, drop the print file into **02 Form** again.
 
@@ -106,7 +106,7 @@ To edit the original weave, choose the original model under the name in **02 For
 
 ### Why did Clayline add a row when I changed shrinkage?
 
-Wet tiles need extra room to shrink to the finished size. Clayline adds rows or columns when a tile would exceed the selected printer’s limits. Check **Wall details** for the new count and print size. **Undo** restores the previous setting and layout together. [How shrinkage affects tile size](tessellations.md#measure-shrinkage)
+Wet tiles have to be printed larger so they shrink to the finished size. When that extra size would push a tile past the selected printer’s limits, the wall gains rows or columns to bring each tile back within them. Look in **Wall details** for the new count and print size. **Undo** restores the previous setting and layout together. [How shrinkage affects tile size](tessellations.md#measure-shrinkage)
 
 ### How do I use the texture from a pot?
 
@@ -114,19 +114,19 @@ Choose **Surface → Copy surface from Mesh Mode**. A new wall starts plain. Aft
 
 ### A tile changed when I edited the wall
 
-A change to a wall setting replaces that setting on every tile. Make wall changes first. Then select the tile, choose **Open in Mesh Mode**, edit it and choose **Back to the wall**.
+A change to a wall setting replaces that setting on every tile, including tiles you had changed individually. Make the wall changes first. Then select the tile, choose **Open in Mesh Mode**, edit it and choose **Back to the wall**.
 
 To undo all the individual changes on one tile, choose **Use the wall’s settings** on its card.
 
 ### Which edge tiles need attention?
 
-Open **3D → Back** to see the rails. Check the highlighted pieces against the [backing and hanging instructions](tessellations.md#check-the-backs-of-cut-tiles).
+Open **3D → Back** to see the rails. Compare the highlighted pieces with the [backing and hanging instructions](tessellations.md#check-the-backs-of-cut-tiles).
 
 ## The app
 
 ### Clayline won’t open
 
-Check **Apple menu → About This Mac**. Clayline needs Apple silicon and macOS 14 or later. [Installation instructions](install.md)
+Clayline needs Apple silicon and macOS 14 or later, and it won’t run on an Intel Mac or an older system. **Apple menu → About This Mac** shows which you have. [Installation instructions](install.md)
 
 ### My settings went back to the defaults
 
