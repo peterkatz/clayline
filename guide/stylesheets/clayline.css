@@ -476,29 +476,32 @@
   color: var(--md-default-fg-color--light);
 }
 
-/* Keep the complete studio window visible, including the edge support inspector. */
+/* The wall card runs across the page: the whole wall beside one of its tiles, words under both. */
 .md-typeset .cl-card--wall {
   grid-column: 1 / -1;
-  flex-direction: row;
-  align-items: stretch;
 }
 
-.md-typeset .cl-card--wall > p:first-child {
-  flex: 0 0 60%;
-  aspect-ratio: 1480 / 960;
-  align-self: center;
-  border-bottom: 0;
-  border-right: 1px solid var(--cl-hairline);
+.md-typeset .cl-card--wall .cl-card-views {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1px;
+  background-color: var(--cl-hairline);
+  border-bottom: 1px solid var(--cl-hairline);
 }
 
-.md-typeset .cl-card--wall > p:first-child img {
-  object-fit: contain;
+.md-typeset .cl-card--wall .cl-card-views p {
+  margin: 0;
+  aspect-ratio: 4 / 3;
+  overflow: hidden;
+  background-color: var(--cl-surface-deep);
 }
 
-.md-typeset .cl-card--wall .cl-card-words {
-  flex: 1 1 0;
-  min-width: 0;
-  align-self: center;
+.md-typeset .cl-card--wall .cl-card-views img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 0;
 }
 
 .md-typeset .cl-card--wall .cl-card-words p:last-child {
@@ -606,19 +609,8 @@
     grid-template-columns: 1fr;
   }
 
-  .md-typeset .cl-card--wall {
-    flex-direction: column;
-  }
-
-  .md-typeset .cl-card--wall > p:first-child {
-    flex: none;
-    align-self: stretch;
-    border-right: 0;
-    border-bottom: 1px solid var(--cl-hairline);
-  }
-
-  .md-typeset .cl-card--wall .cl-card-words {
-    align-self: stretch;
+  .md-typeset .cl-card--wall .cl-card-views {
+    grid-template-columns: 1fr;
   }
 
   .cl-gallery {

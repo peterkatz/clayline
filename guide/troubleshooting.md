@@ -38,7 +38,7 @@ Choose **02 Design → Browse the gallery** or **File → Open from Gallery…**
 
 ### Part of the drawing is missing
 
-Read the note under the pass. Embedded photos and details smaller than the coil are left out, because neither can be printed as a line. If you selected **Use original**, only the lines in your file print; click **Make lines again** to restore the ones made from text and filled shapes.
+Read the note under the pass. Embedded photos and details smaller than a line of clay are left out, because neither can be printed as a line. If you selected **Use original**, only the lines in your file print; click **Make lines again** to restore the ones made from text and filled shapes.
 
 ### The drawing is the wrong size
 
@@ -46,7 +46,7 @@ The file wasn’t saved at its real size. Set **Width** and **Height** under **0
 
 ### Two lines are too close
 
-Two separate lines sit closer than the coil can keep apart, so they would smear into one. Click **Show me** to find them, then either move them farther apart for a clean gap or overlap them so they join on purpose.
+Two separate lines sit closer than the clay can keep apart, so they would smear into one. Click **Show me** to find them, then either move them farther apart for a clean gap or overlap them so they join on purpose.
 
 ### Seamless spiral is unavailable
 
@@ -94,7 +94,7 @@ Open **Skip & fade**, turn on **Skip layers**, then set **Pattern off** to **0**
 
 ### My cone ends below the point
 
-A coil has width, so the last turn reaches the centre before the model reaches its tip. Look in **Before you print** for the height of that last turn.
+A line of clay has width, so the last turn reaches the centre before the model reaches its tip. Look in **Before you print** for the height of that last turn.
 
 ### My weaves switched off when I opened G-code
 

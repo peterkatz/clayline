@@ -16,13 +16,13 @@
 
 | Term | Meaning |
 | --- | --- |
-| Coil or bead | A line of clay laid down by the nozzle. [Measure its width](calibration.md#1-coil-width) to get the spacing right. |
+| Coil or bead | Potters’ and printers’ words for a line of clay laid down by the nozzle. This guide says “line”, and keeps “coil” for setting names such as **Coil width** and for clay that really is wound, as in Vase mode. [Measure its width](calibration.md#1-coil-width) to get the spacing right. |
 | Clay flow | How much clay comes out per millimetre of line. **1.00** is the starting amount. **1.10** adds 10%. |
 | Work surface above Z zero | Distance from the printer’s zero height to the top of the surface you’re printing on. |
 | First layer height | Gap between the nozzle and the work surface on the first pass. |
 | Layer height | Distance the nozzle rises between layers. A 5 mm nozzle starts with 1.5 mm layers. |
-| Squish | How much a coil flattens as it lands. |
-| Side-by-side join | How much two neighbouring coils overlap. A 20% join on a 5 mm coil is 1 mm. |
+| Squish | How much a line of clay flattens as it lands. |
+| Side-by-side join | How much two neighbouring lines overlap. A 20% join on a 5 mm line is 1 mm. |
 | Start charge | Clay pushed out before the first line to prime the nozzle. |
 | E | The printer’s extrusion measurement. The PotterBot 10 XL normally starts with a charge of 3000 E. |
 | Lead-in ring | A loop around the piece that feeds into the first line. It gives the clay time to start flowing. |
@@ -32,7 +32,7 @@
 | Term | Meaning |
 | --- | --- |
 | Pass | One run through a drawing. Repeat a pass to build height. |
-| Calibrated | The nozzle follows the set layer height as it lays each coil. |
+| Calibrated | The nozzle follows the set layer height as it lays each line. |
 | Drape | The nozzle rides higher and lets clay fall in loose loops. |
 | Stroke | A continuous line of clay, from the first drop to the next lift. |
 | Travel | A move between strokes. Clay normally stops flowing for the move. In Mesh Mode you can choose **Keep clay flowing on crossings**. |

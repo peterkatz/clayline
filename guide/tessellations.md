@@ -61,7 +61,7 @@ Lowering shrinkage later leaves the seams where they are. To go back to the prev
 
 If you don’t know the percentage, open **Measure with a test bar**.
 
-1. Click **Save test bar…** and print the bar with the clay and printer settings you’ll use for the tiles. The design is 120 mm long, about 50 mm tall and two coils thick.
+1. Click **Save test bar…** and print the bar with the clay and printer settings you’ll use for the tiles. The design is 120 mm long, about 50 mm tall and two coil widths thick.
 2. Measure its length and height while wet. Enter both measurements under **Bar just printed**.
 3. Measure it again after the final firing. Enter those numbers under **After its last firing**.
 
@@ -138,7 +138,7 @@ Choose the back to match the way you plan to mount the tiles.
 | **Cleat tile** | A groove for a rail with a 45° bevel, the arrangement woodworkers call a French cleat. One rail can pass through a row of aligned grooves. |
 | **Ledge tile** | A square notch for a square-edged strip. It needs less tile height than a cleat on the same rail. |
 | **Flat tile** | A plain back for a separate hanger, magnet or adhesive. Each tile hangs on its own. |
-| **One-line tile** | A single coil across the face on each layer, with no back. This is experimental. |
+| **One-line tile** | A single line across the face on each layer, with no back. This is experimental. |
 
 #### Enter your rail measurements
 
@@ -174,9 +174,9 @@ Use **Stands out at most** to cap the total depth after firing. The weaves and i
 
 #### Choose the print edge
 
-**Prints standing on** starts at **Left edge**. The edge decides which way the coil lines run on the finished wall: on the left or right edge they run up it, and on the top or bottom edge they run across. For varying sizes, select a tile to see which edge it uses and whether it has a groove.
+**Prints standing on** starts at **Left edge**. The edge decides which way the layer lines run on the finished wall: on the left or right edge they run up it, and on the top or bottom edge they run across. For varying sizes, select a tile to see which edge it uses and whether it has a groove.
 
-On flat or one-line rectangles and level bricks, **Alternate the edge it stands on** turns **Every other tile** or **Every other row**. That gives the wall a texture from the coil lines alone, with nothing added to its depth. It works with Uniform and In steps. Faint lines in **Wall** view show the coil direction. Heights are rounded to whole layers, so read the readout for any change in the gap.
+On flat or one-line rectangles and level bricks, **Alternate the edge it stands on** turns **Every other tile** or **Every other row**. That gives the wall a texture from the layer lines alone, with nothing added to its depth. It works with Uniform and In steps. Faint lines in **Wall** view show their direction. Heights are rounded to whole layers, so read the readout for any change in the gap.
 
 Under **Advanced**, **Most a layer may lean** sets the sideways offset allowed between layers as a share of coil width. A lower value gives steep areas a gentler slope, which helps with a soft clay.
 
@@ -202,7 +202,7 @@ For a sculpted relief, try [Edge Boost](weave.md#04-pattern) to bring out the ou
 
 For broad diagonal ridges, choose **Edit Weaves… → Across wall**. Set **Base layer shift** to **Aligned** and **Curve the ridges** to **Off**. Try **160 mm** for **Spacing** and **65°** for **Rotate pattern**. **Double** has two crests in each repeat. Choose **Sine** for one.
 
-The **Spacing** slider reaches the diagonal of the printed wall, and you can type a larger value. Spacing measures one repeat across the ridges, before **Vary spacing** and **Curve the ridges** change it locally. A repeat finer than the clay coil can lose detail.
+The **Spacing** slider reaches the diagonal of the printed wall, and you can type a larger value. Spacing measures one repeat across the ridges, before **Vary spacing** and **Curve the ridges** change it locally. A repeat finer than a line of clay can lose detail.
 
 When **Across wall** has a layer shift, **Keep ridge angle** adjusts the shift as you change spacing. Turn it off to edit **Base wavelength** with a fixed shift. For example, at **0.03 cycles** per **1.5 mm** layer and **0°** rotation, the pattern repeats every **50 mm** sideways even with a very long base wavelength.
 
@@ -238,7 +238,7 @@ The [surface editors](weave.md#surface-editors) show dimensions at print size, s
 
 Confirm the printer, coil width and layer height. The printer controls are shared with Mesh Mode.
 
-Coil width matters more here than anywhere else in Clayline. Each tile’s path is laid out for one coil width so that the clay lands on the tile’s true size. If the actual coil is wider or narrower than the one you planned for, the fired tiles may no longer fit the layout. [Measure a test line](calibration.md#1-coil-width) before printing a set.
+Coil width matters more here than anywhere else in Clayline. Each tile’s path is laid out for one coil width so that the clay lands on the tile’s true size. If the actual line is wider or narrower than the one you planned for, the fired tiles may no longer fit the layout. [Measure a test line](calibration.md#1-coil-width) before printing a set.
 
 ### Print → Inside & supports {#07-inside-each-tile}
 

@@ -2,12 +2,12 @@
 
 You print from a **G-code** file, which is a list of moves: where to take the nozzle, and how much clay to push out along the way. Saving that file is as far as Clayline goes. You carry it to the printer as you normally would, and you decide when to press start.
 
-Most of this page is about the first layer. If the first coil doesn’t land and stick, nothing printed on top of it will be right.
+Most of this page is about the first layer. If the first line of clay doesn’t land and stick, nothing printed on top of it will be right.
 
 ## Before you print
 
 1. Compare [01 Printer](install.md#choose-your-printer) with the machine in front of you. The file is only checked against the profile you picked, and no software can see which nozzle is actually fitted.
-2. If there’s a board, canvas or slab on the bed, enter its height in [Work surface above Z zero](#the-four-first-layer-settings). Leave it out and the first coil is aimed at the bed underneath, so the nozzle drags through whatever is on top.
+2. If there’s a board, canvas or slab on the bed, enter its height in [Work surface above Z zero](#the-four-first-layer-settings). Leave it out and the first line is aimed at the bed underneath, so the nozzle drags through whatever is on top.
 3. Drag the slider under the preview through the first layer and through every move between separate lines. Those moves are where the clay has to stop and start again. If **Before you print** lists something, select it to see the spot it means.
 4. Stay with the printer, with its stop control in reach. The file has been checked against a profile. It knows nothing about how your clay is behaving today or what the nozzle might hit.
 
@@ -17,7 +17,7 @@ In Mesh Mode all four are under **01 Printer**. In Draw in Clay, **Start charge*
 
 **Work surface above Z zero** is the height of whatever you print on, measured from the printer’s zero to the top of the board, canvas or slab. The whole print rises by that amount. Leave it at 0 if you print on the bare bed, or if you’ve already zeroed the nozzle on top of the board. When a first layer scrapes no matter what else you change, this is usually the setting that was missed.
 
-**First layer height** is the gap between the nozzle and that surface, on the first pass only. It decides how hard the first coil gets pressed down, and it starts out equal to the layer height: 1.5 mm for a 5 mm nozzle. Raise it if the clay smears or the nozzle drags through the line. Lower it if the coil stays round and comes loose. The layers above keep their usual spacing either way.
+**First layer height** is the gap between the nozzle and that surface, on the first pass only. It decides how hard the first line gets pressed down, and it starts out equal to the layer height: 1.5 mm for a 5 mm nozzle. Raise it if the clay smears or the nozzle drags through the line. Lower it if the line stays round and comes loose. The layers above keep their usual spacing either way.
 
 The two heights add up. If the top of your board is 8 mm above zero and **First layer height** is 1.5 mm, the first pass runs at 9.5 mm. Changing **First layer height** on its own will never make up for the board.
 
@@ -70,9 +70,9 @@ In **Draw in Clay → 03 Passes**, **Pause between passes** holds the printer fo
 
 ## While it prints
 
-Watch the first coil land, then watch the places where the nozzle stops and starts again. If clay piles up there or the line breaks, a [small change in clay flow](calibration.md#2-clay-flow) is the first thing to try. Printers and clay vary from one print to the next, so some trial and error is normal.
+Watch the first line land, then watch the places where the nozzle stops and starts again. If clay piles up there or the line breaks, a [small change in clay flow](calibration.md#2-clay-flow) is the first thing to try. Printers and clay vary from one print to the next, so some trial and error is normal.
 
-With **Drape**, the preview shows the path of the nozzle. It can’t show where the clay lands, because a falling coil stretches and can come down somewhere else. Keep an eye on the gap between the nozzle and the piece as the piece grows.
+With **Drape**, the preview shows the path of the nozzle. It can’t show where the clay lands, because a falling line of clay stretches and can come down somewhere else. Keep an eye on the gap between the nozzle and the piece as the piece grows.
 
 <figure class="cl-photo cl-photo--tall" markdown>
 

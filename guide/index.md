@@ -28,17 +28,19 @@ Draw a tile, shape a vase or open a 3D model you already have. Then step through
 
 ## What would you like to make? {#what-you-can-make}
 
+The three modes allow you to do different types of creative things with ceramic printing.
+
 <div class="cl-cards" markdown>
 
 <div class="cl-card cl-card--draw" markdown>
 
-![The printer lays a coil of clay around the petals of a flower](images/prints/rosette-tile-printing.jpg)
+![The printer lays a line of clay around the petals of a flower](images/prints/rosette-tile-printing.jpg)
 
 <div id="start-from-a-drawing"></div>
 
 ### Draw in Clay
 
-Each line you draw becomes a coil of clay. For the flower above, the printer follows the same drawing several times to build up the tile.
+Draw in Clay lets you do essentially that. You can lay down flat lines of clay to build a tile or any other type of flat or layered design. For the flower above, the printer follows the same drawing several times to build up the tile.
 
 [Make the flower tile](tiles.md#flower-tile)
 
@@ -53,7 +55,7 @@ Each line you draw becomes a coil of clay. For the flower above, the printer fol
 
 ### Mesh Mode {#mesh-mode}
 
-Start with a cylinder. Pull the sides out to make a bowl or pinch in the neck for a vase. Add straight ribs, then turn them a little on each layer to make a spiral.
+Mesh Mode lets you create and work with 3D objects like cups, bowls, vases or even sculptures.
 
 [Make a vase in Shape Maker](weave.md#shape-maker)
 
@@ -61,13 +63,19 @@ Start with a cylinder. Pull the sides out to make a bowl or pinch in the neck fo
 
 <div class="cl-card cl-card--wall" markdown>
 
-![A pattern of swallows continues across the joints of an oval tile wall](images/tessellations-wall.png)
+<div class="cl-card-views" markdown>
+
+![An oval wall of tiles seen from the front, with swallows in relief flying across the joints](images/home-wall.jpg)
+
+![One tile from that wall in Mesh Mode, standing on its edge, with part of a swallow raised on its face](images/home-wall-tile.jpg)
+
+</div>
 
 <div class="cl-card-words" markdown>
 
 ### Tessellations
 
-A wall can be far bigger than the printer, because it prints one tile at a time. On this oval one the birds carry on across the joints. You can also repeat a design on each tile or [change just one](tessellations.md#one-tile).
+Tessellations lets you build large relief sculptures tile by tile. The first picture is a whole wall, with the birds carrying on across the joints. The second is one of its tiles opened in Mesh Mode, standing on its edge the way it prints. You can also repeat a design on each tile or [change just one](tessellations.md#one-tile).
 
 [Plan a tiled wall](tessellations.md)
 
@@ -79,7 +87,7 @@ A wall can be far bigger than the printer, because it prints one tile at a time.
 
 ## Out of the kiln
 
-This is some of what I’ve made so far, and it’s a long way from everything Clayline can do. Four of the six are coffee drippers, which are all essentially cones with different patterns on them. The two tiles show the two ways Draw in Clay can print: loose coils dropped from a raised nozzle, and a drawing built up in passes.
+This is some of what I’ve made so far, and it’s a long way from everything Clayline can do. Four of the six are coffee drippers, which are all essentially cones with different patterns on them. The two tiles show the two ways Draw in Clay can print: loops of clay dropped from a raised nozzle, and a drawing built up in passes.
 
 <div class="cl-photos" markdown>
 
@@ -115,7 +123,7 @@ This is some of what I’ve made so far, and it’s a long way from everything C
 
 ![An orange glazed tile made of overlapping loops](images/prints/drape-tile-glazed.jpg)
 
-<figcaption>Tile: loose coils dropped from a raised nozzle</figcaption>
+<figcaption>Tile: loops of clay dropped from a raised nozzle</figcaption>
 </figure>
 
 <figure markdown>

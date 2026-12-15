@@ -79,7 +79,7 @@ Choose [your printer and nozzle](install.md#choose-your-printer). The first laye
 | --- | --- |
 | **Nozzle opening** | The nozzle you fitted. Coil width and layer height follow it until you enter your own. |
 | **Layer height** | **AUTO** uses 30% of the nozzle diameter. Enter your own height or click **AUTO** to go back. |
-| **First layer height** | The gap above the work surface on the first pass, which sets how hard the first coil is pressed down. |
+| **First layer height** | The gap above the work surface on the first pass, which sets how hard the first line is pressed down. |
 | **Coil width** under **Advanced** | Enter the width of a [test line](calibration.md#1-coil-width) if it differs from the nozzle opening. |
 | **Clay flow** | Changes the amount of clay along the whole path. |
 | **Keep clay flowing on crossings** | Starts on. The printer keeps pushing clay while the nozzle lifts and crosses a gap, so the next line starts at full pressure. It leaves a little clay along each crossing; turn it off if you would sooner stop the flow during those moves. |
@@ -105,7 +105,7 @@ Choose **Cone**. It starts with an opening. **Closed top** brings it to a point,
 
 ![A circular cone in Shape Maker with Closed top selected](images/shape-maker-cone.png)
 
-A coil has width, so the last turn reaches the centre a little below the tip, and the texture is reduced near the point. Look in **Before you print** for the finishing height. In this example, a 120 mm cone with a 5 mm coil closes at 112.5 mm.
+A line of clay has width, so the last turn reaches the centre a little below the tip, and the texture is reduced near the point. Look in **Before you print** for the finishing height. In this example, a 120 mm cone printed with a 5 mm line closes at 112.5 mm.
 
 ![The sliced cone with its finishing height under Before you print](images/closed-cone.png)
 
@@ -253,7 +253,7 @@ An image is read as a height map. Light areas push the wall out, dark areas pull
 
 A repeat has to close around the pot, so a whole number of copies goes around the widest ring and the size you ask for is only a target. If the ring measures 240 mm around and you ask for a 50 mm square, you get five 48 mm squares. Nearby settings can look identical for the same reason: they fit the same number of copies. At the neck, the same copies squeeze closer together.
 
-After slicing, the **Pattern size** slider reaches at least one full wrap around the form. For a larger target, type the width in the number box. Under **Set copies**, the slider takes the size of the piece and the coil width into account. You can type up to **4,096** copies, though details smaller than the coil may disappear in the print.
+After slicing, the **Pattern size** slider reaches at least one full wrap around the form. For a larger target, type the width in the number box. Under **Set copies**, the slider takes the size of the piece and the coil width into account. You can type up to **4,096** copies, though details smaller than a line of clay may disappear in the print.
 
 Use **Around**, **Up** and **Rotate** to position the picture, and turn the pot to look at the narrow areas. **Skew** slants a stamp and **Edge feather** softens its border. **Flip left/right**, **Flip up/down** and **Invert** change the orientation or relief.
 
@@ -281,7 +281,7 @@ Slice the form and use the layer buttons below the preview to look at the first 
 
 The floor follows the weave at the edge of the wall, so none of it shows outside the wall. On a tight inward curve the floor may fall back to the original outline, so step through the first few layers in the preview.
 
-- **Fill overlap** controls how tightly adjacent coils sit in the bottom, in a solid interior or in the dense layers of infill.
+- **Fill overlap** controls how tightly adjacent lines sit in the bottom, in a solid interior or in the dense layers of infill.
 - **Alternate bottom direction** lays crossing rows above the first layer. The nozzle lifts between layers.
 - With that option off, the floor prints in one stroke where it can. One layer goes in toward the middle, the next comes back out, and the last one ends at the wall, where the wall carries on up. In **Vase mode**, the lower turns stay level until the top layer of the base, where the wall starts to climb.
 
@@ -294,7 +294,7 @@ A continuous floor needs a single base without holes. Scattered seams, an uneven
 **Rib spacing** counts coil widths, not millimetres. Change the nozzle and the physical distance between ribs changes with it.
 
 - **Base layers** adds dense layers on the bed and above open space. At 0 the base stays open between the ribs.
-- **Roof layers** adds dense layers under the top, shelves and ledges. A layer under a wall that steps inward by more than half a coil goes dense too, so that wall has something to stand on. At 0 there’s no roof.
+- **Roof layers** adds dense layers under the top, shelves and ledges. A layer under a wall that steps inward by more than half a coil width goes dense too, so that wall has something to stand on. At 0 there’s no roof.
 - **Roof ramp layers** brings the ribs closer together under each roof, so the roof has something to land on. Spacing halves on each ramp layer where there’s room. It only applies when **Roof layers** is above 0.
 
 With either base or roof layers, the whole layer goes dense, and not only the part with open air above or below it. That means even a small ledge can add real weight, so look at the wet weight in **Before you print**.
@@ -315,7 +315,7 @@ Supports aren’t separate pieces. The nozzle goes out and back as part of the w
 
 - **Show span warnings** controls the red dots. **Color supports blue** marks support clay in the preview. **Before you print** shows the extra time and clay.
 - **Pattern on supports** controls weaves and images separately on the base and curtains.
-- **Advanced** lets you set the base dimensions, curtain reach, height and thickness, and the position of each local support. A curtain is two coils side by side. Changing the main controls returns to automatic sizing.
+- **Advanced** lets you set the base dimensions, curtain reach, height and thickness, and the position of each local support. A curtain is two lines side by side. Changing the main controls returns to automatic sizing.
 
 ### 08 Print
 
@@ -344,7 +344,7 @@ A print file is not a project. A shape can be rebuilt from G-code, but only the 
 | To save | Choose |
 | --- | --- |
 | The print file | **Download G-code** or **File → Export G-code…** (Shift-Command-E). |
-| The coils as an OBJ | **Export mesh… → Printed coils** after slicing. Includes layer lines, supports and flow changes. The coils overlap and remain separate. |
+| The printed lines as an OBJ | **Export mesh… → Printed coils** after slicing. Includes layer lines, supports and flow changes. The lines overlap and remain separate. |
 | The designed shape as an OBJ | **Export mesh… → Designed surface**. Includes the full placed shape and geometric textures. Leaves out supports, layer lines and flow changes. Available before slicing. |
 
 Both OBJ files use millimetres. Selecting a band of layers doesn’t crop the designed shape.

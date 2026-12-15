@@ -1,6 +1,6 @@
 # Draw in Clay
 
-A line on the screen becomes a coil of clay. Print the drawing once for a single layer, or repeat it to build up a tile.
+A line on the screen becomes a line of clay. Print the drawing once for a single layer, or repeat it to build up a tile.
 
 ## Make the flower tile {#flower-tile}
 
@@ -33,7 +33,7 @@ Now change **Passes** to **3** and slice again. Look at the edge of the tile in 
 
 ## How Clayline reads a drawing
 
-The nozzle follows the centre of each line, and that one idea decides how to draw. A thick stroke and a hairline print the same width, because the nozzle and the clay set the width of a coil, whatever the drawing says.
+The nozzle follows the centre of each line, and that one idea decides how to draw. A thick stroke and a hairline print the same width, because the nozzle and the clay set the width of the printed line, whatever the drawing says.
 
 - Draw at the size you plan to print, and use millimetres when exporting an SVG. You can resize a drawing later in **03 Passes**, but working at real size shows you early what the nozzle can and can’t do.
 - Connect the parts you want to keep together, because a ring that touches nothing comes out of the kiln as a separate piece. Overlap line ends, or set how near they have to be in **05 Path → Join ends that nearly touch**.
@@ -62,12 +62,12 @@ Space also works while you’re still drawing a new shape. Hold it to move the s
 
 #### Fill a closed area
 
-A fill lays coil inside an outline, the way the bottom of a cup is filled, so you don’t have to draw every line yourself. Choose **Fill** and click inside the area. Or point at it and press **F** to cycle through the two fills and back to empty.
+A fill lays clay inside an outline, the way the bottom of a cup is filled, so you don’t have to draw every line yourself. Choose **Fill** and click inside the area. Or point at it and press **F** to cycle through the two fills and back to empty.
 
 - **Concentric** follows the outline inward. A circle fills with rings and a triangle with smaller triangles.
 - **Straight rows** goes back and forth. On stacked passes, each layer crosses the one below it.
 
-A pocket formed by crossing lines can hold a fill too. While you draw, the fill is only shading that shows which area you chose. Click **Done → Slice job** to see the actual coils.
+A pocket formed by crossing lines can hold a fill too. While you draw, the fill is only shading that shows which area you chose. Click **Done → Slice job** to see the actual lines of clay.
 
 The fill moves with its outline. If you open a gap in the outline, the fill gets a dashed border and won’t print until you close the gap again. To remove the fill, point at it and press **Delete** or choose **Fill → Clear**.
 
@@ -77,7 +77,7 @@ The fill prints before the lines in that pass. When the first line starts close 
 
 ### 01 Printer
 
-Choose [your printer](install.md#choose-your-printer). **Clay flow** sets how much clay comes out along each line: above 1.00 lays a fatter coil and below it a leaner one. Leave **Start charge** blank for the printer’s usual amount. **Start** changes where the first clay lands, which matters when the opening pile would be in the way. [How to use a lead-in ring](printing.md#when-to-use-a-lead-in-ring)
+Choose [your printer](install.md#choose-your-printer). **Clay flow** sets how much clay comes out along each line: above 1.00 lays a fatter line and below it a leaner one. Leave **Start charge** blank for the printer’s usual amount. **Start** changes where the first clay lands, which matters when the opening pile would be in the way. [How to use a lead-in ring](printing.md#when-to-use-a-lead-in-ring)
 
 ### 02 Design
 
@@ -147,7 +147,7 @@ For stacked tiles, use **Calibrated**: the nozzle rides at layer height and step
 | **Nozzle opening** | The diameter of the nozzle actually fitted to the printer. The coil width follows from it. |
 | **Layer height** | The rise between passes. **AUTO** starts at 30% of the nozzle diameter, or 1.5 mm for a 5 mm nozzle. |
 | **Work surface above Z zero** | Height of the top of the board, canvas or slab above the printer’s zero. It’s added to every height in the file, so leave it at 0 on the bare bed. |
-| **First layer height** | Gap above the work surface on the first pass only. It sets how hard the first coil is pressed down. |
+| **First layer height** | Gap above the work surface on the first pass only. It sets how hard the first line is pressed down. |
 | **Nozzle height above canvas** | In Drape, the height the clay falls from. The example used 20 mm. |
 | **Raise nozzle each pass** | In Drape, how far the nozzle rises between passes. At 0 the nozzle stays put while the piece grows up toward it. |
 
@@ -155,13 +155,13 @@ Under **Advanced**, choose **Measured** for coil width if you’ve [measured a t
 
 #### Check how hard the layers press together
 
-The readout under these settings turns your numbers into clay: how far apart the lines sit and how much each coil is flattened. Its last line is a verdict on that squash. Read it again whenever you change the nozzle, the layer height or the coil width.
+The readout under these settings turns your numbers into clay: how far apart the lines sit and how much each line is flattened. Its last line is a verdict on that squash. Read it again whenever you change the nozzle, the layer height or the coil width.
 
 | Readout | What it means |
 | --- | --- |
-| **Welds solidly** | The coils have enough contact to bond. Watch a test print as it dries to be sure. |
+| **Welds solidly** | The lines have enough contact to bond. Watch a test print as it dries to be sure. |
 | **Lightly pressed** | Fine for open work, weak for stacked layers. Look closely at the joins if you’re building height. |
-| **Barely pressed** | The layers may peel apart as they dry. Lower the layer height, or measure the coil, since a real coil is often wider than its nozzle. |
+| **Barely pressed** | The layers may peel apart as they dry. Lower the layer height, or measure a printed line, since it is often wider than the nozzle. |
 | **Pressed very hard** | The nozzle may plough through what it just laid. If it drags, raise the layer height. |
 
 #### Change how the layers stack
@@ -174,15 +174,15 @@ The readout under these settings turns your numbers into clay: how far apart the
 
 | Setting | When to use it |
 | --- | --- |
-| **Follow curves within** | Decrease the distance for a closer fit to the drawing. Increase it for a smaller file. Under a coil of clay, anything finer than 0.1 mm is invisible. |
+| **Follow curves within** | Decrease the distance for a closer fit to the drawing. Increase it for a smaller file. In clay, anything finer than 0.1 mm is invisible. |
 | **Join ends that nearly touch** | Line ends within this distance join into one stroke, so slightly rough hand-drawn corners still connect. The starting value is 0.25 mm. |
-| **Side-by-side join** | Sets how far neighbouring coils press into each other. A 20% join on a 5 mm coil gives 1 mm of overlap. |
+| **Side-by-side join** | Sets how far neighbouring lines press into each other. A 20% join on a 5 mm line gives 1 mm of overlap. |
 | **Draw touching rings in one stroke** | Keeps the clay flowing across the point where closed rings touch, so a grid of touching rings can print without lifting. Look at **Travels** after slicing to see what it saved. |
 | **Protect the thread** | Slows the nozzle at starts, ends, crossings and gaps so extra clay goes down in the places a line is most likely to break. Choose Off, +50% or +100%. |
 
 ### 06 Character
 
-These two effects give a line a hand-made rhythm, and both start off. Raise **Hand ripple · flow** to make the coil swell and thin like a hand-rolled one. Raise **Hand ripple · height** to make the nozzle rise and fall. **Ripple length** controls the distance between peaks.
+These two effects give a line a hand-made rhythm, and both start off. Raise **Hand ripple · flow** to make the line swell and thin like a hand-rolled coil. Raise **Hand ripple · height** to make the nozzle rise and fall. **Ripple length** controls the distance between peaks.
 
 ### Slice job
 
@@ -197,7 +197,7 @@ If the project was sliced when you saved it, the preview is calculated again whe
 A print file is not a project. It holds the finished path for the machine and none of the drawings you would go on editing, so keep the project beside it.
 
 - **File → Export G-code…** (Shift-Command-E) saves the file for the printer.
-- **File → Export Mesh…** saves an OBJ of the sliced coils for another 3D app.
+- **File → Export Mesh…** saves an OBJ of the printed lines for another 3D app.
 
 ## Reading the result
 
@@ -227,13 +227,13 @@ When you’re ready, choose **Download G-code**. [Check the start of the print](
 | **No physical size in the file** | The drawing declared no units, so each drawing unit was taken as 1 mm. Confirm the size in **Passes**. |
 | **Lines run too close together** | Lines closer than about 60% of the coil width can smear into one. Separate them or join them deliberately. |
 | **Curve too tight for the nozzle** | The bend is sharper than the nozzle can follow cleanly. Try **Round this corner** in the drawing tools. |
-| **A line ends in the open** | A free end of coil can crack as it dries. Close the loop or connect the end to another line. |
-| **Line crosses over another** | A crossing is two coils high, and in Calibrated mode the nozzle can hit it on the next pass. In Drape the coil drapes over, and crossings are common. |
+| **A line ends in the open** | A free end of clay can crack as it dries. Close the loop or connect the end to another line. |
+| **Line crosses over another** | A crossing is two lines high, and in Calibrated mode the nozzle can hit it on the next pass. In Drape the clay drapes over, and crossings are common. |
 | **Outside the printable area** | Part of the job is off the bed. Find it on the **Bed map** and move or shrink the drawing. |
 | **Line above open space** | The line sits over a gap in the previous layer. Try **Settle into valleys**. |
 | **A fill is waiting** | The outline around the fill is no longer closed. Close the gap to bring back the fill. |
-| **Area too narrow to fill** | There isn’t room for a coil inside the outline. Widen the area or leave it empty. |
-| **An area prints empty** | The fill couldn’t be laid without leaving its area or running over coil already there. Try the other fill pattern or divide the area with a line. |
+| **Area too narrow to fill** | There isn’t room for a line of clay inside the outline. Widen the area or leave it empty. |
+| **An area prints empty** | The fill couldn’t be laid without leaving its area or running over clay already there. Try the other fill pattern or divide the area with a line. |
 | **A fill was too short to print** or **A fill will print thin** | A very small area gives a line too short for the printer to get going. Enlarge the area or leave it empty. |
 
 ### Opening panels and typing slider values
