@@ -2,16 +2,47 @@
 
 # Mesh Mode {#mesh-mode}
 
-Mesh Mode starts from a 3D shape. Build a pot in Clayline with **Shape Maker**, or choose **Open model** if you already have a 3D file. To keep working on a saved piece, choose **Open project**.
+Mesh Mode lets you create and work with 3D objects like cups, bowls, vases or even sculptures. Build the shape in Clayline with **Shape Maker**, or open a 3D model you already have.
 
-![A five-pointed star vase with spiralling ribs in the print preview](images/woven-vase.png)
+## The idea {#what-mesh-mode-does}
+
+A printed pot goes up the way a coil pot does by hand: one ring of clay on top of another. Slicing is the step that turns a shape into those rings. It cuts the shape into level slices, one for each layer, and the nozzle traces the outline of each slice in turn.
+
+A few things follow from that.
+
+The wall is one line of clay thick. The shape you see is a skin, and the inside is empty unless you ask for a bottom or a fill.
+
+Every ring has to sit on the one below it. Clay can lean out a little from layer to layer but not far, so a wall that flares quickly needs support under it, and a very narrow first ring has little to stand on.
+
+Pattern is the wall itself, moved. A **Weave** swings the nozzle in and out as it goes round, along a wave you shape, and an **Image** does the same with the light and dark areas of a picture. What shows on the pot depends on how each ring’s wave sits on the one below. Line the peaks up and you get straight ribs. The two pots here show the other possibilities.
+
+<div class="cl-pair" markdown>
+
+<figure markdown>
+
+![A freshly printed vessel with diagonal ridges](images/prints/spiral-vessel-greenware.jpg)
+
+<figcaption>Shift the same wave a little each layer for a spiral.</figcaption>
+</figure>
+
+<figure markdown>
+
+![A freshly printed vase with a woven texture](images/prints/woven-vase-greenware.jpg)
+
+<figcaption>Shift it half a wave each layer for a weave.</figcaption>
+</figure>
+
+</div>
+
+The printer can climb in two ways. Layer by layer, it finishes a ring, steps up and starts the next, and you choose where those starts fall. In **Vase mode** it climbs steadily in one continuous coil, with no seam at all.
 
 ## Make the star vase {#shape-maker}
 
-1. Choose **Mesh Mode → Shape Maker**. On the left, choose **Star**. On the right, choose **Vase**.
-2. Set **Twist** to **48°**. Drag a dot on the right to change the curve of the wall, and pull the green arrow up to make the vase taller.
+This builds a vase, gives it spiral ribs and saves the file for the printer.
+
+1. Choose **Mesh Mode → Shape Maker**. On the left, choose **Star** for the footprint, which is the shape seen from above. On the right, choose **Vase** for the wall, the shape seen from the side.
+2. Set **Twist** to **48°** so the star turns as it rises. Drag a dot on the right to change the curve of the wall, and pull the green arrow up to make the vase taller.
 3. Leave **Add a bottom** on for three layers of clay, or switch it off for an open base. Choose **Bottom** above the vase to look underneath, then click **Done**.
-4. Click **Slice form** and turn the vase to look at the shape from every side. To add the spiral ribs in the picture, follow [the Sine example](#04-pattern).
 
 ![Shape Maker with a five-pointed footprint, a vase profile and 48 degrees of twist](images/shape-maker.png)
 
@@ -33,33 +64,14 @@ Mesh Mode starts from a 3D shape. Build a pot in Clayline with **Shape Maker**, 
 
 </div>
 
-To change the shape later, choose **Edit in Shape Maker**. The vase keeps its position, weaves and images. **Cancel** discards the draft, and after **Done** a single **Undo** in Mesh Mode takes the whole edit back.
+4. Click **Slice form** and turn the vase to look at it from every side. This is the plain shape, cut into rings.
+5. Now the ribs. Choose **Edit Weaves… → Wave** and select **Sine** in **Edit shape & points**. Set **Depth** to **1.1 mm**, **Spacing** to **26 mm** and **Base layer shift** to **−0.018 cycles**, and turn on **Keep wave count through tapers**. That small shift puts each ring’s wave slightly to one side of the one below, which is what turns ribs into a spiral. Choose **Done**.
 
-## What Mesh Mode does
+![A five-pointed star vase with spiralling ribs in the print preview](images/woven-vase.png)
 
-Slicing cuts the model into horizontal rings, one for each layer, and the nozzle follows each ring to build the wall. Everything decorative is a change to that path. A **Weave** moves the nozzle in and out along a wave you shape, which forms ridges. An **Image** does the same job with a picture, using its light and dark areas to raise or recess the surface.
+6. Read **Before you print** for the time, the weight of clay and any warnings. Press **Command-S** to save the project, then choose **Download G-code** for the file the printer reads. [Go over the first layer](printing.md#before-you-print) before you take it to the printer.
 
-What the ridges do depends on how the wave lines up from one layer to the next. Stack the peaks and you get straight ribs. The two pots below show the other possibilities.
-
-<div class="cl-pair" markdown>
-
-<figure markdown>
-
-![A freshly printed vessel with diagonal ridges](images/prints/spiral-vessel-greenware.jpg)
-
-<figcaption>Shift the same wave a little each layer for a spiral.</figcaption>
-</figure>
-
-<figure markdown>
-
-![A freshly printed vase with a woven texture](images/prints/woven-vase-greenware.jpg)
-
-<figcaption>Shift it half a wave each layer for a weave.</figcaption>
-</figure>
-
-</div>
-
-Once a form is sliced, any change to a weave or image updates the print path by itself.
+To change the shape later, choose **Edit in Shape Maker**. The vase keeps its position, weaves and images. **Cancel** discards the draft, and after **Done** a single **Undo** in Mesh Mode takes the whole edit back. Once a form is sliced, any change to a weave or image updates the print path by itself.
 
 ## Using the controls
 
@@ -69,7 +81,9 @@ To enter an exact value, click the number beside a slider. Press Enter or click 
 
 In **Weaves** and **Images**, you can type a larger value than the slider shows for spacing, depth or picture size, and the slider expands to include it.
 
-## The workflow, top to bottom
+## Settings, panel by panel {#the-workflow-top-to-bottom}
+
+From here down the page is reference, with one section for each numbered panel. Look up the one you’re working in.
 
 ### 01 Printer
 
@@ -181,9 +195,7 @@ Open **Skip & fade**. On a vessel the strip reads from bottom to top. For tiled 
 
 ### 04 Weaves {#04-pattern}
 
-To get the ribs on the [star vase](#shape-maker), choose **Edit Weaves… → Wave**. Select **Sine** in **Edit shape & points**. Set **Depth** to **1.1 mm**, **Spacing** to **26 mm** and **Base layer shift** to **−0.018 cycles**. Turn on **Keep wave count through tapers**.
-
-That small shift is what makes the spiral: each layer’s wave sits slightly to one side of the one below. Try **Sway** under **Starting points** for ridges that bend, and **Add weave** to lay a second pattern over the first.
+A weave is one wave, repeated around every ring. The [star vase](#shape-maker) uses a single **Sine** wave with a **Depth** of **1.1 mm**, a **Spacing** of **26 mm** and a **Base layer shift** of **−0.018 cycles**. Try **Sway** under **Starting points** for ridges that bend, and **Add weave** to lay a second pattern over the first.
 
 To bring out the lobes of a star or flower, choose **Wave → Follow the form → Edge Boost**. It makes the selected weave about 60% deeper on lobes and 33% shallower in coves, and leaves the wave shape, spacing and clay flow as they were. **Reset to even depth** clears both adjustments.
 

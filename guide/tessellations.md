@@ -1,28 +1,58 @@
 # Tessellations
 
-Design a wall as one piece and print it a tile at a time, so the finished work can be far larger than the printer. A new blank wall measures **36 × 24 inches** (914.4 × 609.6 mm) after firing.
+Tessellations lets you build large relief sculptures tile by tile. You design the wall as one piece, at the size you want it to hang, and it’s cut into tiles small enough to print. A new blank wall measures **36 × 24 inches** (914.4 × 609.6 mm) after firing.
 
-![Swallows spanning several tiles on an oval wall](images/tessellations-wall.png)
+<div class="cl-pair" markdown>
 
-## Try the oval wall
+<figure markdown>
 
-1. Choose **Tessellations → Wall → New blank wall**. Under **Wall outline**, choose **Oval**.
-2. In **Tiles**, choose **Rectangles** and set **Across** to **6** and **Up** to **4**.
-3. Open **Edit Images…**, choose **Browse images…** and search for **Swallow Flight**. Choose **Across wall**, then **Fit to wall**.
-4. Choose **Done**. Turn the wall around with **3D → Back** to see how the edge tiles meet the rails.
-5. Click a tile and choose **Open in Mesh Mode** to try printing just that piece.
+![An oval wall of tiles seen from the front, with swallows in relief flying across the joints](images/home-wall.jpg)
 
-One caution before you plan a whole wall. The full workflow hasn’t yet been tested all the way through printing, firing and hanging a complete wall. Print and fire a sample tile first to find out how it fits.
+<figcaption>The whole wall</figcaption>
+</figure>
 
-## What Tessellations does
+<figure markdown>
 
-A wall starts as one flat design or raised sculpture and is cut into tiles. Each tile normally prints standing on one edge. On every layer the nozzle travels across the face, around the side and along the back to close the loop. Because the face is drawn by the nozzle’s own sideways movement, the relief comes out smooth, without steps, and the tile is hollow. A **One-line tile** has just the face.
+![One tile from that wall in Mesh Mode, standing on its edge, with part of a swallow raised on its face](images/home-wall-tile.jpg)
+
+<figcaption>One of its tiles, standing on its edge the way it prints</figcaption>
+</figure>
+
+</div>
+
+## The idea {#what-tessellations-does}
+
+A tile doesn’t print lying flat. It prints standing on one edge, and on every layer the nozzle goes right round it: across the face, round the side and along the back. The relief on the face comes from the nozzle moving in and out as it crosses, the same way a weave or an image shapes the wall of a pot in [Mesh Mode](weave.md). That’s why the relief comes out smooth, without steps, and why each tile is hollow.
 
 ![One tile in Mesh Mode showing its textured face, hollow centre and cleat groove](images/tessellations-tile-sliced.png)
 
-Clay can only lean so far from one layer to the next. Where a layer would reach too far beyond the one beneath it, the slope is eased. The preview always shows the adjusted surface, the one that will print, and **Wall details** tells you how much changed.
+It’s also what limits the relief. Clay can only lean so far from one layer to the next, so where your design is steeper than that, the slope is eased. The preview always shows the eased surface, the one that will print, and **Wall details** tells you how much changed.
+
+The wall you design is the fired wall. Clay shrinks as it dries and fires, so every tile prints larger than its place on the wall, and that larger, wet tile is the one that has to fit your printer standing on its edge. Wall size, shrinkage and the number of tiles are tied together by that, which is why changing one can add a row you didn’t ask for.
+
+The back is designed along with the front. A tile can have a groove across its back that hooks over a wooden rail on the wall, so one rail carries a whole row. Tiles cut by the edge of the wall may not have room for a groove, so look at the back before you print anything.
+
+What you end up with is a folder: a print file for every tile, and a sheet with a map of the wall, every tile’s ID and where the rails go.
+
+One caution before you plan a whole wall. The full workflow hasn’t yet been tested all the way through printing, firing and hanging a complete wall. Print and fire a sample tile first to find out how it fits.
+
+## Try the oval wall
+
+This lays out the wall in the pictures at the top of the page, looks at one tile and saves the files.
+
+1. Choose **Tessellations → Wall → New blank wall**. Under **Wall outline**, choose **Oval**.
+2. In **Tiles**, choose **Rectangles** and set **Across** to **6** and **Up** to **4**. The oval trims the tiles at the edge, so those pieces come out smaller.
+3. Open **Edit Images…**, choose **Browse images…** and search for **Swallow Flight**. Choose **Across wall** so one picture runs over all the tiles, then **Fit to wall**, then **Done**.
+
+![Swallows spanning several tiles on an oval wall](images/tessellations-wall.png)
+
+4. Choose **3D → Back** to turn the wall around. The rails run level across the back. **Wall details** lists the edge tiles that need extra support, and **Show tiles** highlights them.
+5. Click a tile and choose **Open in Mesh Mode** to see how that one piece prints. Choose **Back to the wall** when you’re done.
+6. Choose **Review & save**, then **Save all tiles**. You get a folder with a print file for each tile, the tile sheet and the wall project.
 
 ## Find your way around the wall {#the-workflow-top-to-bottom}
+
+From here down the page is reference, arranged the way the tabs are.
 
 | Tab | What you can change |
 | --- | --- |

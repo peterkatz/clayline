@@ -1,17 +1,53 @@
 # Draw in Clay
 
-A line on the screen becomes a line of clay. Print the drawing once for a single layer, or repeat it to build up a tile.
+Draw in Clay lets you do essentially that. You lay down flat lines of clay to build a tile, or any other flat or layered design.
+
+## The idea
+
+The printer is a pen, and its ink is a line of clay about as wide as the nozzle. It follows the middle of every line in your drawing. It can’t make a line thinner or thicker: a hairline and a heavy stroke print the same width, because the nozzle and the clay decide the width.
+
+One trip over the drawing lays one layer. To give a tile some height, the printer draws the same thing again on top of the first, and again on top of that. Each trip is a **pass**. You can also stack different drawings in one print, a plain base under a pattern for instance.
+
+There are two ways to put the clay down, and they make very different things.
+
+<div class="cl-pair" markdown>
+
+<figure markdown>
+
+![The printer lays a line of clay around the petals of a flower](images/prints/rosette-tile-printing.jpg)
+
+<figcaption>Pressed: the nozzle rides just above the tile.</figcaption>
+</figure>
+
+<figure markdown>
+
+![An orange glazed tile made of overlapping loops](images/prints/drape-tile-glazed.jpg)
+
+<figcaption>Dropped: the clay fell from a raised nozzle and looped as it landed.</figcaption>
+</figure>
+
+</div>
+
+In **Calibrated** mode the nozzle rides just above the work and presses each new line onto the last, which is how you build a solid, stacked tile like the flower. In **Drape** mode the nozzle rides well above the work and lets the clay fall, so the line loops and folds where it lands.
+
+A printed tile is only as connected as its drawing. Where two lines touch or overlap, the clay fuses, and those joins are what hold the piece together while it dries. A ring that touches nothing comes out of the kiln as a separate piece.
+
+Clay also doesn’t switch off cleanly. Each time the nozzle has to leave the end of one line and travel to the start of another, the flow stops and starts again, and that is where a line is most likely to come out thin or broken. So the drawings that print best are the ones a pen could make without lifting much: long continuous lines, closed loops and gentle curves.
+
+The preview is where you find all this out before spending any clay. After slicing, it counts how many times the nozzle has to travel, marks where the lines fuse and warns about anything likely to go wrong.
 
 ## Make the flower tile {#flower-tile}
 
-1. Choose **Draw in Clay → 02 Design → Browse the gallery**.
-2. Open **Hand-Tile Tracings** and select **petal-flower.svg**.
-3. In **03 Passes**, leave the count at **1** for the first preview.
-4. Click **Slice job**. Switch to **3D toolpath** and press Play to follow the nozzle.
+This takes a drawing from the gallery all the way to a file for the printer.
+
+1. Choose **Draw in Clay → 02 Design → Browse the gallery**. Open **Hand-Tile Tracings** and select **petal-flower.svg**.
+2. Click **Slice job**. Slicing works out the nozzle’s path, and nothing prints. Switch to **3D toolpath** and press Play to watch the nozzle draw the tile.
 
 ![The Petal flower drawing in the centre of the bed after slicing](images/petal-flower-sliced.png)
 
-Now change **Passes** to **3** and slice again. Look at the edge of the tile in 3D to see how the layers stack.
+3. That was one pass, a single layer of clay. In **03 Passes**, change **Passes** to **3** and slice again. Turn the view to look at the edge of the tile and you’ll see the three layers stacked.
+4. Read **Before you print** on the right. It gives the print time and the weight of clay, and **Travels** counts the times the nozzle has to leave one line and start another.
+5. Press **Command-S** to save the project, then choose **Download G-code** for the file the printer reads. [Go over the first layer](printing.md#before-you-print) before you take it to the printer.
 
 <div class="cl-pair" markdown>
 
@@ -31,12 +67,12 @@ Now change **Passes** to **3** and slice again. Look at the edge of the tile in 
 
 </div>
 
-## How Clayline reads a drawing
+## Drawing for the printer {#how-clayline-reads-a-drawing}
 
-The nozzle follows the centre of each line, and that one idea decides how to draw. A thick stroke and a hairline print the same width, because the nozzle and the clay set the width of the printed line, whatever the drawing says.
+When you draw your own, those ideas come down to four habits.
 
 - Draw at the size you plan to print, and use millimetres when exporting an SVG. You can resize a drawing later in **03 Passes**, but working at real size shows you early what the nozzle can and can’t do.
-- Connect the parts you want to keep together, because a ring that touches nothing comes out of the kiln as a separate piece. Overlap line ends, or set how near they have to be in **05 Path → Join ends that nearly touch**.
+- Connect the parts you want to keep together. Overlap line ends, or set how near they have to be in **05 Path → Join ends that nearly touch**.
 - Keep curves gentle. A bend tighter than about twice the nozzle opening smears into a blob. Leave a few millimetres clear around the edge of the bed as well.
 - Decide how solid areas should print. Filled shapes and lettering in an SVG are turned into lines. If you want the inside packed with clay instead, draw the outline and use **Fill**.
 
@@ -73,7 +109,9 @@ The fill moves with its outline. If you open a gap in the outline, the fill gets
 
 The fill prints before the lines in that pass. When the first line starts close enough, the nozzle runs straight into it. Otherwise it lifts once to get there.
 
-## The workflow, top to bottom
+## Settings, panel by panel {#the-workflow-top-to-bottom}
+
+From here down the page is reference. The panels are numbered in the order you’ll use them, so look up the one you’re working in.
 
 ### 01 Printer
 
