@@ -21,7 +21,7 @@ In Mesh Mode all four are under **01 Printer**. In Draw in Clay, **Start charge*
 
 The two heights add up. If the top of your board is 8 mm above zero and **First layer height** is 1.5 mm, the first pass runs at 9.5 mm. Changing **First layer height** on its own will never make up for the board.
 
-**Start charge** is the clay the printer pushes out before the first line, so that the barrel is under pressure when the piece begins. Leave it blank for the printer’s normal amount. On the PotterBot 10 XL that is 3000, about 7 cc, and it leaves a pile you have to plan a spot for. Type a smaller number for a smaller pile, or 0 when the barrel is still primed from the print before. Be careful about going low on a printer that has been sitting. I tried 100 on my PotterBot, which is about a quarter of a cc, and every print started with nothing coming out of the nozzle. Draw in Clay and Mesh Mode each remember their own value.
+**Start charge** is the clay the printer pushes out before the first line, so that the barrel is under pressure when the piece begins. Leave it blank for the printer’s normal amount. On the PotterBot 10 XL that is 3000, about 7 cc, and it leaves a pile you have to plan a spot for. Type a smaller number for a smaller pile, or 0 when the barrel is still primed from the print before. Be careful about going low on a printer that has been sitting. In testing on the PotterBot 10 XL, a charge of 100, about a quarter of a cc, started every print with nothing coming out of the nozzle. Draw in Clay and Mesh Mode each remember their own value.
 
 **Start** chooses where that first clay lands. **Pile at centre** drops it in the middle of the bed. **Lead-in ring** puts it outside the piece.
 
@@ -40,12 +40,12 @@ When the path has to start inside the piece, the print starts from the pile inst
 
 ## What happens when you run the file
 
-I developed Clayline on a PotterBot 10 XL, so that is the machine I can describe exactly. With the default settings:
+These are the numbers for the PotterBot 10 XL, the printer Clayline was developed on. With the default settings:
 
 1. The printer finds its zero, then moves to the middle of the bed, 20 mm up.
 2. It pushes out the start charge there, or where the ring begins if you chose one.
-3. The first layer prints at 30 mm per second and everything after it at 40. Moves between lines run at 40 too. They used to be faster, and on my first clay print the fast moves tore the line of clay.
-4. At the end the nozzle lifts 150 mm, the extruder backs off a little so the clay doesn’t ooze, and the head parks at the front of the bed. It backs off only a little on purpose. An earlier version pulled all the way back, and the next print ran dry for its first 30 to 40 seconds.
+3. The first layer prints at 30 mm per second and everything after it at 40. Moves between lines run at 40 too, because faster moves tear the line of clay.
+4. At the end the nozzle lifts 150 mm, the extruder backs off a little so the clay doesn’t ooze, and the head parks at the front of the bed. It backs off only a little on purpose: pulling all the way back leaves the next print running dry for its first 30 to 40 seconds.
 
 Other printer profiles run their own start and end commands.
 

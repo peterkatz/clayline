@@ -87,7 +87,7 @@ Tessellations lets you build large relief sculptures tile by tile. The first pic
 
 ## Out of the kiln
 
-This is some of what I’ve made so far, and it’s a long way from everything Clayline can do. Four of the six are coffee drippers, which are all essentially cones with different patterns on them. The two tiles show the two ways Draw in Clay can print: loops of clay dropped from a raised nozzle, and a drawing built up in passes.
+These six pieces are a small sample of what can be printed. Four of them are coffee drippers, which are all essentially cones with different patterns on them. The two tiles show the two ways Draw in Clay can print: loops of clay dropped from a raised nozzle, and a drawing built up in passes.
 
 <div class="cl-photos" markdown>
 
@@ -155,7 +155,7 @@ Clayline is open source and runs entirely on your Mac. There’s no account, and
 
 ## Will it work with my printer? {#built-for-real-printing}
 
-I developed Clayline on a PotterBot 10 XL, and that is the one printer its settings have been tested on. The settings for other clay printers come from their published specifications, not from a print. Whichever you have, [choose your printer](install.md#choose-your-printer) and [print a small test](calibration.md) first, because your clay decides the real numbers.
+Clayline was developed and tested on a PotterBot 10 XL. The settings for other clay printers come from their published specifications and have not been tested in print. Whichever you have, [choose your printer](install.md#choose-your-printer) and [print a small test](calibration.md) first, because your clay decides the real numbers.
 
 ## Questions
 
