@@ -871,6 +871,10 @@
   let planAbort = null;
   let planAsked = "";
   let planDeferred = false;
+  // A count correction belongs to the edit that asked for this plan.
+  let gridFit = null;
+  let gridNote = "";
+  let pendingSurfaceProblem = null;
   let saveTimer = 0;
   // The 3D view is asked on its own turn, so the wall's plan and it never
   // stand in for each other.
@@ -2170,7 +2174,7 @@
 
   // Every change to a setting comes through here. What stood under the Save
   // button, and a file that could not be read, are about the wall before it.
-  function changed(atOnce) {
+  function changed(atOnce, fitGrid = true) {
     showBacking = false;
     S.touched = true;
     S.note = null;
@@ -2180,7 +2184,7 @@
       S.flip = Boolean(S.relief.flip);
       S.turns = Number(S.relief.turns) || 0;
     }
-    askSoon(atOnce);
+    askSoon(atOnce, fitGrid);
   }
 
   function settingTyped(selector, key, leaving) {
@@ -2539,7 +2543,7 @@
     }
     keepRingReachable(wall);
     showAll();
-    askSoon(true);
+    askSoon(true, !landed);
     if (landed) landed(true);
     else recordStep(true);
     syncHistory();
@@ -3214,6 +3218,9 @@
     planAbort = null;
     planAsked = "";
     planDeferred = false;
+    // A different edit superseded the calculation. Keep any requested
+    // draft as it stood, and let history retry the fit if it returns here.
+    finishGridFit(null, true);
     S.working = false;
   }
 
@@ -3225,6 +3232,7 @@
     if (surfaceAbort) surfaceAbort.abort();
     surfaceAbort = null;
     surfaceAsked = "";
+    pendingSurfaceProblem = null;
     S.surfaceWorking = false;
   }
 
@@ -3246,7 +3254,8 @@
     if (!threeShowing() && !editingWall()) {
       // A result from an editor that just closed must never be cached as
       // the answer to a subsequent edit made in the flat wall view.
-      if (surfaceAsked && surfaceAsked !== keyOf(surfaceRequest())) dropSurface();
+      const pending = surfaceAsked || pendingSurfaceProblem?.asked;
+      if (pending && pending !== keyOf(surfaceRequest())) dropSurface();
       return;
     }
     const wanted = keyOf(surfaceRequest());
@@ -3299,9 +3308,17 @@
     S.surfaceWorking = false;
     // Any failure of the 3D view is said in the one plain sentence about it:
     // the wall itself is the flat picture's to judge.
-    S.surface = failure
+    const surface = failure
       ? { kind: "failed", problems: [], words: NO_SURFACE, request, asked: "" }
       : surfaceFrom(answer, request);
+    // A bed check can finish in 3D before the plan has found a fitting grid.
+    // Keep the last good preview until we know whether this problem stands.
+    if (surface.kind === "problems" && gridFit && !planDeferred) {
+      pendingSurfaceProblem = surface;
+      S.surfaceWorking = true;
+      return;
+    }
+    S.surface = surface;
     S.grid = S.surface.kind === "grid" ? S.surface.grid : null;
     // Repeating tiles need the planner's placement decisions in the editor.
     // Smooth layouts have no repeats. Finish their print checks on close.
@@ -3999,7 +4016,7 @@
 
   // Typing waits for a pause before it asks; a finished change asks at once.
   // A newer ask abandons the one before it.
-  function askSoon(atOnce) {
+  function askSoon(atOnce, fitGrid = true) {
     // The plan reads the printer as it is now, so the wall has looked at it.
     printerMoved();
     if (!S.relief || S.reading) {
@@ -4022,6 +4039,8 @@
       return;
     }
     dropPlan();
+    gridNote = "";
+    if (fitGrid) gridFit = { step: null };
     S.working = true;
     // A plan computes clay, print time and sag, even without a picture.
     // It shares the drawing lock with the editor's grid. Let the grid go
@@ -4050,7 +4069,9 @@
     try {
       answer = await withRelief(async () => {
         if (request.relief_id) request.relief_id = S.relief.relief_id;
-        return answerOf(await send("/plan", { ...request, picture: pictureWanted() }, controller.signal));
+        return answerOf(await send("/plan", {
+          ...request, picture: pictureWanted(), fit_grid: Boolean(gridFit),
+        }, controller.signal));
       });
     } catch (error) {
       failure = error;
@@ -4065,11 +4086,64 @@
     }
     planAbort = null;
     planAsked = "";
+    if (gridFit && answer?.ok === false && answer.fit_grid && keyOf(request) === keyOf(planRequest())) {
+      const { columns, rows } = answer.fit_grid;
+      if (Number.isInteger(columns) && Number.isInteger(rows)
+        && columns >= S.job.columns && rows >= S.job.rows
+        && (columns > S.job.columns || rows > S.job.rows)) {
+        // Tile dimensions use the existing counts to set the wall size.
+        // Let that input finish before changing its multiplier.
+        if (beingTyped("#tessTileWidth") || beingTyped("#tessTileHeight")) {
+          gridFit.waiting = true;
+          return;
+        }
+        fitTileCounts(columns, rows);
+        return;
+      }
+    }
+    finishGridFit();
+    if (pendingSurfaceProblem) {
+      S.surface = pendingSurfaceProblem;
+      pendingSurfaceProblem = null;
+      S.surfaceWorking = false;
+      S.grid = null;
+    }
     S.working = false;
     S.plan = failure
       ? { ...planFrom(null, request), problems: [sentenceOf(failure, NO_WALL)], asked: "" }
       : planFrom(answer, request);
     planAnswered();
+    render();
+  }
+
+  // Save project snapshots all settings when requested. Only the counts
+  // depend on the outstanding fit for that exact edit.
+  function finishGridFit(counts = null, interrupted = false) {
+    const fit = gridFit;
+    gridFit = null;
+    if (fit?.step && !interrupted) delete fit.step.pendingFit;
+    if (fit?.save) {
+      if (counts) Object.assign(fit.save.settings.job, counts);
+      writeProject(fit.save);
+    }
+  }
+
+  // Only the preview can propose counts. Apply them to the actual job and
+  // run the normal plan and surface requests once, just like a manual edit.
+  function fitTileCounts(columns, rows) {
+    const added = [];
+    if (columns > S.job.columns) added.push(count(columns - S.job.columns, "column"));
+    if (rows > S.job.rows) {
+      added.push(count(rows - S.job.rows, "row"));
+      delete heldLayout.rows;
+    }
+    S.job.columns = columns;
+    S.job.rows = rows;
+    includeFitInStep(gridFit.step);
+    finishGridFit({ columns, rows });
+    showAll();
+    changed(true, false);
+    gridNote = `Added ${added.join(" and ")} to fit the printer.`;
     render();
   }
 
@@ -5334,6 +5408,8 @@
       tiles = tiles.replace(count(facts.tiles, "tile"), tilesCount(facts));
     }
     say("#tessGridReadout", tiles);
+    say("#tessGridFit", wall && !S.working ? gridNote : "");
+    hide("#tessGridFit", !wall || S.working || !gridNote);
     $("#tessGridReadout").classList.toggle("is-over", Boolean(live && live.over));
     say("#tessSizesSummary", sizesSummary(facts));
     showBar(facts);
@@ -8736,7 +8812,13 @@
       projectStatus(NO_PROJECT_FILE);
       return false;
     }
-    writeProject(kept);
+    if (gridFit && !planDeferred && !gridFit.waiting) {
+      gridFit.save = kept;
+      if (planTimer) {
+        window.clearTimeout(planTimer);
+        askPlan();
+      }
+    } else writeProject(kept);
     return true;
   }
 
@@ -9034,7 +9116,7 @@
     const size = wallPrintedSize();
     fittedSize = size ? sizeKey(size) : "";
     showAll();
-    changed(true);
+    changed(true, false);
     wallStepsStart();
     // What Open leaves as Mesh Mode has it, said when the file had other.
     const then = wall.weave.export || {};
@@ -9418,12 +9500,36 @@
     // `terms`: the Weaves and Images the step was made on, which tell what
     // Mesh Mode has added or taken off since.
     wallHistory.back.push({ before: partsOf(was, parts), after: partsOf(next, parts), terms: next.weaves });
+    if (gridFit && !gridFit.step) {
+      gridFit.step = wallHistory.back.at(-1);
+      gridFit.step.pendingFit = true;
+    }
     if (wallHistory.back.length > MOST_WALL_STEPS) wallHistory.back.shift();
     wallHistory.ahead.length = 0;
     if (parts.includes("ground")) keepRecentReliefs();
     else if (dropping) letGo();
     syncHistory();
     return true;
+  }
+
+  // A number still being typed will be recorded with the new grid on commit.
+  // If the edit was already recorded, extend just that step. A height or
+  // printer change may not have needed a job snapshot until now.
+  function includeFitInStep(step) {
+    if (!step || !wallHistory.back.includes(step)) return;
+    const now = wallHistory.now;
+    for (const [part, value] of Object.entries({
+      job: { ...now.job, columns: S.job.columns, rows: S.job.rows },
+      heldLayout: copyOf(heldLayout),
+    })) {
+      if (sameStep(now[part], value)) continue;
+      if (!(part in step.before)) step.before[part] = now[part];
+      step.after[part] = now[part] = value;
+    }
+    if (!partsChanged(step.before, step.after).length) {
+      wallHistory.back.splice(wallHistory.back.indexOf(step), 1);
+      syncHistory();
+    }
   }
 
   // What no step names any more is let go: the pictures Mesh Mode keeps for
@@ -9957,7 +10063,11 @@
       readPattern();
       showAll();
       drawGrowPoint();
-      changed(true);
+      // Undo may have interrupted the fit before it could amend this edit.
+      // Only resume that unfinished edit, never an intentionally saved draft.
+      const entry = wallHistory.back.at(-1);
+      changed(true, Boolean(entry?.pendingFit));
+      if (gridFit && entry?.pendingFit) gridFit.step = entry;
     } finally {
       wallHistory.busy = false;
     }
@@ -11556,6 +11666,7 @@
         if (typingIn === selector) typingIn = "";
         // What an answer left alone while the box was typed in is shown now.
         showAll();
+        if (gridFit?.waiting) askSoon(true);
       });
     });
     BOXES.forEach(([selector, key]) => {

@@ -2150,6 +2150,45 @@ class Tessellations:
             )
         return plan, pattern
 
+    def _fit_grid(
+        self, payload: dict[str, Any], plan: relief_tiles.WallPlan, asked: int
+    ) -> dict[str, int] | None:
+        """Find a printable grid without changing the requested wall or printer.
+
+        A rectangular grid usually needs just one check. Adding a row can
+        introduce a new print edge with Alternate, and nested shapes can
+        overhang their pitch. Bound the extra work during interactive edits.
+        """
+
+        counts = {"columns": plan.job.columns, "rows": plan.job.rows}
+        leaning = plan.job.shape == "brick" and plan.job.brick_kind == "leaning"
+        for attempt in range(6 if leaning else 4):
+            if self._overtaken(asked) or not plan.problems:
+                break
+            candidate = counts.copy()
+            for problem in plan.problems:
+                if isinstance(problem, relief_tiles.GridLimit):
+                    axis = problem.axis
+                    candidate[axis] = max(candidate[axis], problem.needed(plan))
+                    continue
+                if not attempt or not leaning:
+                    return None
+                # Narrowing a leaning brick can unbalance it. A shorter row
+                # reduces the sideways shift of its top edge at the same lean.
+                candidate = {**counts, "rows": counts["rows"] + 1}
+                break
+
+            # Re-read the actual request, including its requested backing,
+            # pattern, openings, and all the usual count and drawing limits.
+            job = {**(payload.get("job") or {}), **candidate}
+            _, check, problems, _, _ = self._planned_laid({**payload, "job": job}, preview=True)
+            if not problems:
+                return candidate
+            if check is None:
+                break
+            counts, plan = candidate, check
+        return None
+
     def plan(self, payload: Any) -> dict[str, Any]:
         """A wall's numbers, its tiles' names and, if asked, a picture of it."""
 
@@ -2218,6 +2257,10 @@ class Tessellations:
         clay_settings = wall_clay.ClaySettings.from_sent(payload.get("print"))
         if plan is not None:
             job = plan.job
+            if problems and payload.get("fit_grid") is True:
+                fit = self._fit_grid(payload, plan, asked)
+                if fit is not None:
+                    answer["fit_grid"] = fit
             clay_settings = dataclasses.replace(
                 clay_settings,
                 interior=job.interior,

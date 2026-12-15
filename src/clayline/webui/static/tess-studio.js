@@ -233,7 +233,6 @@
     );
     el("tessTestBar").before(measure);
     measure.append(el("tessTestBar"));
-    set("tessShrinkageHint", "Clayline enlarges the print to allow for shrinkage.");
     set("tessOutlineLabel", "Wall outline");
     const outlineTools = add(
       content("size"),
@@ -826,13 +825,13 @@
     set(
       "tessGridHint",
       tileUnits
-        ? "Resizes the wall to keep " +
+        ? "Resizes the wall using " +
             s.columns +
             " across and " +
             s.rows +
             " up." +
             (s.blank ? "" : " The relief keeps its proportions.")
-        : "Fits the tiles to your wall." +
+        : "Clayline adds rows or columns if needed to fit the printer." +
             (s.sizing !== "same" ? " The count sets the largest tiles." : ""),
     );
     hide("wallMeasure", !source);

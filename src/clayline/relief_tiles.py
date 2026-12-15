@@ -56,6 +56,36 @@ class WallNotice(str):
         return result
 
 
+class GridLimit(str):
+    """A printer limit that can be addressed by adding rows or columns.
+
+    Keep the unrounded measurement alongside the existing message. Only the
+    length on the bed and the height of the print depend on the tile count.
+    """
+
+    axis: str
+    span_mm: float
+    limit_mm: float
+
+    def needed(self, plan: WallPlan) -> int:
+        """The pitch includes one joint. Exact for rectangles, a first
+        estimate for shapes that nest or have sloping edges."""
+
+        job = plan.job
+        count = job.columns if self.axis == "columns" else job.rows
+        pitch = self.limit_mm + plan.joint
+        if (
+            self.axis == "rows"
+            and job.shape == "diamond"
+            and job.diamond_kind == "tall"
+            and not is_smooth(job)
+        ):
+            # Tall diamonds have half rows at both ends. The wall comprises
+            # rows - 1 climbs of half a pitch each (six_sided_tiles._diamond_rows).
+            return max(count + 1, 1 + math.ceil(2.0 * plan.wall_h / pitch))
+        return max(count + 1, math.ceil(count * (self.span_mm + plan.joint) / pitch))
+
+
 # How a tile hangs: a French cleat, a square ledge on a plain strip, or a flat
 # back (requested 2026-12-06: more than one kind of hanger).  A one-line tile
 # is a single open line of clay along the tile's face on every layer, laid
@@ -1742,20 +1772,9 @@ def _plan_wall(relief: Relief, job: TileJob) -> WallPlan:
         # The bed is checked on every edge a tile stands on (requested
         # 2026-12-08): a tile that is not square is a different length on its
         # other edge, and the refusal names the edge that doesn't fit.
-        problems.extend(_bed_on_edges(shaped.tiles, bounds, bed_x, job.stand_on))
+        problems.extend(_bed_on_edges(shaped.tiles, bounds.max_z, bed_x, job.stand_on))
     else:
-        if rise > bounds.max_z + 1e-6:
-            problems.append(
-                f"A tile prints standing {_over(rise)} mm tall, more than this printer's "
-                f"{bounds.max_z:.0f} mm. "
-                + ("Use more rows." if upright else "Use more tiles across.")
-            )
-        if length > bed_x - BED_MARGIN_MM + 1e-6:
-            problems.append(
-                f"A tile is {_over(length)} mm long on the bed. Keep every tile at least an inch "
-                f"(25.4 mm) shorter than this printer's {bed_x:.0f} mm bed. "
-                + ("Use more tiles across." if upright else "Use more rows.")
-            )
+        problems.extend(_grid_limits(job.stand_on, length, rise, bounds.max_z, bed_x))
     # A one-line tile's brackets run back behind its face on the bed too.
     on_bed = body + relief_depth + swing_out
     if job.design == "line" and job.brackets:
@@ -2189,7 +2208,44 @@ def _kept_says(job: TileJob, kept: Sequence[tuple[str, str, float]], grow: float
     )
 
 
-def _bed_on_edges(tiles: Sequence[Tile], bounds: Any, bed_x: float, chosen: str) -> list[str]:
+def _grid_limits(
+    edge: str, length: float, rise: float, max_z: float, bed_x: float, chosen: str | None = None
+) -> list[str]:
+    """Check one print orientation, identifying the wall axis of each excess."""
+
+    upright = edge in ("bottom", "top")
+    off = ", or turn Alternate off" if chosen and edge != chosen else ""
+    problems: list[str] = []
+
+    def report(span: float, limit: float, across: bool, words: str) -> None:
+        more = "tiles across" if across else "rows"
+        problem = GridLimit(f"{words} Use more {more}{off}.")
+        problem.axis = "columns" if across else "rows"
+        problem.span_mm = span
+        problem.limit_mm = limit + 1e-6
+        problems.append(problem)
+
+    if rise > max_z + 1e-6:
+        standing = f"On their {edge} edge the tiles print" if chosen else "A tile prints"
+        report(
+            rise,
+            max_z,
+            not upright,
+            f"{standing} standing {_over(rise)} mm tall, more than this printer's {max_z:.0f} mm.",
+        )
+    if length > bed_x - BED_MARGIN_MM + 1e-6:
+        along = f"On their {edge} edge the tiles are" if chosen else "A tile is"
+        report(
+            length,
+            bed_x - BED_MARGIN_MM,
+            upright,
+            f"{along} {_over(length)} mm long on the bed. Keep every tile at least an inch "
+            f"(25.4 mm) shorter than this printer's {bed_x:.0f} mm bed.",
+        )
+    return problems
+
+
+def _bed_on_edges(tiles: Sequence[Tile], max_z: float, bed_x: float, chosen: str) -> list[str]:
     """Each edge's refusal when a tile standing on it does not fit the printer,
     naming the edge (requested 2026-12-08).  On the edge a quarter turn from
     the ``chosen`` one, the tiles stand there only for Alternate, so the
@@ -2203,20 +2259,7 @@ def _bed_on_edges(tiles: Sequence[Tile], bounds: Any, bed_x: float, chosen: str)
         upright = edge in ("bottom", "top")
         length = max(width if upright else height for _l, _b, width, height in on)
         rise = max(height if upright else width for _l, _b, width, height in on)
-        off = "" if edge == chosen else ", or turn Alternate off"
-        if rise > bounds.max_z + 1e-6:
-            problems.append(
-                f"On their {edge} edge the tiles print standing {_over(rise)} mm tall, more than "
-                f"this printer's {bounds.max_z:.0f} mm. "
-                + ("Use more rows" if upright else "Use more tiles across")
-                + f"{off}."
-            )
-        if length > bed_x - BED_MARGIN_MM + 1e-6:
-            problems.append(
-                f"On their {edge} edge the tiles are {_over(length)} mm long on the bed. Keep "
-                f"every tile at least an inch (25.4 mm) shorter than this printer's {bed_x:.0f} "
-                "mm bed. " + ("Use more tiles across" if upright else "Use more rows") + f"{off}."
-            )
+        problems.extend(_grid_limits(edge, length, rise, max_z, bed_x, chosen))
     return problems
 
 

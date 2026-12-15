@@ -3653,6 +3653,190 @@ _THREE_D = r"""
 """
 
 
+def test_shrinkage_fits_the_grid_before_3d_can_show_an_error_and_undo_is_one_step() -> None:
+    out = _run(
+        _THREE_D
+        + r"""
+  // At 20% shrinkage the wet height of each tile would be 363.25 mm.
+  type("#tessWallWidth", 195);
+  click("#tessEmptyBlankButton");
+  type("#tessWallHeight", 23 * 25.4);
+  type("#tessColumns", 6);
+  type("#tessRows", 2);
+  click("#tess3dTab");
+  await settle(1600);
+  const snapshot = () => {
+    const {job, steps, plan} = wall.state();
+    return {
+      grid: [job.columns, job.rows, job.shrinkage_percent],
+      boxes: [$("#tessColumns").value, $("#tessRows").value],
+      tiles: plan.facts.tiles, size: plan.facts.wall_fired, step: steps[0],
+      ready: plan.ok && usable("#tessSaveAllButton"), stage: three().stage,
+      note: shown("#tessGridFit") ? words("#tessGridFit") : "",
+    };
+  };
+  out.before = snapshot();
+  hold(PLAN);
+  type("#tessShrinkage", 20);
+  await settle(1200);
+  out.waiting = [three().stage, chip(), usable("#tessSaveAllButton")];
+  await release();
+  await settle(2000);
+  out.after = snapshot();
+  out.finalRequests = [asks.at(-1).job.rows, jobs().at(-1).rows];
+  wall.undo();
+  await settle(1600);
+  out.undo = snapshot();
+  wall.redo();
+  await settle(1600);
+  out.redo = snapshot();
+  type("#tessShrinkage", 10);
+  await settle(1600);
+  out.smaller = snapshot();
+"""
+    )
+    before, after = out["before"], out["after"]
+    assert before["grid"] == [6, 2, 0] and before["tiles"] == 12
+    assert out["waiting"] == [["3d"], ["Working…", "transient"], False]
+    assert after["grid"] == [6, 3, 20] and after["boxes"] == ["6", "3"]
+    assert after["tiles"] == 18 and after["stage"] == ["3d"] and after["ready"]
+    assert after["size"] == pytest.approx(before["size"])
+    assert after["note"] == "Added 1 row to fit the printer."
+    assert after["step"] == before["step"] + 1
+    assert out["finalRequests"] == [3, 3]
+    assert out["undo"] == before
+    assert out["redo"] == {**after, "note": ""}
+    assert out["smaller"]["grid"] == [6, 3, 10]
+
+
+_PENDING_GRID_FIT = r"""
+  type("#tessWallWidth", 120);
+  type("#tessColumns", 2);
+  click('input[name="tessDesign"][value="flat"]');
+  click("#tessBlankButton");
+  type("#tessWallHeight", 300);
+  type("#tessRows", 1);
+  await settle(1000);
+  const snapshot = () => {
+    const {job, plan} = wall.state();
+    return [job.columns, job.rows, job.shrinkage_percent, plan.ok && usable("#tessSaveAllButton"),
+      $('input[name="tessFileType"]:checked').value];
+  };
+  const before = wall.state().steps[0];
+  hold(PLAN);
+  type("#tessShrinkage", 20);
+  await settle(1000);
+  if (held.length !== 1 || !shown("#tessWorking")) throw new Error("Expected a pending grid check");
+"""
+
+
+def test_save_project_during_grid_fit_writes_the_corrected_wall_once() -> None:
+    out = _run(
+        _PENDING_GRID_FIT
+        + r"""
+  // Catch the snapshot taken for the project, before the file is encoded.
+  const writes = [];
+  window.ClaylineProjectFile = {
+    ...codec,
+    write: async ({settings}) => {
+      const {columns, rows, shrinkage_percent} = settings.job;
+      writes.push([columns, rows, shrinkage_percent, settings.blank.height_mm]);
+      return new Blob(["wall"]);
+    },
+  };
+  out.accepted = wall.saveProject();
+  await settle(500);
+  out.early = writes.length;
+  await release();
+  await settle(2000);
+  out.writes = writes;
+  out.final = snapshot();
+"""
+    )
+    assert out["accepted"] is True
+    assert out["early"] == 0
+    assert out["writes"] == [[2, 2, 20, 300]]
+    assert out["final"] == [2, 2, 20, True, "obj"]
+
+
+def test_undo_during_grid_fit_discards_the_late_answer_and_redo_fits_again() -> None:
+    out = _run(
+        _PENDING_GRID_FIT
+        + r"""
+  wall.undo();
+  await release();
+  await settle(1500);
+  out.undone = snapshot();
+  wall.redo();
+  await settle(2000);
+  out.redone = snapshot();
+  out.stepsAdded = wall.state().steps[0] - before;
+  wall.undo();
+  await settle(1500);
+  out.again = snapshot();
+"""
+    )
+    assert out["undone"] == out["again"] == [2, 1, 0, True, "obj"]
+    assert out["redone"] == [2, 2, 20, True, "obj"]
+    assert out["stepsAdded"] == 1
+
+
+def test_a_file_type_change_during_grid_fit_undoes_separately_from_the_new_row() -> None:
+    out = _run(
+        _PENDING_GRID_FIT
+        + r"""
+  click('input[name="tessFileType"][value="stl"]');
+  await settle(500);
+  await release();
+  await settle(2000);
+  out.stepsAdded = wall.state().steps[0] - before;
+  out.edited = snapshot();
+  wall.undo();
+  await settle(1500);
+  out.formatUndone = snapshot();
+  wall.undo();
+  await settle(1500);
+  out.shrinkageUndone = snapshot();
+"""
+    )
+    assert out["stepsAdded"] == 2
+    assert out["edited"] == [2, 2, 20, True, "stl"]
+    assert out["formatUndone"] == [2, 2, 20, True, "obj"]
+    assert out["shrinkageUndone"] == [2, 1, 0, True, "obj"]
+
+
+def test_only_the_current_edit_can_add_columns_and_rows_to_a_loaded_relief() -> None:
+    out = _run(
+        r"""
+  await smallWall(1, 1);
+  const grid = () => {
+    const {job, plan} = wall.state();
+    return [job.columns, job.rows, job.wall_width_mm, plan.ok, shown("#tessErrorState")];
+  };
+  hold(PLAN);
+  type("#tessWallWidth", 760);
+  await settle(1000);
+  type("#tessWallWidth", 180);
+  await release();
+  await settle(1600);
+  out.stale = grid();
+  type("#tessWallWidth", 760);
+  await settle(1600);
+  out.large = grid();
+  out.note = words("#tessGridFit");
+  type("#tessShrinkage", 55);
+  await settle(1000);
+  out.invalid = grid();
+  out.problems = listed();
+"""
+    )
+    assert out["stale"] == [1, 1, 180, True, False]
+    assert out["large"] == [2, 2, 760, True, False]
+    assert out["note"] == "Added 1 column and 1 row to fit the printer."
+    assert out["invalid"] == [2, 2, 760, False, True]
+    assert out["problems"] == ["Clay shrinkage must be from 0 to under 50%."]
+
+
 def test_the_wall_starts_flat_and_3d_is_asked_for_only_while_it_shows(bump: rt.Relief) -> None:
     from clayline.webui import tessellations_work as tw
 
@@ -3743,8 +3927,11 @@ def test_the_wall_starts_flat_and_3d_is_asked_for_only_while_it_shows(bump: rt.R
     chosen = out["chosen"]
     assert chosen["look"] == "3d" and chosen["asks"] == 1
     assert chosen["wallTab"] == ["false", False, "-1"] and chosen["threeTab"] == ["true", True, "0"]
-    # Only the clay settings stay with the plan (requested 2026-12-07).
-    plan_body = {key: value for key, value in out["planBody"].items() if key != "print"}
+    # The plan alone estimates clay and checks for a fitting grid.
+    assert out["planBody"]["fit_grid"] is True
+    plan_body = {
+        key: value for key, value in out["planBody"].items() if key not in ("print", "fit_grid")
+    }
     assert out["surfaceBody"] == plan_body
     # The stage shows the 3D view; with no 3D drawing here, its sentence.
     assert chosen["stage"] == ["3d"] and chosen["note"] is True and chosen["working"] is False
@@ -3886,9 +4073,11 @@ def test_while_3d_shows_the_plan_is_asked_without_its_flat_picture() -> None:
     assert three["pictures"] == [*wall["pictures"], False]
     assert three["ok"] is True and three["chip"] == ["Ready", "exact"]
     # The 3D view is still asked with the plan's own request.
-    # Only the clay settings stay with the plan (requested 2026-12-07).
+    # The plan alone estimates clay and checks for a fitting grid.
     plan_body = {
-        key: value for key, value in three["planBody"].items() if key not in ("picture", "print")
+        key: value
+        for key, value in three["planBody"].items()
+        if key not in ("picture", "print", "fit_grid")
     }
     surface_body = {key: value for key, value in three["surfaceBody"].items() if key != "picture"}
     assert plan_body == surface_body

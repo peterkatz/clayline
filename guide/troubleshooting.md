@@ -104,6 +104,10 @@ To edit the original weave, choose the original model under the name in **02 For
 
 ## In Tessellations
 
+### Why did Clayline add a row when I changed shrinkage?
+
+Wet tiles need extra room to shrink to the finished size. Clayline adds rows or columns when a tile would exceed the selected printer’s limits. Check **Wall details** for the new count and print size. **Undo** restores the previous setting and layout together. [How shrinkage affects tile size](tessellations.md#measure-shrinkage)
+
 ### How do I use the texture from a pot?
 
 Choose **Surface → Copy surface from Mesh Mode**. A new wall starts plain. After copying, you can edit the wall and vessel independently.

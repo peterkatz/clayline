@@ -2,6 +2,14 @@
 
 What changed in each release of Clayline, newest first. Dates are release dates.
 
+## 0.28.1 — 2026-12-14
+
+### Keep the wall size when you change shrinkage
+
+In **Tessellations**, enter your clay’s shrinkage and keep working. If the wet tiles would be too long for the bed or too tall for the printer, Clayline adds rows or columns to fit. The finished wall stays the size you chose, and the preview stays visible while the layout updates.
+
+**Wall details** shows what changed. **Undo** takes the setting and the tile count back together. Saved walls still open with the layout you saved.
+
 ## 0.28.0 — 2026-12-14
 
 ### Close the gap above the base

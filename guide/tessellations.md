@@ -53,7 +53,11 @@ For a four-foot wall with ten columns and three rows, choose **in**, enter **48 
 
 #### Measure shrinkage
 
-Enter the percentage your clay shrinks from wet to fired under **Clay shrinkage**. Clayline prints the tiles larger to allow for that change. Check this before sizing a groove for a wooden rail.
+Enter the percentage your clay shrinks from wet to fired under **Clay shrinkage**. Clayline scales up the wet tiles so the finished wall comes out at the size you chose. If a tile would be too long for the bed or too tall for the printer, Clayline adds rows or columns. **Wall details** shows what changed.
+
+For example, suppose your wall is 23 inches tall with two rows and a 3 mm gap. At 20% shrinkage, each tile needs 14.30 inches along the bed when printed on its side. With 14 inches of usable bed length, Clayline adds a third row automatically.
+
+Lowering shrinkage later leaves the seams where they are. To go back to the previous percentage and layout together, choose **Undo**. Check the final [tile layout](#04-tiles) before sizing a groove for a wooden rail.
 
 If you don’t know the percentage, open **Measure with a test bar**.
 
@@ -74,7 +78,7 @@ The outline trims tiles at the edge. Clayline tries to join narrow pieces to a n
 Change the tile shape and arrangement here. **Weaves** and **Images** let you place patterns across the wall or repeat them per tile without changing the layout.
 
 - **Tile count** keeps the wall size fixed. Enter the number of tiles **Across** and rows **Up**. Clayline calculates the tile size.
-- **Tile dimensions** keeps the count fixed. Enter **Tile width** and **Tile height** to change the size of the wall.
+- **Tile dimensions** uses the current count to resize the wall. If the tiles would be too large for the printer, Clayline divides that wall into smaller tiles.
 - **Gap between tiles** sets the joint after firing. A bigger gap makes the tiles smaller at the same wall size.
 
 **r01c01** means row 1, column 1, at the bottom left as you face the wall. Rows count up and columns count to the right. Part tiles have their own IDs. A second piece cut from the same tile might be **r02c03-2**.

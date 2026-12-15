@@ -1285,9 +1285,9 @@
                 <label class="field" title="How wide the finished piece is on the wall, after firing, from the outer edge of the first tile to the outer edge of the last. A loaded relief keeps its proportions, so its height follows. A blank relief takes any width."><span>Width (mm)</span><input id="tessWallWidth" type="number" value="914.4" min="20" step="0.1" data-unit="mm"></label>
                 <label class="field" title="How tall the finished piece is on the wall, after firing, from the bottom edge of the bottom row to the top edge of the top row. A loaded relief keeps its proportions, so its width follows. A blank relief takes any height."><span>Height (mm)</span><input id="tessWallHeight" type="number" min="20" step="0.1" data-unit="mm"></label>
                 <label class="field" id="tessReliefDepthField" for="tessReliefDepth" title="How far the highest point of the relief stands above its lowest, after firing. It starts in proportion to the sculpture. A shallower relief keeps more of its steep edges."><span>Relief depth (mm) <button type="button" class="follow-chip" id="tessReliefDepthFollow" aria-pressed="true" title="Clayline's starting depth, in proportion to the sculpture. Type a depth to take over; click to follow again.">auto</button></span><input id="tessReliefDepth" type="number" min="0" step="0.5" data-unit="mm"></label>
-                <label class="field" title="How much your clay shrinks from wet to fired, as a percentage. Every tile is printed that much larger, so the fired wall comes out at the size above."><span>Clay shrinkage (%)</span><input id="tessShrinkage" type="number" value="0" min="0" max="49.9" step="0.1"></label>
+                <label class="field" title="How much your clay shrinks from wet to fired, as a percentage. Clayline scales the wet tiles to keep the finished wall size."><span>Clay shrinkage (%)</span><input id="tessShrinkage" type="number" value="0" min="0" max="49.9" step="0.1"></label>
               </div>
-              <p class="field-hint" id="tessShrinkageHint">Clay shrinks as it dries and fires. Enter your clay's total shrinkage and every tile is printed that much larger.</p>
+              <p class="field-hint" id="tessShrinkageHint">Clay shrinks as it dries and fires. Enter the total shrinkage. Clayline keeps the finished wall size and adds rows or columns if needed to fit your printer.</p>
               <!-- The shrinkage test bar (requested 2026-12-08). -->
               <div class="tess-test-bar" id="tessTestBar">
                 <button class="secondary-button compact-button" id="tessTestBarButton" type="button" title="A bar to print and fire with your tiles' clay. Measure it before and after firing, and Clay shrinkage is set from it.">Save test bar…</button>
@@ -1681,6 +1681,7 @@
           </button>
         </div>
         <p class="quiet-empty" id="tessInspectorQuiet">Load a relief to see the numbers.</p>
+        <p class="field-hint" id="tessGridFit" role="status" hidden></p>
         <section class="report-summary tess-report-summary" id="tessReportSummary" hidden>
           <div class="metric"><span>Tiles</span><strong id="tessStatTiles">—</strong></div>
           <div class="metric"><span>Layers in a tile</span><strong id="tessStatLayers">—</strong></div>

@@ -1116,6 +1116,50 @@ def test_open_lets_go_of_the_last_walls_tiles_left_out_and_their_undo() -> None:
     assert out["undone"] == [None, 0]
 
 
+def test_a_measured_shrinkage_saves_the_fitted_grid_and_open_respects_saved_counts() -> None:
+    out = _page(
+        r"""
+  click("#tessellationsModeButton");
+  type("#tessWallWidth", 120);
+  type("#tessColumns", 2);
+  click('input[name="tessDesign"][value="flat"]');
+  click("#tessBlankButton");
+  type("#tessWallHeight", 300);
+  type("#tessRows", 1);
+  await settle(1000);
+  const grid = () => {
+    const { job, blankHeight, plan } = wall.state();
+    return [job.columns, job.rows, job.shrinkage_percent, blankHeight, plan.ok];
+  };
+  out.start = grid();
+  type("#tessBarFiredLength", 96);
+  await settle(1500);
+  out.measured = grid();
+  const file = await keep();
+  out.opened = await openFile(file, "fitted.clayline");
+  await settle(1500);
+  out.saved = grid();
+  // Opening a project does not rewrite an intentionally saved draft.
+  await openFile(file, "draft.clayline", (project) => { project.settings.job.rows = 1; });
+  await settle(1500);
+  out.draft = grid();
+  type("#tessShrinkage", 21);
+  await settle(1500);
+  out.edited = grid();
+  wall.undo();
+  await settle(1500);
+  out.undone = grid();
+"""
+    )
+    assert out["start"] == [2, 1, 0, 300, True]
+    assert out["measured"] == [2, 2, 20, 300, True]
+    assert out["opened"] == {"opened": True}
+    assert out["saved"] == out["measured"]
+    assert out["draft"] == [2, 1, 20, 300, False]
+    assert out["edited"] == [2, 2, 21, 300, True]
+    assert out["undone"] == out["draft"]
+
+
 def test_an_opened_wall_says_the_shrinkage_it_was_made_for() -> None:
     """Open never writes the file's test bar into the studio's: a wall made
     for 10% opened after a bar measured 12% says both, and once Clay
