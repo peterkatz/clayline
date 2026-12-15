@@ -6,6 +6,30 @@
     <description>New versions of Clayline.</description>
     <language>en</language>
     <item>
+      <title>Clayline 0.29.0</title>
+      <link>https://github.com/peterkatz/clayline/releases/tag/v0.29.0</link>
+      <sparkle:version>94</sparkle:version>
+      <sparkle:shortVersionString>0.29.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0.0</sparkle:minimumSystemVersion>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+      <sparkle:fullReleaseNotesLink>https://peterkatz.github.io/clayline/whats-new/</sparkle:fullReleaseNotesLink>
+      <pubDate>Tue, 15 Dec 2026 12:00:00 +0000</pubDate>
+      <description sparkle:format="markdown">## 0.29.0
+
+### Move several shapes together
+
+In **Draw in Clay**, choose **Move** or press **V**. Shift-click shapes or drag a box around them. Drag inside the frame to move everything you selected, a corner to resize, a side to stretch or the round handle to rotate. The panel on the right lets you enter exact dimensions and flip the selection.
+
+### Cut a single segment
+
+Choose **Lines** and click between two points. The highlight shows what **Delete** will remove. You can also right-click or Control-click to choose a segment, point, line or shape. **Undo** brings it back, even if it was the last line on the bed. The Mac app blocks accidental reloads while you work.
+
+### Keep the original SVG
+
+Use **Place** to position a whole design. **Done** checks how it fits on the bed. **Edit drawing** takes you back to your tools. **Save SVG As…** suggests a new filename for your edits. Choose **Save project** to keep all the designs, reference photos and print settings together.</description>
+      <enclosure url="https://github.com/peterkatz/clayline/releases/download/v0.29.0/Clayline-0.29.0.zip" length="215650037" type="application/octet-stream" sparkle:edSignature="BGwYPFCv49nvWLUoBOesTGTZDsbJWNXwm9sze+GrfajbR2xgNVQCSFrk9x9+Bv4nVLA7FsPplwvhJHMzwOC+CQ==" />
+    </item>
+    <item>
       <title>Clayline 0.28.1</title>
       <link>https://github.com/peterkatz/clayline/releases/tag/v0.28.1</link>
       <sparkle:version>93</sparkle:version>
