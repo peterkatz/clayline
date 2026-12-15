@@ -1042,7 +1042,7 @@ def test_the_skin_controls_say_where_the_form_gets_dense_fill() -> None:
     assert "The whole layer goes dense, not only the part under the open air." in section
     assert "The whole layer goes dense, not only the part over the open air." in section
     guide = (ROOT / "guide" / "weave.md").read_text(encoding="utf-8")
-    assert "the whole layer goes dense, not only the part with open air" in guide
+    assert "the whole layer goes dense whenever part of it has open air above or below it" in guide
     assert "steps inward by more than half a coil goes dense too" in guide
     assert "Zero leaves an open lattice base" in section
     assert "Just below each roof skin, rib spacing halves each layer" in section

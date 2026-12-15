@@ -90,7 +90,10 @@
             </div>
             <p class="field-hint project-status" id="projectStatus" role="status" aria-live="polite" hidden></p>
             <div class="file-summary" id="fileSummary" aria-live="polite">No designs loaded</div>
-            <p class="field-hint" id="designSizeHint">Set the size and placement of each design in Passes.</p>
+            <details class="pass-file-details" id="designFileDetails" hidden>
+              <summary>File details</summary>
+              <p class="field-hint" id="designSizeHint"></p>
+            </details>
           </div>
         </section>
 
@@ -98,10 +101,9 @@
           <div class="section-index">03</div>
           <div class="section-body">
             <h2>Passes</h2>
-            <p class="section-copy">Each row prints once. Pass 1 is the bottom tier; every row after it builds upward.</p>
-            <p class="mode-note pass-order-note" id="pageModeHint">The first row prints first at the bottom of the stack.</p>
-            <p class="stack-caption" id="stackCaption" hidden>Pass 1 is the physical bottom tier.</p>
-            <div class="page-list" id="pageList" aria-label="Passes in print order"><p class="muted-line">Load one or more SVGs to arrange passes.</p></div>
+            <p class="mode-note pass-order-note" id="pageModeHint">Pass 1 prints first, at the bottom.</p>
+            <span id="stackCaption" hidden>Print order and count</span>
+            <div class="page-list" id="pageList" role="group" aria-label="Designs in print order"><p class="muted-line">Load one or more SVGs to arrange passes.</p></div>
             <figure class="bed-map" id="bedMapPanel" hidden>
               <figcaption class="bed-map-head"><span title="Where each pass sits on the printer bed, checked live before slicing — hover the shape here or its row above to see it highlighted.">Bed map</span><span id="bedMapCaption" title="Space the layout needs versus the bed of the selected printer.">—</span></figcaption>
               <svg id="bedMapSvg" viewBox="0 0 100 100" role="img" aria-label="Passes placed on the printer bed"></svg>
@@ -226,30 +228,28 @@
 
       <section class="preview-shell" aria-label="Print preview">
         <div class="preview-toolbar">
+          <span id="drawBedTitle">Drawing bed</span>
           <div class="tabs" role="tablist" aria-label="Preview mode">
             <button id="planTab" class="tab is-active" type="button" role="tab" aria-selected="true" aria-controls="planView" tabindex="0" data-view="plan" title="2D plan — the bed from above with the whole page layout. Click a line to select its page.">2D plan</button>
             <button id="toolpathTab" class="tab" type="button" role="tab" aria-selected="false" aria-controls="toolpathView" tabindex="-1" data-view="toolpath" title="3D toolpath — every printed move at height. Drag to orbit, scroll to zoom, scrub passes below.">3D toolpath</button>
           </div>
           <div class="preview-actions">
             <nav class="unit-switch draw-surface-switch" id="drawSurfaceSwitch" aria-label="Bed surface">
-              <button type="button" data-draw-surface="draw" aria-pressed="false" title="Draw on the bed — your designs at coil width, in millimetres, editable. Nothing plans while you draw.">Draw</button>
+              <button type="button" data-draw-surface="draw" aria-pressed="false" title="Draw on the bed — your designs at coil width, in millimetres, editable. Nothing plans while you draw.">Edit drawing</button>
               <button type="button" data-draw-surface="sliced" class="is-active" aria-pressed="true" title="The path from your last slice. Slice again after you change something.">Sliced</button>
             </nav>
-            <nav class="unit-switch draw-tool-switch" id="drawToolSwitch" aria-label="Drawing tool" hidden>
-              <button type="button" data-draw-tool="draw" class="is-active" aria-pressed="true" title="Tap to place points, drag on empty bed to draw freely, pull any line to bend it into an arc the nozzle can turn. Hold Space over a line to move or resize the whole line; drag it without Space to bend it.">Lines</button>
-              <button type="button" data-draw-tool="ring" aria-pressed="false" title="Drag from the centre to lay a ring. Rings snap so their coils touch, and touching rings print as one stroke with no travel between them. Hold Space while dragging to move it; hold Space over it later to move or resize it.">Rings</button>
-              <button type="button" data-draw-tool="box" aria-pressed="false" title="Drag across the bed to lay a rectangle of coil, or hold shift to keep it square. Its four corners are sharp until you round them. Hold Space while dragging to move it; hold Space over it later to move or resize it.">Box</button>
-              <button type="button" data-draw-tool="polygon" aria-pressed="false" title="Drag from the centre out to a corner to lay an even-sided shape of coil, aimed where you drag. Its corners are sharp until you round them. Hold Space while dragging to move it; hold Space over it later to move or resize it.">Polygon</button>
+            <nav class="draw-tool-switch" id="drawToolSwitch" aria-label="Drawing tool" hidden>
+              <button type="button" data-draw-tool="resize" aria-pressed="false" title="Resize or move the whole drawing. Drag a corner to keep its proportions, or drag inside to move all its lines together."><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8V3h5m8 0h5v5M3 16v5h5m8 0h5v-5M8 12h8m-4-4v8"/></svg>Place</button>
+              <button type="button" data-draw-tool="move" aria-pressed="false" aria-keyshortcuts="V" title="Move, resize, stretch, rotate or flip shapes on the bed (V). Shift-click or drag a box to select several."><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v20M2 12h20M9 5l3-3 3 3m-6 14 3 3 3-3M5 9l-3 3 3 3m14-6 3 3-3 3"/></svg>Move</button>
+              <button type="button" data-draw-tool="draw" class="is-active" aria-pressed="true" title="Tap to place points, drag on empty bed to draw freely, pull any line to bend it into an arc the nozzle can turn. Hold Space over a line to move or resize the whole line; drag it without Space to bend it."><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17C8 17 7 7 12 7s4 10 9 10M2 15h3v4H2zm17 0h3v4h-3z"/></svg>Lines</button>
+              <button type="button" data-draw-tool="ring" aria-pressed="false" title="Drag from the centre to lay a ring. Rings snap so their coils touch, and touching rings print as one stroke with no travel between them. Hold Space while dragging to move it; hold Space over it later to move or resize it."><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 .01 0Z"/></svg>Rings</button>
+              <button type="button" data-draw-tool="box" aria-pressed="false" title="Drag across the bed to lay a rectangle of coil, or hold shift to keep it square. Its four corners are sharp until you round them. Hold Space while dragging to move it; hold Space over it later to move or resize it."><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v14H3Z"/></svg>Box</button>
+              <button type="button" data-draw-tool="polygon" aria-pressed="false" title="Drag from the centre out to a corner to lay an even-sided shape of coil, aimed where you drag. Its corners are sharp until you round them. Hold Space while dragging to move it; hold Space over it later to move or resize it."><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l9.5 7-3.6 11H6.1L2.5 9Z"/></svg>Polygon</button>
+              <button class="draw-fill-button" id="drawFillButton" type="button" hidden aria-haspopup="menu" aria-expanded="false" aria-controls="drawFillMenu" aria-pressed="false" aria-label="Fill" data-fill-show="none" title="Fill a closed area with coil, the way a cup bottom is filled: pick Concentric or Straight rows, then click inside the area. Shortcut: F with the pointer in the area."><svg class="draw-fill-swatch" viewBox="0 0 12 12" aria-hidden="true"><rect class="swatch-edge" x="0.5" y="0.5" width="11" height="11" rx="1"/><g class="swatch-concentric"><rect x="3" y="3" width="6" height="6"/><rect x="5.25" y="5.25" width="1.5" height="1.5"/></g><g class="swatch-rows"><path d="M1 5L5 1M1 11L11 1M5 11L11 5"/></g><g class="swatch-clear"><path d="M1.5 10.5L10.5 1.5"/></g></svg>Fill<span class="draw-tray-caret" aria-hidden="true">▾</span></button>
             </nav>
-            <label class="compact-field draw-coil-field" id="drawCoilField" hidden title="Coil width (mm). The line you draw is the centre of a coil this wide — width is flow, not the hole. The same control as the rail's.">
-              <span>Coil width (mm)</span>
-              <input id="drawCoil" type="number" value="5" min="0.1" step="0.1" data-unit="mm">
-            </label>
-            <button class="secondary-button compact-button draw-tray-button" id="drawReferenceButton" type="button" hidden aria-pressed="false" title="Place a photo on the bed to trace over. It shows faded under your lines, and it never prints — a drawing aid only. While a photo is placed, press again to move, resize or turn it.">Reference</button>
-            <input id="drawReferenceInput" type="file" accept="image/png,image/jpeg,image/webp,image/heic,image/heif,.heic,.heif" hidden>
-            <button class="secondary-button compact-button draw-tray-button" id="drawTrayButton" type="button" hidden aria-expanded="false" aria-controls="drawTray" title="Show the rest of the drawing tools: how many sides a shape has, mirroring and repeating lines around a centre, and how wide a rounded corner is in millimetres.">Shape &amp; repeat<span class="draw-tray-caret" aria-hidden="true">▾</span></button>
-            <button class="secondary-button compact-button draw-tray-button draw-fill-button" id="drawFillButton" type="button" hidden aria-haspopup="menu" aria-expanded="false" aria-controls="drawFillMenu" aria-pressed="false" aria-label="Fill" data-fill-show="none" title="Fill a closed area with coil, the way a cup bottom is filled: pick Concentric or Straight rows, then click inside the area. Shortcut: F with the pointer in the area."><svg class="draw-fill-swatch" viewBox="0 0 12 12" aria-hidden="true"><rect class="swatch-edge" x="0.5" y="0.5" width="11" height="11" rx="1"/><g class="swatch-concentric"><rect x="3" y="3" width="6" height="6"/><rect x="5.25" y="5.25" width="1.5" height="1.5"/></g><g class="swatch-rows"><path d="M1 5L5 1M1 11L11 1M5 11L11 5"/></g><g class="swatch-clear"><path d="M1.5 10.5L10.5 1.5"/></g></svg>Fill<span class="draw-tray-caret" aria-hidden="true">▾</span></button>
-            <button class="secondary-button compact-button draw-done-button" id="drawDoneButton" type="button" hidden title="Finish the drawing and go back to the sliced path. Edits are already kept — slice again before export.">Done</button>
+            <button type="button" class="draw-edit-button" id="drawDoneButton" hidden title="Finish editing and check how the drawing fits on the bed."><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 12 5 5L20 6"/></svg>Done</button>
+            <button type="button" class="draw-edit-button" id="drawResumeButton" hidden title="Return to the last tool and keep editing this drawing on the bed."><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 15 12-12 5 5L9 20l-6 1zm9-9 5 5"/></svg>Edit drawing</button>
+            <button type="button" class="draw-exit-button" id="drawExitButton" hidden title="Leave this empty drawing and return to the previous bed view.">Cancel</button>
             <span class="nominal-chip" id="nominalChip" title="Which mode this preview shows. A Drape preview is approximate: where the coil really lands depends on how it falls.">Calibrated</span>
             <span class="nominal-chip laid-twice-legend" id="laidTwiceLegend" hidden title="Stretches where lines were drawn on top of each other. The nozzle goes back over them faster, laying less clay each time, so they do not build up.">Lighter: laid twice, half clay each time</span>
             <button class="icon-button" id="fitButton" type="button" title="Reset 3D view" aria-label="Reset 3D view" hidden>
@@ -266,7 +266,7 @@
               <circle cx="70" cy="112" r="27"/><circle cx="110" cy="112" r="27"/>
             </svg>
             <h2 id="emptyTitle">Your bed is clear</h2>
-            <p id="emptyMessage">Draw straight onto the bed, or add a drawing you already have. Nothing plans until you Slice.</p>
+            <p id="emptyMessage">Draw on the bed or bring in an SVG. You can adjust the size and placement before printing.</p>
             <div class="empty-actions" id="emptyActions">
               <button class="primary-button" id="startDrawingButton" type="button" title="Open the bed as a drawing surface: tap points, drag to draw freely, pull a line to bend it. Nothing plans until you Slice.">Start a drawing</button>
               <button class="secondary-button" id="addSvgsButton" type="button" title="Add a drawing you already have. Each one prints as its own pass.">Add SVGs…</button>
@@ -293,58 +293,25 @@
           <div class="plan-view" id="planView" role="tabpanel" aria-labelledby="planTab" hidden></div>
           <div class="toolpath-view" id="toolpathView" role="tabpanel" aria-labelledby="toolpathTab" hidden></div>
           <div class="draw-view" id="drawView" aria-label="Drawing surface — the bed at real size" hidden>
-            <canvas id="drawCanvas"></canvas>
+            <canvas id="drawCanvas" tabindex="0" aria-label="Drawing bed" aria-describedby="drawGestureHint" aria-haspopup="menu" aria-controls="drawContextMenu" aria-keyshortcuts="Shift+F10"></canvas>
             <div class="draw-arrange-catch" id="drawArrangeCatch" hidden></div>
-            <div class="draw-tray" id="drawTray" aria-label="Shape and repeat tools" hidden>
-              <label class="compact-field draw-tray-field" id="drawSidesField" title="How many sides the shape has, three to twelve. More sides means gentler corners, so the head barely slows as it lays the coil.">
-                <span>Sides</span>
-                <input id="drawSides" type="number" value="6" min="3" max="12" step="1">
-              </label>
-              <label class="compact-field draw-tray-field" id="drawSmoothField" title="Relaxes a wobbly freehand or imported line, up to this many millimetres of drift. Corners you meant stay corners. Slide to preview, let go to keep — one undo step — and the slider comes back to rest.">
-                <span>Smooth (mm)</span>
-                <input id="drawSmooth" type="range" min="0" max="5" step="0.1" value="0">
-              </label>
-              <button class="secondary-button compact-button draw-tray-action" id="drawMirrorButton" type="button" data-draw-action="mirror" aria-pressed="false" title="Drag a line across the bed and every line in this drawing is laid again on the far side of it. The copies are ordinary lines: where they touch, they print as one stroke.">Mirror</button>
-              <button class="secondary-button compact-button draw-tray-action" id="drawRepeatButton" type="button" data-draw-action="repeat" aria-pressed="false" title="Lays the same lines around a centre, so a rosette prints as one continuous stroke where the copies touch. Click the bed to plant the centre.">Repeat</button>
-              <label class="compact-field draw-tray-field" id="drawCopiesField" title="How many repeats go around the centre, counting the one you drew. Six lays a rosette of six arms on the bed. This repeats the shape across the bed — it does not stack passes.">
-                <span>Repeats</span>
-                <input id="drawCopies" type="number" value="6" min="2" max="24" step="1">
-              </label>
-              <label class="compact-field draw-tray-field draw-corner-field" id="drawCornerField" hidden title="How wide a rounded corner is, in millimetres. Leave it empty and each corner takes the widest bend its own lines have room for; anything tighter than the nozzle can turn reads straight back as a curve too tight.">
-                <span>Corner (mm)</span>
-                <input id="drawCornerRadius" type="number" min="0.1" step="0.5" placeholder="Widest">
-              </label>
-              <span class="draw-tray-hint" id="drawTrayHint"></span>
-            </div>
-            <div class="draw-readout" id="drawReadout" aria-live="polite">
-              <div class="draw-readout-rows" id="drawReadoutRows"></div>
-              <button class="draw-fix-button" id="drawFixButton" type="button" hidden title="Replaces the kink with a bend the head can walk, so it stops piling clay where it used to stop dead and pivot. With Lines out you can also click one corner on the bed.">Round this corner</button>
-            </div>
-            <div class="draw-tray draw-arrange-strip" id="drawArrangeStrip" aria-label="Reference photo controls" hidden>
-              <label class="compact-field draw-tray-field draw-arrange-fade" id="drawArrangeFadeField" title="How strongly the photo shows through the bed. Slide left to fade it under your lines, right to bring it forward — it never prints either way.">
-                <span>Fade</span>
-                <input id="drawArrangeFade" type="range" min="5" max="100" step="1" value="40">
-              </label>
-              <button class="secondary-button compact-button draw-tray-action" id="drawArrangeReplaceButton" type="button" title="Swap in a different photo. The new one lands at the bed centre, ready to arrange.">Replace</button>
-              <button class="secondary-button compact-button draw-tray-action" id="drawArrangeRemoveButton" type="button" title="Take the photo off the bed. Your lines stay exactly where they are, and undo brings it back.">Remove</button>
-              <button class="secondary-button compact-button draw-tray-action" id="drawArrangeDoneButton" type="button" title="Keep the photo where it sits and go back to drawing. The pen never moves it again until you press Reference.">Done</button>
-              <span class="draw-tray-hint">Drag the photo to move it, a corner to change its size, the handle above it to turn it. It never prints.</span>
+            <div id="drawContextMenu" class="draw-context-menu" role="menu" aria-label="Drawing actions" hidden>
+              <button type="button" role="menuitem" id="drawContextFinish">Finish line<kbd>Enter</kbd></button>
+              <button type="button" role="menuitem" id="drawContextMove"><span id="drawContextMoveLabel">Select line</span><kbd>V</kbd></button>
+              <button type="button" role="menuitem" id="drawContextAll">Select all</button>
+              <button type="button" role="menuitem" id="drawContextFit">Fit view</button>
+              <button type="button" role="menuitem" id="drawContextUndo">Undo</button>
+              <button type="button" role="menuitem" id="drawContextRedo">Redo</button>
+              <hr role="separator" id="drawContextDivider">
+              <button type="button" role="menuitem" id="drawContextPart" class="draw-remove"><span id="drawContextPartLabel"></span><kbd id="drawPartKey">⌫</kbd></button>
+              <button type="button" role="menuitem" id="drawContextDelete" class="draw-remove"><span id="drawContextDeleteLabel"></span><kbd id="drawWholeKey">⌫</kbd></button>
             </div>
             <div class="draw-fill-menu" id="drawFillMenu" role="menu" aria-label="Fill an area" hidden>
               <button type="button" role="menuitem" data-draw-fill="concentric" title="Rings of coil that follow the area's own edge inward, laid as one connected coil — a triangle fills with nested triangles."><svg class="draw-fill-swatch" data-pattern="concentric" viewBox="0 0 12 12" aria-hidden="true"><rect class="swatch-edge" x="0.5" y="0.5" width="11" height="11" rx="1"/><g class="swatch-concentric"><rect x="3" y="3" width="6" height="6"/><rect x="5.25" y="5.25" width="1.5" height="1.5"/></g><g class="swatch-rows"><path d="M1 5L5 1M1 11L11 1M5 11L11 5"/></g><g class="swatch-clear"><path d="M1.5 10.5L10.5 1.5"/></g></svg>Concentric</button>
               <button type="button" role="menuitem" data-draw-fill="rows" title="Rows of coil laid side by side, back and forth as one coil where the shape allows. The rows cross from one pass to the next."><svg class="draw-fill-swatch" data-pattern="rows" viewBox="0 0 12 12" aria-hidden="true"><rect class="swatch-edge" x="0.5" y="0.5" width="11" height="11" rx="1"/><g class="swatch-concentric"><rect x="3" y="3" width="6" height="6"/><rect x="5.25" y="5.25" width="1.5" height="1.5"/></g><g class="swatch-rows"><path d="M1 5L5 1M1 11L11 1M5 11L11 5"/></g><g class="swatch-clear"><path d="M1.5 10.5L10.5 1.5"/></g></svg>Straight rows</button>
               <button type="button" role="menuitem" data-draw-fill="clear" title="Take the fill out of an area. Its lines stay on the bed exactly as they are, and undo brings the fill back."><svg class="draw-fill-swatch" data-pattern="clear" viewBox="0 0 12 12" aria-hidden="true"><rect class="swatch-edge" x="0.5" y="0.5" width="11" height="11" rx="1"/><g class="swatch-concentric"><rect x="3" y="3" width="6" height="6"/><rect x="5.25" y="5.25" width="1.5" height="1.5"/></g><g class="swatch-rows"><path d="M1 5L5 1M1 11L11 1M5 11L11 5"/></g><g class="swatch-clear"><path d="M1.5 10.5L10.5 1.5"/></g></svg>Clear</button>
-              <p class="draw-fill-menu-hint">Then click inside a closed area. Or rest the pointer in it and press F: Concentric, then Straight rows, then empty.</p>
+              <p class="draw-fill-menu-hint">Choose a pattern, then click inside a closed area. Press F over an area to cycle through the fills.</p>
             </div>
-            <p class="draw-hint">
-              <strong>Tap</strong> a point, then tap the next — a straight line that keeps chaining.<br>
-              <strong>Drag on empty bed</strong> — freehand; it settles into editable points on release.<br>
-              <strong>Pull any line</strong> — it bends into an arc that passes under your finger.<br>
-              <strong>Drag a point</strong> to move it · <strong>⌥-click a line</strong> to add a point.<br>
-              <strong>Box</strong> or <strong>Polygon</strong> drags its shape onto the bed · <strong>Shape &amp; repeat</strong> opens mirroring, repeats and corner rounding.<br>
-              <strong>F</strong> fills the closed area under the pointer: Concentric, then Straight rows, then empty · or pick one from <strong>Fill</strong> and click inside.<br>
-              <strong>Enter</strong> or <strong>Esc</strong> ends a line · tap the first point to close a loop · <strong>⌫</strong> removes what's under the cursor.
-            </p>
           </div>
         </div>
         <div class="scrub-dock" id="scrubDock" aria-label="Preview playback" hidden>
@@ -373,11 +340,169 @@
           </div>
         </div>
         <footer class="preview-footer">
+          <div id="drawFooter" hidden>
+            <button type="button" id="drawUndoRemoval" title="Undo the deletion" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5 3 11l6 6M3 11h11a6 6 0 0 1 6 6v2"/></svg>Undo</button>
+            <button type="button" id="drawDeleteButton" class="draw-remove" aria-keyshortcuts="Backspace Delete" disabled hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/></svg><span id="drawDeleteLabel">Delete</span></button>
+            <p id="drawGestureHint" role="status"></p>
+            <span id="drawCursor" title="Where the pointer is on the bed, measured from the front-left corner."></span>
+            <div role="group" aria-label="Drawing view">
+              <button id="drawZoomOut" type="button" aria-label="Zoom out" title="Zoom out">−</button>
+              <button id="drawViewFit" type="button" title="Show the whole bed without resizing the drawing (⌘ / Ctrl + 0)">Fit view</button>
+              <button id="drawZoomIn" type="button" aria-label="Zoom in" title="Zoom in">+</button>
+            </div>
+          </div>
           <span id="coordinateReadout">Bed 381 × 381 mm</span>
         </footer>
       </section>
 
-      <aside class="inspection-panel" aria-label="Warnings and job report">
+      <aside class="inspection-panel draw-inspector" id="drawInspector" aria-label="Drawing settings" hidden>
+        <div class="inspector-heading">
+          <div>
+            <p class="eyebrow" id="drawPassLabel"></p>
+            <h2 id="drawFileName"></h2>
+          </div>
+          <span class="count-badge" id="drawCheckBadge" hidden></span>
+          <button class="icon-button inspector-toggle" type="button" data-inspector-toggle aria-expanded="true" aria-label="Toggle drawing settings">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+          </button>
+        </div>
+        <section id="drawSizeControls" class="draw-size-controls" aria-label="Drawing size and position" hidden>
+          <h3>Size &amp; position <span id="drawSizeUnit"></span></h3>
+          <div class="draw-size-pair">
+            <label>Width<input type="number" step="any" id="drawSizeWidth" aria-label="Drawing width"></label>
+            <svg viewBox="0 0 16 16" aria-label="Proportions locked"><path d="M5 7V5a3 3 0 0 1 6 0v2M3.5 7h9v7h-9z"/></svg>
+            <label>Height<input type="number" step="any" id="drawSizeHeight" aria-label="Drawing height"></label>
+          </div>
+          <div class="draw-offsets">
+            <label title="Distance right of bed centre. Use a negative number to move left.">Left / right<input type="number" step="any" id="drawOffsetX"></label>
+            <label title="Distance toward the back of the bed. Use a negative number to move forward.">Front / back<input type="number" step="any" id="drawOffsetY"></label>
+            <label>Turn (°)<input type="number" step="0.5" id="drawTurn"></label>
+          </div>
+          <div class="draw-pair">
+            <button type="button" id="drawCenterButton" title="Move the whole drawing to the middle of the bed without changing its size.">Re-center</button>
+            <button type="button" id="drawFitButton" title="Center and scale this drawing to fit inside the bed with a margin.">Fit to bed</button>
+          </div>
+          <p class="draw-size-hint" id="drawSizeHint" role="status" hidden></p>
+        </section>
+        <section id="drawToolOptions">
+          <div class="draw-tool-heading">
+            <h3 id="drawToolName">Lines</h3>
+            <div id="drawSelection" role="group" aria-label="Shape selection" hidden>
+              <button type="button" id="drawPrevShape" title="Select the previous shape ([). Hold Shift to add it." aria-keyshortcuts="[ Shift+[" aria-label="Previous shape"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 6-6 6 6 6"/></svg></button>
+              <span id="drawSelectionCount" role="status"></span>
+              <button type="button" id="drawNextShape" title="Select the next shape (]). Hold Shift to add it." aria-keyshortcuts="] Shift+]" aria-label="Next shape"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m10 6 6 6-6 6"/></svg></button>
+            </div>
+          </div>
+          <div class="draw-guide">
+            <svg id="drawDiagram" viewBox="0 0 84 62" aria-hidden="true">
+              <path id="drawGuideGhost" />
+              <path id="drawGuideCoil" />
+              <path id="drawGuideLine" />
+              <path id="drawGuideArrow" />
+            </svg>
+            <p id="drawToolGuide"></p>
+          </div>
+          <button id="drawFinishLine" type="button" title="Stop adding points to this line and start a new one on the bed." hidden>Finish line</button>
+          <div id="drawSelectionActions" class="draw-pair" hidden>
+            <button type="button" id="drawSelectAll" aria-keyshortcuts="Meta+A Control+A" title="Select every shape in this design (⌘ or Ctrl + A).">Select all</button>
+            <button type="button" id="drawDeselect" title="Clear the selection and keep using Move.">Deselect</button>
+          </div>
+          <fieldset id="drawTransform" aria-label="Transform selection" disabled hidden>
+            <div class="draw-pair">
+              <label title="Stretch the selection to this printed width about its centre."><span id="drawMoveWidthLabel">Width</span><input id="drawMoveWidth" type="number" step="any" placeholder="—"></label>
+              <label title="Stretch the selection to this printed height about its centre."><span id="drawMoveHeightLabel">Height</span><input id="drawMoveHeight" type="number" step="any" placeholder="—"></label>
+            </div>
+            <div class="draw-turn-row">
+              <label title="Rotate the selection by this many degrees. Positive turns go left and negative turns go right.">Rotate by (°)<input id="drawMoveAngle" type="number" step="any" placeholder="0"></label>
+              <button type="button" id="drawRotateLeft" aria-label="Rotate left 90 degrees" aria-keyshortcuts="Shift+R" title="Rotate the selection left by 90° (Shift + R)."><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4v6h6M3 10a9 9 0 1 1 2 8"/></svg>90°</button>
+              <button type="button" id="drawRotateRight" aria-label="Rotate right 90 degrees" aria-keyshortcuts="R" title="Rotate the selection right by 90° (R)."><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 4v6h-6m6 0a9 9 0 1 0-2 8"/></svg>90°</button>
+            </div>
+            <div class="draw-pair">
+              <button type="button" id="drawFlipX" aria-keyshortcuts="Shift+H" title="Flip the selection left to right in place (Shift + H)."><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v20M8 5 2 19h6ZM16 5l6 14h-6Z"/></svg>Flip horizontal</button>
+              <button type="button" id="drawFlipY" aria-keyshortcuts="Shift+V" title="Flip the selection top to bottom in place (Shift + V)."><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h20M5 8l14-6v6ZM5 16l14 6v-6Z"/></svg>Flip vertical</button>
+            </div>
+            <p id="drawTransformError" class="is-warning" role="status" hidden></p>
+          </fieldset>
+          <label class="compact-field draw-tray-field" id="drawSidesField" title="How many sides the shape has, three to twelve. More sides means gentler corners, so the head barely slows as it lays the coil.">
+            <span>Sides</span>
+            <input id="drawSides" type="number" value="6" min="3" max="12" step="1">
+          </label>
+          <label class="compact-field draw-coil-field" id="drawCoilField" hidden title="Coil width (mm). The line you draw is the centre of a coil this wide — width is flow, not the hole. The same control as the rail's.">
+            <span>Coil width (mm)</span>
+            <input id="drawCoil" type="number" value="5" min="0.1" step="0.1" data-unit="mm">
+          </label>
+          <div class="draw-pair">
+            <button class="secondary-button compact-button draw-tray-button" id="drawReferenceButton" type="button" hidden aria-pressed="false" title="Place a photo on the bed to trace over. It shows faded under your lines, and it never prints — a drawing aid only. While a photo is placed, press again to move, resize or turn it."><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v16H3ZM3 16l6-6 5 5 3-3 4 4M15 8a1 1 0 1 0 .01 0Z"/></svg>Reference photo</button>
+            <button class="secondary-button compact-button draw-tray-button" id="drawTrayButton" type="button" hidden aria-expanded="false" aria-controls="drawTray" title="Smooth the lines on the bed, mirror them or repeat them around a centre.">More tools<span class="draw-tray-caret" aria-hidden="true">▾</span></button>
+          </div>
+          <input id="drawReferenceInput" type="file" accept="image/png,image/jpeg,image/webp,image/heic,image/heif,.heic,.heif" hidden>
+          <div class="draw-arrange-strip" id="drawArrangeStrip" aria-label="Reference photo controls" hidden>
+            <label class="compact-field draw-tray-field draw-arrange-fade" id="drawArrangeFadeField" title="How strongly the photo shows through the bed. Slide left to fade it under your lines, right to bring it forward — it never prints either way.">
+              <span>Fade</span>
+              <input id="drawArrangeFade" type="range" min="5" max="100" step="1" value="40">
+            </label>
+            <button class="secondary-button compact-button draw-tray-action" id="drawArrangeReplaceButton" type="button" title="Swap in a different photo. The new one lands at the bed centre, ready to arrange.">Replace</button>
+            <button class="secondary-button compact-button draw-tray-action" id="drawArrangeRemoveButton" type="button" title="Take the photo off the bed. Your lines stay exactly where they are, and undo brings it back.">Remove</button>
+            <button class="secondary-button compact-button draw-tray-action" id="drawArrangeDoneButton" type="button" title="Keep the photo where it sits and go back to drawing. The pen never moves it again until you press Reference.">Use photo</button>
+            <span class="draw-tray-hint">Drag the photo to move it, a corner to change its size, the handle above it to turn it. It never prints.</span>
+          </div>
+          <div class="draw-tray" id="drawTray" aria-label="More drawing tools" hidden>
+            <div class="draw-pair">
+              <button class="secondary-button compact-button draw-tray-action" id="drawMirrorButton" type="button" data-draw-action="mirror" aria-pressed="false" title="Drag a line across the bed and every line in this drawing is laid again on the far side of it. The copies are ordinary lines: where they touch, they print as one stroke."><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v20M8 6 2 18h6Zm8 0 6 12h-6z"/></svg>Mirror</button>
+              <button class="secondary-button compact-button draw-tray-action" id="drawRepeatButton" type="button" data-draw-action="repeat" aria-pressed="false" title="Lays the same lines around a centre, so a rosette prints as one continuous stroke where the copies touch. Click the bed to plant the centre."><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12a7 7 0 1 1-7-7h7m-3-3 3 3-3 3M11 12h2"/></svg>Repeat</button>
+            </div>
+            <label class="compact-field draw-tray-field" id="drawCopiesField" title="How many repeats go around the centre, counting the one you drew. Six lays a rosette of six arms on the bed. This repeats the shape across the bed — it does not stack passes.">
+              <span>Total copies</span>
+              <input id="drawCopies" type="number" value="6" min="2" max="24" step="1">
+            </label>
+            <label class="compact-field draw-tray-field" id="drawSmoothField" title="Relaxes a wobbly freehand or imported line, up to this many millimetres of drift. Corners you meant stay corners. Slide to preview, let go to keep — one undo step — and the slider comes back to rest.">
+              <span>Smooth</span>
+              <input id="drawSmooth" type="range" min="0" max="5" step="0.1" value="0">
+            </label>
+            <span class="draw-tray-hint" id="drawTrayHint"></span>
+          </div>
+        </section>
+        <section id="drawReview" hidden>
+          <h3>Print layout</h3>
+          <p id="drawReviewSummary"></p>
+          <p id="drawReviewFit" role="status"></p>
+          <button id="drawRetry" type="button" hidden>Check again</button>
+          <button id="drawReviewPlace" type="button">Adjust size &amp; position</button>
+        </section>
+        <div class="draw-readout" id="drawReadout" aria-live="polite">
+          <h3>Drawing checks</h3>
+          <p id="drawCheckSummary"></p>
+          <p id="drawCountNote" hidden></p>
+          <div class="draw-readout-rows" id="drawReadoutRows"></div>
+          <button class="draw-fix-button" id="drawFitWarning" type="button" hidden>Fit to bed</button>
+          <label class="compact-field draw-tray-field draw-corner-field" id="drawCornerField" hidden title="How wide a rounded corner is, in millimetres. Leave it empty and each corner takes the widest bend its own lines have room for; anything tighter than the nozzle can turn reads straight back as a curve too tight.">
+            <span>Corner radius (mm)</span>
+            <input id="drawCornerRadius" type="number" data-unit="mm" min="0.1" step="0.5" placeholder="Widest">
+          </label>
+          <button class="draw-fix-button" id="drawFixButton" type="button" hidden title="Replaces the kink with a bend the head can walk, so it stops piling clay where it used to stop dead and pivot. With Lines out you can also click one corner on the bed.">Round this corner</button>
+        </div>
+        <details class="draw-help" id="drawShortcuts">
+          <summary>Drawing shortcuts</summary>
+          <p class="draw-hint">
+            <strong>Enter or Esc</strong> ends a line. Click the first point to close a loop.<br>
+            <strong>Space + drag</strong> pans in Move. In Lines, hold Space over a shape to move or resize it.<br>
+            <strong>V</strong> selects Move. Click a shape, then drag a corner to resize or a side to stretch.<br>
+            <strong>Shift-click</strong> adds or removes a shape. <strong>Shift-drag</strong> adds every shape inside a box.<br>
+            <strong>⌘ / Ctrl + A</strong> selects all shapes in the active design while using Move.<br>
+            <strong>[</strong> and <strong>]</strong> select the previous or next shape. Hold Shift to add it.<br>
+            <strong>Arrow keys</strong> move the selection by 1 mm or 0.01 in. Hold Shift for ten times the distance.<br>
+            <strong>Shift</strong> snaps rotation to 15° steps. <strong>R</strong> rotates right 90°, <strong>Shift + R</strong> rotates left.<br>
+            <strong>Shift + H / Shift + V</strong> flips the selection horizontally or vertically.<br>
+            <strong>Option / Alt + click</strong> adds a point to a line.<br>
+            <strong>Delete / Backspace</strong> removes the selection. In Lines, click a segment to select just that part.<br>
+            <strong>Right-click</strong> a line to select it or delete it. Press Shift + F10 for actions on the selection.<br>
+            <strong>F</strong> cycles the fill under the pointer through Concentric, Straight rows and empty.<br>
+            <strong>Scroll</strong> to zoom. Press <strong>⌘ / Ctrl + 0</strong> to see the whole bed.
+          </p>
+        </details>
+      </aside>
+
+      <aside class="inspection-panel" id="drawReport" aria-label="Warnings and job report">
         <div class="inspector-heading">
           <div><p class="eyebrow">Inspection</p><h2>Before you print</h2></div>
           <span class="count-badge" id="warningBadge" title="Things worth a look before printing">0</span>

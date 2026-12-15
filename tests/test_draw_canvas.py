@@ -36,6 +36,8 @@ const ctx = {{
   font: "", textAlign: "left", lineJoin: "", lineCap: "",
   setTransform(...args) {{ ops.push({{ op: "setTransform", args }}); }},
   translate(...args) {{ ops.push({{ op: "translate", args }}); }},
+  scale(...args) {{ ops.push({{ op: "scale", args }}); }},
+  rotate(...args) {{ ops.push({{ op: "rotate", args }}); }},
   save() {{}}, restore() {{}},
   clearRect() {{}},
   fillRect() {{}},
@@ -192,6 +194,72 @@ def test_camera_is_exact_and_y_is_up() -> None:
     assert abs(float(result["scale"]) - (700 - 68) / 381) < 1e-12
     assert abs(float(result["pxOfMm"]) - 10) < 1e-12
     assert abs(float(result["mmOfPx"]) - 1) < 1e-12
+
+
+def test_a_fitted_camera_follows_window_and_side_panel_size_changes() -> None:
+    result = _run_node(
+        """
+        const {view, canvas} = scene([ring(190, 190, 40)]);
+        const middle = {x: BED / 2, y: BED / 2};
+        function resize(width, height, factor = 1) {
+          canvas.getBoundingClientRect = () => ({width, height});
+          observers[0].cb();
+          flush();
+          const centre = view.camera.toPx(middle);
+          assert.ok(Math.abs(centre.x - width / 2) < 1e-9);
+          assert.ok(Math.abs(centre.y - height / 2) < 1e-9);
+          const expected = (Math.min(width, height) - 68) * factor / BED;
+          assert.ok(Math.abs(view.camera.scale - expected) < 1e-9);
+        }
+        resize(1280, 800);
+        view.camera.panBy(0, 0);   // a click is not a manual pan
+        resize(995, 640);
+        resize(368, 510);
+        resize(732, 510);
+        // A hidden or transiently narrow work area must not latch a tiny zoom.
+        const scale = view.camera.scale;
+        canvas.getBoundingClientRect = () => ({width: 0, height: 510});
+        observers[0].cb();
+        flush();
+        assert.equal(view.camera.scale, scale);
+        view.camera.fit(0.65);
+        resize(368, 510, 0.65);
+        resize(820, 600, 0.65);
+        view.camera.fit();
+        resize(376, 480);
+        console.log(JSON.stringify(view.camera.toPx({x: BED, y: 0})));
+        """
+    )
+    assert result == {"x": 342, "y": 394}
+
+
+def test_a_manual_camera_keeps_the_same_detail_centred_when_resized() -> None:
+    result = _run_node(
+        """
+        const {view, canvas} = scene([ring(190, 190, 40)]);
+        function resize(width, height, previous) {
+          const center = view.camera.toMM(previous.width / 2, previous.height / 2);
+          const scale = view.camera.scale;
+          canvas.getBoundingClientRect = () => ({width, height});
+          observers[0].cb();
+          flush();
+          assert.equal(view.camera.scale, scale);
+          const after = view.camera.toMM(width / 2, height / 2);
+          assert.ok(Math.hypot(after.x - center.x, after.y - center.y) < 1e-9);
+        }
+        view.camera.panBy(17, 31);
+        resize(420, 500, {width: 900, height: 700});
+        view.camera.fit();
+        view.camera.zoomAt(70, 80, 3);
+        resize(860, 540, {width: 420, height: 500});
+        view.camera.fit();
+        canvas.getBoundingClientRect = () => ({width: 380, height: 510});
+        observers[0].cb();
+        flush();
+        console.log(JSON.stringify({scale: view.camera.scale}));
+        """
+    )
+    assert abs(result["scale"] - (380 - 68) / 381) < 1e-9
 
 
 def test_zoom_holds_the_point_under_the_pointer() -> None:
@@ -371,6 +439,49 @@ def test_ghost_pages_read_as_other_pages() -> None:
     assert [12, -8] in result["placed"]
 
 
+def test_each_drawing_rotates_about_its_own_pivot_and_labels_stay_upright() -> None:
+    result = _run_node(
+        """
+        const ghost = core.createDocument({width: BED, height: BED});
+        core.addStroke(ghost, square(10, 10, 20));
+        const placement = {x: 5, y: 10, scale: 2, turn: {degrees: 90, cx: 60, cy: 40}};
+        const {view} = scene([square(60, 40, 30)], {
+          placement,
+          ghosts: [{doc: ghost, placement: {turn: {degrees: -30, cx: 20, cy: 20}}}],
+        });
+        ops.length = 0;
+        view.setOverlay({rubber: {from: {x: 65, y: 55}, to: {x: 85, y: 55}}});
+        flush();
+        const label = ops.find(o => o.op === "text");
+        // The band's midpoint (75,55) is (45,55) after rotation, (100,130)
+        // on the bed. Screen-space type stays 10 CSS pixels above that point.
+        const expected = view.camera.toPx({x: 100, y: 130});
+        assert.ok(Math.abs(label.x - expected.x) < 1e-9);
+        assert.ok(Math.abs(label.y - (expected.y - 10)) < 1e-9);
+        assert.deepEqual(canvasApi.pagePoint(placement, {x: 75, y: 55}), {x: 100, y: 130});
+        const transforms = ops.filter(o => ["scale", "rotate", "translate"].includes(o.op))
+          .map(o => [o.op, ...o.args]);
+        const active = [
+          ["scale", 2, 2], ["translate", 5, 10], ["translate", 60, 40],
+          ["rotate", Math.PI / 2], ["translate", -60, -40],
+        ];
+        // Independent transforms for the ghost, active strokes and overlay.
+        assert.deepEqual(transforms, [
+          ["translate", 0, 0], ["translate", 20, 20], ["rotate", -Math.PI / 6],
+          ["translate", -20, -20], ...active, ...active,
+        ]);
+        for (const degrees of [-145, 0, 23, 180, 270]) {
+          view.setScene({placement: {...placement, turn: {...placement.turn, degrees}}});
+          const p = {x: 15.25, y: -12.75};
+          const back = view.camera.toPage(view.camera.toBed(p));
+          assert.ok(Math.hypot(back.x - p.x, back.y - p.y) < 1e-9);
+        }
+        console.log(JSON.stringify({text: label.text}));
+        """
+    )
+    assert result == {"text": "40.0 mm"}
+
+
 def test_redraws_are_coalesced_and_destroy_stops_them() -> None:
     """R4: one redraw per animation frame, never one per event."""
     result = _run_node(
@@ -434,6 +545,44 @@ def test_the_gesture_overlay_says_what_it_measures() -> None:
     assert "touches — one stroke" in result["snapped"]
     # Gesture over, overlay gone — setOverlay replaces, it does not accumulate.
     assert result["cleared"] == []
+
+
+def test_live_segment_and_ring_labels_follow_display_units_and_placed_scale() -> None:
+    result = _run_node(
+        """
+        const {view} = scene([], {placement: {x: 5, y: 3, scale: 2}});
+        view.setOverlay({
+          rubber: {from: {x: 40, y: 60}, to: {x: 65.4, y: 60}},
+          ring: {centre: {x: 80, y: 100}, r: 6.35, tangent: true},
+        });
+        const read = () => {
+          ops.length = 0;
+          view.requestDraw();
+          flush();
+          return ops.filter(o => o.op === "text").map(o => o.text);
+        };
+        const first = read();
+        globalThis.claylineUnits = {fmt: mm => (mm / 25.4).toFixed(2) + " in"};
+        console.log(JSON.stringify({first, second: read()}));
+        """
+    )
+    assert result["first"] == ["50.8 mm", "⌀ 25.4 mm · touching"]
+    assert result["second"] == ["2.00 in", "⌀ 1.00 in · touching"]
+
+
+def test_a_warning_at_the_edge_stays_readable_on_the_canvas() -> None:
+    result = _run_node(
+        """
+        const {view} = scene([]);
+        const text = "Too narrow for a fill coil";
+        view.setOverlay({fillNote: {at: view.camera.toMM(899, 2), text, warn: true}});
+        flush();
+        const label = ops.find(o => o.op === "text");
+        console.log(JSON.stringify({right: label.x + text.length * 3, top: label.y - 11}));
+        """
+    )
+    assert result["right"] <= 896
+    assert result["top"] >= 4
 
 
 def test_it_paints_the_layer_draw_input_actually_publishes() -> None:
@@ -639,6 +788,94 @@ def _no_fill_stream(static: Path = STATIC) -> str:
 
 def test_without_a_fill_every_draw_call_is_the_one_it_always_was() -> None:
     assert _no_fill_stream() == NO_FILL_STREAM_DIGEST
+
+
+def test_transform_handles_and_row_fill_follow_the_selection_through_a_drag() -> None:
+    result = _run_node(
+        FILLS
+        + """
+        const page = {};
+        ctx.getTransform = () => page;
+        ctx.transform = (...args) => ops.push({op:"shape", args});
+        const a = square(100, 100, 100), b = square(240, 240, 60);
+        const {view} = filled([a,b], [["rows",{x:150,y:150}], ["concentric",{x:270,y:270}]],
+          {fillAngle: 45});
+        const rect = core.strokeFrame(a);
+        const box = {center:rect.center, width:120, height:100, angle:Math.PI/6};
+        const matrix = core.shapeTransform(rect.center, {sx:1.2, turn:box.angle});
+        ops.length = 0;
+        view.setOverlay({tool:"move", gesture:"grab", grab:{
+          stroke:a, rect, grips:rect.corners, grip:8, box, motion:{stroke:a,matrix},
+        }});
+        flush();
+        const moved = ops.findIndex(o => o.op==="shape");
+        const clip = ops.findIndex((o,i) => i>moved && o.op==="clip");
+        const reset = ops.findIndex(o => o.op==="setTransform" && o.args[0]===page);
+        const [fixed, rows] = hatches();
+        assert.ok(ops.indexOf(fixed) < moved && moved < clip);
+        assert.ok(clip < reset && reset < ops.indexOf(rows));
+        assert.deepEqual(ops[moved].args, [matrix.a,matrix.b,matrix.c,matrix.d,matrix.e,matrix.f]);
+        assert.ok(rows.path.segs.length > 10);
+        assert.ok(rows.path.segs.every(s => Math.abs(direction(s) - 45) < 0.001));
+        const handles = ops.filter(o=>o.op==="strokeRect" && o.style===CLAY_DARK).length;
+        console.log(JSON.stringify([handles,tints().length]));
+        """
+    )
+    # One selection frame and eight square grips, both areas visible.
+    assert result == [9, 2]
+
+
+def test_marquee_previews_members_and_combined_walls_carry_one_fill() -> None:
+    result = _run_node(
+        FILLS
+        + """
+        const points = square(50,70,110).pts;
+        const walls = points.map((p,i) => core.createStroke([p,points[(i+1)%4]], [0]));
+        const fixed = square(240,240,60);
+        const {view} = filled([...walls,fixed], [
+          ["rows",{x:90,y:110}], ["concentric",{x:270,y:270}],
+        ]);
+        const rect = core.boundsFrame(core.documentBounds({strokes:walls}));
+        const box = {center:rect.center, width:110, height:110, angle:0};
+        ctx.getTransform = () => ({});
+        ctx.transform = (...args) => ops.push({op:"shape",args});
+        ops.length = 0;
+        view.setOverlay({tool:"move", gesture:"marquee", selection:walls,
+          marquee:{left:22,top:35,right:300,bottom:325}});
+        flush();
+        assert.ok(ops.some(o => o.op==="text" && o.text==="4 selected"));
+        assert.equal(ops.filter(o => o.op==="strokeRect" && o.style===CLAY_DARK).length,1);
+        const render = (selection) => {
+          const matrix = core.shapeTransform(rect.center,{dx:25,dy:30});
+          ops.length = 0;
+          view.setOverlay({tool:"move",gesture:"grab",selection,grab:{
+            stroke:selection[0], rect, grips:rect.corners, grip:null, box,
+            motion:{stroke:selection[0],strokes:new Set(selection),matrix},
+          }});
+          flush();
+          assert.ok(!ops.some(o => o.op==="text" && o.text==="4 selected"));
+          return [tints().length,hatches().length,ops.filter(o => o.op==="shape").length];
+        };
+        console.log(JSON.stringify([render(walls.slice(0,2)),render(walls)]));
+        """
+    )
+    assert result == [[1, 1, 0], [2, 2, 1]]
+
+
+def test_rotated_fill_is_hatched_inside_the_visible_bed() -> None:
+    result = _run_node(
+        FILLS
+        + """
+        // After this quarter turn the 100 mm box is centred at (160, 170)
+        // on the bed. In its own coordinates it lies well outside the bed.
+        filled([square(1060, 1080, 100)], [["rows", {x: 1110, y: 1130}]], {
+          fillAngle: -45, placement: {x: 1290, y: -940, turn: {degrees: 90, cx: 0, cy: 0}},
+        });
+        const [hatch] = hatches();
+        console.log(JSON.stringify({rows: hatch.path.segs.length}));
+        """
+    )
+    assert result["rows"] > 10
 
 
 def test_straight_rows_hatch_at_the_passs_angle_and_seven_pixels_apart() -> None:

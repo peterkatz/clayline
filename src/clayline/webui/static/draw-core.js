@@ -466,6 +466,28 @@
     return true;
   }
 
+  // Cut out one span without joining the points on either side. A loop
+  // opens at the cut. An open line may leave two paths in the same order.
+  function deleteSpan(doc, stroke, span) {
+    const index = doc.strokes.indexOf(stroke);
+    const count = spanCount(stroke);
+    if (index < 0 || !Number.isInteger(span) || span < 0 || span >= count) return false;
+    const { pts, bulges, closed } = stroke;
+    const pieces = [];
+    const keep = (points, turns) => {
+      if (points.length >= 2) pieces.push(createStroke(points, turns));
+    };
+    if (closed) {
+      keep(pts.slice(span + 1).concat(pts.slice(0, span + 1)),
+        bulges.slice(span + 1).concat(bulges.slice(0, span)));
+    } else {
+      keep(pts.slice(0, span + 1), bulges.slice(0, span));
+      keep(pts.slice(span + 1), bulges.slice(span + 1));
+    }
+    doc.strokes.splice(index, 1, ...pieces);
+    return true;
+  }
+
   function setBulgeThrough(stroke, span, p) {
     const count = spanCount(stroke);
     if (span < 0 || span >= count) return 0;
@@ -540,7 +562,10 @@
   // corner i and corner i + 2 are always opposite — which is the whole of the
   // resize rule: the grip goes where the pointer is and its opposite stays put.
   function strokeFrame(stroke, tol = DEFAULT_TOL) {
-    const b = strokeBounds(stroke, tol);
+    return boundsFrame(strokeBounds(stroke, tol));
+  }
+
+  function boundsFrame(b) {
     if (!b) return null;
     return {
       minX: b.minX,
@@ -629,6 +654,74 @@
       if (h > EPSILON) sy = Math.max(reachY / h, floorY, EPSILON);
     }
     return { anchor: { ...anchor }, sx, sy };
+  }
+
+  /* ---------- one selected path in Move ---------------------------------- */
+
+  // Handles 0–3 are corners, 4–7 are the middle of the corresponding sides
+  // and 8 turns the shape. Keep the lift in pixels at every zoom. The same
+  // frame drives pointer picking and painting, even after a turn.
+  function transformHandles(box, mmPerPx) {
+    const { center, width, height, angle } = box;
+    const cos = Math.cos(angle);
+    const sin = Math.sin(angle);
+    const at = (x, y) => ({
+      x: center.x + cos * x - sin * y,
+      y: center.y + sin * x + cos * y,
+    });
+    const w = width / 2;
+    const h = height / 2;
+    // Do not paint a cluster of overlapping handles on a small shape or
+    // offer to stretch the zero-height side of a straight line.
+    const horizontal = width >= 36 * mmPerPx && height > EPSILON;
+    const vertical = height >= 36 * mmPerPx && width > EPSILON;
+    return [
+      at(-w, -h), at(w, -h), at(w, h), at(-w, h),
+      horizontal ? at(0, -h) : null, vertical ? at(w, 0) : null,
+      horizontal ? at(0, h) : null, vertical ? at(-w, 0) : null,
+      at(0, h + 26 * mmPerPx),
+    ];
+  }
+
+  // Scale in the selected frame's axes, then rotate about the fixed point.
+  // A translation, a quarter turn and a reflection are all special cases.
+  function shapeTransform(anchor, { sx = 1, sy = 1, axis = 0, turn = 0, dx = 0, dy = 0 } = {}) {
+    const x = Math.cos(axis);
+    const y = Math.sin(axis);
+    const u = Math.cos(axis + turn);
+    const v = Math.sin(axis + turn);
+    const a = u * x * sx + v * y * sy;
+    const b = v * x * sx - u * y * sy;
+    const c = u * y * sx - v * x * sy;
+    const d = v * y * sx + u * x * sy;
+    return { a, b, c, d, e: anchor.x * (1 - a) - anchor.y * c + dx,
+      f: anchor.y * (1 - d) - anchor.x * b + dy };
+  }
+
+  // Always write from the snapshot taken on press. A reflection reverses
+  // circular arc sweep. Only a nonuniform stretch turns an arc into an
+  // ellipse. Sample that in source units at the requested output tolerance.
+  function transformStroke(stroke, base, matrix, tol = DEFAULT_TOL) {
+    if (!stroke || !base || !matrix || !Object.values(matrix).every(Number.isFinite)
+      || Math.abs(matDet(matrix)) < 1e-14) return false;
+    const similar = isSimilarity(matrix);
+    let pts = base.pts;
+    let bulges = base.bulges;
+    if (!similar && bulges.some(Boolean)) {
+      const { a, b, c, d } = matrix;
+      const deviation = Math.min(DEFAULT_TOL / 2, tol) / Math.max(1, Math.hypot(a, b, c, d));
+      pts = flattenStroke(base, deviation).pts;
+      if (base.closed) pts = pts.slice(0, -1);
+      bulges = Array(Math.max(0, pts.length - (base.closed ? 0 : 1))).fill(0);
+    }
+    const next = pts.map((p) => matApply(matrix, p));
+    if (!next.every((p) => Number.isFinite(p.x) && Number.isFinite(p.y))) return false;
+    stroke.pts = next;
+    stroke.bulges = matDet(matrix) < 0 ? bulges.map((b) => b ? -b : 0) : bulges.slice();
+    if (base.shape && (similar || shapeKind(base) === "box")) stroke.shape = { ...base.shape };
+    else forgetShape(stroke);
+    touch(stroke);
+    return true;
   }
 
   /* ---------- repeats: radial copies and mirror --------------------------- */
@@ -1566,7 +1659,9 @@
       const [na, nb] = spanEnds(stroke, i);
       const before = spanTangents(pa, pb, stroke.bulges[prev] || 0).end;
       const after = spanTangents(na, nb, stroke.bulges[i] || 0).start;
-      if (Math.abs(wrapPi(after - before)) > sharpTurn) corners.push({ ...stroke.pts[i] });
+      // A quarter turn can put an exact right angle a few ulps over the
+      // threshold. Turning a box must not invent a sharp corner.
+      if (Math.abs(wrapPi(after - before)) > sharpTurn + EPSILON) corners.push({ ...stroke.pts[i] });
     }
     cache.find = { tight, corners };
     cache.findRev = rev;
@@ -3243,7 +3338,16 @@
   //
   // Returns the new fills; the caller assigns doc.fills.
   function followFills(doc, before, options = {}) {
-    const fills = fillsOf(doc);
+    let fills = fillsOf(doc);
+    // Removing a whole outline removes the clay inside it too. Cutting
+    // just a segment still leaves the fill waiting for the gap to close.
+    if (options.removed?.length && before?.result) {
+      const removed = new Set(options.removed);
+      fills = fills.filter(fill => {
+        const home = areaContaining(before.result.areas, fill);
+        return !home || !home.strokes.every(stroke => removed.has(stroke));
+      });
+    }
     if (!fills.length) return [];
     const after = closedAreas(doc, options);
     const prev = before && before.result ? before.result : after;
@@ -3274,7 +3378,10 @@
         if (!main || length > main.length) main = { stroke, length };
       }
       if (!main || !present.has(main.stroke)) return null;
-      const m = strokeMotion(known.get(main.stroke), main.stroke.pts);
+      // A rotation or an elliptic stretch can change the number of points.
+      // Use the actual gesture instead of guessing from corresponding points.
+      const m = options.motion?.strokes?.has(main.stroke) || options.motion?.stroke === main.stroke
+        ? options.motion.matrix : strokeMotion(known.get(main.stroke), main.stroke.pts);
       return m && matrixKey(m) !== still ? m : null;
     };
 
@@ -3794,7 +3901,7 @@ ${body.join("\n")}
           break;
         }
         case "Z": {
-          at++;
+          // The command token was already consumed. The next M starts a new loop.
           if (current && current.pts.length > 1) {
             const last = current.pts[current.pts.length - 1];
             if (dist(last, current.pts[0]) < 1e-9) {
@@ -3901,15 +4008,48 @@ ${body.join("\n")}
   ]);
   const SHAPE_TAGS = new Set(["path", "line", "polyline", "polygon", "rect", "circle", "ellipse"]);
 
-  function styleValue(style, key) {
-    if (!style) return undefined;
-    const match = new RegExp(`(?:^|;)\\s*${key}\\s*:\\s*([^;]+)`, "i").exec(style);
-    return match ? match[1].trim() : undefined;
+  // Illustrator often puts the only stroke on a class in <defs><style>.
+  // Match the slicer's simple selectors and precedence. Read only the paint
+  // properties used below, without installing styles or loading external CSS.
+  const PAINT_KEYS = new Set([
+    "stroke", "stroke-opacity", "stroke-width", "fill", "fill-opacity", "opacity", "display",
+  ]);
+
+  function readPaint(text) {
+    const paint = {};
+    for (const declaration of text.split(";")) {
+      const colon = declaration.indexOf(":");
+      if (colon < 0) continue;
+      const key = declaration.slice(0, colon).trim().toLowerCase();
+      if (PAINT_KEYS.has(key)) paint[key] = declaration.slice(colon + 1).trim();
+    }
+    return paint;
   }
 
-  function attrOf(node, key) {
-    const styled = styleValue(node.attrs.style, key);
-    return styled !== undefined ? styled : node.attrs[key];
+  function addStyleRules(styles, text) {
+    const css = text.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1").replace(/\/\*[\s\S]*?\*\//g, "");
+    for (const rule of css.split("}")) {
+      const brace = rule.indexOf("{");
+      if (brace < 0) continue;
+      const paint = readPaint(rule.slice(brace + 1));
+      for (const name of rule.slice(0, brace).split(",")) {
+        const selector = name.trim();
+        if (selector) styles.set(selector, Object.assign(styles.get(selector) || {}, paint));
+      }
+    }
+  }
+
+  function applyPaint(attrs, tag, styles) {
+    if (styles.size) {
+      Object.assign(attrs, styles.get("*"), styles.get(tag));
+      if (attrs.id) Object.assign(attrs, styles.get("#" + attrs.id));
+      if (attrs.class) {
+        for (const name of attrs.class.trim().split(/\s+/)) {
+          Object.assign(attrs, styles.get("." + name), styles.get(tag + "." + name));
+        }
+      }
+    }
+    if (attrs.style) Object.assign(attrs, readPaint(attrs.style));
   }
 
   // Mirrors ingest.py:183-190: no visible stroke, no geometry.  Presentation
@@ -3919,11 +4059,11 @@ ${body.join("\n")}
     let strokeOpacity;
     let opacity;
     for (const node of chain) {
-      const value = attrOf(node, "stroke");
+      const value = node.attrs.stroke;
       if (value !== undefined) stroke = value.trim();
-      const so = attrOf(node, "stroke-opacity");
+      const so = node.attrs["stroke-opacity"];
       if (so !== undefined) strokeOpacity = Number.parseFloat(so);
-      const o = attrOf(node, "opacity");
+      const o = node.attrs.opacity;
       if (o !== undefined) opacity = Number.parseFloat(o);
     }
     if (!stroke || stroke === "none" || stroke === "transparent") return false;
@@ -3940,29 +4080,17 @@ ${body.join("\n")}
     let fillOpacity;
     let opacity;
     for (const node of chain) {
-      const value = attrOf(node, "fill");
+      const value = node.attrs.fill;
       if (value !== undefined) fill = value.trim();
-      const fo = attrOf(node, "fill-opacity");
+      const fo = node.attrs["fill-opacity"];
       if (fo !== undefined) fillOpacity = Number.parseFloat(fo);
-      const o = attrOf(node, "opacity");
+      const o = node.attrs.opacity;
       if (o !== undefined) opacity = Number.parseFloat(o);
     }
     if (fill === "none" || fill === "transparent") return false;
     if (Number.isFinite(fillOpacity) && fillOpacity <= 0) return false;
     if (Number.isFinite(opacity) && opacity <= 0) return false;
     return true;
-  }
-
-  function inheritedNumber(chain, key) {
-    let found;
-    for (const node of chain) {
-      const value = attrOf(node, key);
-      if (value !== undefined) {
-        const parsed = parseLength(value);
-        if (parsed) found = parsed.value;
-      }
-    }
-    return found;
   }
 
   const ELEMENT_RE = /<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<\?[\s\S]*?\?>|<!DOCTYPE[^>]*>|<(\/?)([A-Za-z_][\w.:-]*)((?:"[^"]*"|'[^']*'|[^>"'])*?)(\/?)>/g;
@@ -4072,6 +4200,7 @@ ${body.join("\n")}
     const curveTol = (tol / 2) / (frame.unitScale > 0 ? frame.unitScale : 1);
 
     const stack = [];
+    const styles = new Map();
     const skipDepth = [];
     let rootSeen = false;
 
@@ -4116,15 +4245,27 @@ ${body.join("\n")}
 
       if (closing) {
         if (skipDepth.length && skipDepth[skipDepth.length - 1] === stack.length) skipDepth.pop();
-        stack.pop();
+        const node = stack.pop();
+        if (tag === "style" && node?.styleStart !== undefined) {
+          addStyleRules(styles, source.slice(node.styleStart, match.index));
+        }
         match = ELEMENT_RE.exec(source);
         continue;
       }
 
       const node = { tag, attrs };
+      if (tag === "style") node.styleStart = ELEMENT_RE.lastIndex;
+      applyPaint(attrs, tag, styles);
+      if (tag === "svg" && !rootSeen) {
+        const bead = parseLength(attrs["stroke-width"]);
+        if (bead) doc.bead = bead.value * frame.unitScale;
+      }
       const parentMatrix = stack.length ? stack[stack.length - 1].matrix : frame.matrix;
       node.matrix = matMul(parentMatrix, parseTransform(attrs.transform));
-      const skipping = skipDepth.length > 0;
+      const skipping = skipDepth.length > 0 || attrs.display === "none";
+      // The slicer expands references. Rewriting a partially parsed drawing
+      // would silently drop the copies, even if some paths are editable.
+      if (!skipping && tag === "use") doc.hasUnexpandedUse = true;
 
       if (!skipping && (tag === "svg" ? rootSeen : true) && SHAPE_TAGS.has(tag)) {
         const chain = [...stack, node];
@@ -4175,13 +4316,11 @@ ${body.join("\n")}
       if (tag === "svg") rootSeen = true;
       if (!selfClosing) {
         stack.push(node);
-        if (SKIP_TAGS.has(tag) && !skipping) skipDepth.push(stack.length);
+        if (!skipDepth.length && (SKIP_TAGS.has(tag) || attrs.display === "none")) skipDepth.push(stack.length);
       }
       match = ELEMENT_RE.exec(source);
     }
 
-    const beadUnits = inheritedNumber([{ tag: "svg", attrs: rootAttrs }], "stroke-width");
-    if (beadUnits !== undefined) doc.bead = beadUnits * frame.unitScale;
     doc.assumedUnits = frame.assumedUnits;
     // The fill points are root user units, so they cross the same frame the
     // root's own paths do.  Character references are undone first, as the
@@ -4242,6 +4381,7 @@ ${body.join("\n")}
     moveAnchor,
     insertAnchor,
     deleteAnchor,
+    deleteSpan,
     setBulgeThrough,
     closeStroke,
     fitFreehand,
@@ -4249,9 +4389,14 @@ ${body.join("\n")}
     rectStroke,
     polygonStroke,
     strokeFrame,
+    boundsFrame,
     frameHit,
     reshapeStroke,
     grabResize,
+    transformHandles,
+    shapeTransform,
+    transformStroke,
+    transformPoint: matApply,
     radialCopies,
     mirrorStroke,
     // hit testing

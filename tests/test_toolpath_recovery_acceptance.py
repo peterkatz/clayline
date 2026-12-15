@@ -617,7 +617,7 @@ def test_user_layer_height_survives_storage_and_undo_redo_headlessly() -> None:
     snapshot_block = app.split("function drawSettingsSnapshot()", 1)[1].split(
         "function validDrawSettings", 1
     )[0]
-    apply_block = app.split("function applyDrawSettings(snapshot)", 1)[1].split(
+    apply_block = app.split("function applyDrawSettings(", 1)[1].split(
         "function restoreDrawSettings", 1
     )[0]
     assert "schema: DRAW_SETTINGS_SCHEMA" in snapshot_block

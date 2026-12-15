@@ -114,6 +114,7 @@ function surface(options = {{}}) {{
       onCommit: (label) => commits.push(label),
       onDocChanged: () => changes.push(1),
       onFillState: (state) => fillStates.push(state),
+      ...options.actions,
     }},
   }});
 
@@ -172,6 +173,7 @@ function surface(options = {{}}) {{
       win.dispatch("keydown", {{
         key, code: opts.code || key, metaKey: Boolean(opts.metaKey),
         ctrlKey: Boolean(opts.ctrlKey), altKey: Boolean(opts.altKey),
+        shiftKey: Boolean(opts.shiftKey), isComposing: Boolean(opts.isComposing),
         repeat: Boolean(opts.repeat), target: opts.target, preventDefault() {{}},
       }});
       return api;
@@ -557,6 +559,117 @@ def test_a_cancelled_gesture_leaves_the_document_exactly_as_it_was() -> None:
     assert result["afterPoint"] == {"x": 100, "y": 100}
 
 
+def test_cancelled_edits_keep_the_shape_and_its_resize_rules() -> None:
+    result = _run_node(
+        """
+        const kinds = [];
+        for (const start of [{x: 170, y: 120}, {x: 155, y: 155}]) {
+          for (const cancel of [s => s.key("Escape"), s => s.cancel(), s => s.lostCapture()]) {
+            const s = surface();
+            const circle = ring(s.doc, 120, 120, 50);
+            const before = JSON.stringify(shapes([circle]));
+            s.down(start).move({x: 190, y: 170});
+            assert.equal(core.shapeKind(circle), null);
+            cancel(s);
+            assert.equal(JSON.stringify(shapes([circle])), before);
+            assert.deepEqual(s.commits, []);
+            kinds.push(core.shapeKind(circle));
+          }
+        }
+        console.log(JSON.stringify({kinds}));
+        """
+    )
+    assert result["kinds"] == ["ring"] * 6
+
+
+def test_move_delete_targets_the_selection_even_off_bed_and_never_the_next_line() -> None:
+    result = _run_node(
+        """
+        const s = surface();
+        const a = line(s.doc, {x:20,y:20}, {x:120,y:20});
+        const b = line(s.doc, {x:20,y:90}, {x:120,y:90});
+        const c = line(s.doc, {x:20,y:160}, {x:120,y:160});
+        s.input.setTool("move");
+        s.tap({x:70,y:20}).tap({x:70,y:90}, {shiftKey:true});
+        assert.equal(s.input.deleteLabel(), "Delete 2 shapes");
+        s.hover({x:70,y:160});
+        for (const opts of [{target:{tagName:"INPUT"}}, {repeat:true}, {metaKey:true},
+          {isComposing:true}, {target:{isContentEditable:true}}]) s.key("Backspace", opts);
+        assert.deepEqual(s.strokes(), [a,b,c]);
+        s.key("Backspace");
+        assert.deepEqual(s.strokes(), [c]);
+        s.key("Delete").key("Backspace");
+        assert.equal(s.strokes().length, 1);
+        assert.equal(s.input.selectedCount(), 0);
+        s.tap({x:70,y:160});
+        s.canvas.dispatch("pointerleave",{});
+        s.key("Delete");
+        console.log(JSON.stringify([s.strokes().length, s.commits, s.input.deleteLabel()]));
+        """
+    )
+    assert result == [0, ["Delete 2 shapes", "Delete line"], ""]
+
+
+def test_click_a_segment_cuts_only_that_span_and_keeps_the_other_curves() -> None:
+    result = _run_node(
+        """
+        const s = surface();
+        const pts = [30,90,150,210].map(x => ({x,y:120}));
+        core.addStroke(s.doc, core.createStroke(pts,[.25,0,-.25]));
+        const separate = line(s.doc,{x:80,y:180},{x:200,y:180});
+        s.tap({x:120,y:120});
+        assert.equal(s.input.deleteLabel(), "Delete segment");
+        assert.deepEqual(s.view.overlay.selection[0].pts,pts.slice(1,3));
+        s.hover({x:120,y:180}).key("Delete");
+        assert.deepEqual(s.strokes().map(l => l.pts), [pts.slice(0,2), pts.slice(2), separate.pts]);
+        assert.deepEqual(s.strokes().map(l => l.bulges), [[.25],[-.25],[0]]);
+        assert.deepEqual(s.commits,["Delete segment"]);
+        s.key("Delete",{repeat:true}).key("Delete");
+        assert.equal(s.strokes().length,3);
+        const t = surface();
+        const box = [{x:30,y:30},{x:180,y:30},{x:180,y:180},{x:30,y:180}];
+        core.addStroke(t.doc,core.createStroke(box,[.2,0,-.2,0],true));
+        t.tap({x:180,y:90});
+        t.canvas.dispatch("pointerleave",{});
+        t.key("Backspace");
+        assert.deepEqual(t.only().pts,[box[2],box[3],box[0],box[1]]);
+        assert.deepEqual(t.only().bulges,[-.2,0,.2]);
+        console.log(JSON.stringify([t.only().closed, t.commits, t.input.deleteLabel()]));
+        """
+    )
+    assert result == [False, ["Delete segment"], ""]
+
+
+def test_right_click_uses_the_ink_under_it_without_committing_or_selecting_the_box() -> None:
+    result = _run_node(
+        """
+        const s = surface();
+        const a = ring(s.doc,80,80,40), b = ring(s.doc,210,80,40);
+        const line3 = line(s.doc,{x:40,y:200},{x:220,y:200});
+        const hit = (x,y) => s.input.contextTarget({clientX:x,clientY:381-y});
+        s.input.setTool("move");
+        s.tap({x:80,y:80}).tap({x:210,y:80},{shiftKey:true});
+        const group = hit(120,80);
+        assert.deepEqual(group.strokes,[a,b]);
+        assert.equal(hit(80,80),null);
+        const found = hit(110,200);
+        assert.deepEqual(found.strokes,[line3]);
+        s.input.previewTarget(found);
+        assert.deepEqual(s.view.overlay.selection,[line3]);
+        s.input.previewTarget(null);
+        assert.deepEqual(s.view.overlay.selection,[a,b]);
+        assert.deepEqual(s.commits,[]);
+        s.input.removeTarget(found);
+        assert.equal(s.input.removeTarget(found),false);
+        assert.deepEqual(s.strokes(),[a,b]);
+        s.down({x:80,y:80}).move({x:70,y:60}).key("Delete").cancel();
+        assert.deepEqual(s.strokes(),[a,b]);
+        console.log(JSON.stringify(s.commits));
+        """
+    )
+    assert result == ["Delete line"]
+
+
 def test_delete_removes_the_point_under_the_cursor_or_the_whole_line() -> None:
     result = _run_node(
         """
@@ -622,6 +735,54 @@ def test_a_chain_that_never_got_a_second_point_is_not_left_behind() -> None:
     assert result["escapedCommits"] == ["Start a line", "Finish line"]
     assert result["doubled"] == 2
     assert result["doubledPoints"] == [2, 1]
+
+
+def test_the_line_hint_updates_when_enter_escape_or_undo_finish_a_chain() -> None:
+    result = _run_node(
+        """
+        const changes = [];
+        const s = surface({actions: {onChainChange: open => changes.push(open)}});
+        s.tap({x: 60, y: 60}).tap({x: 120, y: 60}).key("Enter");
+        s.tap({x: 30, y: 100}).tap({x: 60, y: 100}).key("Escape");
+        s.tap({x: 30, y: 150}).tap({x: 60, y: 150});
+        s.down({x: 90, y: 150});
+        s.input.finishLine();
+        assert.ok(s.input.isChaining());
+        s.up({x: 90, y: 150});
+        s.input.finishLine();
+        assert.equal(s.strokes()[2].pts.length, 3);
+        assert.equal(s.strokes()[2].closed, false);
+        s.tap({x: 100, y: 200}).tap({x: 150, y: 200});
+        s.doc.strokes.pop();
+        s.input.refreshPass();
+        const open = s.input.isChaining();
+        console.log(JSON.stringify({changes, open, band: s.view.overlay.rubber}));
+        """
+    )
+    assert result == {"changes": [True, False] * 4, "open": False, "band": None}
+
+
+def test_shape_labels_use_the_selected_unit_without_changing_the_geometry() -> None:
+    result = _run_node(
+        """
+        const s = surface();
+        const fmtBare = mm => (mm / 25.4).toFixed(2);
+        s.win.claylineUnits = {fmtBare, fmt: mm => fmtBare(mm) + " in"};
+        s.input.setTool("box");
+        s.down({x: 10, y: 20}).move({x: 60.8, y: 45.4});
+        const box = s.view.overlay.previewLabel.text;
+        s.up({x: 60.8, y: 45.4});
+        const width = core.strokeFrame(s.only()).maxX - core.strokeFrame(s.only()).minX;
+        s.input.setTool("polygon");
+        s.input.setShapeSides(6);
+        s.down({x: 140, y: 90}).move({x: 165.4, y: 90});
+        const polygon = s.view.overlay.previewLabel.text;
+        console.log(JSON.stringify({box, width, polygon}));
+        """
+    )
+    assert result["box"] == "2.00 × 1.00 in"  # noqa: RUF001
+    assert result["polygon"] == "Hexagon · 1.73 in across"
+    assert abs(result["width"] - 50.8) < 1e-9
 
 
 def test_a_second_tap_on_the_same_spot_is_not_a_second_point() -> None:
@@ -1232,6 +1393,35 @@ def test_the_new_tools_are_cancel_safe_and_a_short_drag_lays_nothing() -> None:
     assert result["swapped"]["commits"] == 0
 
 
+def test_escape_puts_down_mirror_and_repeat_without_making_a_copy() -> None:
+    result = _run_node(
+        """
+        const tools = [];
+        for (const action of ["mirror", "repeat"]) {
+          for (const drag of [false, true]) {
+            const s = surface({actions: {exitAction: () => s.input.setTool("ring")}});
+            line(s.doc, {x: 40, y: 40}, {x: 100, y: 100});
+            s.input.setTool("ring");
+            s.input.setTool(action);
+            s.hover({x: 200, y: 150});
+            if (drag) s.down({x: 200, y: 150}).move({x: 200, y: 250});
+            const target = drag ? s.canvas : {tagName: "BUTTON", dataset: {drawAction: action}};
+            s.key("Escape", {target});
+            if (drag) s.up({x: 200, y: 250});
+            assert.equal(s.view.overlay.preview, null);
+            assert.equal(s.canvas.captured, null);
+            s.tap({x: 200, y: 200});
+            assert.equal(s.strokes().length, 1);
+            assert.deepEqual(s.commits, []);
+            tools.push(s.input.activeTool());
+          }
+        }
+        console.log(JSON.stringify({tools}));
+        """
+    )
+    assert result["tools"] == ["ring"] * 4
+
+
 def test_space_carries_a_shape_while_it_is_being_dragged() -> None:
     result = _run_node(
         """
@@ -1353,6 +1543,485 @@ def test_space_carries_a_shape_while_it_is_being_dragged() -> None:
     assert result["panned"]["strokes"] == 0
     assert result["panned"]["commits"] == 0
     assert result["panned"]["origin"] == {"x": 20.0, "y": 381.0 - 20.0}
+
+
+def test_move_tool_grabs_one_shape_and_escape_first_cancels_then_exits() -> None:
+    result = _run_node(
+        """
+        const s = surface({actions: {exitResize: () => s.input.setTool("draw")}});
+        const stroke = line(s.doc, {x: 50, y: 50}, {x: 150, y: 50});
+        const circle = ring(s.doc, 250, 250, 40);
+        s.hover({x: 100, y: 50});
+        s.input.setTool("move");
+        assert.equal(s.view.overlay.grab.stroke, stroke);
+        assert.equal(s.view.overlay.hover, null);
+        s.hover({x: 50, y: 50}).key("Backspace").key("Delete");
+        s.tap({x: 100, y: 50}, {altKey: true});
+        assert.deepEqual(s.commits, []);
+        s.drag([{x: 100, y: 50}, {x: 120, y: 70}]);
+        assert.deepEqual(stroke.pts, [{x: 70, y: 70}, {x: 170, y: 70}]);
+        assert.deepEqual(stroke.bulges, [0]);
+        assert.equal(s.view.overlay.grab.stroke, stroke);
+        s.hover({x: 250, y: 250});
+        // A selection survives crossing another shape on the way to its
+        // controls. Pressing the other shape picks it and moves it at once.
+        assert.equal(s.view.overlay.grab.stroke, stroke);
+        s.drag([{x: 250, y: 250}, {x: 270, y: 260}]);
+        assert.equal(s.view.overlay.grab.stroke, circle);
+        const grip = core.strokeFrame(circle).corners[2];
+        s.hover(grip);
+        assert.equal(s.view.overlay.grab.grip, 2);
+        s.drag([grip, {x: grip.x + 40, y: grip.y + 10}]);
+        const bounds = core.strokeBounds(circle);
+        const width = bounds.maxX - bounds.minX;
+        assert.ok(width > 90 && Math.abs(width - (bounds.maxY - bounds.minY)) < 1e-6);
+        const after = JSON.stringify(shapes(s.strokes()));
+        s.down(bounds.center).move({x: 100, y: 200}).key("Escape").up({x: 100, y: 200});
+        assert.equal(s.input.activeTool(), "move");
+        assert.equal(JSON.stringify(shapes(s.strokes())), after);
+        assert.equal(s.canvas.captured, null);
+        s.key("Escape");
+        assert.equal(s.view.overlay.grab, null);
+        console.log(JSON.stringify({tool: s.input.activeTool(), commits: s.commits}));
+        """
+    )
+    assert result["tool"] == "draw"
+    assert result["commits"] == ["Move line", "Move ring", "Resize ring"]
+
+
+def test_shift_click_builds_a_selection_that_moves_and_transforms_as_one() -> None:
+    result = _run_node(
+        """
+        const s = surface();
+        const a = core.addStroke(s.doc, core.rectStroke({x:20,y:30},{x:80,y:90}));
+        const b = core.addStroke(s.doc, core.rectStroke({x:140,y:50},{x:180,y:90}));
+        const c = ring(s.doc,280,160,35);
+        const untouched = JSON.stringify(c);
+        const shift = {shiftKey:true};
+        const frame = () => s.view.overlay.grab.box;
+        const near = (a,b) => assert.ok(Math.abs(a-b)<1e-7, a+" vs "+b);
+        const centre = (shape,x,y) => {
+          const p = core.strokeFrame(shape).center;
+          near(p.x,x);
+          near(p.y,y);
+        };
+        s.input.setTool("move");
+        s.tap({x:50,y:60}).tap({x:160,y:70},shift);
+        assert.equal(s.input.selectedCount(),2);
+        assert.deepEqual(s.view.overlay.selection,[a,b]);
+        assert.deepEqual(frame(),{center:{x:100,y:60},width:160,height:60,angle:0});
+        // Even a corner of the shared frame must be reachable by Shift-click.
+        s.tap({x:180,y:90},shift);
+        assert.equal(s.input.selectedCount(),1);
+        assert.equal(s.view.overlay.grab.stroke,a);
+        s.tap({x:160,y:70},shift);
+        assert.equal(s.changes.length,0);
+        assert.deepEqual(s.commits,[]);
+        // Start inside the first shape. No drift during a long drag.
+        s.drag([{x:50,y:60},{x:100,y:100},{x:40,y:90},{x:70,y:110}]);
+        centre(a,70,110); centre(b,180,120);
+        // The gap between them carries both shapes too.
+        s.drag([{x:120,y:110},{x:150,y:120}]);
+        centre(a,100,120); centre(b,210,130);
+        const before = JSON.stringify(shapes(s.strokes()));
+        s.drag([{x:100,y:120},{x:130,y:150},{x:100,y:120}]);
+        assert.equal(JSON.stringify(shapes(s.strokes())),before);
+        assert.equal(s.commits.length,2);
+        s.key("r");
+        centre(a,150,170); centre(b,160,60);
+        s.key("H",shift);
+        centre(a,150,170); centre(b,140,60);
+        s.key("V",shift);
+        centre(a,150,70); centre(b,140,180);
+        assert.ok(s.input.transformSelection("width",240));
+        centre(a,150,45); centre(b,140,210);
+        near(frame().width,240);
+        assert.equal(JSON.stringify(c),untouched);
+        s.tap({x:280,y:160});
+        assert.equal(s.input.selectedCount(),1);
+        assert.equal(s.view.overlay.grab.stroke,c);
+        s.tap({x:340,y:310});
+        assert.equal(s.input.selectedCount(),0);
+        console.log(JSON.stringify(s.commits));
+        """
+    )
+    assert result == [
+        "Move 2 shapes",
+        "Move 2 shapes",
+        "Rotate 2 shapes",
+        "Flip 2 shapes horizontally",
+        "Flip 2 shapes vertically",
+        "Stretch 2 shapes",
+    ]
+
+
+def test_marquee_selects_whole_paths_in_both_directions_and_previews_without_edits() -> None:
+    result = _run_node(
+        """
+        const s = surface();
+        const a = ring(s.doc,80,80,30), b = ring(s.doc,170,90,30);
+        const c = ring(s.doc,240,90,28);
+        const before = JSON.stringify(s.doc);
+        const shift = {shiftKey:true};
+        s.input.setTool("move");
+        s.down({x:20,y:20}).move({x:230,y:140});
+        assert.equal(s.canvas.style.cursor,"crosshair");
+        assert.deepEqual(s.view.overlay.marquee,{left:20,top:241,right:230,bottom:361});
+        assert.deepEqual(s.view.overlay.selection,[a,b]);
+        assert.equal(s.input.selectedCount(),0);
+        s.up({x:230,y:140});
+        assert.equal(s.input.selectedCount(),2);
+        assert.equal(s.view.overlay.marquee,null);
+        assert.equal(s.canvas.captured,null);
+        for (const stop of [() => s.key("Escape"), () => s.cancel(), () => s.lostCapture()]) {
+          s.down({x:310,y:160}).move({x:205,y:30});
+          assert.deepEqual(s.view.overlay.selection,[c]);
+          stop();
+          assert.deepEqual(s.view.overlay.selection,[a,b]);
+          assert.equal(s.canvas.captured,null);
+        }
+        s.drag([{x:310,y:160},{x:205,y:30}],shift);
+        assert.deepEqual(s.view.overlay.selection,[a,b,c]);
+        s.tap({x:340,y:250},shift);
+        assert.equal(s.input.selectedCount(),3);
+        s.drag([{x:300,y:180},{x:130,y:30}]);
+        assert.deepEqual(s.view.overlay.selection,[b,c]);
+        s.key("Escape");
+        assert.equal(s.input.activeTool(),"move");
+        assert.equal(s.input.selectedCount(),0);
+        assert.equal(JSON.stringify(s.doc),before);
+        assert.equal(s.changes.length,0);
+        console.log(JSON.stringify(s.commits));
+        """
+    )
+    assert result == []
+
+
+def test_shift_drag_can_start_inside_an_outline_and_cancel_a_pending_toggle() -> None:
+    result = _run_node(
+        """
+        const s = surface();
+        const outline = core.addStroke(s.doc,core.rectStroke({x:10,y:10},{x:370,y:370}));
+        const a = ring(s.doc,80,80,30), b = ring(s.doc,170,90,30);
+        const c = ring(s.doc,270,200,40);
+        const shift = {shiftKey:true};
+        s.input.setTool("move");
+        s.tap({x:270,y:200});
+        s.down({x:80,y:80},shift).key("Escape").up({x:80,y:80},shift);
+        assert.deepEqual(s.view.overlay.selection,[c]);
+        s.drag([{x:30,y:30},{x:220,y:160}],shift);
+        assert.deepEqual(s.view.overlay.selection,[c,a,b]);
+        assert.equal(s.view.overlay.grab.kind,"group");
+        assert.deepEqual(s.view.overlay.grab.rect,{minX:50,minY:50,maxX:310,maxY:240});
+        assert.equal(outline.rev,0);
+        s.tap({x:270,y:200},shift);
+        assert.deepEqual(s.view.overlay.selection,[a,b]);
+        console.log(JSON.stringify(s.commits));
+        """
+    )
+    assert result == []
+
+
+def test_marquee_uses_the_turned_and_zoomed_page_and_space_pans_over_a_selection() -> None:
+    result = _run_node(
+        """
+        const s = surface(), cam = s.view.camera;
+        const a = ring(s.doc,20,30,10), b = ring(s.doc,50,30,10);
+        ring(s.doc,20,100,10);
+        cam.pageScale = 2;
+        cam.pageDegrees = 90;
+        cam.toBed = p => ({x:300-2*p.y,y:50+2*p.x});
+        cam.toPage = p => ({x:(p.y-50)/2,y:(300-p.x)/2});
+        cam.zoomAt(190,190,1.25);
+        cam.panBy(4,-6);
+        s.input.setTool("move");
+        const at = p => {
+          const q = cam.toPx(cam.toBed(p));
+          return {x:q.x,y:381-q.y};
+        };
+        s.drag([at({x:0,y:50}),at({x:70,y:10})]);
+        assert.deepEqual(s.view.overlay.selection,[a,b]);
+        assert.deepEqual(s.input.selectedShape(),{width:100,height:40});
+        const p = at({x:20,y:30});
+        s.key(" ",{code:"Space"}).drag([p,{x:p.x+30,y:p.y+10}]).keyUp(" ",{code:"Space"});
+        assert.deepEqual(at({x:20,y:30}),{x:p.x+30,y:p.y+10});
+        assert.equal(s.input.selectedCount(),2);
+        assert.equal(s.commits.length,0);
+        s.drag([at({x:20,y:30}),at({x:30,y:45})]);
+        console.log(JSON.stringify([s.commits,core.strokeFrame(a).center,core.strokeFrame(b).center]));
+        """
+    )
+    assert result == [["Move 2 shapes"], {"x": 30, "y": 45}, {"x": 60, "y": 45}]
+
+
+def test_select_all_respects_focused_controls_and_abort_restores_the_entire_frame() -> None:
+    result = _run_node(
+        """
+        const s = surface();
+        const a = ring(s.doc,80,80,30), b = ring(s.doc,180,100,40);
+        const c = line(s.doc,{x:260,y:100},{x:260,y:150},0.25);
+        s.key("a",{metaKey:true});
+        assert.equal(s.input.selectedCount(),0);
+        s.input.setTool("move");
+        for (const target of [{tagName:"INPUT"},{tagName:"BUTTON"},{isContentEditable:true}]) {
+          s.key("a",{metaKey:true,target}).key("a",{ctrlKey:true,target});
+        }
+        assert.equal(s.input.selectedCount(),0);
+        for (const opts of [{metaKey:true},{ctrlKey:true}]) {
+          s.key("a",opts);
+          assert.equal(s.input.selectedCount(),3);
+          assert.deepEqual(s.view.overlay.selection,[a,b,c]);
+          s.input.selectAll(false);
+          assert.equal(s.input.selectedCount(),0);
+        }
+        s.input.selectAll();
+        const snap = () => JSON.stringify([
+          shapes(s.strokes()),a.shape,b.shape,s.view.overlay.grab.box,
+        ]);
+        const before = snap();
+        for (const stop of [() => s.key("Escape"), () => s.cancel(), () => s.lostCapture()]) {
+          for (const grip of [null,2,5,8]) {
+            const box = s.view.overlay.grab.box;
+            const p = grip === null ? box.center : core.transformHandles(box,1)[grip];
+            s.down(p).move({x:p.x+50,y:p.y+20});
+            assert.notEqual(snap(),before);
+            assert.equal(s.input.selectAll(false),false);
+            assert.ok(s.view.overlay.grab.motion.strokes.has(a));
+            stop();
+            assert.equal(snap(),before);
+            assert.equal(s.canvas.captured,null);
+          }
+        }
+        assert.equal(s.commits.length,0);
+        const box = s.view.overlay.grab.box;
+        const corner = core.transformHandles(box,1)[2];
+        s.drag([corner,{x:corner.x+box.width/2,y:corner.y+box.height/2}]);
+        assert.equal(s.input.selectedShape().width,1.5*box.width);
+        assert.equal(s.input.selectedShape().height,1.5*box.height);
+        assert.equal(a.shape.kind,"ring");
+        console.log(JSON.stringify(s.commits));
+        """
+    )
+    assert result == ["Resize 3 shapes"]
+
+
+def test_keyboard_extends_a_selection_and_nudges_in_bed_units_on_a_turned_pass() -> None:
+    result = _run_node(
+        """
+        const s = surface();
+        const a = ring(s.doc,100,100,20), b = ring(s.doc,100,100,20);
+        const c = ring(s.doc,210,200,40);
+        const shift = {shiftKey:true};
+        const pos = (x,y) => {
+          for (const stroke of [a,b]) {
+            const p = core.strokeFrame(stroke).center;
+            assert.ok(Math.hypot(p.x-x,p.y-y) < 1e-6);
+          }
+        };
+        s.view.camera.pageDegrees = 90;
+        s.view.camera.pageScale = 2;
+        s.input.setTool("move");
+        s.key("]").key("}",shift);
+        assert.deepEqual(s.view.overlay.selection,[a,b]);
+        for (const opts of [{metaKey:true},{altKey:true},{target:{tagName:"INPUT"}},
+          {target:{tagName:"BUTTON"}},{isComposing:true},{ctrlKey:true}]) {
+          s.key("ArrowRight",opts);
+        }
+        assert.equal(s.commits.length,0);
+        s.key("ArrowRight").key("ArrowUp",shift);
+        pos(105,99.5);
+        s.win.claylineUnits = {current:"in",toMm:inches=>inches*25.4};
+        s.key("ArrowLeft",shift).key("ArrowDown");
+        pos(104.873,100.77);
+        assert.equal(c.rev,0);
+        s.key("{",shift);
+        assert.deepEqual(s.view.overlay.selection,[a,b,c]);
+        s.key("}",shift);
+        assert.equal(s.input.selectedCount(),3);
+        s.key("]");
+        assert.equal(s.input.selectedCount(),1);
+        console.log(JSON.stringify(s.commits));
+        """
+    )
+    assert result == ["Move 2 shapes"] * 4
+
+
+def test_move_reaches_coincident_shapes_in_both_directions_without_a_pointer() -> None:
+    result = _run_node(
+        """
+        const s = surface();
+        const a = ring(s.doc,150,150,50);
+        const b = ring(s.doc,150,150,50);
+        const before = JSON.stringify(shapes(s.strokes()));
+        s.input.setTool("move");
+        assert.equal(s.input.selectedIndex(), -1);
+        s.key("[");
+        assert.equal(s.view.overlay.grab.stroke, b);
+        s.key("]", {target:{tagName:"INPUT"}}).key("]", {metaKey:true});
+        assert.equal(s.view.overlay.grab.stroke,b);
+        s.key("]");
+        assert.equal(s.view.overlay.grab.stroke,a);
+        assert.ok(s.input.stepSelection(1));
+        assert.equal(s.view.overlay.grab.stroke,b);
+        assert.ok(s.input.stepSelection(-1));
+        assert.equal(s.view.overlay.grab.stroke,a);
+        assert.equal(JSON.stringify(shapes(s.strokes())),before);
+        assert.equal(s.commits.length,0);
+        s.key("]").key("H",{shiftKey:true});
+        assert.ok(a.bulges[0] > 0 && b.bulges[0] < 0);
+        s.input.setTool("draw");
+        assert.equal(s.input.stepSelection(1),false);
+        console.log(JSON.stringify(s.commits));
+        """
+    )
+    assert result == ["Flip ring horizontally"]
+
+
+def test_move_side_stretch_and_snapped_turn_use_the_same_rotated_frame() -> None:
+    result = _run_node(
+        """
+        const s = surface();
+        const c = ring(s.doc, 140, 140, 50);
+        s.input.setTool("move");
+        const box = () => s.view.overlay.grab.box;
+        const grips = () => core.transformHandles(box(), 1);
+        const near = (x, y) => assert.ok(Math.abs(x - y) < 1e-6, x + " vs " + y);
+        const at = (p, q) => { near(p.x, q.x); near(p.y, q.y); };
+        const left = grips()[7];
+        s.drag([grips()[5], {x:250, y:140}]);
+        at(grips()[7], left);
+        near(box().width, 160);
+        near(box().height, 100);
+        assert.ok(c.pts.length > 40 && !c.bulges.some(Boolean) && !c.shape);
+        const centre = box().center;
+        const spin = (p, turn) => core.transformPoint(core.shapeTransform(centre, {turn}), p);
+        const top = grips()[8];
+        s.drag([top, spin(top, 32 * Math.PI / 180)], {shiftKey:true});
+        near(box().angle, Math.PI / 6);
+        at(box().center, centre);
+        const held = grips()[7], side = grips()[5];
+        const next = {x:side.x + 40 * Math.cos(box().angle), y:side.y + 20};
+        s.drag([side, next]);
+        at(grips()[7], held);
+        at(grips()[5], next);
+        near(box().width, 200);
+        near(box().height, 100);
+        const pts = c.pts.map(p => ({...p}));
+        const [anchor, , corner] = grips();
+        s.drag([corner, {x:corner.x + (corner.x - anchor.x) / 2,
+                         y:corner.y + (corner.y - anchor.y) / 2}]);
+        at(grips()[0], anchor);
+        near(box().width, 300);
+        near(box().height, 150);
+        for (const [i, p] of pts.entries()) {
+          at(c.pts[i], {x:anchor.x + 1.5*(p.x-anchor.x), y:anchor.y + 1.5*(p.y-anchor.y)});
+        }
+        console.log(JSON.stringify(s.commits.map(label => label.split(" ")[0])));
+        """
+    )
+    assert result == ["Stretch", "Rotate", "Stretch", "Resize"]
+
+
+def test_aborting_a_transform_restores_arcs_shape_memory_and_selection() -> None:
+    result = _run_node(
+        """
+        const s = surface();
+        ring(s.doc, 140, 140, 50);
+        s.input.setTool("move");
+        const snapshot = () => JSON.stringify([shapes(s.strokes()), s.only().shape,
+          s.view.overlay.grab.box]);
+        const before = snapshot();
+        let cancelled = 0;
+        for (const end of [() => s.key("Escape"), () => s.cancel(), () => s.lostCapture()]) {
+          for (const [grip, dest] of [[5, {x:230,y:145}], [8, {x:220,y:210}]]) {
+            const start = core.transformHandles(s.view.overlay.grab.box, 1)[grip];
+            s.down(start).move(dest);
+            assert.notEqual(snapshot(), before);
+            end();
+            s.up(dest);
+            assert.equal(snapshot(), before);
+            assert.equal(s.canvas.captured, null);
+            cancelled++;
+          }
+        }
+        console.log(JSON.stringify([cancelled, s.commits]));
+        """
+    )
+    assert result == [6, []]
+
+
+def test_move_key_transforms_preserve_arcs_focus_and_screen_relative_flip() -> None:
+    result = _run_node(
+        """
+        const s = surface({actions:{enterMove() { s.input.setTool("move"); return true; }}});
+        const arc = line(s.doc, {x:80,y:70}, {x:190,y:140}, 0.3);
+        s.key("v");
+        s.canvas.dispatch("pointerleave",{});
+        const base = arc.pts.map(p => ({...p}));
+        const centre = s.view.overlay.grab.box.center;
+        const near = (x,y) => assert.ok(Math.abs(x-y) < 1e-7, x + " vs " + y);
+        const screen = p => ({x:centre.y - p.y, y:p.x - centre.x});
+        s.view.camera.pageDegrees = 90;
+        const shift = {shiftKey:true};
+        for (const opts of [{target:{tagName:"INPUT"}}, {ctrlKey:true}, {metaKey:true},
+          {altKey:true}, {repeat:true}, {isComposing:true}]) s.key("r", opts);
+        assert.equal(s.commits.length,0);
+        s.key("H",shift);
+        near(screen(arc.pts[0]).x, -screen(base[0]).x);
+        near(screen(arc.pts[0]).y, screen(base[0]).y);
+        near(arc.bulges[0], -0.3);
+        s.key("V",shift);
+        near(screen(arc.pts[0]).x, -screen(base[0]).x);
+        near(screen(arc.pts[0]).y, -screen(base[0]).y);
+        near(arc.bulges[0], 0.3);
+        const before = {...arc.pts[0]};
+        s.key("r");
+        near(arc.pts[0].x - centre.x, before.y - centre.y);
+        near(arc.pts[0].y - centre.y, centre.x - before.x);
+        s.key("R", shift);
+        near(arc.pts[0].x, before.x);
+        near(arc.pts[0].y, before.y);
+        assert.equal(arc.pts.length,2);
+        s.tap({x:300,y:300}).key("H",shift).key("r");
+        assert.equal(s.input.selectedShape(),null);
+        console.log(JSON.stringify(s.commits));
+        """
+    )
+    assert result == [
+        "Flip line horizontally",
+        "Flip line vertically",
+        "Rotate line",
+        "Rotate line",
+    ]
+
+
+def test_move_tool_pans_with_space_and_resumes_after_a_one_click_fill() -> None:
+    result = _run_node(
+        """
+        const s = surface();
+        const box = core.addStroke(s.doc, core.rectStroke({x: 25, y: 25}, {x: 125, y: 125}));
+        s.input.setTool("move");
+        s.input.armFill("concentric");
+        s.tap({x: 75, y: 75});
+        assert.equal(s.doc.fills.length, 1);
+        assert.equal(s.view.overlay.grab.stroke, box);
+        s.key(" ", {code: "Space"}).keyUp(" ", {code: "Space"});
+        assert.equal(s.view.overlay.grab.stroke, box);
+        const before = JSON.stringify(s.doc);
+        s.tap({x: 240, y: 160});
+        s.key(" ", {code: "Space"});
+        s.drag([{x: 240, y: 160}, {x: 280, y: 180}]);
+        s.keyUp(" ", {code: "Space"});
+        assert.equal(JSON.stringify(s.doc), before);
+        assert.equal(s.input.isChaining(), false);
+        assert.equal(s.view.overlay.grab, null);
+        const origin = s.view.camera.toPx({x: 0, y: 0});
+        console.log(JSON.stringify({tool: s.input.activeTool(), commits: s.commits, origin}));
+        """
+    )
+    assert result["tool"] == "move"
+    assert result["commits"] == ["Fill with Concentric"]
+    assert result["origin"] == {"x": 40, "y": 381 - 20}
 
 
 def test_space_over_a_placed_stroke_moves_and_resizes_the_whole_thing() -> None:
@@ -1678,6 +2347,117 @@ def test_pan_and_zoom_move_the_view_and_never_the_document() -> None:
     assert result["scaleAfter"] > result["scaleBefore"]
     assert result["drift"] < 1e-9
     assert result["fits"] == 1
+
+
+def test_shortcuts_belong_to_the_bed_and_fit_works_while_placing_a_drawing() -> None:
+    result = _run_node(
+        """
+        const s = surface({actions: {passFrame: () => null}});
+        let focus = null;
+        s.canvas.focus = options => { focus = options; };
+        s.tap({x: 100, y: 100}).tap({x: 200, y: 100});
+        s.hover({x: 150, y: 100});
+        for (const target of [
+          {tagName: "INPUT"}, {tagName: "BUTTON"}, {tagName: "A"}, {tagName: "SUMMARY"},
+          {tagName: "DIV", isContentEditable: true}, {tagName: "DIV", role: "slider"},
+        ]) {
+          for (const [key, opts] of [
+            [" ", {code: "Space"}], ["Enter", {}], ["Delete", {}],
+            ["Backspace", {}], ["0", {metaKey: true}],
+          ]) {
+            s.win.dispatch("keydown", {target, key, ...opts, preventDefault() {assert.fail(key);}});
+          }
+        }
+        assert.ok(s.input.isChaining());
+        assert.equal(s.strokes().length, 1);
+        assert.equal(s.view.overlay.grab, null);
+        assert.equal(s.view.fits, 0);
+
+        s.key("Enter", {target: s.canvas});
+        assert.ok(!s.input.isChaining());
+        s.key(" ", {code: "Space", target: s.canvas});
+        assert.ok(s.view.overlay.grab);
+        s.keyUp(" ", {code: "Space", target: {tagName: "BUTTON"}});
+        assert.equal(s.view.overlay.grab, null);
+        s.input.setTool("resize");
+        s.key("0", {metaKey: true, target: s.canvas});
+        s.key("0", {ctrlKey: true, target: s.canvas});
+        console.log(JSON.stringify({focus, fits: s.view.fits, tool: s.input.activeTool()}));
+        """
+    )
+    assert result == {"focus": {"preventScroll": True}, "fits": 2, "tool": "resize"}
+
+
+def test_a_rotated_drawing_hits_scales_and_edits_where_it_is_painted() -> None:
+    result = _run_node(
+        """
+        globalThis.requestAnimationFrame = () => 1;
+        globalThis.ResizeObserver = class { observe() {} disconnect() {} };
+        globalThis.getComputedStyle = () => ({getPropertyValue: () => ""});
+        const renderer = require(CANVAS_MODULE);
+        const doc = core.createDocument({width: BED, height: BED});
+        const stroke = core.addStroke(doc, core.createStroke(
+          [{x: 0, y: 0}, {x: 100, y: 0}, {x: 0, y: 60}], [0, 0, 0], true,
+        ));
+        const frame = core.strokeFrame(stroke);
+        const c = Math.SQRT1_2;
+        // The turned triangle's bounds are centred elsewhere than the
+        // unturned frame. The centre of the printed drawing must stay fixed.
+        const placement = {
+          x: 100, y: 70, scale: 1.5, turn: {degrees: 45, cx: 0, cy: 0},
+          anchor: {x: 20 * c, y: 50 * c},
+        };
+        const bed = (x, y) => ({x: 1.5 * (100 + c * (x - y)), y: 1.5 * (70 + c * (x + y))});
+        const center = {x: 1.5 * (100 + 20 * c), y: 1.5 * (70 + 50 * c)};
+        const changes = [];
+        const s = surface({
+          doc,
+          settings: {placement},
+          actions: {
+            passFrame: () => frame,
+            placePass(change, commit) {
+              if (commit) changes.push(change);
+              if (change?.factor) {
+                const scale = placement.scale * change.factor;
+                s.view.setScene({placement: {...placement, scale}});
+              } else s.view.setScene({placement});
+            },
+          },
+          view(canvas) {
+            canvas.getContext = () => ({});
+            canvas.getBoundingClientRect = () => ({left: 0, top: 0, width: BED, height: BED});
+            const view = renderer.createCanvasView(canvas, {core, padding: 0});
+            view.setScene({doc, bedWidth: BED, bedHeight: BED, placement});
+            view.camera.fit();
+            return view;
+          },
+        });
+        s.input.setTool("resize");
+        const start = bed(100, 60);
+        const target = {
+          x: start.x + (start.x - center.x) / 4, y: start.y + (start.y - center.y) / 4,
+        };
+        s.hover(start);
+        const cursor = s.canvas.style.cursor;
+        s.drag([start, target]);
+        s.view.setScene({placement});
+        s.drag([center, {x: center.x + 12, y: center.y - 9}]);
+        s.input.setTool("draw");
+        s.down(bed(50, 0)).move(bed(50, -20)).up(bed(50, -20));
+        assert.ok(Math.abs(stroke.bulges[0]) > 0.1);
+        s.key(" ", {code: "Space"});
+        s.drag([bed(50, 20), bed(60, 20)]);
+        s.keyUp(" ", {code: "Space"});
+        assert.ok(Math.abs(stroke.pts[0].x - 10) < 1e-9);
+        assert.ok(Math.abs(stroke.pts[0].y) < 1e-9);
+        console.log(JSON.stringify({cursor, changes, commits: s.commits}));
+        """
+    )
+    assert result["cursor"] == "ns-resize"
+    size, move = result["changes"]
+    assert abs(size["factor"] - 1.25) < 1e-9
+    assert abs(move["dx"] - 12) < 1e-9 and abs(move["dy"] + 9) < 1e-9
+    assert result["commits"] == ["Bend line", "Move line"]
 
 
 def test_destroy_unbinds_everything_and_leaves_nothing_dangling() -> None:

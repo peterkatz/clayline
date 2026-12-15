@@ -2,6 +2,20 @@
 
 What changed in each release of Clayline, newest first. Dates are release dates.
 
+## 0.29.0 — 2026-12-15
+
+### Move several shapes together
+
+In **Draw in Clay**, choose **Move** or press **V**. Shift-click shapes or drag a box around them. Drag inside the frame to move everything you selected, a corner to resize, a side to stretch or the round handle to rotate. The panel on the right lets you enter exact dimensions and flip the selection.
+
+### Cut a single segment
+
+Choose **Lines** and click between two points. The highlight shows what **Delete** will remove. You can also right-click or Control-click to choose a segment, point, line or shape. **Undo** brings it back, even if it was the last line on the bed. The Mac app blocks accidental reloads while you work.
+
+### Keep the original SVG
+
+Use **Place** to position a whole design. **Done** checks how it fits on the bed. **Edit drawing** takes you back to your tools. **Save SVG As…** suggests a new filename for your edits. Choose **Save project** to keep all the designs, reference photos and print settings together.
+
 ## 0.28.1 — 2026-12-14
 
 ### Keep the wall size when you change shrinkage

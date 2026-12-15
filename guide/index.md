@@ -11,7 +11,7 @@
 [How to install](install.md){ .cl-quiet }
 </div>
 
-<p class="cl-fineprint">Version 0.28.1 · Apple silicon · macOS 14 or later</p>
+<p class="cl-fineprint">Version 0.29.0 · Apple silicon · macOS 14 or later</p>
 
 </div>
 
@@ -42,7 +42,7 @@ The three modes allow you to do different types of creative things with ceramic 
 
 Draw in Clay lets you do essentially that. You can lay down flat lines of clay to build a tile or any other type of flat or layered design. For the flower above, the printer follows the same drawing several times to build up the tile.
 
-[Make the flower tile](tiles.md#flower-tile)
+[Make the flower tile](tiles.md#flower-tile) · [Move several shapes together](tiles.md#move-one-shape-or-several-together)
 
 </div>
 

@@ -684,7 +684,7 @@ def test_defect_5_a_slice_writes_its_bookkeeping_into_its_step_and_makes_none_of
     # changes nothing records nothing and Redo stays.
     apply = _weave_function("applyWeaveHistorySnapshot", "function restoreTextureChip")
     assert "weaveHistory?.amend(() => weaveHistoryEntry());" in apply
-    assert "drawHistory?.amend(() => drawSettingsSnapshot());" in _app_function(
+    assert "drawHistory?.amend(() => drawHistoryEntry());" in _app_function(
         "applyDrawHistorySnapshot"
     )
     # A Draw measurement fills in its pass's size in the same step.

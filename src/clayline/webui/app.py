@@ -18,7 +18,7 @@ import tempfile
 import threading
 import time
 from contextlib import asynccontextmanager
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -1278,7 +1278,7 @@ def _slice_payload(payload: dict[str, Any]) -> dict[str, Any]:
             # check does, so such a pass is named by its row in the same words.
             if explicit_passes:
                 try:
-                    _planned_source_sizes(
+                    _measure_source_plans(
                         expanded_sources,
                         flatten_tol=request.flatten_tol,
                         nozzle_diameter=request.nozzle_diameter,
@@ -3396,7 +3396,14 @@ def _design_sizes(
     return tuple(sizes_by_path[source] for source in expanded_sources)
 
 
-def _planned_source_sizes(
+@dataclass(frozen=True)
+class _SourceMeasurement:
+    size: tuple[float, float]
+    strokes: int
+    travels: int
+
+
+def _measure_source_plans(
     expanded_sources: tuple[Path, ...],
     *,
     flatten_tol: float,
@@ -3408,12 +3415,12 @@ def _planned_source_sizes(
     overlap_fraction: float,
     layer_height: float,
     z_mode: ZMode,
-) -> tuple[tuple[float, float], ...]:
-    """Schema-2 source bounds from the same ingest/planning path as slicing."""
+) -> dict[Path, _SourceMeasurement]:
+    """Reuse the schema-2 size check to count each design's paths before area fills."""
 
     from clayline.api import load_svg
 
-    sizes_by_path: dict[Path, tuple[float, float]] = {}
+    measurements: dict[Path, _SourceMeasurement] = {}
     for source in dict.fromkeys(expanded_sources):
         design = load_svg(source, scale=1.0, flatten_tol=flatten_tol)
         plan = design.plan(
@@ -3437,8 +3444,10 @@ def _planned_source_sizes(
                 has_lines=bool(plan.strokes),
                 only_filled_shapes=design.only_filled_shapes,
             )
-        sizes_by_path[source] = (width, height)
-    return tuple(sizes_by_path[source] for source in expanded_sources)
+        measurements[source] = _SourceMeasurement(
+            (width, height), len(plan.strokes), len(plan.travels)
+        )
+    return measurements
 
 
 def _nothing_to_print(
@@ -3585,7 +3594,7 @@ def _layout_check_payload(payload: dict[str, Any]) -> dict[str, Any]:
     with tempfile.TemporaryDirectory(prefix="clayline-ui-layout-") as directory:
         expanded_sources, nudges, transforms = _write_expanded_sources(files, Path(directory))
         if explicit_passes:
-            source_sizes = _planned_source_sizes(
+            measurements = _measure_source_plans(
                 expanded_sources,
                 flatten_tol=flatten_tol,
                 nozzle_diameter=_finite(
@@ -3618,6 +3627,7 @@ def _layout_check_payload(payload: dict[str, Any]) -> dict[str, Any]:
                 ),
                 z_mode=ZMode(_string(payload, "z_mode", _defaults.DEFAULT_Z_MODE)),
             )
+            source_sizes = tuple(measurements[source].size for source in expanded_sources)
         else:
             source_sizes = _design_sizes(
                 expanded_sources,
@@ -3657,6 +3667,8 @@ def _layout_check_payload(payload: dict[str, Any]) -> dict[str, Any]:
                         "source_w_mm": source_size[0],
                         "source_h_mm": source_size[1],
                         "source_longest_mm": max(source_size),
+                        "source_strokes": measurements[source].strokes,
+                        "source_travels": measurements[source].travels,
                     }
                     if explicit_passes
                     else {}

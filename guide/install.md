@@ -16,7 +16,7 @@ If you already have a copy in Applications, **Move to Applications** puts the ol
 
 1. Choose **Draw in Clay** at the top of the window.
 2. Open **02 Design → Browse the gallery**. For a flower tile, choose **Hand-Tile Tracings → petal-flower.svg**.
-3. Click **Slice job**. Slicing works out the path the nozzle will follow. It doesn’t print anything, and nothing reaches a printer until you save a file and carry it there yourself.
+3. Choose **Done** to check the fit on the bed, then **Slice job**. Slicing works out the path the nozzle will follow. It doesn’t print anything, and nothing reaches a printer until you save a file and carry it there yourself.
 4. Switch from **2D plan** to **3D toolpath**, then drag the slider below the preview to see where each line starts and ends.
 
 ![The Petal flower drawing with its print time and clay estimate](images/petal-flower-sliced.png)

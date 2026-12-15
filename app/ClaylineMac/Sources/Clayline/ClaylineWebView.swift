@@ -56,6 +56,8 @@ struct ClaylineWebView: NSViewRepresentable {
         private let settingsStore: StudioSettingsStore
         private let onReady: @MainActor () -> Void
         private let onFailure: @MainActor (String) -> Void
+        typealias SavePanelPresenter = @MainActor (NSSavePanel, NSWindow?, @escaping (URL?) -> Void) -> Void
+        private let presentSavePanel: SavePanelPresenter
         private var healthSession: URLSession?
         private var didBegin = false
         /// Every download in flight, by the WKDownload that is writing it.
@@ -71,7 +73,8 @@ struct ClaylineWebView: NSViewRepresentable {
             launch: EngineLaunch,
             actions: WebActions,
             onReady: @escaping @MainActor () -> Void,
-            onFailure: @escaping @MainActor (String) -> Void
+            onFailure: @escaping @MainActor (String) -> Void,
+            presentSavePanel: SavePanelPresenter? = nil
         ) {
             self.launch = launch
             self.policy = NavigationPolicy(origin: launch.originURL)
@@ -79,11 +82,8 @@ struct ClaylineWebView: NSViewRepresentable {
             self.settingsStore = StudioSettingsStore()
             self.onReady = onReady
             self.onFailure = onFailure
+            self.presentSavePanel = presentSavePanel ?? Self.showSavePanel
         }
-
-        /// The page asks to save a design back over the file it was opened
-        /// from through this name.
-        static let saveSVGHandlerName = "claylineSaveSVG"
 
         /// The page tells the shell a project has been read through and is on
         /// the bed, so a file it refuses never renames the window.
@@ -108,7 +108,6 @@ struct ClaylineWebView: NSViewRepresentable {
             // picture through this.
             userContentController.addUserScript(ImageMenuBridge.userScript())
             userContentController.add(self, name: StudioSettingsStore.messageHandlerName)
-            userContentController.add(self, name: Self.saveSVGHandlerName)
             userContentController.add(self, name: Self.projectOpenedHandlerName)
             userContentController.add(self, name: Self.chooseFolderHandlerName)
             userContentController.add(self, name: WeaveEditorWindow.handler)
@@ -155,9 +154,6 @@ struct ClaylineWebView: NSViewRepresentable {
                 forName: StudioSettingsStore.messageHandlerName
             )
             webView.configuration.userContentController.removeScriptMessageHandler(
-                forName: Self.saveSVGHandlerName
-            )
-            webView.configuration.userContentController.removeScriptMessageHandler(
                 forName: Self.projectOpenedHandlerName
             )
             webView.configuration.userContentController.removeScriptMessageHandler(
@@ -180,10 +176,6 @@ struct ClaylineWebView: NSViewRepresentable {
                 case .close: weaveEditor.close(from: web)
                 case .navigation: actions.navigationSettings.show()
                 }
-                return
-            }
-            if message.name == Self.saveSVGHandlerName {
-                handleSaveSVG(message.body)
                 return
             }
             if message.name == Self.projectOpenedHandlerName {
@@ -233,20 +225,6 @@ struct ClaylineWebView: NSViewRepresentable {
             }
         }
 
-        /// Save a design over the file it was imported from. The body carries
-        /// the name the page was given at import and the SVG text; the shell
-        /// looks the name up in what it opened, because the page has no path.
-        private func handleSaveSVG(_ body: Any) {
-            guard let payload = body as? [String: Any],
-                  let name = payload["name"] as? String,
-                  let svg = payload["svg"] as? String
-            else {
-                report(saveOutcome: .failed("malformed save request"), for: "")
-                return
-            }
-            report(saveOutcome: actions.saveSVGOverOriginal(name: name, svg: svg), for: name)
-        }
-
         /// The page has finished with the project it was handed — opened, or
         /// turned down. Only an open gives the window its name and starts the
         /// next save panel in its folder; a damaged or foreign file leaves
@@ -261,26 +239,6 @@ struct ClaylineWebView: NSViewRepresentable {
             let name = payload?["name"] as? String ?? ""
             guard name.isEmpty || name == url.lastPathComponent else { return }
             actions.projectWasOpened(at: url)
-        }
-
-        private func report(saveOutcome: SVGSaveOutcome, for name: String) {
-            let payload: [String: Any] = [
-                "name": name,
-                "ok": saveOutcome.savedPath != nil,
-                "path": saveOutcome.savedPath ?? NSNull(),
-                "reason": {
-                    switch saveOutcome {
-                    case .wrote: return NSNull()
-                    case .noKnownSource: return "no-source"
-                    case .tooLarge: return "too-large"
-                    case let .failed(message): return message
-                    }
-                }() as Any,
-            ]
-            guard let data = try? JSONSerialization.data(withJSONObject: payload),
-                  let json = String(data: data, encoding: .utf8)
-            else { return }
-            actions.reportSVGSaveResult(json)
         }
 
         private static func sessionCookie(for launch: EngineLaunch) -> HTTPCookie? {
@@ -362,6 +320,13 @@ struct ClaylineWebView: NSViewRepresentable {
             decidePolicyFor navigationAction: WKNavigationAction,
             decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
         ) {
+            // A browser refresh tears down every editor and its undo stack.
+            // The studio has a single document for the lifetime of this view.
+            if navigationAction.navigationType == .reload,
+               navigationAction.targetFrame?.isMainFrame == true {
+                decisionHandler(.cancel)
+                return
+            }
             if navigationAction.shouldPerformDownload,
                policy.allowsDownload(from: navigationAction.request.url) {
                 decisionHandler(.download)
@@ -618,15 +583,14 @@ struct ClaylineWebView: NSViewRepresentable {
             // Tessellations is an OBJ or an STL, as the potter chose.
             let isSTL = lowered.hasSuffix(".stl")
             let isMesh = lowered.hasSuffix(".obj") || isSTL
-            // Save SVG on a pass with no file to go back to, and always on lines
-            // Clayline made: it comes back as a drawing, so it stays one.
+            // Only a destination chosen in the save panel can receive an SVG.
             let isDrawing = lowered.hasSuffix(".svg")
             let panel = NSSavePanel()
             panel.title = isProject
                 ? "Save Clayline Project"
                 : (isPattern ? "Save Clayline pattern"
                     : (isMesh ? "Save Clayline mesh"
-                        : (isDrawing ? "Save Clayline drawing" : "Save Clayline G-code")))
+                        : (isDrawing ? "Save SVG As" : "Save Clayline G-code")))
             panel.prompt = "Save"
             panel.allowedContentTypes = isProject
                 ? ClaylineFileTypes.projectTypes
@@ -654,26 +618,21 @@ struct ClaylineWebView: NSViewRepresentable {
                 panel.directoryURL = rescue
             }
 
-            if let window = actions.studioWindow ?? NSApp.mainWindow {
-                panel.beginSheetModal(for: window) { [weak self] result in
-                    completionHandler(
-                        self?.stage(
-                            download,
-                            at: result == .OK ? panel.url : nil,
-                            isProject: isProject
-                        )
-                    )
-                }
+            presentSavePanel(panel, actions.studioWindow ?? NSApp.mainWindow) { [weak self] url in
+                completionHandler(self?.stage(download, at: url, isProject: isProject))
+            }
+        }
+
+        private static func showSavePanel(
+            _ panel: NSSavePanel, _ window: NSWindow?, completion: @escaping (URL?) -> Void
+        ) {
+            let finish: (NSApplication.ModalResponse) -> Void = { result in
+                completion(result == .OK ? panel.url : nil)
+            }
+            if let window {
+                panel.beginSheetModal(for: window, completionHandler: finish)
             } else {
-                panel.begin { [weak self] result in
-                    completionHandler(
-                        self?.stage(
-                            download,
-                            at: result == .OK ? panel.url : nil,
-                            isProject: isProject
-                        )
-                    )
-                }
+                panel.begin(completionHandler: finish)
             }
         }
 

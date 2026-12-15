@@ -2,8 +2,8 @@
 
 // Clayline · Draw in Clay — the pointer and keyboard gesture machine.
 //
-// The tool is MODE-FREE (PRD §2): there is no pen/select/bend palette, and what
-// a gesture does is decided by what is under the pointer when it starts.
+// Lines decides whether to draw, bend or move a point from what is under the
+// pointer. Move holds one or more whole lines or shapes.
 //
 //   on empty bed   tap   starts a chain, or adds the next point to one
 //                  drag  draws freehand, fitted to points and arcs on release;
@@ -20,7 +20,12 @@
 //   mirror tool    drag to lay the axis; on release every line is reflected
 //                  across it, in one step; ⇧ steadies the axis
 //   repeat tool    the pointer carries the rosette; a click plants its centre
-//                  and lays the copies, in one step
+//                  and lays the copies, in one step. Esc puts Mirror or Repeat away.
+//   move tool      click to select, Shift-click to toggle, or drag a box on
+//                  empty bed. Cmd/Ctrl+A selects all. [ and ] step through
+//                  individual shapes. Drag the frame's corner for proportional
+//                  size, a side to stretch, or the round handle to rotate.
+//                  Hold Space to pan. Esc cancels the current drag.
 //   sharp corner   in the Lines tool, a click on a sharp-corner mark replaces
 //                  the kink with the largest arc that fits
 //   space          the one grab modifier.  Held while a ring, box or polygon
@@ -59,7 +64,7 @@
 // paint:
 //
 //   createInput({canvas, view, doc, actions, settings}) -> input
-//   input.setTool("draw" | "ring" | "box" | "polygon" | "mirror" | "repeat")
+//   input.setTool("draw" | "move" | "ring" | "box" | "polygon" | "mirror" | "repeat" | "resize")
 //   input.setShapeSides(n)      how many sides the polygon tool lays (>= 3)
 //   input.setRepeatCount(n)     arms in a repeat, the original included (>= 2)
 //   input.setCornerRadius(mm)   the corner fix's radius; null for the offer,
@@ -70,6 +75,7 @@
 //   input.armFill(pattern)      "concentric", "rows" or "clear" arms the pointer
 //                               for one click inside an area; null disarms
 //   input.activeTool() / input.isChaining()    what the surface can say aloud
+//   input.finishLine()          finish the current line, as Enter does
 //   input.shapeSides() / input.repeatCount() / input.cornerRadius()
 //   input.fillArmed()           what the pointer is armed with, or null
 //   input.destroy()
@@ -77,18 +83,23 @@
 //   doc       the draw-core document being edited, or a function returning it
 //             (a host that can switch pages passes the getter, so a gesture can
 //             never edit the page the artist just left).
-//   actions   {onCommit(label), onDocChanged(), onFillState(state)}.
+//   actions   {onCommit(label, {draft}), onDocChanged(), onFillState(state)}.
 //             onDocChanged fires on every mutation, many times per drag — the
 //             host coalesces it.  onCommit fires ONCE per gesture and only when
-//             the document really changed.  onFillState, optional, fires when
+//             the document changed. A draft changes only a lone start point
+//             that is never written to SVG. onFillState, optional, fires when
 //             what the Fill button should show changes: {armed, pattern},
 //             armed being what the pointer carries and pattern the fill of the
-//             area under it (both null when there is none).
+//             area under it (both null when there is none). onChainChange(open)
+//             tells the shell when the next point will continue an open line,
+//             including when Enter finishes it without an edit. exitAction() hands
+//             the pointer back to the tool the shell remembers before Mirror
+//             or Repeat was armed. exitResize() returns to line editing.
 //   settings  optional {tol, weldTol, bead, overlap, snap, placement, fill}, or
 //             a function returning them; the engine's own defaults when omitted.
 //             bead and overlap are read at gesture time because ring contact is
 //             bead × overlap and must never be a hardcoded millimetre.
-//             `placement` is the active page's millimetre offset onto the bed —
+//             `placement` is the active page's turn, offset and scale on the bed —
 //             the same number handed to view.setScene — and it is what turns a
 //             pointer position into DOCUMENT millimetres.  `fill`, optional,
 //             is {tol, weldTol, bead, overlap} as the host measures fills,
@@ -154,7 +165,7 @@
   // The tools the surface can be in.  Everything except "draw" owns the pointer
   // outright: what the gesture does is the tool's, not what happens to be under
   // the finger.
-  const TOOLS = new Set(["draw", "ring", "box", "polygon", "mirror", "repeat"]);
+  const TOOLS = new Set(["draw", "move", "ring", "box", "polygon", "mirror", "repeat", "resize"]);
 
   // ⇧ steadies a dragged direction to 15° steps — twelve to the half turn, so a
   // mirror axis lands square and on the diagonals without being hunted for.
@@ -188,10 +199,6 @@
     n % 2 === 0 ? 2 * r * Math.cos(Math.PI / n) : r * (1 + Math.cos(Math.PI / n))
   );
 
-  // Space and Backspace belong to whatever the artist is typing in; the rail is
-  // full of number fields and buttons sharing this window.
-  const TYPING_TAGS = new Set(["INPUT", "TEXTAREA", "SELECT", "OPTION", "BUTTON", "A"]);
-
   const ORIGIN = Object.freeze({ x: 0, y: 0 });
 
   const dist = (a, b) => Math.hypot(b.x - a.x, b.y - a.y);
@@ -209,12 +216,6 @@
     "no-fill": "No fill here to clear",
     waiting: "This fill is waiting: its area isn't closed any more",
   });
-
-  // The width a fill needs, to a tenth of a millimetre and no finer: "about
-  // 8 mm" is a number to draw to, "8.000 mm" is a number to argue with.
-  const tooNarrow = (need) => (
-    `Too narrow for a fill coil — needs about ${Math.round(need * 10) / 10} mm across`
-  );
 
   // A refusal stays at the cursor until the pointer moves this far on, so it
   // can be read without chasing it and is gone once the artist has moved on.
@@ -259,7 +260,10 @@
       gesture: null,    // the drag in flight, or null
       cursor: null,     // last pointer position in bed mm — what ⌫ acts on
       hover: null,      // {stroke, anchor} under the pointer
-      grab: null,       // while Space is held: the frame under the pointer
+      grab: null,       // in Move or with Space held: the frame under the pointer
+      picked: null,     // Move keeps the selected shapes and their common axes
+      detail: null,     // a point or segment explicitly clicked in Lines
+      menuPreview: null, // keep the right-click target lit while using its menu
       snap: null,       // the snap the artist can see, and whether it welds
       corner: null,     // the sharp-corner mark under the pointer, and its fix
       selection: null,  // what a repeat or a mirror acts on, or null for all
@@ -274,6 +278,7 @@
     };
     // What the Fill button was last told, so it hears only of a change.
     let reported = { armed: null, pattern: null };
+    let reportedChain = false;
 
     const docOf = () => (typeof doc === "function" ? doc() : doc);
 
@@ -283,6 +288,11 @@
     // is what caps the corner fix.  A host that does not say what nozzle is
     // fitted gets the coil width, which is the closest true number there is —
     // never a constant that would outlive a change of nozzle in silence.
+    const pageScale = () => view.camera.pageScale || 1;
+    const dimension = (mm, digits = 1) => win?.claylineUnits?.fmt?.(mm, digits)
+      ?? `${mm.toFixed(digits)} mm`;
+    const bare = (mm) => win?.claylineUnits?.fmtBare?.(mm, 1) ?? mm.toFixed(1);
+
     function physics() {
       const given = (typeof settings === "function" ? settings() : settings) || {};
       const pick = (value, fallback) => (Number.isFinite(value) && value > 0 ? value : fallback);
@@ -291,8 +301,8 @@
       return {
         tol: pick(given.tol, core.DEFAULT_TOL),
         weldTol: pick(given.weldTol, core.DEFAULT_WELD_TOL),
-        bead,
-        nozzle: pick(given.nozzle, bead),
+        bead: bead / pageScale(),
+        nozzle: pick(given.nozzle, bead) / pageScale(),
         overlap: pick(given.overlap, core.DEFAULT_OVERLAP),
         snap: given.snap === undefined ? true : Boolean(given.snap),
         placement: at && Number.isFinite(at.x) && Number.isFinite(at.y) ? at : ORIGIN,
@@ -302,7 +312,7 @@
     // Hit radii are quoted in SCREEN pixels and converted through the live view
     // scale on every use, so the target does not shrink when the artist zooms
     // out (PRD §7).
-    const mmOf = (px) => view.camera.mm(px);
+    const mmOf = (px) => view.camera.mm(px) / pageScale();
 
     // What a fill is measured with, and the line hit radius, so a press ON a
     // line is refused rather than guessing which side of it was meant.  A host
@@ -326,14 +336,14 @@
       return { x: event.clientX - rect.left, y: event.clientY - rect.top };
     }
 
-    // ...and on into the ACTIVE DOCUMENT's own millimetres, which is the bed
-    // minus wherever that page sits on it.  Draw a ring, drag the page by its
-    // nudge, and the pointer still lands on the ring it looks like it is on.
+    // The camera inverts the same rotation, scale and translation it painted.
     function bedOf(event) {
       const local = localOf(event);
       const bed = view.camera.toMM(local.x, local.y);
+      if (view.camera.toPage) return view.camera.toPage(bed);
+      // Simple cameras without a page transform use the host's offset.
       const at = physics().placement;
-      return at === ORIGIN ? bed : { x: bed.x - at.x, y: bed.y - at.y };
+      return { x: bed.x / pageScale() - at.x, y: bed.y / pageScale() - at.y };
     }
 
     // Ends are the only thing the planner welds (PRD §3.5): an open stroke's
@@ -371,17 +381,21 @@
 
       // The grab frame, in the document's own millimetres and live: while the
       // gesture runs it is measured off the stroke as it moves, so the frame the
-      // artist is holding is the frame round what is actually there.  The grips
-      // are its four corners; their SIZE on screen is the renderer's, exactly as
-      // an anchor's is.
-      const held = g && g.kind === "grab" ? g : null;
-      const framed = held ? held.stroke : (state.grab ? state.grab.stroke : null);
-      const frame = framed ? core.strokeFrame(framed, physics().tol) : null;
+      // artist is holding is the frame round what is actually there. Move
+      // adds the selection's oriented box to the four ordinary corner grips.
+      const whole = state.tool === "resize";
+      const held = g && (g.kind === "grab" || g.kind === "resize") ? g : null;
+      const marquee = g?.kind === "marquee" && g.rect ? g : null;
+      const picked = state.tool === "move" && !state.fillArm && !marquee ? state.picked : null;
+      const framed = picked?.stroke || (held ? held.stroke : state.grab?.stroke);
+      const frame = whole ? actions.passFrame() : picked?.strokes.length > 1 ? groupFrame(picked.box)
+        : framed ? grabFrame(framed, physics().tol) : null;
 
       // A refused press's answer wins over what the pointer says in passing,
       // and neither speaks over a drag.
       const hint = state.fillHint;
       const note = g ? null : (state.fillNote || (hint && hint.note));
+      const target = state.menuPreview || state.detail;
 
       return {
         tool: state.tool,
@@ -391,7 +405,11 @@
         chain,
         drag: g && g.stroke ? g.stroke : null,
         active,
-        selection: state.selection,
+        selection: target ? target.highlight || target.strokes
+          : marquee ? marquee.strokes : picked?.strokes || state.selection,
+        editTarget: Boolean(target),
+        editPoint: target?.point != null ? target.stroke.pts[target.point] : null,
+        marquee: marquee?.rect || null,
         // Always present, even as null: the renderer treats a missing `rubber`
         // as "derive one from the chain", and a freehand drag continuing a chain
         // must show the trace, not a band to wherever the pointer is.
@@ -405,15 +423,18 @@
         previewLabel: shown && shown.label && shown.at
           ? { text: shown.label, at: shown.at }
           : null,
-        grab: frame
+        grab: frame && !state.menuPreview
           ? {
             stroke: framed,
             rect: {
               minX: frame.minX, minY: frame.minY, maxX: frame.maxX, maxY: frame.maxY,
             },
             grips: frame.corners,
-            grip: held ? held.grip : state.grab.grip,
-            kind: core.shapeKind(framed),
+            grip: held ? held.grip : (whole || state.grab?.stroke === framed) ? state.grab?.grip : null,
+            box: picked?.box,
+            motion: held?.motion,
+            hoverOnly: state.tool === "move" && !picked,
+            kind: whole ? "pass" : picked?.strokes.length > 1 ? "group" : core.shapeKind(framed),
             held: Boolean(held),
           }
           : null,
@@ -422,7 +443,7 @@
           ? {
             p: { ...mark },
             radius: state.corner.radius,
-            label: `Round this corner · ${state.corner.radius.toFixed(1)} mm`,
+            label: `Round this corner · ${dimension(state.corner.radius * pageScale())}`,
           }
           : null,
         snap: state.snap,
@@ -445,17 +466,32 @@
       if (actions.onFillState) actions.onFillState({ ...reported });
     }
 
+    let reportedDetail = null;
     function publish() {
       view.setOverlay(overlay());
       view.requestDraw();
       reportFill();
+      if (lastBox !== state.picked?.box || reportedDetail !== state.detail) {
+        lastBox = state.picked?.box;
+        reportedDetail = state.detail;
+        actions.onTransformChange?.();
+      }
+      if (reportedChain !== Boolean(state.chain)) {
+        reportedChain = Boolean(state.chain);
+        actions.onChainChange?.(reportedChain);
+      }
     }
 
     /* ---------- gestures, and the one place an undo step is made -------- */
 
-    function noteChange(label) {
+    function noteChange(label, { draft = false, deletion = null } = {}) {
       const g = state.gesture;
-      if (g) { g.changed = true; if (label) g.label = label; }
+      if (g) {
+        g.draft = draft && (!g.changed || g.draft);
+        g.changed = true;
+        if (deletion) g.deletion = deletion;
+        if (label) g.label = label;
+      }
       if (actions.onDocChanged) actions.onDocChanged();
     }
 
@@ -474,7 +510,17 @@
       state.gesture = null;
       if (!g) return;
       releaseCapture(g.pointerId);
-      if (g.changed && actions.onCommit) actions.onCommit(g.label);
+      if (g.changed && g.motion) {
+        const { a, b, c, d, e, f } = g.motion.matrix;
+        if (Math.max(Math.abs(1 - a), Math.abs(b), Math.abs(c), Math.abs(1 - d),
+          Math.abs(e), Math.abs(f)) < 1e-9) {
+          restoreTransform(g);
+          actions.onCancel?.();
+          return;
+        }
+      }
+      if (g.changed) actions.onCommit?.(g.label, { draft: g.draft, motion: g.motion, deletion: g.deletion });
+      if (g.motion) rememberFrame();
     }
 
     // Revert whatever the drag had already written.  A cancelled gesture leaves
@@ -487,20 +533,27 @@
         g.stroke.bulges[g.span] = g.origin;
         core.touch(g.stroke);
       }
+      // Point edits forget a shape's resize rules. Cancelling restores those
+      // too, so a ring still resizes as a circle on the next Space-drag.
+      if (g.moved && g.originalShape) g.stroke.shape = g.originalShape;
       // A grab is undone by the call that made it, with nothing in it: every
       // point goes back to the snapshot the gesture started from.
-      if (g.kind === "grab" && g.moved) core.reshapeStroke(g.stroke, g.base, {});
+      if (g.kind === "grab" && g.moved) {
+        if (g.box) restoreTransform(g);
+        else core.reshapeStroke(g.stroke, g.base, {});
+      }
+      if (g.kind === "resize") actions.placePass(null);
       state.gesture = null;
       state.snap = null;
       releaseCapture(g.pointerId);
       // Nothing is held any more, so the closed hand goes: a cancelled grab
       // must not leave the pointer saying it still has the stroke.
       canvas.style.cursor = cursorFor();
-      if (g.moved && actions.onDocChanged) actions.onDocChanged();
+      if (g.moved && g.kind !== "resize" && actions.onDocChanged) actions.onDocChanged();
       // The gesture is over even though nothing was committed: the host must
       // hear that, or the gate it raised for the drag stays shut and no later
       // change is ever recorded (Escape, a lost window, a tool change).
-      if (actions.onCancel) actions.onCancel();
+      if (g.kind !== "marquee" && actions.onCancel) actions.onCancel();
       publish();
     }
 
@@ -533,7 +586,9 @@
       state.chain = null;
       state.snap = null;
       if (!chain) return;
-      if (chain.pts.length < 2 && core.removeStroke(docOf(), chain)) noteChange("Finish line");
+      if (chain.pts.length < 2 && core.removeStroke(docOf(), chain)) {
+        noteChange("Finish line", { draft: true });
+      }
     }
 
     // A freehand drag begun while a chain is open continues that SAME chain: the
@@ -580,11 +635,13 @@
       return { x: a.x + (dx < 0 ? -side : side), y: a.y + (dy < 0 ? -side : side) };
     }
 
-    // ⇧ on a direction: the same length, turned to the nearest 15°.
+    // ⇧ on a direction: the same length, turned to the nearest 15° on the bed.
     function steadyAngle(a, p, on) {
       if (!on) return p;
       const length = dist(a, p);
-      const turn = Math.round(Math.atan2(p.y - a.y, p.x - a.x) / AXIS_STEP) * AXIS_STEP;
+      const offset = (view.camera.pageDegrees || 0) * Math.PI / 180;
+      const angle = Math.atan2(p.y - a.y, p.x - a.x) + offset;
+      const turn = Math.round(angle / AXIS_STEP) * AXIS_STEP - offset;
       return { x: a.x + length * Math.cos(turn), y: a.y + length * Math.sin(turn) };
     }
 
@@ -634,7 +691,8 @@
     // A mirror axis has no direction: the line at 200° is the line at 20°, and
     // the reading must not flip over when the drag crosses the upright.
     function axisAngle(g) {
-      const deg = (Math.atan2(g.b.y - g.a.y, g.b.x - g.a.x) * 180) / Math.PI;
+      const deg = (Math.atan2(g.b.y - g.a.y, g.b.x - g.a.x) * 180) / Math.PI
+        + (view.camera.pageDegrees || 0);
       return ((deg % 180) + 180) % 180;
     }
 
@@ -645,23 +703,30 @@
     // calls the commit makes, on the same numbers, so the preview is never a
     // promise the document does not keep.  Null when there is nothing to show.
     function preview(g) {
+      if (g?.kind === "grab" && g.box && g.moved && g.grip !== null) {
+        const { width, height } = state.picked.box;
+        const label = g.grip === ROTATE
+          ? `${Math.round((g.turn || 0) * 180 / Math.PI)}°`
+          : `${bare(width * pageScale())} × ${dimension(height * pageScale())}`;
+        return { strokes: null, label, at: state.cursor };
+      }
       if (g && (g.kind === "box" || g.kind === "polygon")) {
         if (!g.moved) return null;
         const shape = shapeOf(g);
         if (!shape) return null;
         if (g.kind === "box") {
-          const w = Math.abs(g.b.x - g.a.x);
-          const h = Math.abs(g.b.y - g.a.y);
+          const w = Math.abs(g.b.x - g.a.x) * pageScale();
+          const h = Math.abs(g.b.y - g.a.y) * pageScale();
           return {
             strokes: [shape],
-            label: `${w.toFixed(1)} × ${h.toFixed(1)} mm`,
+            label: `${bare(w)} × ${dimension(h)}`,
             at: { x: (g.a.x + g.b.x) / 2, y: Math.max(g.a.y, g.b.y) },
           };
         }
         const radius = dist(g.a, g.b);
         return {
           strokes: [shape],
-          label: `${shapeName(state.sides)} · ${acrossFlats(radius, state.sides).toFixed(1)} mm across`,
+          label: `${shapeName(state.sides)} · ${dimension(acrossFlats(radius * pageScale(), state.sides))} across`,
           at: { x: g.a.x, y: g.a.y + radius },
         };
       }
@@ -692,7 +757,7 @@
     // none.  Zero when there is no corner at this anchor at all.
     function cornerFix(stroke, i, feel) {
       const largest = core.maxCornerRadius(stroke, i);
-      const wanted = state.radius === null ? feel.nozzle * CORNER_CAP : state.radius;
+      const wanted = state.radius === null ? feel.nozzle * CORNER_CAP : state.radius / pageScale();
       const radius = Math.min(largest, wanted);
       // draw-core will not build a fillet finer than the tolerance the path is
       // flattened at, because one could not show up in what prints — so below it
@@ -715,13 +780,13 @@
       return 0;
     }
 
-    /* ---------- the grab frame: Space over a placed line or shape -------- */
+    /* ---------- the grab frame: Move or Space over a placed shape -------- */
 
-    // Space is the ONE grab modifier.  While it is held the bed's ordinary
-    // meanings stand down: an anchor or a span under the pointer is irrelevant,
-    // and what is under the pointer is a frame — the whole stroke, to move or
-    // to resize.  Let Space go and bend, move-point and tap are back, unchanged.
-    //
+    // An explicit one-click Fill temporarily borrows the pointer.
+    const grabbing = () => state.space || (state.tool === "move" && !state.fillArm);
+    const ROTATE = 8;
+    let lastBox;
+
     // A grip is as big a target as a point is, so the corner an artist can see
     // is the corner they can hit.
     const GRIP_PX = ANCHOR_PX;
@@ -735,24 +800,293 @@
 
     const grabWord = (stroke) => core.shapeKind(stroke) || "line";
 
-    // The frame under the pointer.  Grips first across the whole drawing, then
-    // interiors, topmost stroke first — so a grip always beats an interior, and
-    // between two frames the one nearer the front wins.
-    function grabTarget(active, p) {
+    // Hovering in Move visits every stroke. Measure each just once, until the
+    // artist changes that stroke or the curve tolerance.
+    const grabFrames = new WeakMap();
+    function grabFrame(stroke, tol) {
+      const held = grabFrames.get(stroke);
+      if (held && held.rev === stroke.rev && held.tol === tol) return held.frame;
+      const frame = core.strokeFrame(stroke, tol);
+      grabFrames.set(stroke, { rev: stroke.rev, tol, frame });
+      return frame;
+    }
+
+    // Move uses one frame per selection. Changing membership starts a new
+    // frame. Grabbing another member of a turned selection keeps its axes.
+    function pick(stroke) {
+      pickMany(stroke ? [stroke] : []);
+    }
+
+    function pickMany(strokes) {
+      if (!strokes.length) { state.picked = null; return; }
+      const current = state.picked;
+      if (strokes.length === current?.strokes.length && strokes.every(s => current.members.has(s))) return;
+      const stroke = strokes[strokes.length - 1];
+      const tol = physics().tol;
+      const frame = strokes.length === 1 ? grabFrame(stroke, tol) : core.documentBounds({ strokes }, tol);
+      state.picked = {
+        stroke, strokes, members: new Set(strokes),
+        frames: new Map(),
+        box: { center: frame.center, width: frame.maxX - frame.minX,
+          height: frame.maxY - frame.minY, angle: 0 },
+      };
+      rememberFrame();
+    }
+
+    function toggleStroke(stroke) {
+      const current = state.picked;
+      if (!current) pick(stroke);
+      else if (current.members.has(stroke)) pickMany(current.strokes.filter(s => s !== stroke));
+      else pickMany([...current.strokes, stroke]);
+    }
+
+    function groupFrame(box) {
+      const corners = core.transformHandles(box, 0).slice(0, 4);
+      const x = corners.map(p => p.x), y = corners.map(p => p.y);
+      return { corners, minX: Math.min(...x), minY: Math.min(...y),
+        maxX: Math.max(...x), maxY: Math.max(...y) };
+    }
+
+    function selectAll(on = true) {
+      if (state.tool !== "move" || state.gesture || state.fillArm) return false;
+      pickMany(on ? docOf().strokes.filter(s => s.pts.length >= 2) : []);
+      if (state.cursor) updateHover(state.cursor);
+      else state.grab = null;
+      publish();
+      return true;
+    }
+
+    function selectionIsLive(selected) {
+      const current = docOf().strokes;
+      if (selected.strokes.length === 1) return current.includes(selected.stroke);
+      const live = new Set(current);
+      return selected.strokes.every(s => live.has(s));
+    }
+
+    // A click in Lines selects only the piece under the pointer. The short
+    // preview has its real arc and endpoints, even for the last span of a loop.
+    function lineTarget(stroke, span, point) {
+      const target = { stroke, strokes: [stroke] };
+      if (point != null && stroke.pts.length > 2) {
+        target.point = point;
+      } else if (span != null && core.spanCount(stroke) > 1) {
+        target.span = span;
+        target.highlight = [core.createStroke(core.spanEnds(stroke, span), [stroke.bulges[span] || 0])];
+      }
+      target.highlight ??= target.strokes;
+      return target;
+    }
+
+    function deleteTarget() {
+      if (state.fillArm) return null;
+      if (state.tool === "move") return state.picked;
+      return state.tool === "draw" ? state.detail : null;
+    }
+
+    function deleteLabel(target = deleteTarget()) {
+      if (!target) return "";
+      if (target.strokes.length > 1) return `Delete ${target.strokes.length} shapes`;
+      if (target.point != null) return "Delete point";
+      if (target.span != null) return "Delete segment";
+      return target.stroke.closed ? "Delete shape" : "Delete line";
+    }
+
+    function removeTarget(target = deleteTarget()) {
+      if (!target || state.destroyed || state.gesture || state.fillArm || !selectionIsLive(target)) return false;
+      const doc = docOf();
+      const { stroke, strokes, span, point } = target;
+      const label = target.strokes.length === 1 && point == null && span == null
+        ? "Delete line" : deleteLabel(target);
+      keyEdit(label, () => {
+        if (point != null) {
+          if (!core.deleteAnchor(stroke, point)) return;
+        } else if (span != null) {
+          if (!core.deleteSpan(doc, stroke, span)) return;
+        } else if (strokes.length > 1) {
+          const gone = new Set(strokes);
+          doc.strokes = doc.strokes.filter(s => !gone.has(s));
+        } else if (!core.removeStroke(doc, stroke)) return;
+
+        if (strokes.includes(state.chain)) state.chain = null;
+        state.cursor = state.detail = state.hover = state.corner = state.snap = state.grab = null;
+        pick(null);
+        const draft = stroke.pts.length < 2;
+        noteChange(null, {
+          draft, deletion: { removed: point == null && span == null ? strokes : [], point: point != null },
+        });
+      });
+      canvas.style.cursor = cursorFor();
+      publish();
+      return true;
+    }
+
+    function selectLine(stroke) {
+      if (!stroke || state.gesture || !docOf().strokes.includes(stroke)) return;
+      if (state.tool !== "move" && !actions.enterMove?.()) return;
+      pick(stroke);
+      if (state.cursor) updateHover(state.cursor);
+      publish();
+    }
+
+    // Never infer a destructive target from the interior of a bounding box.
+    // Right-clicks use their own location, independent of the previous hover.
+    function contextTarget(event) {
+      if (state.gesture || state.destroyed) return;
+      if (!event) return deleteTarget();
+      const p = bedOf(event);
+      const feel = physics();
+      const hit = core.hitSpan(docOf(), p, Math.max(mmOf(HIT_PX), feel.bead / 2), feel.tol);
+      if (!hit) return null;
+      if (state.tool === "move" && state.picked?.strokes.length > 1
+          && state.picked.members.has(hit.stroke)) {
+        return { stroke: hit.stroke, strokes: state.picked.strokes };
+      }
+      const at = core.hitAnchor({ strokes: [hit.stroke] }, p, mmOf(ANCHOR_PX));
+      return lineTarget(hit.stroke, hit.span, at?.i);
+    }
+
+    // Undo re-parses a page, replacing all the stroke objects. Only follow
+    // this selection into a version we actually transformed. Keep its axes
+    // private to this selection, out of the SVG and the project format.
+    function rememberFrame() {
+      const key = actions.shapeVersion?.();
+      if (!state.picked || !key) return;
+      const { strokes, box, frames } = state.picked;
+      const current = docOf().strokes;
+      const indices = new Map(current.map((s, i) => [s, i]));
+      frames.set(key, { box, indices: strokes.map(s => indices.get(s)) });
+      if (frames.size > 100) frames.delete(frames.keys().next().value);
+    }
+
+    function restoreFrame() {
+      const selected = state.picked;
+      const strokes = docOf().strokes;
+      if (!selected || selectionIsLive(selected)) return;
+      const saved = selected.frames.get(actions.shapeVersion?.());
+      if (saved && saved.indices.every(i => strokes[i])) {
+        selected.strokes = saved.indices.map(i => strokes[i]);
+        selected.members = new Set(selected.strokes);
+        selected.stroke = selected.strokes[selected.strokes.length - 1];
+        selected.box = saved.box;
+      } else pick(null);
+    }
+
+    // Keyboard and inspector access to paths that coincide or are too
+    // small to target. Stepping only changes the selection, never the file.
+    function stepSelection(direction, extend = false) {
+      if (state.tool !== "move" || state.gesture || state.fillArm) return false;
+      const strokes = docOf().strokes;
+      let i = state.picked ? strokes.indexOf(state.picked.stroke) : -1;
+      if (i < 0 && direction < 0) i = 0;
+      for (let n = 0; n < strokes.length; n++) {
+        i = (i + direction + strokes.length) % strokes.length;
+        if (strokes[i].pts.length < 2) continue;
+        if (extend && state.picked?.members.has(strokes[i])) continue;
+        if (extend) toggleStroke(strokes[i]);
+        else pick(strokes[i]);
+        if (state.cursor) updateHover(state.cursor);
+        publish();
+        return true;
+      }
+      return false;
+    }
+
+    function selectionHit(p) {
+      const { stroke, box } = state.picked;
+      const handles = core.transformHandles(box, mmOf(1));
+      const middle = dist(p, box.center);
+      let nearest = Infinity;
+      let grip = null;
+      for (let i = 0; i < handles.length; i++) {
+        if (!handles[i]) continue;
+        const distance = dist(p, handles[i]);
+        // Leave a place to grab even a very small shape.
+        if (distance < nearest && distance <= mmOf(i === ROTATE ? 12 : GRIP_PX)
+            && distance < middle) {
+          grip = i;
+          nearest = distance;
+        }
+      }
+      if (grip !== null) return { stroke, grip };
+      const cos = Math.cos(box.angle), sin = Math.sin(box.angle);
+      const dx = p.x - box.center.x, dy = p.y - box.center.y;
+      const inside = Math.abs(dx * cos + dy * sin) <= box.width / 2 + mmOf(HIT_PX)
+        && Math.abs(dy * cos - dx * sin) <= box.height / 2 + mmOf(HIT_PX);
+      return inside ? { stroke, grip: null } : null;
+    }
+
+    // In Move, a visible handle wins. A line under the pointer then beats
+    // empty space inside a larger frame, so nested designs stay selectable.
+    // The quick Space gesture keeps its original corner-first picking.
+    function grabTarget(active, p, individual = false) {
       const grip = mmOf(GRIP_PX);
       const pad = mmOf(HIT_PX);
       const feel = physics();
+      const move = state.tool === "move";
+      const selected = move && state.picked ? selectionHit(p) : null;
+      if (selected && selected.grip !== null && (!individual || selected.grip === ROTATE)) return selected;
       let interior = null;
+      let nearest = null;
       for (let i = active.strokes.length - 1; i >= 0; i--) {
         const stroke = active.strokes[i];
         if (stroke.pts.length < 2) continue;
-        const frame = core.strokeFrame(stroke, feel.tol);
+        const frame = grabFrame(stroke, feel.tol);
         const hit = core.frameHit(frame, p, grip, pad);
         if (!hit) continue;
-        if (hit.grip !== null) return { stroke, frame, grip: hit.grip };
+        if (!move && hit.grip !== null) return { stroke, frame, grip: hit.grip };
+        if (move) {
+          const span = core.hitSpan({ strokes: [stroke] }, p, pad, feel.tol);
+          // At an intersection, let the artist carry the highlighted paths
+          // without accidentally replacing them with a crossing line.
+          if (span && (!nearest || span.d < nearest.d
+              || (span.d === nearest.d && state.picked?.members.has(stroke)))) nearest = span;
+          if (!individual && state.picked?.members.has(stroke)) continue;
+        }
         if (!interior) interior = { stroke, frame, grip: null };
       }
-      return interior;
+      if (nearest) return { stroke: nearest.stroke, grip: null };
+      return individual ? interior : selected || interior;
+    }
+
+    // The marquee stays aligned with the screen even on a rotated pass.
+    // Project the actual curves once per drag. A turned bounding rectangle
+    // would reject paths whose empty corners fall outside the marquee.
+    function marqueeBounds() {
+      const { camera } = view;
+      const { placement, tol } = physics();
+      const scale = pageScale();
+      const bounds = [];
+      for (const stroke of docOf().strokes) {
+        if (stroke.pts.length < 2) continue;
+        let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
+        for (const p of core.flattenStroke(stroke, tol).pts) {
+          const bed = camera.toBed ? camera.toBed(p)
+            : { x: (p.x + placement.x) * scale, y: (p.y + placement.y) * scale };
+          const { x, y } = camera.toPx(bed);
+          left = Math.min(left, x);
+          right = Math.max(right, x);
+          top = Math.min(top, y);
+          bottom = Math.max(bottom, y);
+        }
+        bounds.push({ stroke, left, top, right, bottom });
+      }
+      return bounds;
+    }
+
+    function updateMarquee(g, event) {
+      const a = g.from, b = localOf(event);
+      if (!g.rect && dist(a, b) < DRAG_PX) return;
+      const left = Math.min(a.x, b.x), right = Math.max(a.x, b.x);
+      const top = Math.min(a.y, b.y), bottom = Math.max(a.y, b.y);
+      g.rect = { left, top, right, bottom };
+      g.bounds ||= marqueeBounds();
+      g.strokes = g.additive && state.picked ? state.picked.strokes.slice() : [];
+      for (const item of g.bounds) {
+        if (g.additive && state.picked?.members.has(item.stroke)) continue;
+        if (item.left >= left && item.right <= right && item.top >= top && item.bottom <= bottom) {
+          g.strokes.push(item.stroke);
+        }
+      }
     }
 
     // Space mid-drag: the shape stops sizing and starts being carried.  Its
@@ -772,12 +1106,128 @@
     // a shift for a move, a scale about the opposite corner for a resize.  Both
     // go through the same call, so Escape is that call with nothing in it.
     function applyGrab(g, p, shiftKey) {
+      if (g.box) return dragSelection(g, p, shiftKey);
       if (g.grip === null) {
         return core.reshapeStroke(g.stroke, g.base, { dx: p.x - g.from.x, dy: p.y - g.from.y });
       }
       const uniform = UNIFORM.has(core.shapeKind(g.stroke)) || Boolean(shiftKey);
       const scale = core.grabResize(g.frame, g.grip, p, { uniform, min: mmOf(2) });
       return scale ? core.reshapeStroke(g.stroke, g.base, scale) : false;
+    }
+
+    function selectionWord() {
+      const { strokes, stroke } = state.picked;
+      return strokes.length > 1 ? `${strokes.length} shapes` : grabWord(stroke);
+    }
+
+    function selectionBase() {
+      const { box, stroke, strokes, members } = state.picked;
+      const items = strokes.map(s => ({
+        stroke: s, source: core.createStroke(s.pts, s.bulges, s.closed, s.shape),
+      }));
+      return { box, stroke, items, members };
+    }
+
+    function restoreTransform(g) {
+      const identity = core.shapeTransform(ORIGIN);
+      for (const { stroke, source } of g.items) core.transformStroke(stroke, source, identity);
+      state.picked.box = g.box;
+    }
+
+    function transform(g, { anchor = g.box.center, sx = 1, sy = 1, turn = 0, dx = 0, dy = 0,
+      axis = g.box.angle }) {
+      const matrix = core.shapeTransform(anchor, { sx, sy, axis, turn, dx, dy });
+      const { width, height, center, angle } = g.box;
+      const tol = physics().tol / pageScale();
+      for (const item of g.items) {
+        if (core.transformStroke(item.stroke, item.source, matrix, tol)) continue;
+        // If one path cannot be transformed, keep the entire selection at
+        // the last valid preview. Never commit a partial move.
+        const previous = g.motion?.matrix || core.shapeTransform(ORIGIN);
+        for (const { stroke, source } of g.items) core.transformStroke(stroke, source, previous, tol);
+        return false;
+      }
+      g.motion = { stroke: g.stroke, strokes: g.members, matrix };
+      g.turn = turn;
+      state.picked.box = {
+        center: core.transformPoint(matrix, center),
+        width: width * Math.abs(sx), height: height * Math.abs(sy),
+        angle: sx * sy < 0 ? 2 * axis - angle : angle + turn,
+      };
+      return true;
+    }
+
+    function dragSelection(g, p, shiftKey) {
+      const { center } = g.box;
+      const dx = p.x - g.from.x;
+      const dy = p.y - g.from.y;
+      if (g.grip === null) return transform(g, { dx, dy });
+      if (g.grip === ROTATE) {
+        if (dist(p, center) < mmOf(2)) return false;
+        const a = Math.atan2(g.from.y - center.y, g.from.x - center.x);
+        const b = Math.atan2(p.y - center.y, p.x - center.x);
+        const turn = Math.atan2(Math.sin(b - a), Math.cos(b - a));
+        return transform(g, { turn: shiftKey ? Math.round(turn / AXIS_STEP) * AXIS_STEP : turn });
+      }
+      // Measure the pointer's displacement rather than snapping the grip to
+      // its centre on press. The opposite side or corner stays fixed.
+      const handles = core.transformHandles(g.box, 0);
+      const handle = handles[g.grip];
+      const anchor = handles[g.grip ^ 2]; // opposite corner or side
+      if (!handle || !anchor) return false;
+      const vx = handle.x - anchor.x, vy = handle.y - anchor.y;
+      const length = Math.hypot(vx, vy);
+      if (length < 1e-9) return false;
+      const minimum = Math.min(1, mmOf(2) / length);
+      const factor = Math.max(minimum, 1 + (vx * dx + vy * dy) / (length * length));
+      const sx = g.grip === 4 || g.grip === 6 ? 1 : factor;
+      const sy = g.grip === 5 || g.grip === 7 ? 1 : factor;
+      return transform(g, { anchor, sx, sy });
+    }
+
+    const arrows = new Map([
+      ["ArrowLeft", [-1, 0]], ["ArrowRight", [1, 0]], ["ArrowUp", [0, 1]], ["ArrowDown", [0, -1]],
+    ]);
+
+    // The inspector and keyboard go through the same path as a drag. Typed
+    // sizes and nudges use print dimensions. Arrows and flips follow the screen.
+    function transformSelection(action, value) {
+      if (state.tool !== "move" || !state.picked || state.gesture || state.fillArm
+        || !selectionIsLive(state.picked)) return false;
+      const { box } = state.picked;
+      let change, label;
+      const axis = -(view.camera.pageDegrees || 0) * Math.PI / 180;
+      if (arrows.has(action)) {
+        const [x, y] = arrows.get(action);
+        const units = win?.claylineUnits;
+        const mm = units?.current === "in" ? units.toMm(0.01) : 1;
+        const step = mm * (value ? 10 : 1) / pageScale();
+        change = { dx: step * (x * Math.cos(axis) - y * Math.sin(axis)),
+          dy: step * (x * Math.sin(axis) + y * Math.cos(axis)) };
+        label = `Move ${selectionWord()}`;
+      } else if (action === "flipX" || action === "flipY") {
+        change = action === "flipX" ? { sx: -1, axis } : { sy: -1, axis };
+        label = `Flip ${selectionWord()} ${action === "flipX" ? "horizontally" : "vertically"}`;
+      } else if (action === "turn") {
+        if (!Number.isFinite(value) || value % 360 === 0) return false;
+        change = { turn: (value % 360) * Math.PI / 180 };
+        label = `Rotate ${selectionWord()}`;
+      } else if (action === "width" || action === "height") {
+        const span = box[action] * pageScale();
+        if (!(span > 1e-9) || !Number.isFinite(value) || value <= 0 || Math.abs(span - value) < 1e-9) return false;
+        const factor = value / span;
+        change = action === "width" ? { sx: factor } : { sy: factor };
+        label = `Stretch ${selectionWord()}`;
+      } else return false;
+      let changed = false;
+      keyEdit(label, () => {
+        const g = Object.assign(state.gesture, selectionBase());
+        changed = transform(g, change);
+        if (changed) noteChange();
+      });
+      if (state.cursor) updateHover(state.cursor);
+      publish();
+      return changed;
     }
 
     /* ---------- fills: F, the armed pointer, and what the pointer says ---- */
@@ -792,6 +1242,12 @@
     const noteAt = (text, p, warn, gaps) => ({
       text, at: { x: p.x, y: p.y }, warn: Boolean(warn), gaps: gaps && gaps.length ? gaps : null,
     });
+
+    function tooNarrow(need) {
+      const mm = need * pageScale();
+      const width = dimension(mm, Math.round(mm * 10) % 10 ? 1 : 0);
+      return `Too narrow for a fill coil — needs about ${width} across`;
+    }
 
     // An area narrower than the line's own hit radius has no inside that is
     // not "on its line", so for that one the honest answer is its width.
@@ -922,7 +1378,7 @@
       }
       state.fillNote = null;
       if (chain) {
-        if (core.removeStroke(active, chain)) noteChange();
+        if (core.removeStroke(active, chain)) noteChange(null, { draft: true });
         state.chain = null;
         state.snap = null;
       }
@@ -939,18 +1395,34 @@
     // the drawing.
     function setArm(arm) {
       state.fillArm = ARMS.has(arm) ? arm : null;
+      if (state.fillArm) state.detail = null;
     }
 
     /* ---------- hover ---------------------------------------------------- */
 
+    const GRIP_CURSORS = ["nesw-resize", "ns-resize", "nwse-resize", "ew-resize"];
+    function gripCursor(grip) {
+      if (grip === ROTATE) return "crosshair";
+      const angle = state.picked?.box.angle || 0;
+      const steps = Math.round(((view.camera.pageDegrees || 0) + angle * 180 / Math.PI) / 45);
+      const direction = grip < 4 ? grip * 2 : grip % 2 ? 3 : 1;
+      return GRIP_CURSORS[(direction + steps % 4 + 4) % 4];
+    }
+
     function cursorFor() {
       const held = state.gesture;
       if (held && (held.kind === "pan" || held.kind === "grab")) return "grabbing";
-      if (state.space) {
-        // A grip says which way it sizes; the frame's inside says "carry me";
-        // empty bed still says "drag the view".
+      if (held?.kind === "marquee") return "crosshair";
+      if (state.tool === "resize" && !state.space) {
+        const target = held || state.grab;
+        if (!target) return "default";
+        if (target.grip === null) return held ? "grabbing" : "grab";
+        return gripCursor(target.grip);
+      }
+      if (grabbing()) {
+        if (state.tool === "move" && !state.space && !state.grab) return "crosshair";
         if (state.grab && state.grab.grip !== null) {
-          return state.grab.grip % 2 === 0 ? "nesw-resize" : "nwse-resize";
+          return gripCursor(state.grab.grip);
         }
         return "grab";
       }
@@ -969,13 +1441,20 @@
       const active = docOf();
       const feel = physics();
 
-      // With Space down the frame is the only thing under the pointer: the
+      if (state.tool === "resize") {
+        state.grab = state.space ? null : core.frameHit(actions.passFrame(), p, mmOf(12), mmOf(HIT_PX));
+        state.hover = state.snap = state.corner = state.fillHint = null;
+        canvas.style.cursor = cursorFor();
+        return;
+      }
+
+      // In Move or with Space down the frame is the only target. The
       // anchors and spans that are live the rest of the time would be offering
       // edits this gesture does not do.
-      if (state.space) {
-        state.grab = state.gesture && state.gesture.kind === "grab"
-          ? state.grab
-          : grabTarget(active, p);
+      if (grabbing()) {
+        if (state.gesture?.kind !== "grab") {
+          state.grab = state.space && state.tool === "move" ? null : grabTarget(active, p);
+        }
         state.hover = null;
         state.corner = null;
         state.snap = null;
@@ -1043,6 +1522,8 @@
     function onPointerDown(event) {
       if (state.destroyed || state.gesture) return;              // one gesture at a time
       if (event.button !== 0 && event.button !== 1) return;      // right button is not ours
+      if (event.button === 0 && event.ctrlKey) return;            // Mac Control-click opens the menu
+      canvas.focus?.({ preventScroll: true });
       const p = bedOf(event);
       state.cursor = p;
       // A refusal answers the pointer at rest; a press is the artist moving on.
@@ -1061,20 +1542,35 @@
         publish();
       };
 
-      // Space has hold of a stroke: that is the one thing that now comes before
-      // the pan.  Over empty bed there is no frame, and the drag pans as it
-      // always did.
-      if (state.space && event.button === 0) {
-        const target = grabTarget(docOf(), p);
+      // Move owns ordinary drags. Holding Space in Move pans even when the
+      // selection covers the whole bed. Other tools keep their quick grab.
+      const move = state.tool === "move";
+      if (grabbing() && event.button === 0 && state.tool !== "resize" && !(move && state.space)) {
+        const toggle = move && event.shiftKey;
+        const target = grabTarget(docOf(), p, toggle);
+        // Wait for release to distinguish a Shift-click from a Shift-drag.
+        // This lets a box start inside an enclosing path or the current frame.
+        if (move && (!target || (toggle && target.grip !== ROTATE))) {
+          capture();
+          state.grab = state.hover = null;
+          startGesture({ kind: "marquee", pointerId: event.pointerId, from: localOf(event),
+            additive: toggle, candidate: target?.stroke });
+          canvas.style.cursor = "crosshair";
+          publish();
+          return;
+        }
         if (target) {
           capture();
+          if (move && !state.picked?.members.has(target.stroke)) pick(target.stroke);
+          const verb = target.grip === null ? "Move" : target.grip === ROTATE ? "Rotate"
+            : target.grip >= 4 ? "Stretch" : "Resize";
           startGesture({
             kind: "grab", pointerId: event.pointerId, changed: false,
-            label: `${target.grip === null ? "Move" : "Resize"} ${grabWord(target.stroke)}`,
+            label: `${verb} ${move ? selectionWord() : grabWord(target.stroke)}`,
             stroke: target.stroke, grip: target.grip, frame: target.frame,
             // Where the points were when the grab started: every move writes
             // from this, so nothing accumulates and Escape has somewhere to go.
-            base: target.stroke.pts.map((q) => ({ x: q.x, y: q.y })),
+            ...(move ? selectionBase() : { base: target.stroke.pts.map((q) => ({ x: q.x, y: q.y })) }),
             from: p, moved: false, downX: event.clientX, downY: event.clientY,
           });
           state.grab = target;
@@ -1085,9 +1581,10 @@
         }
       }
 
-      // Space over empty bed, or the middle button, pans.
-      if (state.space || event.button === 1) {
+      // Space or the middle button pans.
+      if (grabbing() || event.button === 1) {
         capture();
+        state.grab = null;
         startGesture({
           kind: "pan", pointerId: event.pointerId, changed: false, label: null,
           lastX: event.clientX, lastY: event.clientY,
@@ -1097,6 +1594,21 @@
         return;
       }
       if (event.button !== 0) return;
+      state.detail = null;
+
+      if (state.tool === "resize") {
+        const frame = actions.passFrame();
+        const hit = core.frameHit(frame, p, mmOf(12), mmOf(HIT_PX));
+        if (!hit) return;
+        capture();
+        startGesture({
+          kind: "resize", pointerId: event.pointerId, grip: hit.grip,
+          axis: hit.grip === null ? null : resizeAxis(frame, hit.grip),
+          downX: event.clientX, downY: event.clientY,
+        });
+        canvas.style.cursor = cursorFor();
+        return;
+      }
 
       capture();
       // Armed by the Fill button: this click is aimed at an area, so it fills
@@ -1178,6 +1690,7 @@
         startGesture({
           kind: "anchor", pointerId: event.pointerId, changed: false, label: "Move point",
           stroke: anchor.stroke, i: anchor.i, origin: { ...anchor.stroke.pts[anchor.i] },
+          originalShape: anchor.stroke.shape,
           // Drag it and the point moves; click it and, if it is a sharp-corner
           // mark, it takes the fix that mark offers.  Read at the press, so the
           // fix is the one the artist was being shown when they pressed.
@@ -1203,6 +1716,7 @@
         startGesture({
           kind: "bend", pointerId: event.pointerId, changed: false, label: "Bend line",
           stroke: span.stroke, span: span.span, origin: span.stroke.bulges[span.span] || 0,
+          originalShape: span.stroke.shape,
           moved: false, downX: event.clientX, downY: event.clientY,
         });
         publish();
@@ -1214,6 +1728,38 @@
         kind: "pending", pointerId: event.pointerId, changed: false, label: null,
         p, moved: false, downX: event.clientX, downY: event.clientY,
       });
+    }
+
+    // Capture the painted corner's direction in bed coordinates before the
+    // preview starts changing scale. The rotated bounds of an asymmetric
+    // drawing can have a different centre from its unturned frame.
+    function resizeAxis(frame, grip) {
+      const at = physics().placement;
+      const scale = pageScale();
+      const toBed = (p) => view.camera.toBed ? view.camera.toBed(p)
+        : { x: (p.x + at.x) * scale, y: (p.y + at.y) * scale };
+      const corner = toBed(frame.corners[grip]);
+      const center = at.anchor
+        ? { x: (at.anchor.x + at.x) * scale, y: (at.anchor.y + at.y) * scale }
+        : toBed(frame.center);
+      return { x: corner.x - center.x, y: corner.y - center.y };
+    }
+
+    // Project the pointer delta onto the original corner diagonal. The centre
+    // stays put, so shrinking an oversized import brings BOTH edges onto the bed.
+    function placePass(g, event, commit) {
+      const x = event.clientX - g.downX;
+      const y = g.downY - event.clientY;
+      if (!g.moved && Math.hypot(x, y) <= DRAG_PX) return;
+      g.moved = true;
+      const dx = view.camera.mm(x);
+      const dy = view.camera.mm(y);
+      if (g.grip === null) return actions.placePass({ dx, dy }, commit);
+      const { x: vx, y: vy } = g.axis;
+      const lengthSq = vx * vx + vy * vy;
+      if (!lengthSq) return;
+      const factor = 1 + (dx * vx + dy * vy) / lengthSq;
+      actions.placePass({ factor }, commit);
     }
 
     function onPointerMove(event) {
@@ -1228,6 +1774,18 @@
         return;
       }
       if (event.pointerId !== g.pointerId) return;
+
+      if (g.kind === "resize") {
+        placePass(g, event, false);
+        return;
+      }
+
+      if (g.kind === "marquee") {
+        updateMarquee(g, event);
+        state.cursor = bedOf(event);
+        publish();
+        return;
+      }
 
       if (g.kind === "pan") {
         view.camera.panBy(event.clientX - g.lastX, event.clientY - g.lastY);
@@ -1328,7 +1886,7 @@
           : null;
         state.snap = snap;
         core.moveAnchor(g.stroke, g.i, snap ? snap.p : p);
-        noteChange();
+        noteChange(null, { draft: g.stroke.pts.length < 2 });
         publish();
         return;
       }
@@ -1362,6 +1920,16 @@
       if (state.destroyed) return;
       const g = state.gesture;
       if (!g || event.pointerId !== g.pointerId) return;
+      if (g.kind === "resize") {
+        finishGesture();
+        placePass(g, event, true);
+        // An import opens in Place. A click on the ink should still pick
+        // that line. A drag continues to position the entire pass.
+        if (!g.moved && actions.enterMove) selectLine(contextTarget(event)?.stroke);
+        updateHover(bedOf(event));
+        publish();
+        return;
+      }
       const p = bedOf(event);
       state.cursor = p;
       const feel = physics();
@@ -1387,6 +1955,11 @@
             noteChange(g.label);
           }
         }
+      } else if (g.kind === "marquee") {
+        updateMarquee(g, event);
+        if (g.rect) pickMany(g.strokes);
+        else if (g.candidate) toggleStroke(g.candidate);
+        else if (!g.additive) pick(null);
       } else if (g.kind === "grab") {
         // ⇧ is read on the release as well as the move: the artist reaches for
         // it once they can see what they are about to leave behind.
@@ -1412,12 +1985,16 @@
         // Real strokes, not a parametric object: the readout counts the merge
         // the rosette will actually print (PRD §3.3, §9.4).
         if (made.length) noteChange("Repeat");
+      } else if (g.kind === "bend" && !g.moved) {
+        state.detail = lineTarget(g.stroke, g.span);
       } else if (g.kind === "anchor") {
         // A click on a sharp-corner mark takes the fix it offers (PRD §3.6): the
         // kink where the head stops dead and pivots becomes the largest arc that
         // fits, which the head can walk without stopping at all.
         if (!g.moved && g.corner > 0 && core.roundCorner(g.stroke, g.i, g.corner)) {
           noteChange("Round corner");
+        } else if (!g.moved && !liveChain()) {
+          state.detail = lineTarget(g.stroke, null, g.i);
         }
       } else if (g.kind === "freehand") {
         const fit = core.fitFreehand(g.raw, feel.tol, { weldTol: feel.weldTol });
@@ -1445,13 +2022,15 @@
           }
         } else {
           state.chain = core.addStroke(docOf(), core.createStroke([at], [], false));
-          noteChange("Start a line");
+          noteChange("Start a line", { draft: true });
         }
       }
 
       state.snap = null;
       finishGesture();
-      updateHover(p);
+      // Committing a placed shape can convert the page to print millimetres.
+      state.cursor = bedOf(event);
+      updateHover(state.cursor);
       publish();
     }
 
@@ -1482,7 +2061,7 @@
       publish();
     }
 
-    function onDoubleClick() {
+    function finishLine() {
       if (state.destroyed || state.gesture) return;
       keyEdit("Finish line", finishChain);
       publish();
@@ -1491,30 +2070,77 @@
     function onWheel(event) {
       if (state.destroyed) return;
       event.preventDefault();
+      if (["resize", "grab", "marquee"].includes(state.gesture?.kind)) return;
       // The camera keeps the millimetre under the cursor under the cursor, and
       // owns the scale limits; the gesture only says where and by how much.
       const local = localOf(event);
       view.camera.zoomAt(local.x, local.y, Math.exp(-event.deltaY * ZOOM_RATE));
       state.cursor = bedOf(event);
+      if (!state.gesture && grabbing()) updateHover(state.cursor);
       publish();
     }
 
     /* ---------- keyboard ------------------------------------------------- */
 
-    function typingTarget(event) {
-      const el = event.target;
-      if (!el || el === canvas) return false;
-      if (el.isContentEditable) return true;
-      return el.tagName ? TYPING_TAGS.has(el.tagName) : false;
-    }
-
     function onKeyDown(event) {
-      // PORT NOTE: the prototype binds these to the window unguarded
-      // (draw-in-clay.html:741).  Here the rail's number fields and buttons
-      // share the window, and ⌫ in a Nudge field must not delete a line.
-      if (state.destroyed || typingTarget(event)) return;
+      if (state.destroyed || event.defaultPrevented || event.isComposing) return;
+      // A focused control owns its keys, including buttons, disclosures and
+      // custom controls. Escape can still put down a drag or an armed tool.
+      const target = event.target;
+      const onBed = !target || target === canvas || target === canvas.ownerDocument.body
+        || target === canvas.ownerDocument.documentElement;
+      const cancelTool = event.key === "Escape" && (state.gesture
+        || (["resize", "move"].includes(state.tool) && target?.dataset?.drawTool === state.tool)
+        || target?.dataset?.drawAction === state.tool);
+      if ((!onBed || target?.isContentEditable) && !cancelTool) return;
 
-      if (event.code === "Space" && !state.space) {
+      if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key === "0") {
+        event.preventDefault();
+        if (state.gesture) return;
+        view.camera.fit();
+        // The previous hover point no longer sits under the pointer.
+        onPointerLeave();
+        return;
+      }
+      if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey
+        && event.key?.toLowerCase() === "a" && state.tool === "move" && !state.fillArm) {
+        event.preventDefault();
+        if (!event.repeat) selectAll();
+        return;
+      }
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      if (state.tool === "move" && state.picked && !state.fillArm && arrows.has(event.key)) {
+        event.preventDefault();
+        if (!state.gesture && !event.repeat) transformSelection(event.key, event.shiftKey);
+        return;
+      }
+      if (!state.gesture && !event.repeat && !state.fillArm) {
+        const key = event.key?.toLowerCase();
+        if (key === "v" && !event.shiftKey && actions.enterMove) {
+          if (actions.enterMove()) event.preventDefault();
+          return;
+        }
+        if (key === "[" || key === "]" || key === "{" || key === "}") {
+          const next = key === "]" || key === "}";
+          if (stepSelection(next ? 1 : -1, event.shiftKey)) event.preventDefault();
+          return;
+        }
+        if (state.tool === "move" && state.picked) {
+          if (event.shiftKey && (key === "h" || key === "v")) {
+            event.preventDefault();
+            transformSelection(key === "h" ? "flipX" : "flipY");
+            return;
+          }
+          if (key === "r") {
+            event.preventDefault();
+            transformSelection("turn", event.shiftKey ? 90 : -90);
+            return;
+          }
+        }
+      }
+      if (event.code === "Space") {
+        event.preventDefault();   // repeated Space presses would scroll the page
+        if (state.space) return;
         state.space = true;
         const g = state.gesture;
         // Mid-drag it takes hold of the shape being sized; with no drag in
@@ -1524,13 +2150,19 @@
         else if (!g && state.cursor) updateHover(state.cursor);
         canvas.style.cursor = cursorFor();
         publish();
-        event.preventDefault();   // space would otherwise scroll the page
         return;
       }
 
       if (event.key === "Escape") {
+        // One-shot actions must not leave a copy waiting on the next click.
+        if (!state.fillArm && (state.tool === "mirror" || state.tool === "repeat")
+          && (!state.gesture || state.gesture.kind === state.tool) && actions.exitAction) {
+          actions.exitAction();
+          return;
+        }
         // Mid-drag, Escape abandons the drag rather than the chain.
         if (state.gesture) { cancelGesture(); return; }
+        if (state.detail) { state.detail = null; publish(); return; }
         // An armed pointer is put down, and that is all this Escape does.
         if (state.fillArm) {
           setArm(null);
@@ -1540,8 +2172,20 @@
           publish();
           return;
         }
-        keyEdit("Finish line", finishChain);
-        publish();
+        if (state.tool === "move" && state.picked?.strokes.length > 1) {
+          selectAll(false);
+          return;
+        }
+        if (state.tool === "move" || state.tool === "resize") {
+          if (!event.repeat) actions.exitResize();
+          return;
+        }
+        finishLine();
+        return;
+      }
+
+      if (state.tool === "resize") {
+        if (event.key === "Backspace" || event.key === "Delete") event.preventDefault();
         return;
       }
 
@@ -1549,8 +2193,7 @@
       // rows, then empty.  Never with ⌘, Ctrl or ⌥ held (⌘F is Find), and
       // never on key repeat, so holding F down is one press.  Shift is let
       // through: F and f are the same key to the artist.
-      if ((event.key === "f" || event.key === "F")
-        && !event.metaKey && !event.ctrlKey && !event.altKey) {
+      if (event.key === "f" || event.key === "F") {
         if (event.repeat || state.gesture || !state.cursor) return;
         event.preventDefault();
         const p = state.cursor;
@@ -1561,16 +2204,7 @@
       }
 
       if (event.key === "Enter") {
-        if (state.gesture) return;
-        keyEdit("Finish line", finishChain);
-        publish();
-        return;
-      }
-
-      if ((event.metaKey || event.ctrlKey) && event.key === "0") {
-        event.preventDefault();
-        view.camera.fit();
-        publish();
+        finishLine();
         return;
       }
 
@@ -1579,26 +2213,17 @@
       // target, so the event reaches it untouched.
 
       if (event.key === "Backspace" || event.key === "Delete") {
-        if (state.gesture || !state.cursor) return;
+        // An explicit selection survives pointer leave. In Move we never
+        // fall through to deleting an unrelated line beneath the pointer.
         event.preventDefault();
+        if (event.repeat || state.gesture || state.fillArm) return;
+        if (deleteTarget()) { removeTarget(); return; }
+        if (state.tool !== "draw" || !state.cursor) return;
         const p = state.cursor;
         const active = docOf();
         const anchor = core.hitAnchor(active, p, mmOf(ANCHOR_PX));
-        // ⌫ removes what is under the cursor: the point if it is on one, else
-        // the whole line — and a point on a two-point line IS the line, which is
-        // why deleteAnchor refusing falls through instead of doing nothing.
-        let removedPoint = false;
-        if (anchor) {
-          keyEdit("Delete point", () => {
-            removedPoint = core.deleteAnchor(anchor.stroke, anchor.i);
-            if (removedPoint) noteChange("Delete point");
-          });
-        }
-        if (removedPoint) {
-          updateHover(p);
-          publish();
-          return;
-        }
+        // A point on a two-point line is the line. Pressing Delete over
+        // a fill still clears the fill when no line or point is underneath.
         const target = anchor
           ? { stroke: anchor.stroke }
           : core.hitSpan(active, p, mmOf(HIT_PX), physics().tol);
@@ -1619,18 +2244,12 @@
           publish();
           return;
         }
-        keyEdit("Delete line", () => {
-          if (!core.removeStroke(active, target.stroke)) return;
-          if (state.chain === target.stroke) { state.chain = null; state.snap = null; }
-          noteChange("Delete line");
-        });
-        updateHover(p);
-        publish();
+        removeTarget(lineTarget(target.stroke, null, anchor?.i));
       }
     }
 
     function onKeyUp(event) {
-      if (event.code !== "Space") return;
+      if (event.code !== "Space" || !state.space) return;
       state.space = false;
       const g = state.gesture;
       // Sizing resumes from where the shape now is, and because the carry moved
@@ -1662,7 +2281,7 @@
     canvas.addEventListener("pointercancel", onPointerCancel);
     canvas.addEventListener("lostpointercapture", onLostCapture);
     canvas.addEventListener("pointerleave", onPointerLeave);
-    canvas.addEventListener("dblclick", onDoubleClick);
+    canvas.addEventListener("dblclick", finishLine);
     canvas.addEventListener("wheel", onWheel, { passive: false });
     if (win) {
       win.addEventListener("keydown", onKeyDown);
@@ -1677,7 +2296,7 @@
     publish();
 
     return Object.freeze({
-      setTool(tool) {
+      setTool(tool, { keepSelection = false } = {}) {
         if (!TOOLS.has(tool)) return;
         // Picking a tool, even the one already out, puts an armed pointer
         // down: the next click belongs to the tool the artist just chose.
@@ -1687,13 +2306,25 @@
           canvas.style.cursor = cursorFor();
           publish();
         }
-        if (tool === state.tool) return;
+        if (tool === state.tool) {
+          if (tool === "resize" && !keepSelection) pick(null);
+          return;
+        }
         if (state.gesture) cancelGesture();   // the tool changed under the drag
         state.tool = tool;
+        state.detail = null;
+        if (tool !== "move" && !keepSelection) pick(null);
+        state.grab = state.hover = state.snap = state.fillHint = null;
         // The corner marks are only targets while the Lines tool is out; every
         // other tool wants the click for itself.
         state.corner = null;
         keyEdit("Finish line", finishChain);
+        if (tool === "move") {
+          restoreFrame();
+          const strokes = docOf().strokes;
+          if (strokes.length === 1 && strokes[0].pts.length > 1) pick(strokes[0]);
+          if (state.cursor) updateHover(state.cursor);
+        }
         canvas.style.cursor = cursorFor();
         publish();
       },
@@ -1763,8 +2394,49 @@
 
       // What the host needs to label the surface honestly without reaching in.
       activeTool: () => state.tool,
+      transformSelection,
+      stepSelection,
+      selectAll,
+      selectLine,
+      deleteLabel,
+      removeTarget,
+      contextTarget,
+      previewTarget(target) {
+        state.menuPreview = target || null;
+        publish();
+      },
+      selectedCount: () => state.picked?.strokes.length || 0,
+      selectedIndex: () => state.picked ? docOf().strokes.indexOf(state.picked.stroke) : -1,
+      rebaseSelection(scale) {
+        const box = state.picked?.box;
+        if (!box) return;
+        const scaled = (p) => ({ x: p.x * scale, y: p.y * scale });
+        state.picked.box = { center: scaled(box.center), angle: box.angle,
+          width: box.width * scale, height: box.height * scale };
+        if (state.cursor) state.cursor = scaled(state.cursor);
+      },
+      selectedShape() {
+        if (state.tool !== "move") return null;
+        const box = state.picked?.box;
+        return box ? { width: box.width * pageScale(), height: box.height * pageScale() } : null;
+      },
+      refreshPass() {
+        if (state.detail && !selectionIsLive(state.detail)) {
+          state.detail = null;
+          publish();
+        }
+        if (state.gesture?.kind === "resize") cancelGesture();
+        if (state.tool === "move" && !state.gesture) {
+          restoreFrame();
+          if (state.cursor) updateHover(state.cursor);
+          else state.grab = null;
+          publish();
+        }
+        if (state.tool === "resize" || (reportedChain && !liveChain())) publish();
+      },
       fillArmed: () => state.fillArm,
-      isChaining: () => Boolean(state.chain),
+      isChaining: () => Boolean(liveChain()),
+      finishLine,
       shapeSides: () => state.sides,
       repeatCount: () => state.copies,
       cornerRadius: () => state.radius,
@@ -1781,7 +2453,7 @@
         canvas.removeEventListener("pointercancel", onPointerCancel);
         canvas.removeEventListener("lostpointercapture", onLostCapture);
         canvas.removeEventListener("pointerleave", onPointerLeave);
-        canvas.removeEventListener("dblclick", onDoubleClick);
+        canvas.removeEventListener("dblclick", finishLine);
         canvas.removeEventListener("wheel", onWheel);
         if (win) {
           win.removeEventListener("keydown", onKeyDown);
@@ -1795,6 +2467,8 @@
         state.cursor = null;
         state.corner = null;
         state.grab = null;
+        state.picked = null;
+        state.detail = state.menuPreview = null;
         state.selection = null;
         state.fillArm = null;
         state.fillHint = null;

@@ -94,7 +94,7 @@ def test_schema_v2_snapshot_uses_the_exact_prd_allowlists() -> None:
         "filename",
     ]
     snapshot = _block("function drawSettingsSnapshot()", "function sameKeys")
-    for forbidden in ("scale_factor", "page_mode", "split_pages", "payload:"):
+    for forbidden in ("scale_factor", "page_mode", "split_pages", "payload:", "historyId"):
         assert forbidden not in snapshot
     # A row's Passes number (Pete, 2026-12-06) is written only when it prints
     # more than once, so every job without one stays the same envelope.
@@ -197,7 +197,8 @@ def test_pass_rows_repeat_by_button_or_count_and_size_keeps_full_precision() -> 
     box = _block("function shapeBoxSizeView", "// --- live bed fit")
     field = _function("passNumberField")
     from_side = _function("shapeSizeFromSide")
-    assert 'repeat.textContent = "Repeat pass"' in row
+    assert 'repeat.textContent = "Duplicate design"' in row
+    assert 'caption.textContent = "Print count"' in repeat
     assert "files.splice(index + 1, 0, repeated)" in repeat
     assert "thumbUrl" not in repeat
     # Size lives in the shape box under the bed map (requested 2026-12-06):
@@ -219,11 +220,63 @@ def test_pass_rows_repeat_by_button_or_count_and_size_keeps_full_precision() -> 
     assert "Math.round(startSize * factor" not in resize
     assert "file.sizePinned = true" in resize
     assert "displayOrder.reverse" not in APP
-    # Type a count instead of pressing Repeat pass again and again; a job
-    # still prints at most 100 passes in all.
+    # Changing the count updates every range without replacing the typed field.
     assert "fields.append(passesField(file))" in row
     assert "const MAX_PASSES = 100;" in APP
-    assert "effectivePageCount() >= MAX_PASSES" in row
+    assert "pages >= MAX_PASSES" in _function("updatePageMeta")
+    assert "renderPages()" not in _function("passesField")
+
+
+def test_print_ranges_follow_each_design_when_a_count_changes() -> None:
+    script = (
+        _function("rowPasses")
+        + _function("effectivePageCount")
+        + _function("pagesRangeForFile")
+        + _function("passRangeLabel")
+        + _function("fileIndexForPage")
+        + """
+const assert = require("node:assert/strict");
+const state = { files: [{name: "a"}, {name: "b", copies: 2}, {name: "a"}] };
+assert.equal(effectivePageCount(), 4);
+assert.deepEqual(state.files.map((_, i) => passRangeLabel(i)),
+    ["Pass 1", "Passes 2\u20133", "Pass 4"]);
+state.files[0].copies = 10;
+assert.equal(effectivePageCount(), 13);
+assert.deepEqual(state.files.map((_, i) => passRangeLabel(i)),
+    ["Passes 1\u201310", "Passes 11\u201312", "Pass 13"]);
+assert.deepEqual([0, 9, 10, 11, 12].map(fileIndexForPage), [0, 0, 1, 1, 2]);
+"""
+    )
+    subprocess.run(["node", "-e", script], check=True)
+
+
+def test_pass_identity_lives_only_in_undo_history() -> None:
+    assert "historyId" not in _function("drawSettingsSnapshot")
+    assert "historyId" not in _function("requestPayload")
+    assert "historyId: historyIds[index]" in _function("applyDrawSettings")
+    script = (
+        _function("drawHistoryEntry")
+        + _function("applyDrawHistorySnapshot")
+        + """
+const assert = require("node:assert/strict");
+const state = { files: [{historyId: 8}, {historyId: 3}] };
+const drawSettingsSnapshot = () => ({ passes: [{name: "a.svg"}, {name: "a.svg"}] });
+const drawStateWriter = { suspend: run => run() };
+const drawHistory = { amend: change => assert.deepEqual(change(), entry) };
+const saveDrawSettingsSnapshot = value => assert.deepEqual(value, drawSettingsSnapshot());
+const applyDrawSettings = (settings, ids) => {
+  assert.deepEqual(settings, drawSettingsSnapshot());
+  state.files = ids.map(historyId => ({ historyId }));
+};
+const setProjectStatus = () => {}, syncHistoryButtons = () => {};
+const entry = drawHistoryEntry();
+state.files.reverse();
+assert.deepEqual(drawHistoryEntry().historyIds, [3, 8]);
+applyDrawHistorySnapshot(entry);
+assert.deepEqual(drawHistoryEntry().historyIds, [8, 3]);
+"""
+    )
+    subprocess.run(["node", "-e", script], check=True)
 
 
 def test_the_row_no_longer_carries_size_place_or_turn_and_the_box_sits_outside_the_map() -> None:
@@ -524,6 +577,98 @@ def test_authoritative_measurement_blocks_slice_and_never_uses_xml_as_scale() ->
     total_scale = DRAW.split("function totalScale", 1)[1].split("function placementOf", 1)[0]
     assert "sourceLongestMm" in total_scale
     assert "documentBounds" not in total_scale
+
+
+def test_layout_checks_only_settle_the_current_drawing_and_can_retry() -> None:
+    script = (
+        _function("passMeasurementReady")
+        + _function("passScaleFactor")
+        + _function("layoutSignature")
+        + _function("scheduleLayoutCheck")
+        + "async "
+        + _function("runLayoutCheck")
+        + """
+const assert = require("node:assert/strict");
+const file = { name: "leaf.svg", svg: "first", measurementStatus: "pending" };
+const state = { files: [file], layoutToken: 0, sourceMeasurements: new Map(), layout: null };
+const layoutFiles = () => state.files.slice();
+const anyPassMakingLines = () => false;
+const Lines = { withoutOriginal: svg => svg };
+const sourceMeasurementKey = row => row.svg;
+const $ = () => ({ value: "1" });
+const numberValue = () => 1, overlapFraction = () => 0.2, boxWantsANumber = () => false;
+const selectedBeadWidthMode = () => "auto", selectedZMode = () => "calibrated";
+const structuredErrorFrom = payload => payload;
+const renderLayoutCheck = () => {}, renderPages = () => {}, updateDependencies = () => {};
+const drawSettingsSnapshot = () => {}, saveDrawSettingsSnapshot = () => {};
+const amendDrawMeasurements = () => {};
+let settled = 0;
+const sliceOpenedProjectWhenReady = () => { settled++; };
+let timer = null;
+const window = {
+  clearTimeout: id => { if (id === timer) timer = null; },
+  setTimeout: fn => (timer = fn),
+};
+const requests = [];
+const fetch = () => new Promise((resolve, reject) => requests.push({ resolve, reject }));
+const page = { source_w_mm: 40, source_h_mm: 30, source_longest_mm: 40 };
+const ok = { ok: true, json: async () => ({ pages: [page] }) };
+(async () => {
+  // Opening the size controls now should consume the scheduled check.
+  scheduleLayoutCheck();
+  assert.equal(timer, runLayoutCheck);
+  const first = runLayoutCheck();
+  assert.equal(timer, null);
+  // A failed request during the next edit's debounce cannot mark that edit failed.
+  file.svg = "second";
+  requests.shift().reject(new Error("offline"));
+  await first;
+  assert.equal(file.measurementStatus, "pending");
+  assert.equal(settled, 0);
+
+  // Undo can restore identical file bytes into a different pass object.
+  const second = runLayoutCheck();
+  state.files = [{ ...file }];
+  requests.shift().resolve(ok);
+  await second;
+  assert.equal(settled, 0);
+  assert.equal(state.layout, null);
+
+  const obsolete = runLayoutCheck();
+  const current = runLayoutCheck();
+  requests.shift().resolve({ ok: false, json: async () => ({ message: "Obsolete" }) });
+  await obsolete;
+  assert.equal(state.files[0].measurementStatus, "pending");
+  assert.equal(settled, 0);
+  requests.shift().resolve(ok);
+  await current;
+  assert.equal(state.files[0].sizeMm, 40);
+  await runLayoutCheck();
+  assert.equal(requests.length, 0);
+
+  // A cached bed map alone cannot supply a freshly restored pass's source size.
+  state.files = [{ ...file }];
+  const restored = runLayoutCheck();
+  requests.shift().resolve({ ok: false, json: async () => ({ message: "Try again" }) });
+  await restored;
+  assert.equal(state.files[0].measurementStatus, "error");
+  const offline = runLayoutCheck();
+  requests.shift().reject(new Error("offline"));
+  await offline;
+  assert.match(state.files[0].measurementError, /couldn't measure/);
+  const retry = runLayoutCheck();
+  requests.shift().resolve(ok);
+  await retry;
+  assert.equal(state.files[0].measurementStatus, "ready");
+  assert.equal(state.files[0].measurementError, null);
+  assert.equal(state.layout.data.pages[0], page);
+  console.log("ok");
+})();
+"""
+    )
+    result = subprocess.run(["node", "-e", script], check=False, capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "ok"
 
 
 def test_same_session_undo_reuses_measurement_without_consuming_redo() -> None:

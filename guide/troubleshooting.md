@@ -42,7 +42,11 @@ Read the note under the pass. Embedded photos and details smaller than a line of
 
 ### The drawing is the wrong size
 
-The file wasn’t saved at its real size. Set **Width** and **Height** under **03 Passes**, and for future drawings save the SVG at its intended size in millimetres.
+Choose **Place** and enter the **Width** or **Height** you want. The other dimension follows. For future drawings, export the SVG at its intended size in millimetres.
+
+### I only want to delete part of a line
+
+Choose **Lines** and click between two points. Check the highlight, then choose **Delete segment** below the bed. You can also right-click or Control-click the segment. If you remove too much, choose **Undo** or press **Command-Z**.
 
 ### Two lines are too close
 
@@ -54,11 +58,11 @@ The spiral needs **Calibrated** mode and every stroke closed into a loop. A sing
 
 ### Settle into valleys says there’s nothing below
 
-This option lowers the nozzle into gaps in the layer below, so there has to be a layer below. Choose **Repeat pass** to add one.
+This option lowers the nozzle into gaps in the layer below, so there has to be a layer below. In **03 Passes**, increase **Print count** to add another layer of the same design.
 
 ### The preview doesn’t change when I edit
 
-You’re looking at **Sliced**, which shows the path from the last slice. Switch to **Draw** to see your edits, or click **Slice job** again.
+**Sliced** shows the path from the last slice. Choose **Edit drawing** to see your edits. Choose **Done**, then **Slice job** to update the preview.
 
 <div id="in-weave" aria-hidden="true"></div>
 

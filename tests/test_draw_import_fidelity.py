@@ -23,6 +23,8 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+import pytest
+
 from clayline.workflow import PipelineRequest, build_pipeline
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -88,3 +90,30 @@ def test_reopening_gallery_artwork_slices_to_the_same_toolpath() -> None:
         # allow a tenth of a millimetre over the whole path — measured worst
         # case across the full gallery was 0.028 mm.
         assert abs(re_length - length) < 0.1, f"{name}: {length} -> {re_length}"
+
+
+def test_class_styled_svg_keeps_all_three_loops_through_draw_and_slice(tmp_path: Path) -> None:
+    # Illustrator can put the only stroke declaration in a stylesheet inside defs.
+    # Compare Draw's output with the original file parsed by the slicer itself.
+    source = tmp_path / "loops.svg"
+    source.write_text(
+        """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 150 110">
+          <defs>
+            <style>
+              .st0 { fill: none; stroke: #000; stroke-width: .75px; }
+            </style>
+          </defs>
+          <path class="st0" d="M10,10l130,0,0,90-130,0Z"/>
+          <path class="st0" d="M25,30l30,0,0,40-30,0Z"/>
+          <path class="st0" d="M85,30l40,0,0,40-40,0Z"/>
+        </svg>""",
+        encoding="utf-8",
+    )
+    copy = tmp_path / "edited.svg"
+    _reserialize(source, copy)
+
+    strokes, travels, length, bounds = _plan(source)
+    re_strokes, re_travels, re_length, re_bounds = _plan(copy)
+    assert (re_strokes, re_travels) == (strokes, travels) == (3, 2)
+    assert re_length == pytest.approx(length, abs=1e-6)
+    assert re_bounds == pytest.approx(bounds, abs=1e-6)

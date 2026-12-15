@@ -505,7 +505,7 @@ def test_draw_calibration_defaults_use_schema_specific_auto_width() -> None:
     assert "bead_width_mode: selectedBeadWidthMode()" in snapshot_block
     assert "bead_width_mm: effectiveBeadWidth()" in snapshot_block
     assert "layer_height_follows_nozzle: state.layerHeightFollows" in snapshot_block
-    apply_block = app.split("function applyDrawSettings(snapshot)", 1)[1].split(
+    apply_block = app.split("function applyDrawSettings(", 1)[1].split(
         "function restoreDrawSettings", 1
     )[0]
     assert "input[name='beadWidthMode'][value='${job.bead_width_mode}']" in apply_block
@@ -530,7 +530,7 @@ def test_item_1_wires_per_mode_history_to_settled_restore_paths() -> None:
     assert "limit: 100" in weave
     assert "onSettled: (snapshot) => {" in app
     assert "onSettled: (snapshot) => {" in weave
-    assert "drawStateWriter?.suspend(() => applyDrawSettings(snapshot))" in app
+    assert "drawStateWriter?.suspend(() => applyDrawSettings(snapshot, historyIds))" in app
     assert "applyWeaveSettings(snapshot, { settle: true, modelChanged, land })" in weave
     assert "applyCanonicalPattern(snapshot.pattern_json);" in weave
     assert (
@@ -542,10 +542,101 @@ def test_item_1_wires_per_mode_history_to_settled_restore_paths() -> None:
     assert "entries = entries.slice(0, index + 1);" in MODULE.read_text(encoding="utf-8")
     assert "nativeEditingTarget(event.target)" in app
     assert 'event.key.toLowerCase() !== "z"' in app
-    assert "drawHistory?.seed(drawSettingsSnapshot())" in app
+    assert "drawHistory?.seed(drawHistoryEntry())" in app
     assert "weaveHistory?.seed(weaveHistoryEntry(weaveSettingsSnapshot()))" in weave
     assert "if (!drawHistoryGestureActive)" in app
     assert "if (!weaveHistoryGestureActive)" in weave
+
+
+def test_browser_reload_restores_one_tab_with_undo_and_protects_large_drawings() -> None:
+    app = (STATIC / "app.js").read_text(encoding="utf-8")
+    assert 'addEventListener("beforeunload", preserveDrawingOnReload)' in app
+    assert "const back = resumeReloadedDrawing();" in app
+    assert "seedDrawHistory(back);" in app
+    reload_code = app[app.index("const DRAW_RELOAD_KEY") : app.index("// A pass recorded while")]
+    keys = app[app.index("const DRAW_SETTINGS_SCHEMA") : app.index("function drawSettingsSnapshot")]
+    validation = app[
+        app.index("function sameKeys") : app.index("function saveDrawSettingsSnapshot")
+    ]
+    entry = app[
+        app.index("function drawHistoryEntry") : app.index("function applyDrawHistorySnapshot")
+    ]
+    result = _run_node(
+        f"""
+        const assert = require("node:assert/strict");
+        const ui = require({json.dumps(str(MODULE))});
+        {keys}
+        {validation}
+        {entry}
+        {reload_code}
+        """
+        + """
+        const MAX_PASSES = 100;
+        const job = Object.fromEntries(DRAW_JOB_KEYS.map(key=>[key,0]));
+        const page = svg => ({name:"same.svg",svg,size_mm:240,size_pinned:true,nudge_x:8,
+          nudge_y:2,rotation_deg:90,reference:null,copies:3});
+        let snapshot = {schema:DRAW_SETTINGS_SCHEMA,passes:[page("one"),page("two")],job};
+        const state = {files:[{historyId:9},{historyId:4}],
+          selectedFile:1, drawSettingsRestored:true};
+        let nextPassHistoryId = 1, editor = {index:1,tool:"move",reviewing:false};
+        let navigation = "reload", warned = 0, quota = "ok";
+        const event = {preventDefault(){warned++}};
+        const storage = new Map();
+        globalThis.window = {
+          sessionStorage: {
+            setItem(k,v){
+              if (quota==="none" || (quota==="drawing" && JSON.parse(v).back)) throw Error();
+              storage.set(k,v);
+            },
+            getItem:k=>storage.get(k),removeItem:k=>storage.delete(k),
+          },
+          performance:{getEntriesByType:()=>[{type:navigation}]},
+          claylineDraw:{editorState:()=>editor, resumeEditor:e=>{editor=e;}},
+        };
+        const drawSettingsSnapshot = () => snapshot;
+        const applyDrawSettings = (s,ids) => {
+          snapshot=s;
+          state.files=ids.map(historyId=>({historyId}));
+        };
+        const selectFile = i => {state.selectedFile=i;};
+        const drawStateWriter = ui.createSettledWriter({capture:drawSettingsSnapshot});
+        let drawHistory = ui.createHistory();
+        seedDrawHistory();
+        snapshot = {...snapshot,passes:[page("one"),page("edited")]};
+        drawHistory.push(drawHistoryEntry());
+        preserveDrawingOnReload(event);
+        state.files=[]; state.selectedFile=null; snapshot=null; editor=null;
+        drawHistory=ui.createHistory();
+        seedDrawHistory(resumeReloadedDrawing());
+        assert.equal(storage.size,0);
+        assert.deepEqual(snapshot.passes,[page("one"),page("edited")]);
+        assert.equal(editor.tool,"move");
+        assert.equal(state.selectedFile,1);
+        assert.equal(nextPassHistoryId,10);
+        assert.deepEqual(drawHistory.undo().passes,[page("one"),page("two")]);
+        assert.deepEqual(drawHistory.redo().historyIds,[9,4]);
+        // Storage pressure can drop older steps, never the current drawing.
+        quota="drawing";
+        preserveDrawingOnReload(event);
+        state.files=[]; snapshot=null;
+        assert.deepEqual(resumeReloadedDrawing(),[]);
+        assert.equal(snapshot.passes[1].svg,"edited");
+        assert.equal(warned,0);
+        quota="none";
+        preserveDrawingOnReload(event);
+        assert.equal(event.returnValue,true);
+        assert.equal(warned,1);
+        // A new navigation or a genuine relaunch must start clean.
+        quota="ok"; navigation="navigate";
+        preserveDrawingOnReload(event);
+        state.files=[]; snapshot=null;
+        resumeReloadedDrawing();
+        assert.equal(storage.size,0);
+        assert.equal(snapshot,null);
+        console.log(JSON.stringify({warned}));
+        """
+    )
+    assert result == {"warned": 1}
 
 
 def test_startup_preserves_display_preference_without_restoring_job_settings() -> None:

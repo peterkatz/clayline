@@ -41,11 +41,11 @@ The preview is where you find all this out before spending any clay. After slici
 This takes a drawing from the gallery all the way to a file for the printer.
 
 1. Choose **Draw in Clay → 02 Design → Browse the gallery**. Open **Hand-Tile Tracings** and select **petal-flower.svg**.
-2. Click **Slice job**. Slicing works out the nozzle’s path, and nothing prints. Switch to **3D toolpath** and press Play to watch the nozzle draw the tile.
+2. Choose **Done** to check that the flower fits on the bed, then click **Slice job**. Slicing works out the nozzle’s path, and nothing prints. Switch to **3D toolpath** and press Play to watch the nozzle draw the tile.
 
 ![The Petal flower drawing in the centre of the bed after slicing](images/petal-flower-sliced.png)
 
-3. That was one pass, a single layer of clay. In **03 Passes**, change **Passes** to **3** and slice again. Turn the view to look at the edge of the tile and you’ll see the three layers stacked.
+3. That was one pass, a single layer of clay. In **03 Passes**, change **Print count** to **3** and slice again. Turn the view to look at the edge of the tile and you’ll see the three layers stacked.
 4. Read **Before you print** on the right. It gives the print time and the weight of clay, and **Travels** counts the times the nozzle has to leave one line and start another.
 5. Press **Command-S** to save the project, then choose **Download G-code** for the file the printer reads. [Go over the first layer](printing.md#before-you-print) before you take it to the printer.
 
@@ -71,30 +71,80 @@ This takes a drawing from the gallery all the way to a file for the printer.
 
 When you draw your own, those ideas come down to four habits.
 
-- Draw at the size you plan to print, and use millimetres when exporting an SVG. You can resize a drawing later in **03 Passes**, but working at real size shows you early what the nozzle can and can’t do.
+- Draw at the size you plan to print, and use millimetres when exporting an SVG. You can resize a drawing later with **Place**, but working at real size shows you early what the nozzle can and can’t do.
 - Connect the parts you want to keep together. Overlap line ends, or set how near they have to be in **05 Path → Join ends that nearly touch**.
 - Keep curves gentle. A bend tighter than about twice the nozzle opening smears into a blob. Leave a few millimetres clear around the edge of the bed as well.
 - Decide how solid areas should print. Filled shapes and lettering in an SVG are turned into lines. If you want the inside packed with clay instead, draw the outline and use **Fill**.
 
 ### Drawing inside Clayline
 
-Choose **02 Design → New drawing** or **Start a drawing** in the empty preview.
+Choose **Start a drawing** on the empty bed or **02 Design → New drawing**. Pick a tool above the bed. The panel on the right shows how to use it and flags any points where the nozzle might struggle.
+
+Choose **Done** to put the tools away and check the fit on the bed. **Edit drawing** returns to the last tool. Choose **Save project** to keep your work after you quit.
+
+While you draw, **Drawing checks** estimates how often the nozzle will stop drawing and travel between lines. **Done** checks the count for one pass. **Slice job** calculates the paths inside filled areas and every pass in the job.
 
 | To do this | Try this |
 | --- | --- |
-| Draw straight lines | Click each corner. Click the first point to close the loop. Press Enter or Esc to finish an open line. |
-| Draw freehand | Drag on the empty bed. Release to edit the points. |
-| Bend a line | Drag the line itself. Drag a point to move it or Option-click a line to add a point. |
-| Remove a point or line | Put the pointer over it and press Delete. |
+| Draw straight lines | Choose **Lines** and click each corner. Click the first point to close the loop. Choose **Finish line** or press Enter to leave it open. |
+| Draw freehand | With **Lines** selected, drag on the empty bed. Release to edit the points. |
+| Bend a line | With **Lines** selected, drag the line itself. Drag a point to move it or Option-click a line to add a point. |
+| Remove a point | Right-click the point and choose **Delete point**. On a two-point line you can remove the whole line. |
+| Cut one segment | In **Lines**, click the segment. Check the highlighted endpoints, then choose **Delete segment** below the bed. |
+| Delete a line or shape | Right-click it and choose **Delete line** or **Delete shape**. On a Mac, Control-click works too. |
 | Add a regular shape | Choose **Rings**, **Box** or **Polygon**, then drag on the bed. |
-| Mirror or repeat a shape | Open **Shape & repeat**. You can round corners here too. |
-| Trace a photo | Choose **Reference**. Drag the photo to move it, a corner to resize it or the top handle to rotate it. The photo stays out of the print. |
+| Mirror the design | Choose **More tools → Mirror** and drag to draw the mirror axis. |
+| Repeat the design around a point | Choose **More tools → Repeat**, set **Total copies** including the original, then click the centre of the pattern. |
+| Trace a photo | Choose **Reference photo**. Drag the photo to move it, a corner to resize it or the top handle to rotate it. Choose **Use photo** to trace over it. The photo stays out of the print. |
 
-#### Move or resize a shape
+The button below the bed names what will be deleted. **Delete** and **Backspace** work on the selection, even if the pointer has left the bed. With the bed focused, **Shift + F10** opens the drawing menu. Choose **Undo** beside the deletion message or press **Command-Z** on Mac or **Ctrl-Z** on Windows to restore the edit.
 
-Hold **Space** over the shape. Drag inside the frame to move it or drag a corner to resize it. Rings stay round and polygons keep equal sides however you pull; hold **Shift** to keep a box or line in proportion.
+#### Move or resize the whole drawing
 
-Space also works while you’re still drawing a new shape. Hold it to move the shape into place, then release it to go on sizing. Over the empty bed, Space pans the view.
+Choose **Place** to put a frame around every line in the selected design. When you start with an SVG made of plain lines, Clayline opens this frame for you. Drag a corner to scale the drawing around its centre or drag inside the frame to move it.
+
+Click directly on a line without dragging to select it in **Move**.
+
+Type a **Width** or **Height** for an exact size. The other dimension follows. **Left / right** and **Front / back** measure the offset from the bed centre. **Turn** rotates the drawing in degrees.
+
+- **Re-center** moves the design to the middle of the bed at its current size.
+- **Fit to bed** centres and resizes the design with a margin. **Undo** restores its previous size and position.
+- **Fit view** zooms the camera out or in to show the whole bed. The print size stays the same.
+
+Choose **Lines** to edit individual lines again. Save the project to keep the print size and placement. Resizing leaves the source SVG unchanged.
+
+<div id="move-or-resize-a-shape"></div>
+
+#### Move one shape or several together
+
+Choose **Move** or press **V**, then click a line or shape. If the drawing has only one shape, Clayline selects it for you. When shapes overlap, use the arrows in the panel or press **[** and **]** to step through them.
+
+- **Shift-click** a shape to add it to the selection or remove it.
+- **Drag a box** from empty space around the shapes you want. The highlighted shapes and the count show what will be selected. Only shapes fully inside the box are included.
+- **Shift-drag** to add shapes with a box. This also works inside a larger outline.
+- Hold **Shift** while using the panel arrows or **[** and **]** to add the previous or next shape, even if it overlaps another.
+- Choose **Select all** or press **Command-A** on Mac or **Ctrl-A** on Windows with the bed in focus. This selects every shape in the active design. Other passes and reference photos stay put.
+
+![Move shows one frame around the 45 selected shapes in the flower tile. The right panel shows the size, rotation and flip controls.](images/petal-flower-move.png)
+
+The selected shapes share one frame. Drag inside it to move them together. Each change takes one **Undo**. Choose **Deselect** to leave the shapes where they are and clear the frame.
+
+| To do this | Try this |
+| --- | --- |
+| Move | Drag inside the selection frame. |
+| Delete the selection | Check the highlight and choose **Delete** below the bed. One **Undo** restores the entire selection and its fills. |
+| Nudge | Press an arrow key to move 1 mm in metric mode or 0.01 in in inch mode. Hold **Shift** for ten times the distance. |
+| Resize proportionally | Drag a corner. The opposite corner stays put. |
+| Stretch | Drag a side handle. For an exact size, type **Width** or **Height** to stretch about the centre. The other dimension stays the same. |
+| Rotate | Drag the round handle. Hold **Shift** for 15° steps. In **Rotate by**, positive angles turn left and negative angles turn right. |
+| Turn a quarter circle | Click a **90°** arrow, or press **R** for right and **Shift + R** for left. |
+| Flip in place | Choose **Flip horizontal** (**Shift + H**) or **Flip vertical** (**Shift + V**). **Mirror** makes a copy of the entire design. |
+
+Press **Esc** during a drag to cancel that change. Click empty space to clear the selection. If the frame is too small to show its side handles, zoom in or type a size. Hold **Space** and drag to pan while using Move.
+
+Stretching a ring turns it into an oval made of short, editable line segments. To keep the ring round, resize it from a corner.
+
+While you draw a new shape, hold **Space** to move it into place. Release the key to go on sizing. Over the empty bed, **Space** pans the view.
 
 #### Fill a closed area
 
@@ -105,7 +155,7 @@ A fill lays clay inside an outline, the way the bottom of a cup is filled, so yo
 
 A pocket formed by crossing lines can hold a fill too. While you draw, the fill is only shading that shows which area you chose. Click **Done → Slice job** to see the actual lines of clay.
 
-The fill moves with its outline. If you open a gap in the outline, the fill gets a dashed border and won’t print until you close the gap again. To remove the fill, point at it and press **Delete** or choose **Fill → Clear**.
+The fill moves with its outline. Deleting a whole shape removes its fill. If you cut a gap, the fill gets a dashed border and won’t print until you close the gap. To remove only the fill, choose **Fill → Clear** and click inside the area.
 
 The fill prints before the lines in that pass. When the first line starts close enough, the nozzle runs straight into it. Otherwise it lifts once to get there.
 
@@ -121,7 +171,7 @@ Choose [your printer](install.md#choose-your-printer). **Clay flow** sets how mu
 
 Drop an SVG into the box or click to open a file. If you add several drawings, each gets its own row in **Passes**, and they print in the order you add them.
 
-When a file has filled shapes or lettering, the lines made from them appear over a faded copy of the original, so you see what will print before anything does. The note in **Passes** lists any details that were changed or skipped. Choose **Use original** to keep only the lines that were in your file, and **Make lines again** to bring the conversion back. The file on your Mac is never changed.
+When a file has filled shapes or lettering, the lines made from them appear over a faded copy of the original, so you see what will print before anything does. The note in **Passes** lists any details that were changed or skipped. Choose **Use original** to keep only the lines that were in your file, and **Make lines again** to bring the conversion back. Your original SVG stays as it was unless you deliberately select it in **Save SVG As…** and confirm **Replace**.
 
 **Browse the gallery** and **File → Open from Gallery…** both open the 98 example drawings. They’re the quickest way to see what the printer does with different kinds of line before you draw your own. The regular file picker remembers the last folder you used.
 
@@ -152,15 +202,16 @@ When a file has filled shapes or lettering, the lines made from them appear over
 
 Passes are how a flat drawing gets its height. The first pass prints on the bed, and each pass after that prints one layer higher, even if it’s a different drawing. That also means one job is always one stack: for two separate tiles, make two print files.
 
-- **Passes** repeats the drawing in that row. A row with 3 passes followed by a row with 2 makes 5 layers. A job can have up to 100 passes.
-- **Repeat pass** adds a separate copy you can move or turn independently.
+- **Print count** repeats the same design on successive layers. For example, a row with 3 passes followed by a row with 2 makes 5 layers. A job can have up to 100 passes.
+- **Duplicate design** adds a separate copy you can edit, move or turn independently.
 - Drag the grip on the left or use the arrows to change the order. Earlier rows print first.
-- **Edit drawing** opens the drawing on the bed. **Save SVG…** saves that drawing on its own.
-- **Pause between passes** adds a wait, in seconds, after every pass except the last. Use it when you need a look at the piece or a canvas change between passes.
+- **Edit drawing** opens the drawing on the bed. While editing, select a row to switch designs.
+- **Save SVG As…** saves a copy of that design, including your edits. For an imported `flower.svg`, Clayline suggests `flower-copy.svg`. On Mac, choose a name and folder in the save dialog. To replace an existing file, choose that file and confirm **Replace**. Cancel leaves your edits on the bed.
+- **Pause between passes** adds a wait after every pass except the last. Enter the number of seconds.
 
 ![The Petal flower drawing positioned on the bed before slicing](images/petal-flower-loaded.png)
 
-The **Bed map** shows where every pass sits on the bed and whether it fits, before you slice. Select a drawing there or click its row, then drag the drawing to move it, the circle to rotate it or the square to resize it.
+When the drawing editor is closed, you can also select a design on the **Bed map** or click its row. Drag the drawing to move it, the circle to rotate it or the square to resize it. Check that the whole drawing fits on the bed.
 
 | Setting | What it changes |
 | --- | --- |
@@ -224,15 +275,17 @@ These two effects give a line a hand-made rhythm, and both start off. Raise **Ha
 
 ### Slice job
 
-Click **Slice job** to calculate the print path and update both previews. Nothing prints from here, and you can go on changing the drawing and slicing again as often as you like.
+When you finish editing, choose **Done** to check the drawing. Click **Slice job** to calculate the print path and update both previews. Nothing prints from here, and you can go on changing the drawing and slicing again as often as you like.
 
 ### Saving your project
 
-Choose **File → Save Project…** (Command-S) to keep all the passes, drawings, reference photos and settings in one file. Open it with **File → Open Project…** (Shift-Command-O), drop it into **02 Design** or choose **File → Open Recent**. **Show All Recent Files…** searches beyond the ten most recent items.
+Choose **File → Save Project…** (Command-S) to keep all the passes, drawings, reference photos and settings in one file. Open it with **File → Open Project…** (Shift-Command-O) or drop it into **02 Design**.
 
 If the project was sliced when you saved it, the preview is calculated again when you open it.
 
 A print file is not a project. It holds the finished path for the machine and none of the drawings you would go on editing, so keep the project beside it.
+
+**File → Open Recent** lists the ten most recent files. Projects appear when you open or save them. Models, drawings and print files appear only when you open them. Choose **Show All Recent Files…** to search older entries.
 
 - **File → Export G-code…** (Shift-Command-E) saves the file for the printer.
 - **File → Export Mesh…** saves an OBJ of the printed lines for another 3D app.
@@ -241,7 +294,7 @@ A print file is not a project. It holds the finished path for the machine and no
 
 ![Petal flower in 3D with the playback slider below it](images/petal-flower-3d.png)
 
-Use **2D plan** to judge placement and **3D toolpath** to see the height of each pass. Drag to turn the view and scroll to zoom. **Draw** shows your editable lines, and **Sliced** shows the path from the last slice.
+Use **2D plan** to judge placement and **3D toolpath** to see the height of each pass. Drag to turn the view and scroll to zoom. **Edit drawing** shows your editable lines, and **Sliced** shows the path from the last slice.
 
 Press Play or drag the slider below the preview to walk through the print. The readout shows where the nozzle is, whether clay is flowing, and which pass and file the move came from.
 
@@ -262,12 +315,12 @@ When you’re ready, choose **Download G-code**. [Check the start of the print](
 | Message | What it means and what to do |
 | --- | --- |
 | **A shape was skipped** | The shape has no line of its own to print, so it was left out. |
-| **No physical size in the file** | The drawing declared no units, so each drawing unit was taken as 1 mm. Confirm the size in **Passes**. |
+| **No physical size in the file** | The drawing declared no units, so each drawing unit was taken as 1 mm. Check the size with **Place**. |
 | **Lines run too close together** | Lines closer than about 60% of the coil width can smear into one. Separate them or join them deliberately. |
 | **Curve too tight for the nozzle** | The bend is sharper than the nozzle can follow cleanly. Try **Round this corner** in the drawing tools. |
 | **A line ends in the open** | A free end of clay can crack as it dries. Close the loop or connect the end to another line. |
 | **Line crosses over another** | A crossing is two lines high, and in Calibrated mode the nozzle can hit it on the next pass. In Drape the clay drapes over, and crossings are common. |
-| **Outside the printable area** | Part of the job is off the bed. Find it on the **Bed map** and move or shrink the drawing. |
+| **Outside the printable area** | Part of the job is off the bed. Choose **Place** to move or shrink the drawing, or choose **Fit to bed**. |
 | **Line above open space** | The line sits over a gap in the previous layer. Try **Settle into valleys**. |
 | **A fill is waiting** | The outline around the fill is no longer closed. Close the gap to bring back the fill. |
 | **Area too narrow to fill** | There isn’t room for a line of clay inside the outline. Widen the area or leave it empty. |

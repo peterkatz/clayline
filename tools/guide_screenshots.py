@@ -41,9 +41,17 @@ def draw(page: Page) -> None:
 def drawing(page: Page, name: str, output: str) -> None:
     svg = ROOT / "examples" / "gallery" / f"{name}.svg"
     page.set_input_files("#fileInput", svg)
-    page.wait_for_selector("#sliceButton:enabled")
-    page.click('[data-draw-surface="draw"]')
+    page.wait_for_selector("#drawDoneButton:visible")
+    page.wait_for_function("document.querySelector('#drawSizeWidth').valueAsNumber > 0")
     shot(page, f"{output}-loaded")
+    if output == "petal-flower":
+        page.click('[data-draw-tool="move"]')
+        page.locator("#drawCanvas").focus()
+        page.keyboard.press("ControlOrMeta+a")
+        page.wait_for_selector("#drawMoveWidth:visible")
+        shot(page, f"{output}-move")
+    page.click("#drawDoneButton")
+    page.wait_for_selector("#sliceButton:enabled")
     page.click("#sliceButton")
     page.wait_for_selector("#downloadButton:enabled", timeout=120_000)
     shot(page, f"{output}-sliced")

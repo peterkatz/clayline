@@ -185,8 +185,28 @@ enum ImageMenuBridge {
 
 /// The studio's web view: WebKit's, with the picture menu answered by the shell.
 final class StudioWebView: WKWebView {
+    // Reload is a browser action that can discard unsaved studio work. Match
+    // the WebKit identifier and the standard selectors in every UI language.
+    static func removeReload(from menu: NSMenu) {
+        let reloadItems = menu.items.filter {
+            $0.identifier?.rawValue == "WKMenuItemIdentifierReload"
+                || $0.action == NSSelectorFromString("reload:")
+                || $0.action == NSSelectorFromString("reloadFromOrigin:")
+        }
+        guard !reloadItems.isEmpty else { return }
+        for item in reloadItems { menu.removeItem(item) }
+        // WebKit normally follows Reload with a separator, even when it
+        // was the only command on the menu.
+        for i in menu.items.indices.reversed() where menu.items[i].isSeparatorItem {
+            if i == 0 || i == menu.numberOfItems - 1 || menu.items[i - 1].isSeparatorItem {
+                menu.removeItem(at: i)
+            }
+        }
+    }
+
     override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
         super.willOpenMenu(menu, with: event)
+        Self.removeReload(from: menu)
         ImageMenuBridge.takeOver(
             menu,
             target: self,

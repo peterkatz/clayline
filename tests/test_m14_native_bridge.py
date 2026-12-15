@@ -491,18 +491,17 @@ def test_the_guide_and_changelog_say_only_a_project_goes_on_when_saved() -> None
     # Since 0.25.0 the menu shows the ten newest and Show All Recent Files...
     # lists every file Clayline remembers (requested 2026-12-09).
     sentence = (
-        "**File → Open Recent** lists the ten newest projects you opened or saved, and models, "
-        "drawings and print files you opened; choose one to open it again. Once there are more "
-        "than ten, **Show All Recent Files…**, just above Clear Menu, lists every file Clayline "
-        "remembers, with a search."
+        "**File → Open Recent** lists the ten most recent files. Projects appear when you open "
+        "or save them. Models, drawings and print files appear only when you open them. "
+        "Choose **Show All Recent Files…** to search older entries."
     )
     for page, sliced in (
-        ("tiles.md", "If the job was sliced when you saved it"),
-        ("weave.md", "If the form was sliced when you saved it"),
+        ("tiles.md", "If the project was sliced when you saved it"),
+        ("weave.md", "A previously sliced project will slice again when it opens."),
     ):
         text = (ROOT / "guide" / page).read_text(encoding="utf-8")
         assert "print files you opened or saved" not in text
         assert text.count(sentence) == 1
         # The project paragraph stays whole: brought back, then sliced again,
         # then the menu.
-        assert text.index("brings it all back") < text.index(sliced) < text.index(sentence)
+        assert text.index("**File → Open Project…**") < text.index(sliced) < text.index(sentence)

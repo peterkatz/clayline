@@ -1148,9 +1148,7 @@ def _block(text: str, start: str, end: str) -> str:
 
 
 def _lift_saving(extra: str) -> str:
-    saving = "  const nativeSave = () =>" + _block(
-        DRAW, "  const nativeSave = () =>", "  /* ---------- wiring"
-    )
+    saving = "  function saveTip(" + _block(DRAW, "  function saveTip(", "  /* ---------- wiring")
     return _node(
         'const assert = require("node:assert/strict");\n'
         f"const Lines = require({json.dumps(str(LINES_JS))});\n"
@@ -1173,79 +1171,65 @@ const ORIGIN_RE = /data-clayline-origin="([a-z]+)"/;
 const originOf = (svg) => (ORIGIN_RE.exec(String(svg || "")) || [])[1] || "";
 const isConverted = (svg) => Lines.isConverted(svg);
 const SAVE_LINES_TIP = "Saves the lines Clayline made as a new file. Your original file is not changed.";
-let files = [];
-const host = {
-  files: () => files,
-  markDirty() {},
-  saveMustAsk: (file) => Boolean(file.makingLines) || Boolean(file.wants),
-};
+let files = [], session = null;
+const host = { files: () => files };
 """
         f"{saving}\n{extra}\n"
         'console.log("ok");\n'
     )
 
 
-def test_a_save_on_made_lines_asks_where_and_never_uses_the_shell_that_writes_over_the_source() -> (
-    None
-):
+def test_saving_lines_suggests_a_new_name_even_when_reopening_converted_art() -> None:
     _lift_saving(
         """
-files = [{ name: "cat.svg", svg: CONVERTED }];
-assert.equal(saveLabel(files[0]), "Save SVG…");
-assert.equal(saveTip(files[0]), SAVE_LINES_TIP);
-saveSVG(0);
-assert.equal(posted.length, 0);
-assert.deepEqual(downloads, ["cat-lines.svg"]);
-// Saved lines added again keep the one name, however many times round.
-files = [{ name: "cat-lines.svg", svg: CONVERTED }];
-saveSVG(0);
-assert.equal(downloads.at(-1), "cat-lines.svg");
-downloads.pop();
-// The same once it has been edited by hand: commit puts the mark back every time.
 const edited = '<svg data-clayline-converted="1" data-clayline-origin="edited" xmlns="x"></svg>';
-files = [{ name: "cat.svg", svg: edited }];
-assert.equal(saveLabel(files[0]), "Save SVG…");
-saveSVG(0);
-assert.equal(posted.length, 0);
-assert.equal(downloads.length, 2);
+files = [
+  {name: "cat.svg", svg: CONVERTED},
+  {name: "cat-lines.svg", svg: CONVERTED},
+  {name: "cat-lines-copy.svg", svg: CONVERTED},
+  {name: "cat.svg", svg: edited},
+];
+assert.equal(saveTip(files[0]), SAVE_LINES_TIP);
+files.forEach((file, index) => assert.equal(saveSVG(index), true));
+assert.deepEqual(downloads, ["cat-lines.svg", "cat-lines-copy.svg", "cat-lines-copy-2.svg", "cat-lines.svg"]);
+assert.deepEqual(posted, []);
 """
     )
 
 
-def test_a_file_that_wants_lines_or_is_still_being_sorted_asks_where_to_save() -> None:
-    assert (
-        'saveMustAsk: (file) => Boolean(file.makingLines) || passLinesAnswer(file)?.verdict === "convert",'
-        in APP
-    )
+def test_saving_an_import_always_uses_save_as_even_with_the_old_bridge_present() -> None:
     _lift_saving(
         """
-// Use original put a filled file back: its name may still point at saved lines.
-files = [{ name: "square-lines.svg", svg: "<svg xmlns='x'></svg>", wants: true }];
-saveSVG(0);
-assert.equal(posted.length, 0);
-assert.deepEqual(downloads, ["square-lines.svg"]);
-// Still being sorted: nobody knows yet, and a save may not change the file on disk.
-files = [{ name: "square.svg", svg: "<svg xmlns='x'></svg>", makingLines: {} }];
-saveSVG(0);
-assert.equal(posted.length, 0);
-assert.equal(downloads.at(-1), "square.svg");
-// An ordinary file, with its sort done, goes where it always has.
-files = [{ name: "plain.svg", svg: "<svg xmlns='x'></svg>" }];
-saveSVG(0);
-assert.equal(posted.length, 1);
+const svg = "<svg xmlns='x'></svg>";
+files = [
+  {name: "square-lines.svg", svg, wants: true},
+  {name: "square.svg", svg, makingLines: {}},
+  {name: "plain.svg", svg},
+  {name: "plain.svg", svg: '<svg data-clayline-origin="edited"><path d="M0 0H50"/></svg>'},
+  {name: "drawing.svg", svg: '<svg data-clayline-origin="edited"></svg>'},
+  {name: "rosette-copy-2.SVG", svg},
+];
+const before = JSON.stringify(files);
+files.forEach((file, index) => assert.equal(saveSVG(index), true));
+assert.equal(saveSVG(42), false);
+assert.deepEqual(downloads, ["square-lines-copy.svg", "square-copy.svg", "plain-copy.svg",
+  "plain-copy.svg", "drawing-copy.svg", "rosette-copy-3.svg"]);
+assert.deepEqual(posted, []);
+assert.equal(JSON.stringify(files), before);
 """
     )
 
 
-def test_a_save_on_an_ordinary_edited_file_still_goes_through_the_shell() -> None:
+def test_a_brand_new_drawing_can_keep_its_own_name() -> None:
     _lift_saving(
         """
-const edited = '<svg data-clayline-origin="edited" xmlns="x"></svg>';
-files = [{ name: "cat.svg", svg: edited }];
-assert.equal(saveLabel(files[0]), "Save over original");
+files = [{ name: "drawing-1.svg", svg: '<svg data-clayline-origin="drawn"></svg>' }];
+session = {fresh: true, created: true, file: files[0]};
 saveSVG(0);
-assert.equal(posted.length, 1);
-assert.equal(downloads.length, 0);
+session = null;
+saveSVG(0);
+assert.deepEqual(downloads, ["drawing-1.svg", "drawing-1-copy.svg"]);
+assert.deepEqual(posted, []);
 """
     )
 
@@ -1314,7 +1298,7 @@ def test_the_size_check_waits_for_lines_and_a_commit_keeps_the_mark() -> None:
     assert "if (state.layoutHeld) return;" in schedule
     hold = _block(APP, "holdLayoutCheck: (held) =>", "lastPlanHit:")
     assert "makingLines" not in hold
-    commit = _block(DRAW, "function commit()", "function schedulePages")
+    commit = _block(DRAW, "function commit(", "function schedulePages")
     assert "withConverted(written)" in commit
     assert "this.makingLines" not in APP
     assert 'measurementStatus = "making' not in APP

@@ -844,10 +844,26 @@ input[type="range"] {
   background: var(--sage);
 }
 
+.pass-file-details {
+  color: var(--muted);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.pass-file-details summary {
+  width: fit-content;
+  cursor: pointer;
+}
+
+.pass-order-note {
+  margin: 0;
+  font-size: 11px;
+}
+
 .page-list {
   display: grid;
-  gap: 7px;
-  margin-top: 10px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 9px;
 }
 
 .muted-line,
@@ -859,115 +875,156 @@ input[type="range"] {
 }
 
 .page-row {
-  padding: 9px;
+  min-width: 0;
+  padding: 10px;
   border: 1px solid var(--line);
-  border-radius: 2px;
+  border-radius: 6px;
   background: rgb(255 255 255 / 35%);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: border-color 120ms ease, background 120ms ease, box-shadow 120ms ease;
 }
 
 .page-row-head {
   display: flex;
   align-items: center;
-  gap: 7px;
-  margin-bottom: 7px;
+  gap: 8px;
+  margin-bottom: 8px;
 }
 
-.page-order {
-  width: 18px;
-  height: 18px;
+.page-row-title {
+  min-width: 0;
+  flex: 1;
+  text-wrap: balance;
+}
+
+.page-name-wrap {
+  width: 100%;
   display: grid;
-  place-items: center;
-  flex: none;
-  border-radius: 50%;
-  color: white;
-  background: var(--clay);
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 8px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+  padding: 0 0 2px;
+  border: 0;
+  text-align: left;
+  background: transparent;
+  color: var(--ink);
+}
+
+.page-name-wrap:hover .page-name,
+.page-name-wrap[aria-pressed="true"] .page-order {
+  color: var(--clay-dark);
 }
 
 .page-name {
-  min-width: 0;
   overflow: hidden;
-  flex: 1;
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 650;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.page-remove {
-  padding: 2px 4px;
-  border: 0;
+.page-order {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 550;
+}
+
+.page-remove,
+.page-reorder {
+  width: 28px;
+  height: 28px;
+  flex: none;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 4px;
   color: var(--muted);
   background: transparent;
   font-size: 15px;
-}
-
-.page-reorder {
-  width: 22px;
-  height: 22px;
-  padding: 1px;
-  border: 1px solid var(--line);
-  border-radius: 2px;
-  color: var(--muted);
-  background: transparent;
-  font-size: 12px;
   line-height: 1;
 }
 
+.page-remove {
+  border-color: transparent;
+  font-size: 18px;
+}
+
+.page-remove:hover,
+.page-reorder:enabled:hover {
+  background: var(--canvas);
+  border-color: var(--line-strong);
+  color: var(--ink);
+}
+
+.page-remove:hover {
+  color: var(--danger);
+}
+
+.page-row :is(button, input):focus-visible {
+  outline: 2px solid var(--sage);
+  outline-offset: 2px;
+}
+
 .page-reorder:disabled {
-  cursor: not-allowed;
-  opacity: 0.32;
+  cursor: default;
+  opacity: 0.45;
 }
 
 .page-row-fields {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 6px;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 8px 5px;
 }
 
-.page-row-fields label {
-  display: grid;
-  gap: 3px;
-  color: var(--muted);
-  font-size: 8px;
+.page-row-fields .page-passes-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink);
+  font-weight: 550;
 }
 
-.page-row input {
-  min-height: 28px;
+.page-passes-field input[type="number"] {
+  width: 60px;
+  min-width: 0;
+  min-height: 30px;
   padding: 4px 6px;
-  font-size: 9px;
+  border-radius: 4px;
+  font-size: 12px;
 }
 
 .page-row-actions {
   grid-column: 1 / -1;
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 6px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.page-row-actions button {
+  flex: 1 1 auto;
+}
+
+.is-drawing .page-row.is-selected .page-open-button {
+  display: none;
 }
 
 .page-row-status,
-.page-row-error {
+.page-row-error,
+.page-row-tag,
+.page-row-sub {
   grid-column: 1 / -1;
   margin: 0;
-  font-size: 9px;
-  line-height: 1.4;
-}
-
-.page-row-status {
   color: var(--muted);
+  font-size: 11px;
+  font-weight: 450;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
 }
 
 .page-row-error {
   color: var(--danger);
 }
-.page-row-tag {
-  grid-column: 1 / -1;
-  color: var(--muted);
-  font-size: 9px;
-  font-weight: 500;
-  line-height: 1.35;
-}
+
 /* The row's one sentence, on its own line under the fields. */
 .page-row-note {
   grid-column: 1 / -1;
@@ -977,7 +1034,7 @@ input[type="range"] {
 .page-row-note-text {
   margin: 0;
   color: var(--ink);
-  font-size: 10px;
+  font-size: 11px;
   line-height: 1.4;
 }
 .page-row-note[role="alert"] .page-row-note-text {
@@ -2044,27 +2101,15 @@ input[type="range"] {
 
 /* --- Passes sidebar ------------------------------------------------------- */
 
-.stack-caption {
-  margin: 10px 0 -3px;
-  color: var(--muted);
-  font-size: 9px;
-  line-height: 1.4;
-}
-
-.page-row {
-  cursor: pointer;
-  transition: border-color 120ms ease, background 120ms ease, box-shadow 120ms ease;
-}
-
 .page-row.is-hover {
   border-color: var(--line-strong);
   background: rgb(255 255 255 / 55%);
 }
 
 .page-row.is-selected {
-  border-color: #e2572b;
-  background: rgb(234 210 197 / 30%);
-  box-shadow: inset 3px 0 0 #e2572b;
+  border-color: var(--line-strong);
+  background: rgb(234 210 197 / 18%);
+  box-shadow: inset 3px 0 0 var(--clay);
 }
 
 .page-row.is-dragging {
@@ -2078,8 +2123,10 @@ input[type="range"] {
 
 .page-grip {
   flex: none;
-  color: var(--line-strong);
-  font-size: 11px;
+  margin: 0 -4px;
+  padding: 12px 3px;
+  color: var(--muted);
+  font-size: 12px;
   line-height: 1;
   cursor: grab;
   user-select: none;
@@ -2091,33 +2138,14 @@ input[type="range"] {
 }
 
 .page-thumb {
-  width: 30px;
-  height: 30px;
-  flex: none;
+  width: 44px;
+  height: 44px;
   object-fit: contain;
-  padding: 2px;
+  padding: 3px;
   border: 1px solid var(--line);
   border-left-width: 3px;
-  border-radius: 2px;
+  border-radius: 4px;
   background: var(--canvas);
-}
-
-.page-name-wrap {
-  min-width: 0;
-  flex: 1;
-  display: grid;
-  gap: 1px;
-}
-
-.page-row-sub {
-  min-width: 0;
-  overflow: hidden;
-  color: var(--muted);
-  font-size: 8.5px;
-  font-weight: 500;
-  line-height: 1.35;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .bed-map {
@@ -3584,264 +3612,353 @@ input[type="range"] {
   touch-action: none;
 }
 
-.draw-readout {
-  position: absolute;
-  top: 12px;
-  right: 12px;
-  min-width: 156px;
-  padding: 7px 10px;
-  border: 1px solid var(--line);
-  border-radius: 3px;
-  background: rgb(251 250 246 / 88%);
-  font-size: 9px;
-  line-height: 1.75;
-  pointer-events: none;
+/* Tools share one row. The canvas and its footer never overlap. */
+#drawBedTitle { font-size: 13px; font-weight: 600; }
+#tilesWorkspace .preview-actions { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; }
+#tilesWorkspace .draw-surface-switch { flex: none; }
+#tilesWorkspace .draw-surface-switch button { min-height: 28px; padding-inline: 10px; }
+#tilesWorkspace.is-drawing .preview-shell {
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  container-type: inline-size;
 }
-
-.draw-readout-rows > div {
-  display: flex;
-  justify-content: space-between;
-  gap: 14px;
-  color: var(--muted);
+.is-drawing :is(#bedMapPanel, #shapeBox, #scrubDock, #fitButton) { display: none; }
+.is-drawing .preview-toolbar {
+  padding: 9px 12px;
+  background: var(--paper);
 }
-
-/* The readout is see-through to the pointer so it never eats a gesture, which
-   makes the fix it offers the one thing in it that has to take a click back. */
-.draw-fix-button {
-  width: 100%;
-  margin-top: 7px;
-  padding: 5px 8px;
-  border: 1px solid var(--warning);
-  border-radius: 2px;
-  color: var(--warning);
-  background: transparent;
-  font-size: 9px;
-  font-weight: 700;
-  pointer-events: auto;
-}
-
-.draw-fix-button:hover {
-  color: var(--paper);
-  background: var(--warning);
-}
-
-.draw-readout .v {
-  color: var(--ink);
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-weight: 700;
-}
-
-.draw-readout .is-warning,
-.draw-readout .is-warning .v {
-  color: var(--warning);
-}
-
-.draw-hint {
-  position: absolute;
-  bottom: 12px;
-  left: 12px;
-  max-width: 366px;
-  margin: 0;
-  padding: 8px 11px;
-  border: 1px solid var(--line);
-  border-radius: 3px;
-  color: var(--muted);
-  background: rgb(251 250 246 / 88%);
-  font-size: 9px;
-  line-height: 1.7;
-  pointer-events: none;
-}
-
-.draw-hint strong {
-  color: var(--ink);
-  font-weight: 700;
-}
-
-/* Header controls. The actions row is a fixed 49px track, so everything here
-   stays on one line — a control row that can exceed its container is a charter
-   defect. */
-.preview-actions {
-  min-width: 0;
-  flex-wrap: nowrap;
-}
-
-.draw-surface-switch,
-.draw-tool-switch {
-  flex: none;
-}
-
-.draw-coil-field {
-  flex: none;
-  margin-left: 0;
-  white-space: nowrap;
-}
-
-.draw-coil-field input {
-  width: 48px;
-}
-
-.draw-done-button {
-  width: auto;
-  flex: none;
-  min-height: 26px;
-  padding: 5px 12px;
-}
-
-/* Four tools in the width two used to take: the labels are the whole control,
-   so the padding gives way before a word does. */
-.draw-surface-switch button,
-.draw-tool-switch button {
-  padding: 3px 7px;
-}
-
-/* Below the width the whole set fits at, the row scrolls instead of spilling
-   past the toolbar. Measured with the rail and the inspector both open
-   (2026-10-01): the switch, the four tools, Coil, Reference, Shape & repeat,
-   Fill and Done need about 753 px, which a 1440 px window gives them;
-   narrower than that a control row that can exceed its container must scroll
-   or condense visibly, because cutting one off without an affordance is a
-   charter defect. */
-@media (max-width: 1440px) {
-  .preview-actions {
-    overflow-x: auto;
-    overflow-y: hidden;
-    scrollbar-width: thin;
-    /* Right-aligned by pushing the first control over rather than by
-       justify-content: what overflows the START edge of a scroll container
-       cannot be scrolled back to, which is how a row hides a control while
-       looking as though it fits. */
-    justify-content: flex-start;
-  }
-
-  .preview-actions > :first-child {
-    margin-left: auto;
-  }
-}
-
-/* One quiet disclosure. Measured at a 1280px window: the row holds the surface
-   switch, the four tools, Coil, this button and Done with room to spare, and
-   everything the shape tools and the repeats need is one click below it —
-   which is the only way this set fits without clipping, and clipping is a
-   charter defect. */
-.draw-tray-button {
-  width: auto;
-  flex: none;
+#tilesWorkspace.is-drawing .preview-actions {
+  flex: 1;
+  flex-wrap: wrap;
   gap: 6px;
-  min-height: 26px;
-  padding: 5px 10px;
+  align-items: center;
+  justify-content: flex-start;
+  overflow: visible;
 }
-
-.draw-tray-caret {
-  font-size: 8px;
-  line-height: 1;
-  transition: transform 140ms ease;
+.draw-tool-switch {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  min-width: 0;
 }
-
-.draw-tray-button[aria-expanded="true"] .draw-tray-caret {
-  transform: rotate(180deg);
+#tilesWorkspace.is-drawing .preview-actions button,
+#drawFooter button,
+.draw-inspector button:not(.inspector-toggle) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 6px 9px;
+  color: var(--ink);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  font: 550 12px/1.32 var(--studio-type, system-ui);
+  letter-spacing: normal;
+  transition: background-color 130ms, border-color 130ms, color 130ms;
 }
-
-.draw-tray {
-  position: absolute;
-  top: 0;
-  right: 0;
-  left: 0;
-  z-index: 2;
+#tilesWorkspace.is-drawing .preview-actions button:is(:hover, :focus-visible):enabled,
+#drawFooter button:is(:hover, :focus-visible),
+.draw-inspector button:not(.inspector-toggle):is(:hover, :focus-visible):enabled {
+  background: var(--paper-deep);
+}
+#tilesWorkspace.is-drawing .preview-actions button[aria-pressed="true"],
+.draw-inspector button:not(.inspector-toggle)[aria-pressed="true"] {
+  background: #f5e6dd;
+  color: var(--clay-dark);
+  border-color: #ddb8a5;
+  font-weight: 650;
+}
+#tilesWorkspace.is-drawing .preview-actions button:disabled,
+.draw-inspector button:disabled {
+  color: var(--muted);
+  opacity: .57;
+  cursor: default;
+}
+#tilesWorkspace.is-drawing :is(button, input, summary, canvas):focus-visible {
+  outline: 2px solid var(--sage);
+  outline-offset: 2px;
+}
+#tilesWorkspace.is-drawing canvas:focus-visible { outline-offset: -3px; }
+#tilesWorkspace.is-drawing .preview-actions :is(.draw-edit-button, .draw-exit-button) {
+  margin-left: auto;
+  border-color: var(--line-strong);
+}
+#tilesWorkspace.is-drawing .preview-actions .draw-edit-button:not([hidden]) + .draw-exit-button { margin-left: 0; }
+.draw-tool-switch svg:not(.draw-fill-swatch),
+.draw-edit-button svg,
+#drawDeleteButton svg,
+#drawUndoRemoval svg,
+.draw-inspector :is(button:not(.inspector-toggle), .draw-size-pair) svg {
+  width: 17px;
+  height: 17px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.65;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.draw-tray-caret { display: inline-block; font-size: 10px; }
+.draw-tray-button[aria-expanded="true"] .draw-tray-caret { transform: rotate(180deg); }
+.draw-arrange-catch { position: absolute; inset: 0; touch-action: none; }
+.is-drawing .preview-footer { padding: 7px 13px; background: var(--paper); }
+#drawFooter {
   display: flex;
   align-items: center;
   gap: 10px;
-  min-height: 40px;
-  padding: 6px 12px;
-  border-bottom: 1px solid var(--line);
-  background: rgb(251 250 246 / 94%);
-  /* Narrow the window and the strip scrolls: a control row that can exceed its
-     container must scroll or condense visibly, never clip. */
-  overflow-x: auto;
+  width: 100%;
+  min-height: 2.84em; /* keep the bed still as a two-line hint changes to Undo */
+  font: 450 12px/1.42 var(--studio-type, system-ui);
+  letter-spacing: normal;
 }
-
-.draw-tray-field {
+#drawGestureHint { margin: 0; text-wrap: pretty; color: var(--ink); }
+#drawFooter div {
+  display: flex;
+  align-items: center;
   flex: none;
-  margin-left: 0;
+  margin-left: auto;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+#drawFooter button { min-height: 28px; min-width: 30px; padding: 3px 7px; }
+#drawFooter div button:not(#drawViewFit) { font-size: 16px; }
+#drawFooter :is(#drawDeleteButton, #drawUndoRemoval) {
+  flex: none;
+  border-color: var(--line-strong);
+  min-height: 30px;
   white-space: nowrap;
 }
-
-.draw-tray-field input {
-  width: 46px;
+#drawFooter #drawDeleteButton:disabled { color: var(--muted); opacity: .62; cursor: default; }
+#drawFooter #drawDeleteButton:enabled { color: var(--danger); }
+#drawFooter #drawUndoRemoval { color: var(--clay-dark); background: var(--clay-soft); }
+#drawFooter #drawDeleteButton:enabled:is(:hover, :focus-visible) {
+  background: #fbeae6;
+  border-color: currentColor;
 }
+#drawViewFit { border-inline: 1px solid var(--line); border-radius: 0; }
 
-/* "Widest" is the value an empty radius stands for, so the field has to be
-   able to show the word. */
-.draw-corner-field input {
-  width: 60px;
+/* Drawing properties occupy the inspection column until the job is sliced. */
+.draw-inspector {
+  padding-bottom: 24px;
+  font-size: 12px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
 }
-
-.draw-tray-field.is-disabled {
-  opacity: 0.48;
+.draw-inspector .inspector-heading > div { min-width: 0; flex: 1; }
+#drawFileName { font-size: 23px; overflow-wrap: anywhere; }
+.draw-inspector .inspector-heading { align-items: center; }
+.draw-inspector .count-badge { flex: none; }
+.draw-inspector .inspector-toggle { flex: none; }
+.draw-inspector > :is(section, .draw-readout),
+.draw-inspector :is(.draw-tray, .draw-arrange-strip) {
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 11px;
 }
-
-.draw-tray-action {
-  width: auto;
-  flex: none;
-  min-height: 26px;
-  padding: 5px 11px;
+.draw-inspector > :is(section, .draw-readout) {
+  padding: 18px 0;
+  border-bottom: 1px solid var(--line);
 }
-
-.draw-tray-action[aria-pressed="true"] {
-  color: var(--paper);
-  background: var(--ink);
+.draw-inspector h3 { margin: 0; font-size: 14px; font-weight: 650; }
+.draw-tool-heading, #drawSelection {
+  display: flex;
+  align-items: center;
+  gap: 7px;
 }
-
-/* Why a control cannot act right now, in words, beside the control — a hover
-   would not do: a disabled button does not get one. */
+.draw-tool-heading { flex-wrap: wrap; justify-content: space-between; }
+#drawSelection { margin-left: auto; color: var(--muted); white-space: nowrap; }
+#drawSelection button {
+  width: 28px;
+  min-height: 28px;
+  padding: 0;
+}
+.draw-inspector p:not(.eyebrow),
 .draw-tray-hint {
+  margin: 0;
+  color: var(--muted);
+  line-height: 1.55;
+  text-wrap: pretty;
+}
+.draw-inspector h3 + p:not(.eyebrow) { margin-top: -6px; }
+#drawSizeUnit { font-size: 12px; font-weight: 500; color: var(--muted); }
+.draw-inspector :is(.draw-size-pair, .draw-offsets, .draw-pair) {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: end;
+  gap: 8px;
+}
+.draw-inspector .draw-size-pair { grid-template-columns: 1fr auto 1fr; }
+#drawTransform {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0 0 14px;
+  min-width: 0;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+}
+#drawTransform .draw-turn-row {
+  display: grid;
+  grid-template-columns: 1.55fr 1fr 1fr;
+  align-items: end;
+  gap: 8px;
+}
+#drawTransform:disabled label { opacity: .6; }
+#drawTransform button { font-size: 11.5px; gap: 5px; padding-inline: 4px; }
+#drawTransform button svg { width: 16px; height: 16px; }
+#drawTransform .draw-pair { align-items: stretch; }
+.draw-size-pair svg { margin-bottom: 8px; color: var(--muted); }
+.draw-inspector .draw-offsets { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.draw-inspector label {
+  display: grid;
+  gap: 5px;
   min-width: 0;
   color: var(--muted);
-  font-size: 9px;
-  line-height: 1.5;
+  font-size: 11.5px;
+  font-weight: 500;
 }
-
-/* The strip takes the top of the stage, so the readout steps down under it
-   rather than being covered by it. */
-.draw-view.has-tray .draw-readout {
-  top: 52px;
+.draw-inspector label.compact-field {
+  grid-template-columns: minmax(0, 1fr) 94px;
+  align-items: center;
+  font-size: 12px;
+  margin: 0;
 }
-
-/* While the photo's handles are out this sheet takes the pointer, so a drag
-   lands on the photo and never draws a line — the pen and the photo must
-   never fight over one press. */
-.draw-arrange-catch {
-  position: absolute;
-  inset: 0;
-  touch-action: none;
+.draw-inspector .draw-pair:has(#drawReferenceButton) {
+  grid-template-columns: 1.26fr 1fr;
+  align-items: stretch;
 }
-
-/* The photo's own strip wears the tray's clothes; only the fade slider needs
-   room of its own. */
-.draw-arrange-fade input {
-  width: 96px;
+.draw-inspector .compact-field:has(input[type="range"]) { grid-template-columns: minmax(0, 1fr); }
+.draw-inspector .compact-field:has(input[type="range"]) > span {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
-
-/* The smooth slider sits among the tray's number fields and needs the same
-   kind of room the fade slider carved out. */
-#drawSmoothField input {
-  width: 96px;
+#drawInspector .slider-value-editor input { font-size: 12px; }
+.draw-inspector input[type="range"] {
+  width: 100%;
+  min-width: 0;
+  grid-column: 1 / -1;
+  grid-row: 2;
 }
-
-/* The Reference button reads pressed while the photo's handles are out — the
-   same one-press lifecycle Mirror and Repeat wear. */
-.draw-tray-button[aria-pressed="true"] {
-  color: var(--paper);
-  background: var(--ink);
+.draw-inspector input[type="number"] {
+  min-width: 0;
+  width: 100%;
+  min-height: 34px;
+  padding: 5px 8px;
+  font-size: 13px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  border: 1px solid var(--line-strong);
+  border-radius: 5px;
+  color: var(--ink);
+  background: var(--canvas);
+  appearance: textfield;
 }
-
-/* Fill (2026-10-01): the button beside Shape & repeat, and the menu it opens
-   inside the bed. The header row has no width to spare, so the button never
-   changes width: it says "Fill" and its swatch shows the pattern — the one the
-   pointer is armed with, or the fill of the area under the pointer — the same
-   swatch the menu shows beside each name. The words are on the bed, in the
-   pill at the pointer. */
-.draw-fill-button {
-  gap: 6px;
+.draw-inspector input[type="number"]::-webkit-inner-spin-button { appearance: none; }
+.draw-inspector button:not(.inspector-toggle) {
+  border-color: var(--line-strong);
+  padding-inline: 6px;
+  width: 100%;
+  min-width: 0;
+  white-space: normal;
+}
+.draw-inspector #drawFitButton:enabled,
+.draw-inspector .draw-fix-button:enabled {
+  color: var(--clay-dark);
+  background: #f8ede5;
+  border-color: #dfc3af;
+}
+.draw-inspector #drawFitButton:enabled:hover,
+.draw-inspector .draw-fix-button:enabled:hover { background: var(--clay-soft); }
+.draw-tray-field.is-disabled { opacity: .6; }
+.draw-inspector .draw-arrange-strip { grid-template-columns: repeat(3, minmax(0,1fr)); gap: 7px; }
+.draw-arrange-strip :is(label, .draw-tray-hint) { grid-column: 1/-1; }
+.draw-readout-rows { display: grid; gap: 6px; }
+.draw-readout-rows > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--muted);
+}
+.draw-readout-rows .v { font-weight: 600; text-align: right; color: var(--ink); }
+.draw-inspector :is(.is-warning, .is-warning .v, p.is-warning) { color: var(--warning); }
+.draw-help summary {
+  cursor: pointer;
+  padding: 15px 0;
+  font-weight: 600;
+  font-size: 12px;
+}
+.draw-help .draw-hint strong { color: var(--ink); font-weight: 600; }
+.draw-help .draw-hint br { display: block; content: ""; margin: 6px 0; }
+.draw-guide {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+#drawDiagram {
+  width: 28%;
+  max-width: 82px;
+  flex: none;
+  fill: none;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+#drawGuideCoil { stroke: var(--clay-soft); stroke-width: 6; }
+#drawGuideLine { stroke: var(--clay); stroke-width: 1.5; }
+#drawGuideGhost { stroke: var(--line-strong); stroke-dasharray: 3 4; stroke-width: 2; }
+#drawGuideArrow { stroke: var(--sage); stroke-width: 1.8; }
+#drawCursor {
+  flex: none;
+  min-width: 105px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: pre;
+  margin-left: auto;
+}
+#drawFooter div { margin-left: 0; }
+.draw-inspector .draw-tray-field .slider-value-editor { justify-self: end; }
+#drawInspector .secondary-button:hover:enabled { color: var(--ink); }
+#drawInspector #drawTrayButton[aria-expanded="true"] { color: var(--clay-dark); border-color: #ddb8a5; }
+#tilesWorkspace.is-starting { grid-template-columns: minmax(280px, 324px) minmax(0, 1fr); }
+.is-starting #drawReport { display: none; }
+#tilesWorkspace .bed-grid { opacity: .52; }
+#tilesWorkspace .empty-state { background: color-mix(in srgb, var(--canvas) 52%, transparent); }
+#tilesWorkspace .empty-state h2 { font-size: 30px; }
+#tilesWorkspace .empty-state p { font-size: 13px; }
+#tilesWorkspace .empty-actions .secondary-button { background: var(--paper); border-color: var(--line-strong); }
+#tilesWorkspace .empty-actions .secondary-button:hover { background: var(--paper-deep); color: var(--ink); }
+#tilesWorkspace :is(.draw-project-row, .draw-new-row) button {
+  font-size: 11.5px;
+  min-height: 32px;
+  border-color: var(--line-strong);
+}
+#tilesWorkspace .drop-zone { margin: 0; }
+#tilesWorkspace .rail-section[data-section="design"] .palette-content { gap: 10px; }
+#tilesWorkspace .rail-section[data-section="design"] .file-summary { margin-top: 2px; }
+.is-drawing [data-section="design"] .section-copy { display: none; }
+.is-drawing #pagePauseField.is-disabled,
+.is-drawing #pagePauseField.is-disabled + #pageOptionsHint { display: none; }
+.is-drawing #dropZone { padding: 8px; min-height: 50px; }
+#tilesWorkspace #sliceFootnote { font-size: 11px; line-height: 1.4; }
+@container (max-width: 740px) {
+  #tilesWorkspace.is-drawing .preview-actions .draw-tool-switch button { flex-direction: column; gap: 2px; padding: 4px 7px; font-size: 11px; }
+  .draw-fill-button .draw-tray-caret { display: none; }
+  .draw-tool-switch .draw-fill-button svg { height: 17px; }
+}
+@container (max-width: 590px) {
+  #drawCursor { display: none; }
+  #drawFooter div { margin-left: auto; }
+}
+@container (max-width: 510px) {
+  #tilesWorkspace.is-drawing .preview-actions button { padding-inline: 5px; font-size: 11px; }
+  .draw-tool-switch { gap: 1px; }
+  #tilesWorkspace.is-drawing .preview-actions .draw-tool-switch button { padding-inline: 4px; }
+  .draw-edit-button svg { display: none; }
+  #drawFooter { font-size: 11.5px; }
 }
 
 /* The swatch is the bed's shading in miniature: rows leaning the way the
@@ -3886,6 +4003,7 @@ input[type="range"] {
   stroke: var(--warning);
 }
 
+.draw-context-menu,
 .draw-fill-menu {
   position: absolute;
   top: 6px;
@@ -3894,40 +4012,62 @@ input[type="range"] {
   display: flex;
   flex-direction: column;
   gap: 1px;
-  width: 210px;
-  padding: 5px;
+  width: min(218px, calc(100% - 16px));
+  padding: 6px;
   border: 1px solid var(--line-strong);
   border-radius: 3px;
   background: var(--canvas);
   box-shadow: var(--shadow);
 }
 
+.draw-context-menu button,
 .draw-fill-menu button {
   display: flex;
   align-items: center;
   gap: 8px;
   width: 100%;
-  padding: 6px 8px;
+  padding: 9px;
   border: 0;
-  border-radius: 2px;
+  border-radius: 4px;
   color: var(--ink);
   background: transparent;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 650;
   text-align: left;
   cursor: pointer;
 }
 
+.draw-context-menu button:is(:hover, :focus-visible),
 .draw-fill-menu button:hover,
 .draw-fill-menu button:focus-visible {
   color: var(--clay-dark);
   background: var(--clay-soft);
 }
 
+.draw-context-menu {
+  width: min(200px, calc(100% - 12px));
+  max-height: calc(100% - 12px);
+  overflow: auto;
+  border-color: var(--line);
+  border-radius: 10px;
+  background: var(--paper);
+  box-shadow: 0 3px 8px rgb(44 37 28 / 8%), 0 10px 28px rgb(44 37 28 / 14%);
+}
+.draw-context-menu button {
+  justify-content: space-between;
+  min-height: 32px;
+  padding: 6px 10px;
+  font: 520 13px/1.4 var(--studio-type, system-ui);
+}
+.draw-context-menu hr { margin: 4px; border: 0; border-top: 1px solid var(--line); }
+.draw-context-menu kbd { color: var(--muted); font: inherit; font-size: 12px; }
+.draw-context-menu button.draw-remove { color: var(--danger); }
+.draw-context-menu button.draw-remove:is(:hover, :focus-visible) { background: #fbeae6; }
+
 .draw-fill-menu-hint {
-  margin: 4px 8px 3px;
+  margin: 5px 8px;
   color: var(--muted);
-  font-size: 9px;
+  font-size: 11px;
   line-height: 1.5;
 }
 
@@ -4041,28 +4181,25 @@ input[type="range"] {
   border-color: var(--clay);
 }
 
-.page-edit-button,
-.page-repeat-button {
-  align-self: end;
-  min-height: 28px;
-  padding: 4px 6px;
+.page-edit-button {
+  min-height: 30px;
+  padding: 5px 3px;
   border: 1px solid var(--line);
-  border-radius: 2px;
-  color: var(--muted);
-  background: transparent;
-  font-size: 8px;
-  font-weight: 700;
+  border-radius: 4px;
+  color: var(--ink);
+  background: var(--canvas);
+  font-size: 10.5px;
+  font-weight: 550;
+  transition: border-color 120ms ease, color 120ms ease;
 }
 
-.page-edit-button:hover,
-.page-repeat-button:hover {
+.page-edit-button:enabled:hover {
   border-color: var(--clay);
   color: var(--clay-dark);
 }
 
-.page-repeat-button {
-  color: var(--clay-dark);
-  background: rgb(234 210 197 / 22%);
+.page-edit-button:enabled:active {
+  background: var(--clay-soft);
 }
 
 .page-recenter-button:disabled {

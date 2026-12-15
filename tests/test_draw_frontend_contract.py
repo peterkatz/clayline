@@ -43,15 +43,11 @@ DRAW_TOOLTIPS = {
         "Coil width (mm). The line you draw is the centre of a coil this wide — "
         "width is flow, not the hole. The same control as the rail's."
     ),
-    "drawDoneButton": (
-        "Finish the drawing and go back to the sliced path. "
-        "Edits are already kept — slice again before export."
-    ),
-    # The one quiet disclosure, and everything the header had no room for.
-    "drawTrayButton": (
-        "Show the rest of the drawing tools: how many sides a shape has, mirroring and "
-        "repeating lines around a centre, and how wide a rounded corner is in millimetres."
-    ),
+    "drawDoneButton": "Finish editing and check how the drawing fits on the bed.",
+    "drawResumeButton": "Return to the last tool and keep editing this drawing on the bed.",
+    "drawExitButton": "Leave this empty drawing and return to the previous bed view.",
+    "drawFinishLine": "Stop adding points to this line and start a new one on the bed.",
+    "drawTrayButton": ("Smooth the lines on the bed, mirror them or repeat them around a centre."),
     "drawSidesField": (
         "How many sides the shape has, three to twelve. More sides means gentler corners, "
         "so the head barely slows as it lays the coil."
@@ -119,8 +115,6 @@ DISABLED_REASONS = (
 )
 
 TOOL_HINTS = (
-    "Drag from one corner of the box to the other; hold shift to keep it square on the bed.",
-    "Drag from the centre out to a corner; the shape lands on the bed the moment you let go.",
     "Drag the line to mirror across the bed — every line here is laid again on its far side.",
     "Click the bed where the centre goes; the copies land as lines you can keep drawing on.",
 )
@@ -138,6 +132,10 @@ SWITCH_TOOLTIPS = {
     ),
     'data-draw-surface="sliced"': (
         "The path from your last slice. Slice again after you change something."
+    ),
+    'data-draw-tool="move"': (
+        "Move, resize, stretch, rotate or flip shapes on the bed (V). "
+        "Shift-click or drag a box to select several."
     ),
     'data-draw-tool="draw"': (
         "Tap to place points, drag on empty bed to draw freely, "
@@ -168,7 +166,6 @@ READOUT_TOOLTIPS = (
     "The bead can't follow a bend this sharp cleanly — soften the curve or fit a smaller nozzle.",
     "The head stops dead and pivots here, and clay piles up. Ease the angle or round the corner.",
     "Clay laid outside the work area never prints. Move the design onto the bed.",
-    "Where the pointer is on the bed, in millimetres from the front-left corner of the work area.",
     # Only while a fill is on the bed: the row that counts them, and what
     # Strokes and Travels add once a fill will lay clay.
     "Closed areas Clayline fills with coil for you. A waiting fill's area has a gap, so it "
@@ -244,8 +241,8 @@ def test_the_first_run_empty_state_offers_both_ways_to_start() -> None:
     empty = _block('id="emptyState"', "</div>\n          <div class=")
     assert '<h2 id="emptyTitle">Your bed is clear</h2>' in empty
     assert (
-        '<p id="emptyMessage">Draw straight onto the bed, or add a drawing you '
-        "already have. Nothing plans until you Slice.</p>" in empty
+        '<p id="emptyMessage">Draw on the bed or bring in an SVG. You can adjust '
+        "the size and placement before printing.</p>" in empty
     )
     assert 'id="emptyActions"' in empty
     assert ">Start a drawing</button>" in empty
@@ -254,8 +251,8 @@ def test_the_first_run_empty_state_offers_both_ways_to_start() -> None:
     # The same copy lives in the shell, which rewrites the empty state whenever
     # the page list empties — two spellings would flicker between them.
     assert (
-        '"Draw straight onto the bed, or add a drawing you already have. '
-        'Nothing plans until you Slice."' in SHELL
+        '"Draw on the bed or bring in an SVG. You can adjust '
+        'the size and placement before printing."' in SHELL
     )
     assert 'title.textContent = "Your bed is clear"' in SHELL
 
@@ -390,7 +387,7 @@ def test_the_surfaces_own_copy_speaks_the_charters_language() -> None:
     header = _block('id="drawSurfaceSwitch"', 'id="nominalChip"')
     # The strip behind the disclosure, and the fix the readout offers on a
     # finding, are as visible as anything in the header.
-    tray = _block('id="drawTray"', 'id="drawReadout"')
+    tray = _block('id="drawInspector"', 'id="drawReadout"')
     header += tray + _block('id="drawFixButton"', "</button>")
     # The Fill button's menu opens over the bed and is read the same way.
     header += _block('id="drawFillMenu"', "</div>")
@@ -413,60 +410,82 @@ def test_the_surfaces_own_copy_speaks_the_charters_language() -> None:
             assert not re.search(rf"\b{term}\b", lowered), f"{text!r} says {term!r}"
 
 
-def test_the_tool_set_is_one_segmented_control_of_four() -> None:
-    # PRD §6's shape tools join the two that were already there, in one switch
-    # rather than a second row: the header is a fixed-height track.
+def test_drawing_tools_have_labels_and_icons_in_one_toolbar() -> None:
     switch = _block('id="drawToolSwitch"', "</nav>")
     tools = re.findall(r'data-draw-tool="([a-z]+)"', switch)
-    assert tools == ["draw", "ring", "box", "polygon"]
-    assert ">Lines<" in switch and ">Rings<" in switch
-    assert ">Box<" in switch and ">Polygon<" in switch
-    # Every tool is named the same way in the shell's own hints, so the strip
-    # cannot end up describing a tool the switch does not offer.
-    for tool in ("box", "polygon", "mirror", "repeat"):
+    assert tools == ["resize", "move", "draw", "ring", "box", "polygon"]
+    for name in ("Place", "Move", "Lines", "Rings", "Box", "Polygon"):
+        assert f"</svg>{name}</button>" in switch
+    assert 'id="drawFillButton"' in switch
+    for tool in (*tools, "mirror", "repeat", "review"):
         assert f"{tool}:" in SHELL, tool
 
 
-def test_the_secondary_controls_live_behind_one_quiet_disclosure() -> None:
-    # Measured in the browser with the rail and the inspector open (2026-10-01):
-    # the surface switch, the four tools, Coil, Reference, this button, Fill and
-    # Done need about 753 px, which a 1440 px window gives them; below that the row
-    # scrolls (app.css).  Nothing else fits on that row, and a control row that
-    # can exceed its container is a charter defect — so the rest opens as a
-    # strip below it.
-    actions = _block('class="preview-actions"', "</div>\n        </div>")
-    header_controls = re.findall(r'id="(draw[A-Za-z]+)"', actions)
-    assert header_controls == [
+def test_tool_properties_and_help_leave_the_bed_unobstructed() -> None:
+    header = _block('class="preview-actions"', 'id="nominalChip"')
+    assert re.findall(r'id="(draw[A-Za-z]+)"', header) == [
         "drawSurfaceSwitch",
         "drawToolSwitch",
+        "drawFillButton",
+        "drawDoneButton",
+        "drawResumeButton",
+        "drawExitButton",
+    ]
+    assert "</svg>Done</button>" in header
+    assert "</svg>Edit drawing</button>" in header
+    assert ">Review" not in header
+    bed = _block('id="drawView"', 'id="scrubDock"')
+    assert "drawReadout" not in bed and "draw-hint" not in bed
+    inspector = _block('id="drawInspector"', "</aside>")
+    for control in (
+        "drawSizeControls",
+        "drawSizeWidth",
+        "drawSizeHeight",
+        "drawSizeUnit",
+        "drawFitButton",
+        "drawCenterButton",
+        "drawOffsetX",
+        "drawOffsetY",
+        "drawTurn",
+        "drawTransform",
+        "drawMoveWidth",
+        "drawMoveHeight",
+        "drawMoveAngle",
+        "drawRotateLeft",
+        "drawRotateRight",
+        "drawFlipX",
+        "drawFlipY",
         "drawCoilField",
         "drawCoil",
         "drawReferenceButton",
         "drawReferenceInput",
         "drawTrayButton",
-        "drawFillButton",
-        "drawDoneButton",
-    ]
-    tray = _block('id="drawTray"', 'id="drawReadout"')
-    assert re.findall(r'id="(draw[A-Za-z]+)"', tray) == [
-        "drawTray",
         "drawSidesField",
         "drawSides",
+        "drawReadout",
+        "drawFinishLine",
+        "drawCornerField",
+        "drawCornerRadius",
+        "drawReview",
+        "drawReviewPlace",
+    ):
+        assert f'id="{control}"' in inspector
+    tray = _block('id="drawTray"', 'id="drawTrayHint"')
+    for control in (
         "drawSmoothField",
         "drawSmooth",
         "drawMirrorButton",
         "drawRepeatButton",
         "drawCopiesField",
         "drawCopies",
-        "drawCornerField",
-        "drawCornerRadius",
-        "drawTrayHint",
-    ]
-    # One disclosure, wired to the strip it opens, and honest about its state.
-    assert 'aria-expanded="false" aria-controls="drawTray"' in HTML
+    ):
+        assert f'id="{control}"' in tray
+    assert 'aria-expanded="false" aria-controls="drawTray"' in inspector
     assert 'button.setAttribute("aria-expanded", String(trayOpen));' in SHELL
-    # Picking Polygon opens it, because the side count is that tool's other half.
-    assert 'if (shapeTool === "polygon") setTray(true);' in SHELL
+    assert '$("#drawSidesField").hidden = active !== "polygon"' in SHELL
+    assert '<details class="draw-help" id="drawShortcuts">' in inspector
+    assert 'id="drawGestureHint" role="status"' in HTML
+    assert 'id="drawCursor"' in _block('id="drawFooter"', "</footer>")
 
 
 def test_a_control_that_cannot_act_is_disabled_and_says_why() -> None:
@@ -496,23 +515,22 @@ def test_a_control_that_cannot_act_is_disabled_and_says_why() -> None:
     # The two that need something on the bed before they can copy it, the one
     # that belongs to a single tool, and the sweep that keeps all of them right
     # after ANY change rather than each handler remembering the others.
-    assert 'ableButton($("#drawMirrorButton"), lines > 0, NOTHING_TO_MIRROR);' in SHELL
-    assert 'ableButton($("#drawRepeatButton"), lines > 0, NOTHING_TO_REPEAT);' in SHELL
+    assert 'ableButton($("#drawMirrorButton"), hasPath, NOTHING_TO_MIRROR);' in SHELL
+    assert 'ableButton($("#drawRepeatButton"), hasPath, NOTHING_TO_REPEAT);' in SHELL
     assert 'ableField($("#drawSidesField"), $("#drawSides"), active === "polygon"' in SHELL
     assert SHELL.count("syncControls()") >= 6
 
 
 def test_the_corner_fix_is_offered_on_the_finding_and_only_while_there_is_one() -> None:
-    # PRD §3.6: the sharp-corner finding carries its fix.  The readout is
-    # see-through to the pointer, so the fix is the one thing in it that takes a
-    # click back.
+    # The sharp-corner finding carries its fix inside the inspector.
     readout = _block('id="drawReadout"', 'class="draw-hint"')
     assert 'id="drawFixButton"' in readout
     assert ">Round this corner</button>" in HTML
-    assert ".draw-fix-button" in CSS and "pointer-events: auto" in CSS
+    assert ".draw-fix-button" in CSS and 'id="drawCornerRadius"' in readout
     # It exists only while a corner exists, and it names how many it will take.
-    assert "fix.hidden = sharpCorners === 0;" in SHELL
-    assert "cornerField.hidden = sharpCorners === 0;" in SHELL
+    assert "const hideCornerFix = reviewing || sharpCorners === 0 || needsScale();" in SHELL
+    assert "fix.hidden = hideCornerFix;" in SHELL
+    assert "cornerField.hidden = hideCornerFix;" in SHELL
     assert (
         "const fixLabel = (count) => (count > 1 ? `Round these ${count} corners` : FIX_ONE);"
         in SHELL
@@ -525,43 +543,29 @@ def test_the_drawing_surface_is_a_layer_over_the_stage_not_a_fifth_state() -> No
     # The one way out (PRD §4a) and the dirty mark it leaves behind.
     assert 'const DIRTY_MESSAGE = "Design changed. Slice again before export.";' in SHELL
     assert "host.markDirty(DIRTY_MESSAGE)" in SHELL
-    assert '$("#drawDoneButton")?.addEventListener("click", () => close());' in SHELL
+    assert '$("#drawExitButton").addEventListener("click", () => close());' in SHELL
+    assert '$("#drawDoneButton").addEventListener("click", () => chooseTool("review"));' in SHELL
     # An invalidated slice, a spinner or an error must not steal the stage out
     # from under a gesture, so showState calls into the surface rather than the
     # surface guessing when it was covered.
     assert "window.claylineDraw?.syncVisibility();" in APP
     assert "drawView.hidden = !open" in SHELL
     assert 'id="drawView"' in HTML
-    assert '<canvas id="drawCanvas"></canvas>' in HTML
+    canvas = _element('id="drawCanvas"')
+    assert 'tabindex="0"' in canvas
+    assert 'aria-describedby="drawGestureHint"' in canvas
     assert 'id="drawReadout" aria-live="polite"' in HTML
 
 
-def test_saving_a_design_offers_the_original_when_there_is_one() -> None:
-    """Half of what the surface is for is editing files the artist already has.
-
-    A design opened through the app's own Open dialog can go back over its own
-    file; anything else — a drawing made here, a file dropped onto the page, or
-    the studio in a plain browser — saves a copy. The shell is the only side
-    that knows a path, so the page asks by the name it was given at import.
-    Both branches were driven in the browser: the shell branch posts
-    ``{name, svg}`` and does not download, a ``no-source`` answer falls back to
-    the copy, a failure is reported rather than swallowed, and a success names
-    the file it landed on.
-    """
-
-    assert "Save over original" in SHELL
-    assert "Save SVG…" in SHELL
-    assert "Write this design back over the file you opened, replacing it." in SHELL
-    assert "Save this design as an SVG file you can open anywhere." in SHELL
-    # It asks by name. A path from the page would be a path the shell never chose.
-    assert "postMessage({ name: file.name, svg: file.svg })" in SHELL
-    assert "claylineSaveSVG" in SHELL
-    # "no original" is not an error the artist should be told off about.
-    assert 'payload.reason === "no-source"' in SHELL
-    # The row carries the control, because the drawing header is already a full
-    # track at 1280 px and overflow is a charter defect.
+def test_saving_any_svg_only_offers_a_copy() -> None:
+    """A name from the page must never identify an original to write back to."""
+    assert 'save.textContent = "Save SVG As…"' in APP
+    assert "Save a copy of this design as an SVG file." in SHELL
     assert "window.claylineDraw?.saveSVG(index)" in APP
-    assert "svgSaveResult" in APP
+    assert "new Blob([visibleSVG(file)]" in SHELL
+    assert "link.download = svgCopyName(file)" in SHELL
+    for obsolete in ("Save over original", "claylineSaveSVG", "svgSaveResult", "saveMustAsk"):
+        assert obsolete not in SHELL + APP
 
 
 # --- project files ----------------------------------------------------------
@@ -766,11 +770,7 @@ def test_the_photo_store_can_hand_a_photo_out_and_take_it_back() -> None:
     assert 'if (!blob || !/^image\\/(png|jpeg|webp)$/.test(blob.type || "")) continue;' in APP
 
 
-def test_fill_is_a_button_beside_shape_and_repeat_and_not_a_fifth_tool() -> None:
-    # Pete: "we probably also need something in the ui since F won't be
-    # intuitive".  The button sits beside Shape & repeat, opens a menu of the
-    # three choices, and arms the pointer; the four tools are untouched (the
-    # tool-set test above pins them).
+def test_fill_has_a_visible_menu_and_an_optional_shortcut() -> None:
     button = _element('id="drawFillButton"')
     assert 'aria-haspopup="menu"' in button
     assert 'aria-controls="drawFillMenu"' in button
@@ -790,11 +790,10 @@ def test_fill_is_a_button_beside_shape_and_repeat_and_not_a_fifth_tool() -> None
     copy = (button + menu + _block('class="draw-hint"', "</p>")).lower()
     for term in ("circle", "circles", "spiral", "raster", "polygon fill", "seed"):
         assert not re.search(rf"\b{term}\b", copy), term
-    # The bed hint keeps every line it had and gains one for F and the button.
     hint = _block('class="draw-hint"', "</p>")
-    assert "<strong>F</strong> fills the closed area under the pointer" in hint
-    assert "<strong>Fill</strong>" in hint
-    assert hint.count("<br>") == 6
+    assert "<strong>F</strong> cycles the fill under the pointer" in hint
+    assert "click inside a closed area" in menu
+    assert 'event.key === "ArrowDown"' in SHELL
     # The shell drives the machine through its published surface.
     machine = (STATIC / "draw-input.js").read_text(encoding="utf-8")
     for call in ("armFill(", "fillArmed:"):

@@ -120,8 +120,8 @@ def test_the_strings_that_stopped_assuming_an_svg_arrives_from_outside() -> None
     assert "Add or draw a design to begin." in markup
     assert "Add or draw a design to begin." in app
     assert (
-        "Draw straight onto the bed, or add a drawing you already have. "
-        "Nothing plans until you Slice." in markup
+        "Draw on the bed or bring in an SVG. You can adjust "
+        "the size and placement before printing." in markup
     )
     assert "Shapes become lines you can check before slicing." in markup
     assert "Fill-only shapes are reported, never guessed" not in markup
@@ -297,11 +297,11 @@ def test_smoothing_a_shape_stops_it_calling_itself_a_shape() -> None:
 def test_the_preview_tabs_step_aside_while_the_bed_is_being_drawn_on() -> None:
     # While the surface is over the stage, 2D plan and 3D toolpath change
     # nothing at all — it hides both panels whatever showState was asked for.
-    # A control that cannot act must not hold the width the drawing tools need,
-    # and it has to come back on Done.
-    header = _shell_function("syncHeader", "function syncControls")
-    assert 'const tabs = document.querySelector(".preview-toolbar .tabs");' in header
-    assert "if (tabs) tabs.hidden = open;" in header
+    # Only an actual slice has a 2D plan and a 3D path to show.
+    visibility = _shell_function("syncVisibility", "function syncHeader")
+    tabs = 'document.querySelector(".preview-toolbar .tabs")'
+    assert f"{tabs}.hidden = open || !sliced;" in visibility
+    assert "const sliced = Boolean(host.hasSlice?.());" in visibility
     # It is in the ONE function that runs on the way in and on the way out, so
     # the tabs cannot be left hidden behind a closed surface.
     source = SHELL.read_text(encoding="utf-8")
@@ -377,8 +377,9 @@ def test_the_panel_is_shown_before_the_camera_is_fitted() -> None:
     """
 
     source = SHELL.read_text(encoding="utf-8")
-    show = source.index("syncVisibility();")
-    fit = source.index("view.camera.fit();")
+    opening = source[source.index("function openFile(") : source.index("function openNew(")]
+    show = opening.index("syncVisibility();")
+    fit = opening.index("view.camera.fit();")
     assert show < fit, "openFile must show the panel before fitting the camera"
 
 

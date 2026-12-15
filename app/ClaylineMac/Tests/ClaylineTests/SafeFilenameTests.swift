@@ -2,6 +2,16 @@ import XCTest
 @testable import Clayline
 
 final class SafeFilenameTests: XCTestCase {
+    func testLongDrawingNamesKeepTheCopySuffixInTheSavePanel() {
+        let base = String(repeating: "b", count: 80)
+        for tag in ["-copy", "-copy-2", "-lines"] {
+            let name = SafeFilename.download(base + tag + ".svg")
+            XCTAssertNotEqual(name, base + ".svg")
+            XCTAssertTrue(name.hasSuffix(tag + ".svg"))
+            XCTAssertEqual(name.count, 84)
+        }
+    }
+
     func testDownloadFilenameRemovesPathsControlsAndUnsafeCharacters() {
         XCTAssertEqual(
             SafeFilename.download("../../<evil>\r\n export.gcode"),

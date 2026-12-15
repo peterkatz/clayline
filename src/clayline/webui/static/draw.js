@@ -13,28 +13,10 @@
 // machine.  A page's own document sits on that bed at `placement`, the
 // millimetre offset that mirrors where the slicer will actually put it.
 //
-// Nothing here touches the server.  Slice stays the only round-trip and it
-// stays explicit (PRD §7) — while the surface is open even the live bed-fit
-// check is held, because no drawing gesture may ever wait on the network.
-//
-// The controls it owns, and where each one had to go.  The header row is a
-// fixed-height track, and a control row that can exceed its container is a
-// charter defect — measured at a 1280 px window, the four tools, the coil and
-// Done are all that fit beside the Draw/Sliced switch, so the rest lives behind
-// ONE quiet disclosure ("Shape & repeat") that opens a strip over the top of
-// the bed:
-//
-//   header   Draw / Sliced · Lines · Rings · Box · Polygon · Coil (mm) ·
-//            Reference · Shape & repeat · Fill · Done
-//   strip    Sides (3-12) · Mirror · Repeat · Copies (2-24) · Corner (mm),
-//            plus the sentence saying what the tool in hand is waiting for
-//   arrange  Fade · Replace · Remove · Done, the Reference button's own strip,
-//            shown while the photo's handles are out and the pen is held
-//   readout  the fix a sharp-corner finding offers, on the finding itself
-//   fill     Concentric · Straight rows · Clear, the Fill button's own menu:
-//            picking one arms the pointer for one click inside an area.  It is
-//            the visible way to F, the shortcut, and not a fifth tool — what
-//            the four tools lay is unchanged by it.
+// Drawing gestures stay local. Place and Done ask the host to measure the
+// latest revision, and only the existing Slice job action builds a print.
+// Keep the tools above the bed, the current gesture below it and the active
+// pass's controls and live checks together in the inspector.
 //
 // Mirror and Repeat are ACTIONS: the gesture machine wears them as tools while
 // the pointer carries one, and this file hands the pointer back the moment the
@@ -58,7 +40,7 @@
   const EDIT_LINES_TIP = "Editing keeps your changes. Undo returns the lines Clayline made.";
   const SAVE_LINES_TIP = "Saves the lines Clayline made as a new file. Your original file is not changed.";
   const FIRST_RUN_MESSAGE =
-    "Draw straight onto the bed, or add a drawing you already have. Nothing plans until you Slice.";
+    "Draw on the bed or bring in an SVG. You can adjust the size and placement before printing.";
   const DIRTY_MESSAGE = "Design changed. Slice again before export.";
 
   // What a control that cannot act right now says INSTEAD of going quietly
@@ -74,8 +56,6 @@
   const NOTHING_DRAWN_YET =
     "Mirror and Repeat copy lines that are already on the bed — draw one first.";
   const TOOL_HINTS = Object.freeze({
-    box: "Drag from one corner of the box to the other; hold shift to keep it square on the bed.",
-    polygon: "Drag from the centre out to a corner; the shape lands on the bed the moment you let go.",
     mirror: "Drag the line to mirror across the bed — every line here is laid again on its far side.",
     repeat: "Click the bed where the centre goes; the copies land as lines you can keep drawing on.",
   });
@@ -108,7 +88,7 @@
   const ORIGIN_ATTR = "data-clayline-origin";
   const ORIGIN_RE = new RegExp(`${ORIGIN_ATTR}="([a-z]+)"`);
 
-  const ORIGIN = Object.freeze({ x: 0, y: 0 });
+  const ORIGIN = Object.freeze({ x: 0, y: 0, scale: 1 });
   // Handed to the gesture machine between sessions: it reads the document on
   // every pointer event, and "no page open" is a document with nothing in it
   // rather than a null it would have to guard on every path.
@@ -121,8 +101,8 @@
   let session = null;              // {index, doc, anchor, svg, created, fillBase}
   let pagesTimer = 0;
   let readoutFrame = 0;
-  let cursor = null;               // last pointer position in bed mm, for the readout
   let trayOpen = false;            // the one disclosure the secondary tools live behind
+  let reviewing = false;           // same camera, pan and zoom, no editable grips
   let shapeTool = "draw";          // what an action goes back to once it has landed
   let sharpCorners = 0;            // findings the fix is currently on offer for
   let referenceNote = "";          // why the last photo did not land, for the readout
@@ -132,6 +112,7 @@
   let arrangeCatch = null;         // the sheet that takes the pointer while arranging
   let fadeGesture = false;         // a slider drag being one undo step
   let fillMenuOpen = false;        // the Fill button's menu is showing
+  let contextMenu = null;          // captures the exact line hit, never the later hover
   let fillShown = { armed: null, pattern: null };   // what the Fill button says
   let fillTally = null;            // the readout's fill counts, keyed on the file
 
@@ -220,7 +201,7 @@
   // types a number of their own.
   function cornerRadius() {
     const field = $("#drawCornerRadius");
-    const value = field ? Number(field.value) : NaN;
+    const value = field ? railMm("#drawCornerRadius") : NaN;
     return Number.isFinite(value) && value > 0 ? value : null;
   }
 
@@ -248,40 +229,48 @@
   // drawn — verified against the real layout at six positions across the bed,
   // 0.000000 mm error.
   //
-  // `anchor` is the centre layout will place at (W/2 + nudge): with no rotation
-  // that is the drawing's own bounding-box centre, because transform_plan
-  // scales about that same centre and leaves it where it was
-  // (plan.py:2061-2068).
-  function placedAnchor(doc, file, feel) {
-    const bounds = core.documentBounds(doc, feel.tol);
-    if (!bounds) return null;
-    const deg = number(file.rotation) % 360;
-    if (deg === 0) return { x: bounds.center.x, y: bounds.center.y };
-    // A rotated page's axis-aligned box is not the rotated box of the original,
-    // so its centre has to be measured on the rotated geometry rather than
-    // assumed.  Scale matters here for the same reason.
-    const rad = (deg * Math.PI) / 180;
+  // Like stack._layout_stack_job, align matching physical pages by their SVG
+  // frame. With different pages or a single pass use the rotated artwork.
+  // Rotation is about the origin here. Subtracting the rotated anchor cancels
+  // the choice of pivot, leaving the same translation as the print planner.
+  function sharedFrames(feel) {
+    if (!host.sharedFrame?.()) return false;
+    let first;
+    return host.files().every((file, index) => {
+      const doc = docFor(index, file, feel);
+      if (!(doc.width > 0 && doc.height > 0)) return false;
+      const scale = totalScale(file);
+      const angle = number(file.rotation) * Math.PI / 180;
+      const c = Math.abs(Math.cos(angle)) * scale;
+      const s = Math.abs(Math.sin(angle)) * scale;
+      const w = doc.width * c + doc.height * s;
+      const h = doc.height * c + doc.width * s;
+      if (!first) first = { w, h };
+      return Math.abs(first.w - w) <= 1e-9 && Math.abs(first.h - h) <= 1e-9;
+    });
+  }
+
+  function placedAnchor(doc, file, feel, shared = sharedFrames(feel)) {
+    const rad = (number(file.rotation) % 360) * Math.PI / 180;
     const cos = Math.cos(rad);
     const sin = Math.sin(rad);
-    const scale = totalScale(file, doc, feel, bounds);
-    let minX = Infinity;
-    let minY = Infinity;
-    let maxX = -Infinity;
-    let maxY = -Infinity;
+    if (shared) {
+      return { x: (doc.width * cos - doc.height * sin) / 2,
+        y: (doc.width * sin + doc.height * cos) / 2 };
+    }
+    if (!rad) return core.documentBounds(doc, feel.tol)?.center || null;
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
     for (const stroke of doc.strokes) {
       for (const p of core.flattenStroke(stroke, feel.tol).pts) {
-        const dx = (p.x - bounds.center.x) * scale;
-        const dy = (p.y - bounds.center.y) * scale;
-        const x = bounds.center.x + dx * cos - dy * sin;
-        const y = bounds.center.y + dx * sin + dy * cos;
-        if (x < minX) minX = x;
-        if (y < minY) minY = y;
-        if (x > maxX) maxX = x;
-        if (y > maxY) maxY = y;
+        const x = p.x * cos - p.y * sin;
+        const y = p.x * sin + p.y * cos;
+        minX = Math.min(minX, x);
+        minY = Math.min(minY, y);
+        maxX = Math.max(maxX, x);
+        maxY = Math.max(maxY, y);
       }
     }
-    if (!Number.isFinite(minX)) return { x: bounds.center.x, y: bounds.center.y };
-    return { x: (minX + maxX) / 2, y: (minY + maxY) / 2 };
+    return Number.isFinite(minX) ? { x: (minX + maxX) / 2, y: (minY + maxY) / 2 } : null;
   }
 
   // Schema-2 sizing has one authority: absolute requested Size divided by the
@@ -289,7 +278,11 @@
   // substitutes its own XML/document bounds for that divisor.
   function totalScale(file) {
     const size = Number(file.sizeMm);
-    const source = Number(file.sourceLongestMm);
+    // Editing invalidates the measurement until Place or Done. Keep the previous
+    // measured scale under the pointer until the new measurement arrives.
+    const source = Number(file.sourceLongestMm) ||
+      (session && file === host.files()[session.index] && file.svg === session.svg
+        ? session.sourceLongestMm : null);
     return Number.isFinite(size) && size > 0 && Number.isFinite(source) && source > 0
       ? size / source
       : 1;
@@ -300,10 +293,176 @@
   // Nudge X/Y, which moves the page under them — correct, and visible.
   function placementOf(file, anchor, box) {
     if (!anchor) return ORIGIN;
+    const scale = totalScale(file);
+    // Both the renderer and the pointer use bed = (point + offset) * scale.
     return {
-      x: box.width / 2 + number(file.nudgeX) - anchor.x,
-      y: box.height / 2 + number(file.nudgeY) - anchor.y,
+      x: (box.width / 2 + number(file.nudgeX)) / scale - anchor.x,
+      y: (box.height / 2 + number(file.nudgeY)) / scale - anchor.y,
+      scale,
+      anchor,
+      turn: file.rotation ? { degrees: file.rotation, cx: 0, cy: 0 } : null,
     };
+  }
+
+  /* ---------- the whole drawing, in print units ------------------------- */
+
+  function resizing() {
+    return !reviewing && input?.activeTool() === "resize";
+  }
+
+  // A project or a restored undo step may have a requested size but no
+  // measurement yet. Editing at 1:1 in that interval would permanently
+  // change the size of every surviving line. Place can already wait for
+  // the engine, so keep the requested tool ready until the size is known.
+  function needsScale() {
+    return Boolean(session?.file.sizePinned && session.file.sizeMm > 0
+      && !(session.file.sourceLongestMm > 0 || session.sourceLongestMm > 0)
+      && lineCount(session.doc) > 0 && host.measurePass);
+  }
+
+  function resizeFrame() {
+    const file = session && host.files()[session.index];
+    if (reviewing || file?.measurementStatus !== "ready") return null;
+    if (!session.frame) session.frame = core.boundsFrame(core.documentBounds(session.doc, settings().tol));
+    return session.frame;
+  }
+
+  function sizeHint(text, warn = false) {
+    const hint = $("#drawSizeHint");
+    if (hint.textContent !== text) hint.textContent = text;
+    hint.classList.toggle("is-warning", warn);
+  }
+
+  function showDimensions(file) {
+    const ready = file?.measurementStatus === "ready";
+    const units = window.claylineUnits;
+    const unit = units.label();
+    $("#drawSizeUnit").textContent = `(${unit})`;
+    for (const [field, source] of [
+      [$("#drawSizeWidth"), file?.sourceWmm], [$("#drawSizeHeight"), file?.sourceHmm],
+    ]) {
+      field.disabled = !ready || !(source > 0);
+      if (field !== document.activeElement) {
+        field.value = ready ? String(round3(units.fromMm(source * totalScale(file)))) : "";
+      }
+    }
+    for (const [id, value] of [["#drawOffsetX", file?.nudgeX], ["#drawOffsetY", file?.nudgeY],
+      ["#drawTurn", file?.rotation]]) {
+      const field = $(id);
+      field.disabled = !ready;
+      if (field !== document.activeElement) {
+        field.value = String(round3(id === "#drawTurn" ? number(value) : units.fromMm(number(value))));
+      }
+    }
+    $("#drawCenterButton").disabled = !ready || (!file.nudgeX && !file.nudgeY);
+    $("#drawFitButton").disabled = !ready || !host.fitSize(file);
+    if (!ready) {
+      sizeHint(file?.measurementError || "Measuring the drawing…", Boolean(file?.measurementError));
+      return;
+    }
+    const box = bedSize();
+    const at = placementOf(file, session.anchor, box);
+    const off = overhang(session.doc, at, box, settings().tol);
+    sizeHint(off > 0 ? `Up to ${units.fmt(off)} beyond the bed. Move or resize the drawing.`
+      : "Width and height stay in proportion. Offsets start at the bed centre.", off > 0);
+  }
+
+  // Only the preview changes during a drag. On release the host writes the
+  // same absolute size and offsets as the Passes fields, in one history step.
+  function placePass(change, commit = false) {
+    const file = session && host.files()[session.index];
+    if (!file || file.measurementStatus !== "ready") return;
+    const next = { ...file };
+    if (change?.factor != null) {
+      const scale = Math.min(100, Math.max(0.01, totalScale(file) * change.factor));
+      next.sizeMm = scale * file.sourceLongestMm;
+    } else if (change) {
+      next.nudgeX = round3(number(file.nudgeX) + change.dx);
+      next.nudgeY = round3(number(file.nudgeY) + change.dy);
+    }
+    if (commit) {
+      const refusal = host.placePass(file, next);
+      if (!refusal) return;
+      placePass(null);
+      sizeHint(refusal, true);
+      return;
+    }
+    const placement = placementOf(next, session.anchor, bedSize());
+    view.setScene({ placement, nozzle: settings().nozzle / placement.scale });
+    showDimensions(next);
+  }
+
+  function showSettings() {
+    const panel = $("#drawInspector");
+    if ($("#tilesWorkspace").classList.contains("inspector-collapsed")) {
+      panel.querySelector("[data-inspector-toggle]")?.click();
+    }
+    panel.scrollTop = 0;
+  }
+
+  function frameDrawing(file) {
+    view.camera.fit();
+    // Leave all four grips in reach, including for oversized or turned art.
+    const frame = core.boundsFrame(core.documentBounds(session.doc, settings().tol));
+    if (!frame) return;
+    const box = bedSize();
+    const at = placementOf(file, session.anchor, box);
+    let k = 1;
+    for (const corner of frame.corners) {
+      const p = canvasModule.pagePoint(at, corner);
+      k = Math.min(k, box.width / Math.abs(2 * p.x - box.width),
+        box.height / Math.abs(2 * p.y - box.height));
+    }
+    if (k < 1) view.camera.fit(k);
+  }
+
+  function chooseTool(tool) {
+    if (!input || !session) return;
+    closeContextMenu();
+    if (needsScale() && tool !== "resize") {
+      session.afterMeasure = tool;
+      if (resizing()) return;
+      tool = "resize";
+    } else {
+      session.afterMeasure = null;
+    }
+    setArrange(false);
+    setFillMenu(false);
+    $("#drawTransformError").hidden = true;
+    reviewing = tool === "review";
+    // Done parks the pointer in Place with no frame. Remember the last tool
+    // so Edit drawing goes straight back to the user's work.
+    if (!reviewing) shapeTool = tool;
+    input.setTool(reviewing ? "resize" : shapeTool, { keepSelection: reviewing });
+    input.refreshPass();
+    const check = reviewing || shapeTool === "resize";
+    if (check || tool === "polygon" || tool === "move") showSettings();
+    if (check) {
+      setTray(false);
+      const file = host.files()[session.index];
+      host.holdLayoutCheck(false);
+      if (file.measurementStatus !== "ready") session.measuring = host.measurePass(file);
+      if (!reviewing && !needsScale()) frameDrawing(file);
+    } else {
+      host.holdLayoutCheck(true);
+    }
+    syncHeader();
+    syncReadout();
+    $("#drawCanvas").focus?.({ preventScroll: true });
+  }
+
+  async function fitDrawing() {
+    if (!session) return;
+    const file = host.files()[session.index];
+    if (!resizing()) chooseTool("resize");
+    const svg = file.svg;
+    if (file.measurementStatus !== "ready") await session.measuring;
+    if (!session || host.files()[session.index] !== file || file.svg !== svg || !resizing()) return;
+    const sizeMm = host.fitSize(file);
+    if (!sizeMm) return sizeHint(file.measurementError || "This drawing cannot fit with a margin.", true);
+    const refusal = host.placePass(file, { sizeMm, nudgeX: 0, nudgeY: 0 });
+    if (refusal) sizeHint(refusal, true);
+    else view.camera.fit();
   }
 
   /* ---------- the reference: a photo to trace over ------------------------ */
@@ -372,10 +531,12 @@
     if (!session) return;
     const store = window.ClaylineReferenceStore;
     if (!store) return;
-    const index = session.index;
+    const target = session;
     referenceNote = "";
     store.importImage(imageFile).then((imported) => {
-      if (!session || session.index !== index || !host.files()[index]) return;
+      if (session !== target || host.files()[session.index] !== target.file) return;
+      if (input.activeTool() === "resize") chooseTool("draw");
+      showSettings();
       const box = bedSize();
       if (!(box.width > 0 && box.height > 0)) return;
       setActiveReference({
@@ -392,6 +553,7 @@
       // Reference again any time to bring them back.
       if (!input || !input.isChaining()) setArrange(true);
     }).catch(() => {
+      if (session !== target) return;
       referenceNote = REFERENCE_UNREADABLE;
       scheduleReadout();
     });
@@ -570,8 +732,7 @@
     const drag = arrangeDrag;
     if (!drag) {
       const p = arrangePoint(event);
-      cursor = p;
-      scheduleReadout();
+      showCursor(p);
       const hit = arrangeHit(p);
       arrangeCatch.style.cursor = hit ? ARRANGE_CURSORS[hit.kind] : "default";
       return;
@@ -586,7 +747,7 @@
     const ref = activeReference();
     if (!ref) return;
     const p = arrangePoint(event);
-    cursor = p;
+    showCursor(p);
     if (drag.kind === "move") {
       ref.x = round3(p.x - drag.grabX);
       ref.y = round3(p.y - drag.grabY);
@@ -651,21 +812,22 @@
   // sweep below recomputes everything the mode touches from current state.
   function setArrange(open) {
     const want = Boolean(open) && Boolean(session) && Boolean(activeReference());
+    // A dropped photo needs its own handles and controls.
+    if (want && (resizing() || reviewing || input?.activeTool() === "move")) chooseTool("draw");
     if (want === arranging) {
       syncArrange();
       return;
     }
     if (!want) cancelArrangeDrag();
     arranging = want;
-    // One strip at a time over the bed: the photo's strip and the shape tray
-    // share the same track.  The photo has the pointer while it is arranged,
-    // so a pointer armed to fill is put down rather than left waiting.
+    // The photo owns the pointer while it is being arranged.
     if (arranging) {
       setTray(false);
       setFillMenu(false);
       input?.armFill(null);
     }
     syncArrange();
+    syncControls();
     syncReference();
   }
 
@@ -686,8 +848,6 @@
     // The Reference button reads pressed while the handles are out — the same
     // aria-pressed lifecycle Mirror and Repeat wear.
     $("#drawReferenceButton")?.setAttribute("aria-pressed", String(arranging));
-    const panel = $("#drawView");
-    if (panel) panel.classList.toggle("has-tray", trayOpen || arranging);
     const fade = $("#drawArrangeFade");
     const ref = activeReference();
     if (fade && ref && !fadeGesture) {
@@ -706,6 +866,12 @@
     return doc;
   }
 
+  function editable(doc, file) {
+    // An empty page made here is still a valid place to draw. For a foreign
+    // file, no readable paths means we cannot safely rewrite the source.
+    return !doc.hasUnexpandedUse && (doc.strokes.length > 0 || Boolean(originOf(file.svg)));
+  }
+
   function originOf(svg) {
     const match = ORIGIN_RE.exec(String(svg || ""));
     return match ? match[1] : "";
@@ -715,8 +881,8 @@
     return svg.replace("<svg ", `<svg ${ORIGIN_ATTR}="${origin}" `);
   }
 
-  // toSVG writes no such mark, so each commit puts it back. It is what keeps a
-  // save from ever writing over the file these lines came from.
+  // Keep the converted mark across edits so reopen, Undo and the suggested
+  // filename still recognise lines made by Clayline.
   function isConverted(svg) {
     return Boolean(window.ClaylineShapeLines?.isConverted(svg));
   }
@@ -756,13 +922,38 @@
           host.beginGesture();
           scheduleReadout();
         },
-        onCommit(label) { commit(label); },
+        onCommit(_label, { draft = false, motion = null, deletion = null } = {}) {
+          // One point makes no printable line. Starting it or discarding it
+          // must not replace an untouched import or change its placement.
+          if (draft) host.endGesture();
+          else commit(motion, deletion);
+        },
         // A cancelled drag put the drawing back as it was: it ends its
         // gesture, recording nothing new, so the next change is a step again.
         onCancel() { host.endGesture(); },
+        passFrame: resizeFrame,
+        placePass,
+        enterMove() {
+          if (!session || reviewing || arranging || !lineCount(session.doc)) return false;
+          chooseTool("move");
+          return input.activeTool() === "move";
+        },
+        shapeVersion: () => session && host.shapeVersion?.(session.file),
+        onTransformChange() {
+          if (!session || !input) return;
+          syncDelete();
+          if (input.activeTool() === "draw") syncToolGuide("draw");
+          if (input.activeTool() !== "move") return;
+          $("#drawTransformError").hidden = true;
+          syncTransform();
+          syncToolGuide("move");
+        },
+        exitResize() { if (!reviewing) chooseTool("draw"); },
+        exitAction: () => { input.setTool(shapeTool); syncControls(); },
         // What the Fill button shows: the pattern the pointer is armed
         // with, or else the fill of the area under it.
         onFillState(state) { syncFillButton(state); },
+        onChainChange() { syncControls(); },
       },
       settings() {
         const feel = settings();
@@ -798,13 +989,19 @@
     const rect = event.currentTarget.getBoundingClientRect();
     // clientX/clientY minus the element rect, never offsetX/offsetY — the only
     // mapping that survives page zoom and devicePixelRatio != 1 (PRD §7).
-    cursor = view.camera.toMM(event.clientX - rect.left, event.clientY - rect.top);
-    scheduleReadout();
+    showCursor(view.camera.toMM(event.clientX - rect.left, event.clientY - rect.top));
   }
 
   function onCanvasPointerLeave() {
-    cursor = null;
-    scheduleReadout();
+    showCursor(null);
+  }
+
+  // A hover shouldn't recompute continuity or announce checks to screen readers.
+  function showCursor(p) {
+    const units = window.claylineUnits;
+    const text = p ? `X ${units.fmtBare(p.x, 0)}   Y ${units.fmt(p.y, 0)}` : "";
+    const el = $("#drawCursor");
+    if (el.textContent !== text) el.textContent = text;
   }
 
   function syncScene() {
@@ -813,18 +1010,20 @@
     const box = bedSize();
     const files = host.files();
     const ghosts = [];
+    const shared = sharedFrames(feel);
     files.forEach((file, index) => {
       if (session && index === session.index) return;
       const doc = docFor(index, file, feel);
-      ghosts.push({ doc, placement: placementOf(file, placedAnchor(doc, file, feel), box) });
+      ghosts.push({ doc, placement: placementOf(file, placedAnchor(doc, file, feel, shared), box) });
     });
     const active = session ? host.files()[session.index] : null;
+    const placement = session && active ? placementOf(active, session.anchor, box) : ORIGIN;
     view.setScene({
       doc: session ? session.doc : null,
       ghosts,
-      placement: session && active ? placementOf(active, session.anchor, box) : ORIGIN,
+      placement,
       bead: feel.bead,
-      nozzle: feel.nozzle,
+      nozzle: feel.nozzle / placement.scale,
       bedWidth: box.width,
       bedHeight: box.height,
       reference: referenceScene(active),
@@ -844,20 +1043,18 @@
     });
   }
 
-  // core.outOfBed measures a document against a bed of its own size; the active
-  // page sits at `placement` on the real bed, so the count is taken here on the
-  // placed points rather than by lying to the core about where the page is.
-  function offBedCount(doc, placement, box, tol) {
+  // Maximum physical overhang of the path, independent of how densely
+  // the curves were sampled. The inspector labels this as a drawing check.
+  function overhang(doc, placement, box, tol) {
     if (!(box.width > 0 && box.height > 0)) return 0;
-    let count = 0;
+    let beyond = 0;
     for (const stroke of doc.strokes) {
       for (const p of core.flattenStroke(stroke, tol).pts) {
-        const x = p.x + placement.x;
-        const y = p.y + placement.y;
-        if (x < 0 || y < 0 || x > box.width || y > box.height) count += 1;
+        const { x, y } = canvasModule.pagePoint(placement, p);
+        beyond = Math.max(beyond, -x, -y, x - box.width, y - box.height);
       }
     }
-    return count;
+    return beyond > 1e-6 ? beyond : 0;
   }
 
   // How many fills the drawing holds, how many wait for their area to close,
@@ -897,11 +1094,17 @@
     return row;
   }
 
+  function lineCount(doc) {
+    // The first click of an open chain is a point. It has no printable path yet.
+    return doc.strokes.reduce((n, stroke) => n + (stroke.pts.length > 1 ? 1 : 0), 0);
+  }
+
   function syncReadout() {
     const panel = $("#drawReadoutRows");
     if (!panel) return;
     if (!session) {
       panel.replaceChildren();
+      delete panel.dataset.key;
       sharpCorners = 0;
       syncControls();
       return;
@@ -910,13 +1113,13 @@
     const box = bedSize();
     const file = host.files()[session.index];
     const doc = session.doc;
+    const lines = lineCount(doc);
     const placement = placementOf(file || {}, session.anchor, box);
-    // The readout must predict the planner exactly: the same two merge rules
-    // and no others (PRD §3.3), read off the same rail numbers the slice will
-    // use.  A count that flattered the drawing would be the exact class of lie
-    // this surface exists to remove.
-    const chain = core.continuity(doc, {
-      bead: feel.bead,
+    // While editing, estimate locally. The size check already plans every
+    // source, including joins and splits the canvas cannot predict.
+    const measured = host.pathCounts?.(file);
+    const chain = measured || core.continuity(doc, {
+      bead: feel.bead / placement.scale,
       overlap: feel.overlap,
       weldTol: feel.weldTol,
       tol: feel.tol,
@@ -925,11 +1128,13 @@
     let tight = 0;
     let corners = 0;
     for (const stroke of doc.strokes) {
-      const found = core.findings(stroke, { nozzle: feel.nozzle });
+      const found = core.findings(stroke, { nozzle: feel.nozzle / placement.scale });
       tight += found.tight.length;
       corners += found.corners.length;
     }
-    const off = offBedCount(doc, placement, box, feel.tol);
+    const off = overhang(doc, placement, box, feel.tol);
+    const fit = $("#drawFitWarning");
+    if (fit) fit.hidden = !off || arranging || resizing();
     // A fill that will lay clay adds strokes and travels only the slice works
     // out, so those two rows say "+ fills" rather than claim a number they
     // cannot predict.  With no fill on the bed every row is what it was.
@@ -942,7 +1147,7 @@
         "Continuous strokes this design prints as — 1 means it draws without stopping." + counted),
       readoutRow("Travels", plus ? `${chain.travels}${plus}` : chain.travels,
         "Non-printing hops between strokes. Paste printers ooze during travels — fewer is better." + counted),
-      readoutRow("Lines drawn", doc.strokes.length,
+      readoutRow("Lines drawn", lines,
         "Separate lines in this drawing. Lines that touch still print as one stroke."),
     ];
     if (fills) {
@@ -959,17 +1164,39 @@
         "The head stops dead and pivots here, and clay piles up. Ease the angle or round the corner.", true));
     }
     if (off) {
-      rows.push(readoutRow("Off the bed", off,
+      rows.push(readoutRow("Off the bed", window.claylineUnits.fmt(off),
         "Clay laid outside the work area never prints. Move the design onto the bed.", true));
     }
-    if (cursor) {
-      rows.push(readoutRow("X / Y", `${cursor.x.toFixed(0)} · ${cursor.y.toFixed(0)}`,
-        "Where the pointer is on the bed, in millimetres from the front-left corner of the work area."));
-    }
+    const warnings = tight + corners + (off ? 1 : 0) + (fills?.waiting || 0);
+    $("#drawCheckBadge").hidden = !warnings;
+    $("#drawCheckBadge").textContent = String(warnings);
+    $("#drawCheckBadge").title = "Drawing checks that need attention";
+    const summary = !lines ? "Draw a line or shape to check its path."
+      : off ? "Part of the drawing is outside the bed. Move it or reduce its size."
+      : tight ? "Soften the highlighted bends or use a smaller nozzle."
+      : corners ? "Rounding sharp corners helps keep clay from piling up."
+      : fills?.waiting ? "Close gaps in the dashed outlines to print their fills."
+      : plus ? "Slice the job to include the paths inside filled areas."
+      : chain.travels ? "Connecting line ends can reduce moves between strokes."
+      : !measured ? (reviewing || resizing() ? "Checking how these lines connect…" : "Choose Done to check how these lines connect.")
+      : "The nozzle can follow these lines in one continuous stroke.";
+    const note = referenceNote || summary;
+    if ($("#drawCheckSummary").textContent !== note) $("#drawCheckSummary").textContent = note;
+    const countNote = $("#drawCountNote");
+    countNote.hidden = !lines || (Boolean(measured) && !(file.copies > 1));
+    const countText = measured ? "Counts are for one pass."
+      : "Stroke and travel counts are estimates for one pass.";
+    if (countNote.textContent !== countText) countNote.textContent = countText;
+    $("#drawReadoutRows").hidden = !lines && !referenceNote;
     if (referenceNote) {
       rows.push(readoutRow("Reference", "not placed", referenceNote, true));
     }
-    panel.replaceChildren(...rows);
+    // Pointer movement alone must not announce the same checks repeatedly.
+    const key = rows.map((row) => row.children[0].textContent + row.children[1].textContent).join("|");
+    if (panel.dataset.key !== key) {
+      panel.dataset.key = key;
+      panel.replaceChildren(...rows);
+    }
     // The finding and the fix it offers are one thing: the count is what puts
     // the fix on the readout, and the count going to zero is what takes it away.
     sharpCorners = corners;
@@ -1003,7 +1230,7 @@
     if (!session) return;
     const feel = settings();
     const radius = cornerRadius();
-    const wanted = radius === null ? Infinity : radius;
+    const wanted = radius === null ? Infinity : radius / totalScale(host.files()[session.index]);
     let fixed = 0;
     for (const stroke of session.doc.strokes) {
       // Backwards along the line: the fix splices a point in where the kink was,
@@ -1023,7 +1250,32 @@
 
   /* ---------- writing an edit back into the page ------------------------- */
 
-  function commit() {
+  // Once a shape is edited at its placed size, the old longest-side target
+  // would scale the entire drawing back to that length after Done. Write
+  // the current physical dimensions into the editable copy instead. This also
+  // keeps other shapes fixed on save, reopen, undo and redo before measurement.
+  function keepPlacedSize(file) {
+    if (!file.sizePinned) return;
+    const scale = totalScale(file);
+    if (scale !== 1) {
+      const doc = session.doc;
+      const matrix = core.shapeTransform({ x: 0, y: 0 }, { sx: scale, sy: scale });
+      for (const stroke of doc.strokes) core.transformStroke(stroke, stroke, matrix);
+      doc.width *= scale;
+      doc.height *= scale;
+      for (const fill of doc.fills) {
+        fill.x *= scale;
+        fill.y *= scale;
+      }
+      session.anchor = core.transformPoint(matrix, session.anchor);
+      input?.rebaseSelection(scale);
+    }
+    file.sizeMm = null;
+    file.sizePinned = false;
+    session.sourceLongestMm = null;
+  }
+
+  function commit(motion = null, deletion = null) {
     if (!session) return;
     const file = host.files()[session.index];
     if (!file) return;
@@ -1034,14 +1286,23 @@
     // one undo step.  A drawing with no fills skips this entirely and is
     // written exactly as it always was.
     if (session.doc.fills && session.doc.fills.length) {
-      session.doc.fills = core.followFills(session.doc, session.fillBase, fillOptions(feel));
+      session.doc.fills = core.followFills(session.doc, session.fillBase, {
+        ...fillOptions(feel), motion, removed: deletion?.removed,
+      });
     }
+    if (motion || deletion) keepPlacedSize(file);
     session.fillBase = core.fillSnapshot(session.doc, fillOptions(feel));
+    // Repeated passes register on the SVG page. Replacing an imported page
+    // with the bed dimensions would shift every copy after the first edit.
     const written = withOrigin(
-      core.toSVG(session.doc, { width: box.width, height: box.height, bead: feel.bead }),
+      core.toSVG(session.doc, {
+        width: session.doc.width > 0 ? session.doc.width : box.width,
+        height: session.doc.height > 0 ? session.doc.height : box.height,
+        bead: feel.bead,
+      }),
       session.created ? "drawn" : "edited",
     );
-    const svg = session.keepsOffSource || isConverted(file.svg) ? withConverted(written) : written;
+    const svg = session.converted || isConverted(file.svg) ? withConverted(written) : written;
 
     // The pin.  An edit that moves the design's bounding-box centre would slide
     // the whole page on the bed, because layout re-anchors every page on that
@@ -1054,8 +1315,9 @@
     // 0.125 mm at the shipped default.  The Sliced view is the arbiter.
     const anchor = placedAnchor(session.doc, file, feel)
       || { x: box.width / 2 + number(file.nudgeX), y: box.height / 2 + number(file.nudgeY) };
-    file.nudgeX = round3(number(file.nudgeX) + (anchor.x - session.anchor.x));
-    file.nudgeY = round3(number(file.nudgeY) + (anchor.y - session.anchor.y));
+    const scale = totalScale(file);
+    file.nudgeX = round3(number(file.nudgeX) + (anchor.x - session.anchor.x) * scale);
+    file.nudgeY = round3(number(file.nudgeY) + (anchor.y - session.anchor.y) * scale);
     session.anchor = anchor;
 
     file.svg = svg;
@@ -1069,6 +1331,7 @@
       file.thumbUrl = null;
     }
     file.declaredSize = undefined;
+    if (file.sourceLongestMm > 0) session.sourceLongestMm = file.sourceLongestMm;
     host.invalidateMeasurement?.(file);
 
     host.markDirty(DIRTY_MESSAGE);
@@ -1076,6 +1339,12 @@
     // flushed now, so the gesture pushes exactly one history entry instead of
     // merging with the next one.
     host.endGesture();
+    if (deletion) {
+      const count = deletion.removed.length;
+      session.removal = count > 1 ? `${count} shapes deleted.`
+        : count === 1 ? (deletion.removed[0].closed ? "Shape deleted." : "Line deleted.")
+        : deletion.point ? "Point deleted." : "Segment deleted.";
+    }
     // An action that has landed hands the pointer back.  Mirror and Repeat are
     // one press each, not places to stay: leaving one armed would lay a second
     // rosette on the next click that meant nothing of the sort.
@@ -1103,19 +1372,31 @@
     if (!file) return false;
     // Its lines are on their way, or it has none: the row says what to do instead.
     if (host.passHeld?.(file)) return false;
-    if (!mount()) return false;
     if (session && session.index === index) {
+      if (reviewing) chooseTool(shapeTool);
       syncVisibility();
       return true;
     }
-    if (session) closeSession({ keepView: true });
     const feel = settings();
     const doc = docFor(index, file, feel);
+    if (!fresh && !editable(doc, file)) {
+      host.editUnavailable?.(file);
+      return false;
+    }
+    if (!mount()) return false;
+    if (session) {
+      closeSession({ keepView: true });
+      // Leaving a fresh, empty page can remove a row before this one.
+      index = host.files().indexOf(file);
+      if (index < 0) return false;
+    }
     const box = bedSize();
     session = {
       index,
+      file,
       doc,
       svg: file.svg,
+      sourceLongestMm: file.sourceLongestMm,
       created: originOf(file.svg) === "drawn",
       // Only a page this session just made: a saved drawing the artist has
       // emptied out stays a page, because deleting it under them would be a
@@ -1123,8 +1404,8 @@
       fresh,
       // The pass a Trace over it took the place of, for the same change of mind.
       replaced,
-      // Everything drawn here stays off the file on disk, whatever undo brings back.
-      keepsOffSource: isConverted(file.svg),
+      // Keep the conversion marker even when undo restores an earlier SVG.
+      converted: isConverted(file.svg),
       // An empty page anchors on its own nudge, so its placement is the origin
       // and the first stroke is drawn straight into bed coordinates.
       anchor: placedAnchor(doc, file, feel)
@@ -1132,7 +1413,6 @@
       // The areas as they stand, for the first edit's fills to follow from.
       fillBase: core.fillSnapshot(doc, fillOptions(feel, file)),
     };
-    host.selectFile(index);
     host.holdLayoutCheck(true);
     syncScene();
     // Show the panel BEFORE fitting.  A hidden panel measures 0 x 0, and the
@@ -1142,7 +1422,11 @@
     // stayed at 1 px per mm with its origin in the corner, and the first
     // stroke of a new drawing landed hundreds of millimetres off the bed.
     syncVisibility();
+    host.selectFile(index);
     view.camera.fit();
+    if (needsScale() || (host.measurePass && !fresh && doc.strokes.length && originOf(file.svg) !== "drawn")) {
+      chooseTool("resize");
+    }
     syncHeader();
     syncReadout();
     return true;
@@ -1216,22 +1500,23 @@
     return openFile(host.files().indexOf(page), { fresh: true, replaced: replacing });
   }
 
-  // Ends the edit session.  input.destroy() finishes any open chain first, so a
-  // dangling start point cannot outlive the surface, and that finish commits
-  // through the ordinary path.
+  // Ends the edit session. input.destroy() discards a dangling start point.
   function closeSession({ keepView = false } = {}) {
     if (!session) return;
+    closeContextMenu();
     // The photo's handles do not outlive the page they were arranged on.
     setArrange(false);
     setFillMenu(false);
+    setTray(false);
+    reviewing = false;
     if (input) input.destroy();
     input = null;
     fillTally = null;
     const index = session.index;
-    const abandoned = session.fresh && session.doc.strokes.length === 0;
+    const abandoned = session.fresh && host.files()[index] === session.file && session.doc.strokes.length === 0;
     const replaced = session.replaced;
     session = null;
-    cursor = null;
+    showCursor(null);
     // A drawing nobody drew on is not a page: leaving it would slice into "no
     // geometry" and read as a broken export rather than a change of mind.
     if (abandoned && replaced) host.replaceFile(host.files()[index], replaced);
@@ -1268,6 +1553,17 @@
     if (!drawView) return;
     const open = Boolean(session);
     drawView.hidden = !open;
+    const sliced = Boolean(host.hasSlice?.());
+    $("#tilesWorkspace").classList.toggle("is-starting", !open && !host.files().length);
+    $("#tilesWorkspace").classList.toggle("is-drawing", open);
+    $("#drawInspector").hidden = !open;
+    $("#drawReport").hidden = open;
+    $("#drawFooter").hidden = !open;
+    $("#coordinateReadout").hidden = open;
+    $("#drawBedTitle").hidden = !reviewing && (open || sliced);
+    $("#drawSurfaceSwitch").hidden = open || !host.files().length;
+    $('[data-draw-surface="sliced"]').hidden = !sliced;
+    document.querySelector(".preview-toolbar .tabs").hidden = open || !sliced;
     if (!open) return;
     ["#emptyState", "#linesPreview", "#loadingState", "#errorState", "#planView", "#toolpathView"].forEach((selector) => {
       const el = $(selector);
@@ -1288,13 +1584,25 @@
     const reference = $("#drawReferenceButton");
     const tray = $("#drawTrayButton");
     const fill = $("#drawFillButton");
-    const done = $("#drawDoneButton");
-    if (toolSwitch) toolSwitch.hidden = !open;
-    if (coil) coil.hidden = !open;
-    if (reference) reference.hidden = !open;
-    if (tray) tray.hidden = !open;
-    if (fill) fill.hidden = !open;
-    if (done) done.hidden = !open;
+    if (toolSwitch) toolSwitch.hidden = !open || reviewing;
+    if (open) $("#drawBedTitle").hidden = !reviewing;
+    $("#drawShortcuts").hidden = reviewing;
+    const sizing = open && resizing();
+    const drawing = open && !sizing && !reviewing;
+    $("#drawView").classList.toggle("is-resizing", sizing);
+    $("#drawSizeControls").hidden = !sizing;
+    $("#drawSizeHint").hidden = !sizing;
+    $("#drawToolOptions").hidden = !drawing;
+    $("#drawReview").hidden = !reviewing;
+    if (sizing) showDimensions(session.file);
+    if (reviewing) syncReview();
+    if (open) {
+      $("#drawPassLabel").textContent = host.passLabel?.(session.index) || "Drawing";
+      $("#drawFileName").textContent = session.file.name.replace(/\.svg$/i, "");
+      $("#drawFileName").title = session.file.name;
+    }
+    coil.hidden = reference.hidden = tray.hidden = !drawing;
+    fill.hidden = !open || reviewing;
     // The nominal chip describes which Z geometry the SLICED preview shows; it
     // has nothing to say about a drawing, and the header has no room to spare.
     const chip = $("#nominalChip");
@@ -1303,19 +1611,6 @@
     // such stretches, and not over the drawing surface.
     const twiceLegend = $("#laidTwiceLegend");
     if (twiceLegend) twiceLegend.hidden = open || twiceLegend.dataset.has !== "1";
-    // Neither does the pair of preview tabs: while the drawing surface is over
-    // the stage, 2D plan and 3D toolpath change nothing at all — the surface
-    // hides both panels whatever showState was asked for.  A control that
-    // cannot act has no business holding the width the drawing tools need, so
-    // it steps aside and comes back on Done.
-    const tabs = document.querySelector(".preview-toolbar .tabs");
-    if (tabs) tabs.hidden = open;
-    // The whole set fits the row at a 1280 px window, measured.  Narrower than
-    // that the row scrolls rather than cutting a control off, and it starts at
-    // the end it is read from — Done and the disclosure, not the switch that is
-    // already lit.
-    const actions = document.querySelector(".preview-toolbar .preview-actions");
-    if (actions && open) actions.scrollLeft = actions.scrollWidth;
     if (!open) {
       setTray(false);
       setArrange(false);
@@ -1325,13 +1620,84 @@
     syncCoil();
   }
 
+  function syncReview() {
+    const status = host.review();
+    const units = window.claylineUnits;
+    const box = bedSize();
+    const bed = units.fmtBare(box.width, 0) + " × " + units.fmt(box.height, 0);
+    const count = status.passes === 1 ? "1 pass" : `${status.passes} passes`;
+    $("#drawReviewSummary").textContent = `${count} · ${units.fmt(settings().bead)} coil · ${bed} bed`;
+    const fit = $("#drawReviewFit");
+    fit.textContent = status.problem || status.overflow || (status.fit
+      ? `${status.passes === 1 ? "The drawing fits" : "All passes fit"} on the bed. Choose Slice job to see the print path.`
+      : "Checking the size and position of each design…");
+    fit.classList.toggle("is-warning", Boolean(status.problem || status.overflow));
+    $("#drawRetry").hidden = !status.retry;
+  }
+
+  // Small gesture examples live with the properties, never over the artwork.
+  // The solid line is the result and the dashed line is where the drag began.
+  const DIAGRAMS = {
+    transform: ["M16 22H68V52H16ZM42 22V13M46 9a4 4 0 1 1-8 0 4 4 0 1 1 8 0", "M55 22V52", "M54 36H80m-5-5 5 5-5 5"],
+    draw: ["M10 44Q42 -17 74 44", "M10 44H74", "M42 37V19m-5 5 5-5 5 5"],
+    move: ["M63 26a16 16 0 1 1-32 0 16 16 0 1 1 32 0", "M35 36a14 14 0 1 1-28 0 14 14 0 1 1 28 0", "M20 36 45 26m-7-3 7 3-3 7"],
+    ring: ["M65 31a23 23 0 1 1-46 0 23 23 0 1 1 46 0", "", "M42 31 58 15m-7 0h7v7"],
+    box: ["M13 11h58v40H13Z", "", "M18 15 66 47m-8 0h8v-8"],
+    polygon: ["M42 7 66 24 57 53H27L18 24Z", "", "M42 32 64 24m-7-3 7 3-3 7"],
+    mirror: ["M51 12 72 45H51Z", "M33 12 12 45H33Z", "M42 5V55m-5-5 5 5 5-5"],
+    repeat: ["M42 25Q24 6 42 5Q60 6 42 25Z", "M42 37Q24 56 42 57Q60 56 42 37ZM36 31Q17 13 16 31Q17 49 36 31ZM48 31Q67 13 68 31Q67 49 48 31Z", "M40 31h4"],
+    fill: ["M18 10h48v42H18z", "", "M18 26 34 10M18 42 50 10M24 52 66 10M40 52 66 26M56 52 66 42"],
+  };
+
+  const GUIDES = {
+    move: ["Move", "Click a shape or drag a box around several. Hold Space to pan.", "Shift-click to add or remove a shape. Drag inside the frame to move your selection."],
+    transform: ["Transform", "Drag a corner to resize, a side to stretch or the round handle to rotate.", "Shift-click to add or remove a shape. Hold Shift while rotating for 15° steps."],
+    group: ["Move together", "Drag inside the frame to move the selection. Shift-click to add or remove a shape.", "Use the handles to resize, stretch or rotate all selected shapes together."],
+    draw: ["Lines", "Click to join points or drag to draw freehand.", "Pull a line to bend it. Click a segment to select it or right-click for more options."],
+    ring: ["Rings", "Drag from the centre out to size a ring.", "Touching rings can print in one stroke. Hold Space while dragging to move a ring."],
+    box: ["Box", "Drag between opposite corners. Hold Shift for a square.", "Hold Space while dragging to move the box. You can round its corners after you draw."],
+    polygon: ["Polygon", "Drag from the centre to a corner. Rotate as you drag.", "Choose the number of sides before you draw. Hold Space while dragging to move the shape."],
+    mirror: ["Mirror", "Drag a line to mirror the drawing across it.", "Every line in this design will be copied. Press Esc to cancel."],
+    repeat: ["Repeat", "Click to set the centre of the pattern. Esc cancels.", "Total copies includes the original drawing. The other designs stay in place."],
+    resize: ["Place", "Drag inside the frame to move. Drag a corner to resize."],
+    review: ["Print layout", "Choose Edit drawing to make changes. Hold Space and drag to pan."],
+    photo: ["Reference photo", "Drag to move, resize with a corner or turn with the top handle.", "The photo stays behind your drawing and never prints."],
+    fill: ["Fill", "Click inside a closed area. Esc cancels.", "The shading shows where the coil will go. Slice the job to see the actual path."],
+  };
+
+  function syncToolGuide(active) {
+    const key = arranging ? "photo" : fillShown.armed ? "fill"
+      : active === "move" && input?.selectedCount() > 1 ? "group"
+      : active === "move" && input?.selectedShape() ? "transform" : active;
+    const [name, hint, guide] = GUIDES[key];
+    const diagram = $("#drawDiagram");
+    if (diagram.dataset.tool !== key) {
+      diagram.dataset.tool = key;
+      const paths = DIAGRAMS[key === "group" ? "transform" : key];
+      diagram.style.display = paths ? "" : "none";
+      const [line, ghost, arrow] = paths || ["", "", ""];
+      $("#drawGuideLine").setAttribute("d", line);
+      $("#drawGuideCoil").setAttribute("d", line);
+      $("#drawGuideGhost").setAttribute("d", ghost);
+      $("#drawGuideArrow").setAttribute("d", arrow);
+    }
+    const action = key === "draw" && input?.isChaining()
+      ? "Click to continue, click the first point to close, or press Enter to finish."
+      : key === "draw" && input?.deleteLabel() ? "Press Delete to remove the selection. Esc deselects."
+      : hint;
+    for (const [id, value] of [["#drawToolName", name], ["#drawToolGuide", guide || ""],
+      ["#drawGestureHint", session?.removal || action]]) {
+      if ($(id).textContent !== value) $(id).textContent = value;
+    }
+  }
+
   // ONE sweep of every control the surface owns, run after ANY change — which
   // is the only way a control cancelled out by something else cannot be left
   // looking live while doing nothing.
   function syncControls() {
-    const active = input ? input.activeTool() : "draw";
+    const active = reviewing ? "review" : input ? input.activeTool() : "draw";
     document.querySelectorAll("[data-draw-tool]").forEach((button) => {
-      const on = button.dataset.drawTool === active;
+      const on = !arranging && !fillShown.armed && button.dataset.drawTool === active;
       button.classList.toggle("is-active", on);
       button.setAttribute("aria-pressed", String(on));
     });
@@ -1342,12 +1708,25 @@
       button.setAttribute("aria-pressed", String(button.dataset.drawAction === active));
     });
 
-    const lines = session ? session.doc.strokes.length : 0;
+    const hasPath = Boolean(session && lineCount(session.doc));
+    syncDelete();
+    $("#drawDoneButton").hidden = !hasPath || reviewing;
+    $("#drawResumeButton").hidden = !reviewing;
+    const exit = $("#drawExitButton");
+    exit.hidden = !session || (hasPath && !(reviewing && host.hasSlice?.()));
+    exit.textContent = hasPath ? "Back to slice" : "Cancel";
+    exit.title = hasPath ? "Return to the last sliced preview." : "Leave this empty drawing and return to the previous bed view.";
+    $("#drawSidesField").hidden = active !== "polygon" || arranging || Boolean(fillShown.armed);
+    $("#drawFinishLine").hidden = active !== "draw" || !input?.isChaining() || arranging;
+    ableButton($('[data-draw-tool="move"]'), hasPath, "Draw a line or shape first to move it on the bed.");
+    $("#drawCopiesField").hidden = active !== "repeat";
+    $("#drawSmoothField").hidden = !hasPath || ACTION_TOOLS.has(active);
+    ableButton($('[data-draw-tool="resize"]'), hasPath, "Draw a line or open an SVG to resize it.");
     // Nothing drawn is nothing to copy: a mirror of an empty bed lays an empty
     // bed, and a repeat of it lays six of them.
-    ableButton($("#drawMirrorButton"), lines > 0, NOTHING_TO_MIRROR);
-    ableButton($("#drawRepeatButton"), lines > 0, NOTHING_TO_REPEAT);
-    ableField($("#drawCopiesField"), $("#drawCopies"), lines > 0, NOTHING_TO_REPEAT);
+    ableButton($("#drawMirrorButton"), hasPath, NOTHING_TO_MIRROR);
+    ableButton($("#drawRepeatButton"), hasPath, NOTHING_TO_REPEAT);
+    ableField($("#drawCopiesField"), $("#drawCopies"), hasPath, NOTHING_TO_REPEAT);
     // The side count belongs to one tool; with any other in hand it is a number
     // that changes nothing the artist can see.
     ableField($("#drawSidesField"), $("#drawSides"), active === "polygon", SIDES_NEED_POLYGON);
@@ -1355,7 +1734,7 @@
     // nothing to fill, and a pointer armed over one is put down — unless a
     // fill is still waiting on it, which the menu's Clear has to reach.
     const fillCount = session && Array.isArray(session.doc.fills) ? session.doc.fills.length : 0;
-    const fillable = lines > 0 || fillCount > 0;
+    const fillable = hasPath || fillCount > 0;
     ableButton($("#drawFillButton"), fillable, NOTHING_TO_FILL);
     if (!fillable) {
       if (input && input.fillArmed()) input.armFill(null);
@@ -1364,17 +1743,25 @@
 
     // The corner controls exist only while there is a corner to fix.
     const cornerField = $("#drawCornerField");
-    if (cornerField) cornerField.hidden = sharpCorners === 0;
+    const hideCornerFix = reviewing || sharpCorners === 0 || needsScale();
+    if (cornerField) cornerField.hidden = hideCornerFix;
     const fix = $("#drawFixButton");
     if (fix) {
-      fix.hidden = sharpCorners === 0;
+      fix.hidden = hideCornerFix;
       const label = fixLabel(sharpCorners);
       if (fix.textContent !== label) fix.textContent = label;
     }
 
+    const moving = active === "move" && !arranging && !fillShown.armed;
+    $("#drawTransform").hidden = !moving;
+    $("#drawSelection").hidden = !moving || session.doc.strokes.length < 2;
+    $("#drawSelectionActions").hidden = $("#drawSelection").hidden;
+    if (moving) syncTransform();
+    if (session) syncToolGuide(active);
     const hint = $("#drawTrayHint");
     if (hint) {
-      const text = lines === 0 ? NOTHING_DRAWN_YET : (TOOL_HINTS[active] || "");
+      const text = !hasPath ? NOTHING_DRAWN_YET : ACTION_TOOLS.has(active)
+        ? TOOL_HINTS[active] : "These tools affect every line in this design.";
       if (hint.textContent !== text) hint.textContent = text;
     }
   }
@@ -1406,20 +1793,14 @@
     field.title = can ? shipped : reason;
   }
 
-  // The one quiet disclosure the secondary tools live behind.  The header row is
-  // a fixed-height track and everything in it is already needed; a strip that
-  // opens over the top of the bed is what keeps the set from clipping.
+  // Mirror, Repeat and Smooth share the More tools disclosure.
   function setTray(open) {
     trayOpen = Boolean(open) && Boolean(session);
     if (trayOpen) setFillMenu(false);
     const tray = $("#drawTray");
     const button = $("#drawTrayButton");
-    const panel = $("#drawView");
     if (tray) tray.hidden = !trayOpen;
     if (button) button.setAttribute("aria-expanded", String(trayOpen));
-    // The readout steps down under the strip instead of hiding beneath it —
-    // whichever of the two strips is holding the track.
-    if (panel) panel.classList.toggle("has-tray", trayOpen || arranging);
     syncControls();
   }
 
@@ -1432,7 +1813,9 @@
   // pointer crosses the bed — so the pattern's name rides in its label for a
   // screen reader and in the pill at the pointer for everyone.
   function syncFillButton(state = fillShown) {
+    const wasArmed = fillShown.armed;
     fillShown = { armed: state.armed || null, pattern: state.pattern || null };
+    if (wasArmed !== fillShown.armed && session && input) syncControls();
     const button = $("#drawFillButton");
     if (!button) return;
     const show = fillShown.armed || fillShown.pattern || "none";
@@ -1463,11 +1846,279 @@
   // first: the click is the fill's.
   function armFill(arm) {
     setFillMenu(false);
-    if (!input) return;
+    if (!input || needsScale()) return;
     setArrange(false);
+    if (arm && input.activeTool() === "resize") chooseTool("draw");
     if (arm && ACTION_TOOLS.has(input.activeTool())) input.setTool(shapeTool);
     input.armFill(arm);
     syncControls();
+    $("#drawCanvas").focus?.({ preventScroll: true });
+  }
+
+  function syncDelete() {
+    const button = $("#drawDeleteButton");
+    const label = input?.deleteLabel();
+    const undo = $("#drawUndoRemoval");
+    undo.hidden = !session?.removal || $("#undoButton").disabled;
+    button.hidden = !undo.hidden || !session || reviewing || arranging || !session.doc.strokes.length;
+    button.disabled = !label;
+    button.title = label ? `${label} (Delete or Backspace)`
+      : "Select a shape in Move, click a segment in Lines or right-click a line.";
+    const text = $("#drawDeleteLabel");
+    if (text.textContent !== (label || "Delete")) text.textContent = label || "Delete";
+  }
+
+  function closeContextMenu(focus = false) {
+    if (!contextMenu) return;
+    contextMenu = null;
+    $("#drawContextMenu").hidden = true;
+    input?.previewTarget(null);
+    if (focus) $("#drawCanvas").focus({ preventScroll: true });
+  }
+
+  function previewRemoval(key = contextMenu?.primary) {
+    if (!contextMenu) return;
+    contextMenu.preview = key;
+    $("#drawPartKey").hidden = key !== "part";
+    $("#drawWholeKey").hidden = key !== "whole";
+    input.previewTarget(contextMenu[key]);
+  }
+
+  function showContextMenu(event) {
+    if (!session || !input || arranging || needsScale()) return;
+    const hit = input.contextTarget(event);
+    if (hit === undefined) return; // a captured drag still owns the canvas
+    setFillMenu(false);
+    const whole = hit && { stroke: hit.stroke, strokes: hit.strokes };
+    const part = hit?.point != null || hit?.span != null ? hit : null;
+    contextMenu = { whole, part, primary: part && input.activeTool() === "draw" ? "part" : "whole" };
+    const hasLines = lineCount(session.doc) > 0;
+    $("#drawContextFinish").hidden = !input.isChaining();
+    $("#drawContextMove").hidden = !hit;
+    $("#drawContextMoveLabel").textContent = hit?.strokes.length > 1 ? "Select only this line"
+      : hit?.stroke.closed ? "Select shape" : "Select line";
+    $("#drawContextAll").hidden = !hasLines || Boolean(hit && session.doc.strokes.length === 1);
+    $("#drawContextFit").hidden = Boolean(hit);
+    $("#drawContextUndo").hidden = Boolean(hit) || $("#undoButton").disabled;
+    $("#drawContextRedo").hidden = Boolean(hit) || $("#redoButton").disabled;
+    $("#drawContextDivider").hidden = !hit;
+    $("#drawContextPart").hidden = !part;
+    $("#drawContextPartLabel").textContent = input.deleteLabel(part);
+    $("#drawContextDelete").hidden = !whole;
+    $("#drawContextDeleteLabel").textContent = input.deleteLabel(whole);
+    previewRemoval();
+
+    const menu = $("#drawContextMenu");
+    const rect = $("#drawView").getBoundingClientRect();
+    menu.hidden = false;
+    const x = event ? event.clientX - rect.left : rect.width / 2;
+    const y = event ? event.clientY - rect.top : rect.height / 2;
+    // Open away from the clicked line, even at the bottom or right edge.
+    const position = (at, size, limit) => Math.max(6,
+      Math.min(limit - size - 6, at + size + 10 > limit ? at - size - 4 : at + 4));
+    menu.style.left = position(x, menu.offsetWidth, rect.width) + "px";
+    menu.style.top = position(y, menu.offsetHeight, rect.height) + "px";
+    menu.querySelector("button:not([hidden])")?.focus({ preventScroll: true });
+  }
+
+  function bindContextMenu() {
+    const canvas = $("#drawCanvas");
+    const menu = $("#drawContextMenu");
+    // Keep Undo next to the confirmation until the next interaction.
+    // In particular an empty bed after the last deletion has a way back.
+    const undo = $("#drawUndoRemoval");
+    const clearNotice = (event) => {
+      if (!session?.removal || undo.contains(event.target) || event.key === "Tab" || event.repeat) return;
+      session.removal = null;
+      syncDelete();
+      syncToolGuide(input.activeTool());
+    };
+    for (const type of ["pointerdown", "keydown", "input", "change"]) {
+      document.addEventListener(type, clearNotice, true);
+    }
+    undo.addEventListener("click", () => {
+      if (!session?.removal) return;
+      session.removal = null;
+      $("#undoButton").click();
+      canvas.focus({ preventScroll: true });
+    });
+    $("#drawDeleteButton").addEventListener("click", () => {
+      input?.removeTarget();
+      canvas.focus({ preventScroll: true });
+    });
+    canvas.addEventListener("contextmenu", (event) => {
+      event.preventDefault();
+      showContextMenu(event);
+    });
+    menu.addEventListener("contextmenu", (event) => event.preventDefault());
+    const action = (selector, run) => {
+      $(selector).addEventListener("click", () => {
+        if (!contextMenu || !input || $(selector).hidden) return;
+        const target = contextMenu;
+        closeContextMenu(true);
+        run(target);
+      });
+    };
+    action("#drawContextFinish", () => input.finishLine());
+    action("#drawContextMove", ({ whole }) => {
+      chooseTool("move");
+      input.selectLine(whole.stroke);
+    });
+    action("#drawContextAll", () => { chooseTool("move"); input.selectAll(); });
+    action("#drawContextFit", () => view.camera.fit());
+    action("#drawContextUndo", () => $("#undoButton").click());
+    action("#drawContextRedo", () => $("#redoButton").click());
+    for (const [id, key] of [["#drawContextPart", "part"], ["#drawContextDelete", "whole"]]) {
+      const preview = () => previewRemoval(key);
+      $(id).addEventListener("pointerenter", preview);
+      $(id).addEventListener("focus", preview);
+      $(id).addEventListener("blur", () => previewRemoval());
+      $(id).addEventListener("pointerleave", () => previewRemoval());
+      action(id, (target) => {
+        if (input.fillArmed() || !["move", "draw"].includes(input.activeTool())) chooseTool("move");
+        input.removeTarget(target[key]);
+      });
+    }
+    document.addEventListener("pointerdown", (event) => {
+      if (!contextMenu || menu.contains(event.target)) return;
+      closeContextMenu();
+      // Dismissing the menu over the bed must not lay the next point.
+      if (event.target === canvas && event.button === 0 && !event.ctrlKey) {
+        event.stopPropagation();
+        canvas.focus({ preventScroll: true });
+      }
+    }, true);
+    document.addEventListener("focusin", (event) => {
+      if (contextMenu && !menu.contains(event.target)) closeContextMenu();
+    });
+    window.addEventListener("blur", () => closeContextMenu());
+    window.addEventListener("resize", () => closeContextMenu());
+    canvas.addEventListener("wheel", () => closeContextMenu(), { passive: true });
+    window.addEventListener("keydown", (event) => {
+      if (event.target === canvas && (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10"))) {
+        event.preventDefault();
+        showContextMenu();
+        return;
+      }
+      if (!contextMenu) return;
+      const key = event.key;
+      if (event.metaKey || event.ctrlKey || event.altKey) {
+        closeContextMenu(true);
+        return;
+      }
+      if (key === "Escape" || key === "Tab") {
+        event.preventDefault();
+        event.stopPropagation();
+        closeContextMenu(true);
+      } else if (["ArrowDown", "ArrowUp", "Home", "End"].includes(key)) {
+        event.preventDefault();
+        const items = [...menu.querySelectorAll("button:not([hidden])")];
+        const step = key === "ArrowDown" ? 1 : -1;
+        const i = (items.indexOf(document.activeElement) + step + items.length) % items.length;
+        items[key === "Home" ? 0 : key === "End" ? items.length - 1 : i].focus();
+      } else if (key === "Backspace" || key === "Delete" || key === "v") {
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.repeat || !contextMenu.whole) return;
+        if (key === "v") $("#drawContextMove").click();
+        else if (contextMenu.preview === "part") $("#drawContextPart").click();
+        else $("#drawContextDelete").click();
+      }
+    }, true);
+  }
+
+  const SHAPE_FIELDS = [
+    ["#drawMoveWidth", "width"], ["#drawMoveHeight", "height"], ["#drawMoveAngle", "turn"],
+  ];
+
+  function syncTransform() {
+    if (!session || !input) return;
+    const selected = input.selectedShape();
+    $("#drawTransform").disabled = !selected;
+    const count = $("#drawSelectionCount");
+    const total = session.doc.strokes.length;
+    const n = input.selectedCount();
+    $("#drawSelectAll").disabled = n === total;
+    $("#drawDeselect").disabled = !n;
+    const position = n > 1 ? `${n} selected`
+      : selected ? `${input.selectedIndex() + 1} of ${total}` : `${total} ${total === 1 ? "shape" : "shapes"}`;
+    if (count.textContent !== position) count.textContent = position;
+    const units = window.claylineUnits;
+    const unit = units.label();
+    for (const [id, axis] of SHAPE_FIELDS) {
+      const field = $(id);
+      if (axis !== "turn") {
+        const label = $(id + "Label");
+        const text = (axis === "width" ? "Width" : "Height") + " (" + unit + ")";
+        if (label.textContent !== text) label.textContent = text;
+        field.disabled = !selected || !(selected[axis] > 1e-9);
+      }
+      if (field === document.activeElement) continue;
+      const value = selected && axis !== "turn" ? String(round3(units.fromMm(selected[axis]))) : "";
+      if (field.value !== value) field.value = value;
+    }
+  }
+
+  function bindTransform() {
+    const error = $("#drawTransformError");
+    for (const [id, all] of [["#drawSelectAll", true], ["#drawDeselect", false]]) {
+      $(id).addEventListener("click", () => {
+        input?.selectAll(all);
+        $("#drawCanvas").focus?.({ preventScroll: true });
+      });
+    }
+    for (const [id, step] of [["#drawPrevShape", -1], ["#drawNextShape", 1]]) {
+      $(id).addEventListener("click", (event) => {
+        input?.stepSelection(step, event.shiftKey);
+        if (event.detail) $("#drawCanvas").focus?.({ preventScroll: true });
+      });
+    }
+    for (const [selector, command, amount] of [
+      ["#drawFlipX", "flipX"], ["#drawFlipY", "flipY"],
+      ["#drawRotateLeft", "turn", 90], ["#drawRotateRight", "turn", -90],
+    ]) {
+      $(selector).addEventListener("click", () => {
+        error.hidden = true;
+        input?.transformSelection(command, amount);
+        $("#drawCanvas").focus?.({ preventScroll: true });
+      });
+    }
+    for (const [selector, axis] of SHAPE_FIELDS) {
+      const field = $(selector);
+      field.addEventListener("focus", () => {
+        field.defaultValue = field.value;
+        error.hidden = true;
+      });
+      field.addEventListener("change", () => {
+        if (!input?.selectedShape() || field.value === field.defaultValue) return;
+        const value = field.value === "" ? NaN : Number(field.value);
+        const turn = axis === "turn";
+        const amount = turn ? value : window.claylineUnits.toMm(value);
+        // Reject sizes below SVG precision and enormous exponents before
+        // the path checker starts sampling the new line at coil spacing.
+        const max = host.maxDrawingMm;
+        if (!Number.isFinite(amount) || (!turn && (amount < 0.001 || amount > max))) {
+          error.textContent = turn ? "Enter a rotation in degrees." : amount > max
+            ? `Enter a size up to ${window.claylineUnits.fmt(max)}.`
+            : amount > 0 ? "This size is too small to save. Enter a larger size."
+            : "Enter a size greater than zero.";
+          error.hidden = false;
+          field.value = field.defaultValue;
+          return;
+        }
+        error.hidden = true;
+        input.transformSelection(axis, amount);
+        if (turn) field.value = "";
+      });
+      field.addEventListener("keydown", (event) => {
+        if (event.key === "Escape") field.value = field.defaultValue;
+        if (event.key === "Enter" || event.key === "Escape") {
+          event.preventDefault();
+          $("#drawCanvas").focus?.({ preventScroll: true });
+        }
+      });
+      field.addEventListener("blur", syncTransform);
+    }
   }
 
   // The drawing header shows the effective coil width. Typing it is an
@@ -1476,7 +2127,7 @@
   function syncCoil() {
     const field = $("#drawCoil");
     const width = Number(host.effectiveBeadWidth?.());
-    if (!field || !Number.isFinite(width)) return;
+    if (!field || document.activeElement === field || !Number.isFinite(width)) return;
     const shown = field.dataset.unit === "mm" ? window.claylineUnits.fromMm(width) : width;
     const rendered = String(Math.round(shown * 1000) / 1000);
     if (field.value !== rendered) field.value = rendered;
@@ -1504,22 +2155,43 @@
       if (!files[index] || files[index].svg !== entry.svg) docs.delete(index);
     }
     if (session) {
-      const file = files[session.index];
-      if (!file) {
-        // The page the artist was drawing on is gone (removed, or undone away).
+      // Undo reconstructs the file objects. Name and SVG can be identical
+      // on multiple copies, or the SVG itself can be what Undo just changed.
+      const active = session.file;
+      const moved = files.findIndex((file) => file === active
+        || (active.historyId != null && file.historyId === active.historyId));
+      if (moved < 0) {
+        // An adjacent row must start its own session. In particular it must
+        // never inherit the removed drawing's fresh/abandoned state.
+        const next = Math.min(session.index, files.length - 1);
         close();
+        if (next >= 0) openFile(next);
         syncEmptyState();
         return;
       }
+      session.index = moved;
+      const file = files[session.index];
+      session.file = file;
+      if (host.selectedFile() !== session.index) host.selectFile(session.index);
+      session.frame = null;
       if (file.svg !== session.svg) {
+        session.removal = null;
+        closeContextMenu();
         // Undo, redo or a relaunch handed this page a different document.  The
         // surface stays open on the same page and re-reads it; draw-input drops
         // an open chain that is no longer in the document by itself.
         const feel = settings();
         const doc = docFor(session.index, file, feel);
+        if (!editable(doc, file)) {
+          session.fresh = false;
+          close();
+          host.editUnavailable?.(file);
+          return;
+        }
         const box = bedSize();
         session.doc = doc;
         session.svg = file.svg;
+        session.sourceLongestMm = file.sourceLongestMm;
         session.anchor = placedAnchor(doc, file, feel)
           || { x: box.width / 2 + number(file.nudgeX), y: box.height / 2 + number(file.nudgeY) };
         // Undo hands back the fills with the file they were saved in; the
@@ -1527,10 +2199,23 @@
         session.fillBase = core.fillSnapshot(doc, fillOptions(feel));
       }
     }
+    if (session) {
+      // Print count, rotation and a resolved measurement can change the
+      // registration frame even if the source SVG hasn't changed.
+      session.anchor = placedAnchor(session.doc, session.file, settings()) || session.anchor;
+      if (needsScale() && !resizing()) {
+        chooseTool(reviewing ? "review" : shapeTool);
+      } else if (session.afterMeasure && !needsScale()) {
+        frameDrawing(session.file);
+        chooseTool(session.afterMeasure);
+      }
+      if (!lineCount(session.doc) && ["resize", "move"].includes(input?.activeTool())) chooseTool("draw");
+    }
     // Undo can take the photo away or hand its fade a different number while
     // the handles are out; the sweep corrects both before the scene is drawn.
     syncArrange();
     syncScene();
+    input?.refreshPass();
     syncReadout();
     syncEmptyState();
     syncHeader();
@@ -1565,83 +2250,65 @@
 
   /* ---------- saving a design to disk ------------------------------------ */
 
-  // Where a save can go depends on how the design arrived. One opened through
-  // the app's own Open dialog has a file on disk to go back to, and the shell
-  // is the only side that knows the path — the page was handed a name and
-  // nothing else. Anything else (a drawing made here, a file dropped onto the
-  // page, or the studio running in a plain browser) has no original, so it
-  // saves a copy the ordinary way.
-  const nativeSave = () => window.webkit && window.webkit.messageHandlers
-    && window.webkit.messageHandlers.claylineSaveSVG;
-
-  let pendingSave = null;
-
-  function saveLabel(file) {
-    if (isConverted(file && file.svg)) return "Save SVG…";
-    return nativeSave() && originOf(file && file.svg) === "edited" ? "Save over original" : "Save SVG…";
-  }
-
   function saveTip(file) {
-    if (isConverted(file && file.svg)) return SAVE_LINES_TIP;
-    return saveLabel(file) === "Save over original"
-      ? "Write this design back over the file you opened, replacing it."
-      : "Save this design as an SVG file you can open anywhere.";
+    return isConverted(file?.svg) ? SAVE_LINES_TIP : "Save a copy of this design as an SVG file.";
   }
 
+  // A source name is only a starting point for a new save. Reopening a
+  // copy increments its suffix without accumulating "copy-copy" names.
+  function svgCopyName(file) {
+    const stem = file.name.replace(/\.svg$/i, "") || "drawing";
+    if (session?.fresh && session.file === file && session.created) return stem + ".svg";
+    if (isConverted(file.svg) && !/-lines(?:-copy(?:-\d+)?)?$/i.test(stem)) {
+      return stem + "-lines.svg";
+    }
+    const copy = /-copy(?:-(\d+))?$/i.exec(stem);
+    if (copy) {
+      const n = Number(copy[1] || 1);
+      if (Number.isSafeInteger(n)) return stem.slice(0, copy.index) + "-copy-" + (n + 1) + ".svg";
+    }
+    return stem + "-copy.svg";
+  }
+
+  // The project needs the exact page for registration across passes. An
+  // edited path can extend past that page, however, and an SVG image clips
+  // at its viewport. Expand only the displayed or saved copy, preserving
+  // the centre and the 1:1 millimetre scale of our own SVG writer.
+  function visibleSVG(file) {
+    const svg = file.svg;
+    if (!originOf(svg)) return svg;
+    const frame = /width="[\d.]+mm" height="[\d.]+mm" viewBox="0 0 [\d.]+ [\d.]+"/;
+    const root = svg.slice(0, svg.indexOf(">"));
+    if (!frame.test(root)) return svg;
+    const index = host.files().indexOf(file);
+    if (index < 0) return svg;
+    const doc = docFor(index, file, settings());
+    const bounds = core.documentBounds(doc);
+    if (!bounds) return svg;
+    const { width, height } = doc;
+    const pad = Number(root.match(/stroke-width="([\d.]+)"/)?.[1] || 0) + core.DEFAULT_TOL;
+    const dx = Math.ceil(Math.max(0, pad - bounds.minX, bounds.maxX + pad - width));
+    const dy = Math.ceil(Math.max(0, pad - bounds.minY, bounds.maxY + pad - height));
+    if (!dx && !dy) return svg;
+    const w = round3(width + 2 * dx), h = round3(height + 2 * dy);
+    return svg.replace(frame, `width="${w}mm" height="${h}mm" viewBox="${-dx} ${-dy} ${w} ${h}"`);
+  }
+
+  // The Mac shell presents a save panel for the same download a browser
+  // receives. Neither path hands an import location to the writer.
   function saveSVG(index) {
     const file = host.files()[index];
-    if (!file || !file.svg) return false;
-    // Lines Clayline made always ask where to go, edited or not, and so does a file
-    // that wants lines or hasn't been sorted yet. The shell's save writes back over
-    // the file a name was opened from, and that must never happen to any of them.
-    if (isConverted(file.svg) || host.saveMustAsk(file)) return downloadSVG(file);
-    const bridge = nativeSave();
-    if (bridge) {
-      pendingSave = { index, name: file.name };
-      try {
-        bridge.postMessage({ name: file.name, svg: file.svg });
-        return true;
-      } catch (_error) {
-        pendingSave = null;    // the shell is closing; the copy still works
-      }
-    }
-    return downloadSVG(file);
-  }
-
-  // The plain path: hand the browser a file. In the app this lands in a native
-  // save panel for drawings, which is where an artist replaces a file it does not
-  // know the origin of.
-  function downloadSVG(file) {
-    const blob = new Blob([file.svg], { type: "image/svg+xml" });
+    if (!file?.svg) return false;
+    const blob = new Blob([visibleSVG(file)], { type: "image/svg+xml" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    const stem = file.name.replace(/\.svg$/i, "");
-    link.download = isConverted(file.svg) && !stem.endsWith("-lines") ? `${stem}-lines.svg` : `${stem}.svg`;
+    link.download = svgCopyName(file);
     document.body.append(link);
     link.click();
     link.remove();
     window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
     return true;
-  }
-
-  // The shell's answer. "no-source" is not a failure: it means this design was
-  // never opened from a file, so the copy is the right outcome and the artist
-  // should not be told off about it.
-  function svgSaveResult(payload) {
-    const pending = pendingSave;
-    pendingSave = null;
-    if (!payload || typeof payload !== "object") return;
-    if (payload.ok) {
-      host.markDirty(`Saved over ${payload.path || payload.name}.`);
-      return;
-    }
-    if (payload.reason === "no-source") {
-      const file = pending && host.files()[pending.index];
-      if (file) downloadSVG(file);
-      return;
-    }
-    host.markDirty(`That design could not be saved: ${payload.reason || "unknown reason"}.`);
   }
 
   /* ---------- wiring ------------------------------------------------------ */
@@ -1661,6 +2328,8 @@
   }
 
   function bind() {
+    bindContextMenu();
+    bindTransform();
     document.querySelectorAll("[data-draw-surface]").forEach((button) => {
       button.addEventListener("click", () => {
         if (button.dataset.drawSurface === "sliced") {
@@ -1674,9 +2343,11 @@
           return;
         }
         const selected = host.selectedFile();
-        if (openFile(selected !== null && files[selected] ? selected : 0)) return;
-        // That pass has no lines to open. One that does comes next, then a new page.
-        const open = files.findIndex((file) => !host.passHeld?.(file));
+        const target = selected !== null && files[selected] ? selected : 0;
+        // Only skip passes pending conversion. A failed import must leave
+        // this pass selected with its explanation, never open a blank page.
+        const open = host.passHeld?.(files[target])
+          ? files.findIndex((file) => !host.passHeld?.(file)) : target;
         if (open >= 0) openFile(open);
         else openNew();
       });
@@ -1686,16 +2357,62 @@
         if (!input) return;
         // Picking a drawing tool puts the photo's handles away: the pointer
         // can only ever belong to one of them.
-        setArrange(false);
-        shapeTool = button.dataset.drawTool;
-        input.setTool(shapeTool);
-        // The side count is the polygon's other half, and it lives in the strip:
-        // picking the tool without opening it would hide the control the tool
-        // is steered by.
-        if (shapeTool === "polygon") setTray(true);
-        syncControls();
+        chooseTool(button.dataset.drawTool);
       });
     });
+    $("#drawFinishLine").addEventListener("click", () => {
+      input?.finishLine();
+      $("#drawCanvas").focus?.({ preventScroll: true });
+    });
+    $("#drawDoneButton").addEventListener("click", () => chooseTool("review"));
+    $("#drawResumeButton").addEventListener("click", () => chooseTool(shapeTool));
+    $("#drawReviewPlace").addEventListener("click", () => chooseTool("resize"));
+    $("#drawRetry").addEventListener("click", async () => {
+      $("#drawRetry").disabled = true;
+      try { await host.retryLayout(); }
+      finally { $("#drawRetry").disabled = false; }
+    });
+    $("#drawViewFit").addEventListener("click", () => {
+      view?.camera.fit();
+      $("#drawCanvas").focus?.({ preventScroll: true });
+    });
+    for (const [id, factor] of [["#drawZoomIn", 1.25], ["#drawZoomOut", 0.8]]) {
+      $(id).addEventListener("click", () => {
+        const rect = $("#drawCanvas").getBoundingClientRect();
+        view?.camera.zoomAt(rect.width / 2, rect.height / 2, factor);
+        $("#drawCanvas").focus?.({ preventScroll: true });
+      });
+    }
+    $("#drawCenterButton").addEventListener("click", () => {
+      if (!resizing()) return;
+      host.placePass(session.file, { ...session.file, nudgeX: 0, nudgeY: 0 });
+    });
+    $("#drawFitButton")?.addEventListener("click", fitDrawing);
+    $("#drawFitWarning")?.addEventListener("click", fitDrawing);
+    for (const [selector, axis] of [["#drawSizeWidth", "w"], ["#drawSizeHeight", "h"],
+      ["#drawOffsetX", "nudgeX"], ["#drawOffsetY", "nudgeY"], ["#drawTurn", "rotation"]]) {
+      const field = $(selector);
+      field?.addEventListener("change", () => {
+        if (!session || !resizing()) return;
+        const file = host.files()[session.index];
+        const n = field.value === "" ? NaN : Number(field.value);
+        const side = axis === "rotation" ? n : window.claylineUnits.toMm(n);
+        const sizing = axis === "w" || axis === "h";
+        const value = sizing ? host.sizeFromSide(file, axis, side) : side;
+        const refusal = !Number.isFinite(value) || (sizing && value <= 0)
+          ? (sizing ? "Enter a size greater than zero." : "Enter a number.")
+          : host.placePass(file, { ...file, [sizing ? "sizeMm" : axis]: value });
+        if (refusal) {
+          field.value = field.defaultValue;
+          sizeHint(refusal, true);
+        }
+      });
+      field?.addEventListener("keydown", (event) => {
+        if (event.key === "Escape") field.value = field.defaultValue;
+        if (event.key === "Enter" || event.key === "Escape") field.blur();
+      });
+      field?.addEventListener("focus", () => { field.defaultValue = field.value; });
+    }
     // Mirror and Repeat toggle: press one and the pointer carries it, press it
     // again and the tool that was out comes back.
     document.querySelectorAll("[data-draw-action]").forEach((button) => {
@@ -1704,11 +2421,13 @@
         setArrange(false);
         const action = button.dataset.drawAction;
         input.setTool(input.activeTool() === action ? shapeTool : action);
+        $("#drawCanvas").focus?.({ preventScroll: true });
         syncControls();
       });
     });
     $("#drawTrayButton")?.addEventListener("click", () => {
       setArrange(false);
+      if (trayOpen && ACTION_TOOLS.has(input.activeTool())) input.setTool(shapeTool);
       setTray(!trayOpen);
     });
     // Fill: one press opens its menu; pressed again while the pointer is
@@ -1723,6 +2442,7 @@
         return;
       }
       setFillMenu(!fillMenuOpen);
+      if (fillMenuOpen) $("#drawFillMenu button").focus();
     });
     document.querySelectorAll("[data-draw-fill]").forEach((item) => {
       item.addEventListener("click", () => {
@@ -1739,9 +2459,17 @@
       setFillMenu(false);
     }, true);
     window.addEventListener("keydown", (event) => {
-      if (!fillMenuOpen || event.key !== "Escape") return;
-      event.stopPropagation();
-      setFillMenu(false);
+      if (!fillMenuOpen) return;
+      if (event.key === "Escape" || event.key === "Tab") {
+        event.stopPropagation();
+        setFillMenu(false);
+        $("#drawFillButton").focus();
+      } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        const items = [...document.querySelectorAll("[data-draw-fill]")];
+        const step = event.key === "ArrowDown" ? 1 : -1;
+        items[(items.indexOf(document.activeElement) + step + items.length) % items.length].focus();
+      }
     }, true);
     // The Reference button, one press with one answer: no photo yet — pick
     // one; a photo placed — its handles come out; handles out — put them away.
@@ -1832,8 +2560,7 @@
       arrangeCatch.addEventListener("lostpointercapture", onArrangeCancel);
       arrangeCatch.addEventListener("pointerleave", () => {
         if (arrangeDrag) return;
-        cursor = null;
-        scheduleReadout();
+        showCursor(null);
       });
       // The wheel still zooms while the photo is being arranged — the same
       // rate, and the same point-under-the-pointer promise the canvas keeps.
@@ -1933,7 +2660,7 @@
     // An emptied radius is not an error: it is the offer — the widest bend that
     // fits — so it is pushed through as it stands.
     $("#drawCornerRadius")?.addEventListener("input", () => input?.setCornerRadius(cornerRadius()));
-    $("#drawDoneButton")?.addEventListener("click", () => close());
+    $("#drawExitButton").addEventListener("click", () => close());
     $("#startDrawingButton")?.addEventListener("click", () => openNew());
     $("#addSvgsButton")?.addEventListener("click", () => $("#fileInput")?.click());
     $("#newDrawingButton")?.addEventListener("click", () => openNew());
@@ -1941,6 +2668,7 @@
     const coil = $("#drawCoil");
     const rail = $("#beadWidth");
     if (coil && rail) {
+      coil.addEventListener("blur", syncCoil);
       coil.addEventListener("input", () => {
         const typed = coil.value;
         const measured = $("input[name='beadWidthMode'][value='measured']");
@@ -2000,6 +2728,7 @@
   }
 
   bind();
+  syncVisibility();
   syncEmptyState();
   syncHeader();
 
@@ -2010,16 +2739,23 @@
     close,
     isOpen: () => Boolean(session),
     activeFileIndex: () => (session ? session.index : null),
+    editorState: () => session && { index: session.index, tool: shapeTool, reviewing },
+    resumeEditor({ index, tool, reviewing: finished }) {
+      if (!Number.isInteger(index) || !openFile(index)) return;
+      const hasLines = lineCount(session.doc) > 0;
+      if (["draw", "box", "ring", "polygon"].includes(tool)
+        || (hasLines && ["move", "resize"].includes(tool))) chooseTool(tool);
+      if (finished && hasLines) chooseTool("review");
+    },
     syncVisibility,
     syncEmptyState,
     noteFilesChanged,
     noteProfileChanged,
     pageMark,
     editTip: (file) => (isConverted(file && file.svg) ? EDIT_LINES_TIP : EDIT_TIP),
-    saveLabel,
     saveTip,
+    visibleSVG,
     saveSVG,
-    svgSaveResult,
     // The reference surface the arrange controls build on: read, replace or
     // clear the open pass's photo — each change one undo step, canvas synced.
     activeReference,

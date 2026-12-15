@@ -249,7 +249,7 @@ Search the 189 catalogue images by name or number. The **Paisleys** filter shows
 
 **Add image** starts a separate image layer. To replace the picture and keep its settings, select the existing layer and choose another picture. **Remove** deletes the layer.
 
-**From file…** accepts PNG, JPEG, TIFF, WebP, BMP, HEIC and Photoshop files up to **17 MB** and **16 million pixels**. Only the flattened picture is read from a Photoshop file, so save it at 8 bits per channel with **Maximize Compatibility** on. Use a greyscale TIFF if you want to keep 16 bits.
+**From file…** accepts PNG, JPEG, TIFF, WebP, BMP, HEIC and Photoshop files up to 17 MB and 16 million pixels. Only the flattened picture is read from a Photoshop file, so save it at 8 bits per channel with **Maximize Compatibility** on. Use a greyscale TIFF if you want to keep 16 bits.
 
 An image is read as a height map. Light areas push the wall out, dark areas pull it in, and middle grey leaves the shape as it was. Transparent areas change neither the shape nor the clay flow.
 
@@ -287,7 +287,7 @@ Slice the form and use the layer buttons below the preview to look at the first 
 | **Solid** | Dense fill. **Crossing** changes direction between layers. **Spiral** follows the wall inward. |
 | **Infill** | Spaced ribs. **Lines** stack in the same place from layer to layer, which lets them carry a roof. **Concentric** follows the outline, so its rings shift wherever the form changes width. For a roof or a closed top, use Lines. |
 
-**Ignore hollows**, right under the Hollow, Solid and Infill buttons, follows only the outside outline of each slice. That lets the fill run straight across a hollow inside the model, or across a spot where the surface passes through itself. It’s meant for a model that was hollowed out to save material in another printing process. Leave it off for cups, vases and anything meant to be open inside. Changing this option slices the model again.
+**Ignore hollows**, right under the Hollow, Solid and Infill buttons, follows only the outside outline of each slice. That lets the fill run straight across a hollow inside the model, or across a spot where the surface passes through itself. Use it for a model that was hollowed out to save material in another printing process. As a rule, leave it off for cups, vases and anything meant to be open inside. Changing this option slices the model again.
 
 #### How the bottom prints
 
@@ -306,10 +306,10 @@ A continuous floor needs a single base without holes. Scattered seams, an uneven
 **Rib spacing** counts coil widths, not millimetres. Change the nozzle and the physical distance between ribs changes with it.
 
 - **Base layers** adds dense layers on the bed and above open space. At 0 the base stays open between the ribs.
-- **Roof layers** adds dense layers under the top, shelves and ledges. A layer under a wall that steps inward by more than half a coil width goes dense too, so that wall has something to stand on. At 0 there’s no roof.
+- **Roof layers** adds dense layers under the top, shelves and ledges. A layer under a wall that steps inward by more than half a coil goes dense too, so that wall has something to stand on. At 0 there’s no roof.
 - **Roof ramp layers** brings the ribs closer together under each roof, so the roof has something to land on. Spacing halves on each ramp layer where there’s room. It only applies when **Roof layers** is above 0.
 
-With either base or roof layers, the whole layer goes dense, and not only the part with open air above or below it. That means even a small ledge can add real weight, so look at the wet weight in **Before you print**.
+With either base or roof layers, the whole layer goes dense whenever part of it has open air above or below it. That means even a small ledge can add real weight, so look at the wet weight in **Before you print**.
 
 ### 07 Supports
 
@@ -335,9 +335,9 @@ To test a texture without printing the whole pot, turn on **Print selected layer
 
 Look at the preview wherever a model splits into separate parts, such as the points of a crown. The printer can’t cut the clay between parts, so what happens depends on the split.
 
-- If the parts join again, the whole layered model prints. The warning lists the crossings where the clay may drag.
-- If the split continues to the top, you’ll be offered a stopping point just below it. Increase **To layer** to include the separate parts.
-- A continuous **Vase mode** coil ends at the first split. With **Z-blend**, the shape above the split guides the final turn.
+- A split that ends below the top lets the parts join again. In a layered print the whole form prints, and a warning names the layers where the nozzle lifts and moves between the pieces.
+- If the split continues to the top, you’ll be offered a stopping point just below it. Increase **To layer** to include the separate parts. If you switch **Print selected layers** off, it stays off when you slice again.
+- In **Vase mode**, the continuous coil stops at the first split, even if the parts join again. With **Z-blend**, the shape above the split guides the final turn.
 
 **Stack pieces** is experimental and starts off. It prints a few layers of one part before crossing to another, which only works as far as the nozzle clears the taller part. Measure how far the nozzle extends below the adapter and enter it in **Nozzle sticks out**; the starting value is 10 mm. Watch the clearance during the print, because nothing in the file accounts for how quickly your clay stiffens.
 
@@ -349,7 +349,9 @@ As you edit, **Surface preview** can show the decorated walls while the full pat
 
 ### Saving your project
 
-Use **File → Save Project…** (Command-S) to keep the model, Shape Maker points, weaves, original images and print settings together. Reopen with **File → Open Project…** (Shift-Command-O), **File → Open Recent** or by dropping the project into **02 Form**. A previously sliced project will slice again when it opens.
+Use **File → Save Project…** (Command-S) to keep the model, Shape Maker points, weaves, original images and print settings together. Reopen with **File → Open Project…** (Shift-Command-O) or by dropping the project into **02 Form**. A previously sliced project will slice again when it opens.
+
+**File → Open Recent** lists the ten most recent files. Projects appear when you open or save them. Models, drawings and print files appear only when you open them. Choose **Show All Recent Files…** to search older entries.
 
 A print file is not a project. A shape can be rebuilt from G-code, but only the shape that printed, pattern and all. Keep the project beside it if you want to go on from the original model.
 

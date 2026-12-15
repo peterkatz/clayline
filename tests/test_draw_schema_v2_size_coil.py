@@ -69,6 +69,18 @@ def test_schema_two_auto_coil_width_equals_selected_nozzle(nozzle: float) -> Non
     assert f"; bead_width_mm={nozzle:g}" in response["gcode"]
 
 
+def test_measured_flower_counts_match_the_slice_after_placement() -> None:
+    # The live connectivity estimate merges paths which the planner splits.
+    path = Path(__file__).parents[1] / "examples/gallery/petal-flower-155mm.svg"
+    flower = _file(path.name, path.read_text(encoding="utf-8"), scale_factor=262 / 142)
+    payload = _schema_two_payload(files=[flower])
+    page = webui._layout_check_payload(payload)["pages"][0]
+    stats = webui._slice_payload(payload)["stats"]
+
+    assert page["source_strokes"] == stats["plan_strokes"] == 4
+    assert page["source_travels"] == stats["plan_travels"] == 3
+
+
 def test_versionless_auto_width_and_explicit_measured_width_keep_their_boundaries() -> None:
     common = {
         "files": [_file("line.svg", LINE_SVG)],

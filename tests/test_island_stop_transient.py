@@ -441,7 +441,10 @@ def test_the_guide_says_a_short_split_does_not_stop_the_print() -> None:
     )
     assert "it stays off when you slice again" in GUIDE
     # Vase mode is the exception, said where the rule is.
-    assert "The exception is Vase mode: its one unbroken coil can't print past a split" in GUIDE
+    assert (
+        "In **Vase mode**, the continuous coil stops at the first split, "
+        "even if the parts join again." in GUIDE
+    )
 
 
 def test_the_strict_rule_stops_at_the_first_split_of_any_length() -> None:

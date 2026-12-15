@@ -188,7 +188,8 @@
       changed();
       return clone(entries[index]);
     };
-    const current = () => index < 0 ? null : clone(entries[index]);
+    // Read a neighbouring undo step without moving the live history cursor.
+    const current = (offset = 0) => clone(entries[index + offset] ?? null);
     // Rewrites the step the potter is on without making a new one and without
     // touching Redo. For what the studio fills in by itself after a change has
     // been recorded (the layer count a slice reports, the island stop it

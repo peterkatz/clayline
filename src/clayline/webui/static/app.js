@@ -748,29 +748,21 @@ function declaredDesignSize(svgText) {
 }
 
 function updateDesignSizeHint() {
-  const hint = $("#designSizeHint");
-  if (!state.files.length) {
-    hint.textContent = "Add or draw a design, then set its size and placement in Passes.";
-    return;
-  }
-  const first = state.files[0];
-  // While a new file is sorted its own size is the answer, as it is for plain lines.
-  const sorting = first.makingLines?.phase === "sorting";
-  if (Lines.isConverted(first.svg) || (passHeldByLines(first) && !sorting)) {
-    const others = state.files.length > 1 ? ` · first of ${state.files.length} designs` : "";
-    hint.textContent = `${first.name}: planned size and placement are measured in Passes${others}`;
-    return;
-  }
-  if (first.declaredSize === undefined) first.declaredSize = declaredDesignSize(first.svg);
-  const size = first.declaredSize;
-  const suffix = state.files.length > 1 ? ` · first of ${state.files.length} designs` : "";
-  if (size && size.declared && Number.isFinite(size.widthMm) && Number.isFinite(size.heightMm)) {
-    hint.textContent = `${first.name}: ${formatMm(size.widthMm)} × ${formatMm(size.heightMm)} mm from file${suffix} · set size and placement in Passes`;
-  } else if (size && !size.declared && Number.isFinite(size.widthMm) && Number.isFinite(size.heightMm)) {
-    hint.textContent = `${first.name}: no physical size declared — 1 unit = 1 mm, ≈ ${formatMm(size.widthMm)} × ${formatMm(size.heightMm)} mm${suffix} · set size and placement in Passes`;
-  } else {
-    hint.textContent = `${first.name}: planned size and placement are measured in Passes${suffix}`;
-  }
+  // SVG page dimensions can include margins. Keep them separate from the
+  // drawing's measured size and never describe a blank bed as an imported file.
+  const file = state.files[state.selectedFile ?? 0];
+  const details = $("#designFileDetails");
+  details.hidden = !file || Boolean(Lines.originOf(file.svg)) || Lines.isConverted(file.svg)
+    || (passHeldByLines(file) && file.makingLines?.phase !== "sorting");
+  if (details.hidden) return;
+  if (file.declaredSize === undefined) file.declaredSize = declaredDesignSize(file.svg);
+  const size = file.declaredSize;
+  const dimensions = size && Number.isFinite(size.widthMm) && Number.isFinite(size.heightMm)
+    ? `${formatMm(size.widthMm)} × ${window.claylineUnits.fmt(size.heightMm)}` : "";
+  const note = !dimensions ? "No page size available."
+    : size.declared ? `SVG page ${dimensions}, including margins.`
+      : `SVG page about ${dimensions}. With no physical size specified, each drawing unit is 1 mm.`;
+  $("#designSizeHint").textContent = `${file.name} · ${note}`;
 }
 
 // The reference is a photo the artist traces over — a drawing aid that never
@@ -792,7 +784,13 @@ function normalizeReference(value) {
   };
 }
 
+// The file object lives until Undo reconstructs it. Only the in-memory
+// history carries this identity across that boundary. Project files and the
+// planner still receive exactly the authored settings.
+let nextPassHistoryId = 1;
+
 function normalizePassFile(file) {
+  file.historyId ??= nextPassHistoryId++;
   const sourceLongest = Number(file.sourceLongestMm);
   const sizeMm = Number(file.sizeMm);
   file.name = String(file.name || "design.svg");
@@ -855,7 +853,8 @@ function invalidateAllPassMeasurements() {
 }
 
 function setFiles(files) {
-  // Selection follows the file object across reorder/removal (F10.6).
+  // Selection follows a design across reorder and history restores, even
+  // when two rows have the same name, SVG, placement and print count.
   const selected = state.selectedFile !== null ? state.files[state.selectedFile] : null;
   const removed = state.files.filter((file) => !files.includes(file));
   removed.forEach((file) => {
@@ -866,7 +865,7 @@ function setFiles(files) {
   });
   carryLinesJobs(files);
   state.files = files.map(normalizePassFile);
-  const followed = selected ? files.indexOf(selected) : -1;
+  const followed = selected ? files.findIndex((file) => file.historyId === selected.historyId) : -1;
   // A lone design is auto-selected so the bed-map move/rotate/scale handles
   // are visible immediately — no hidden click-to-discover step.
   state.selectedFile = followed >= 0 ? followed : (files.length === 1 ? 0 : null);
@@ -1111,10 +1110,15 @@ function linesBed() {
 function passFitSize(file) {
   const bed = linesBed();
   const { sourceWmm: width, sourceHmm: height, sourceLongestMm: longest } = file;
-  if (!bed || !(width > 0) || !(height > 0) || !(longest > 0)) return null;
-  const room = Math.min((bed[0] - 20) / width, (bed[1] - 20) / height);
+  if (!bed || !Number.isFinite(width) || !Number.isFinite(height) || !(longest > 0)) return null;
+  const turn = (file.rotation || 0) * Math.PI / 180;
+  const c = Math.abs(Math.cos(turn));
+  const s = Math.abs(Math.sin(turn));
+  const room = Math.min((bed[0] - 20) / (width * c + height * s),
+    (bed[1] - 20) / (height * c + width * s));
   const fit = Math.floor((room * longest) / 5) * 5;
-  return fit >= LINES_SMALLEST_SIZE_MM ? Math.min(fit, LINES_LARGEST_SIZE_MM) : null;
+  if (fit < LINES_SMALLEST_SIZE_MM || fit < longest * 0.01) return null;
+  return Math.min(fit, LINES_LARGEST_SIZE_MM, longest * 100);
 }
 
 // One place that swaps a pass's drawing, because nothing else clears what was
@@ -1215,6 +1219,7 @@ function startLinesJob(file, kind, sort = null) {
 // as they were saved. Their mark stays, so a later save stays off this file too.
 function addDrawings(loaded) {
   const jobs = [];
+  const firstImport = state.files.length === 0;
   loaded.forEach((file) => {
     normalizePassFile(file);
     if (!Lines.isConverted(file.svg)) {
@@ -1232,7 +1237,10 @@ function addDrawings(loaded) {
     }
   });
   setFiles([...state.files, ...loaded]);
-  jobs.forEach((job) => linesQueue.add(job));
+  jobs.forEach((job) => {
+    job.firstImport = firstImport;
+    linesQueue.add(job);
+  });
 }
 
 // An undo or a project rebuilds its pass objects. A job follows its pass into the
@@ -1444,6 +1452,14 @@ function landLines(job, { answer, error }) {
   }
   if (file.svg !== job.source) replacePassSvg(file, job.source);
   refreshAfterLines();
+  // Plain line art can go straight to placement. Keep conversion previews,
+  // projects and an existing edit in their own workflows.
+  if (job.firstImport && !anyPassMakingLines() && state.files.length
+      && !state.files.some((pass) => Lines.hasOriginal(pass.svg) || passHeldByLines(pass))
+      && !state.isSlicing && !state.result && document.body?.dataset?.claylineMode === "tiles"
+      && !window.claylineDraw?.isOpen() && !state.files[0].editBlockedSvg) {
+    window.claylineDraw?.openFile(0);
+  }
 }
 
 /* --- what starts it again --- */
@@ -2017,8 +2033,9 @@ function thumbnailUrl(file) {
   // F10.6: the browser renders the uploaded SVG string itself — no second
   // geometry path.  The CSP allows blob: images explicitly for this.
   if (!file.thumbUrl) {
+    const svg = window.claylineDraw?.visibleSVG(file) ?? file.svg;
     file.thumbUrl = URL.createObjectURL(
-      new Blob([Lines.withoutOriginal(file.svg)], { type: "image/svg+xml" }),
+      new Blob([Lines.withoutOriginal(svg)], { type: "image/svg+xml" }),
     );
   }
   return file.thumbUrl;
@@ -2042,10 +2059,8 @@ function fileIndexForPage(pageIndex) {
   return state.files.length - 1;
 }
 
-function ordinal(n) {
-  const tail = n % 100;
-  if (tail >= 11 && tail <= 13) return `${n}th`;
-  return `${n}${["th", "st", "nd", "rd"][Math.min(n % 10, 4)] || "th"}`;
+function passRangeLabel(index, { lo, hi } = pagesRangeForFile(index)) {
+  return lo === hi ? `Pass ${lo + 1}` : `Passes ${lo + 1}–${hi + 1}`;
 }
 
 function stackZRange(lo, hi) {
@@ -2066,27 +2081,47 @@ function stackZRange(lo, hi) {
   return [standoff + lo * zStep, standoff + hi * zStep];
 }
 
-// Per-row placement summary (F10.6): stack rows read print order + Z range
-// (passes × coil height); bed rows read the live layout-check spot.  Pure
-// text refresh — inputs are never rebuilt, so typing focus survives.
+// Print count changes the pass numbers above this design in the physical
+// stack. Refresh in place so pressing Tab or clicking an action never loses
+// the target to a rebuilt row.
 function updatePageMeta() {
-  const stacked = effectivePageCount() > 1;
-  $("#stackCaption").hidden = !stacked;
-  const layoutPages = state.layout && state.layout.data && Array.isArray(state.layout.data.pages)
-    ? state.layout.data.pages
-    : null;
+  const pages = effectivePageCount();
+  const designs = state.files.length;
+  const stacked = pages > 1;
+  const job = designs
+    ? `${designs} design${designs === 1 ? "" : "s"} · ${pages} pass${stacked ? "es" : ""}`
+    : "No designs loaded";
+  const total = $("#fileSummary");
+  if (total.textContent !== job) total.textContent = job;
+  const caption = $("#stackCaption");
+  const order = pages ? (stacked ? `Passes 1–${pages}` : "Pass 1") : "Print order and count";
+  if (caption.textContent !== order) caption.textContent = order;
+  $("#pageList").classList.toggle("is-stack", stacked);
   $$("#pageList .page-row").forEach((row) => {
     const index = Number(row.dataset.index);
     const file = state.files[index];
     const summary = row.querySelector(".page-row-sub");
     if (!file || !summary) return;
     const range = pagesRangeForFile(index);
+    const rangeLabel = passRangeLabel(index, range);
+    row.querySelector(".page-order").textContent = rangeLabel;
+    row.setAttribute("aria-label", `${file.name}, ${rangeLabel}`);
+    row.querySelector(".page-passes-field input").max = String(MAX_PASSES - pages + rowPasses(file));
+    const duplicate = row.querySelector(".page-repeat-button");
+    // Clayline writes every drawn line or shape as a path. A fresh, empty
+    // canvas goes away on close, so there is nothing to duplicate yet.
+    const blank = Lines.originOf(file.svg) === "drawn" && !/<path\b/i.test(file.svg);
+    duplicate.disabled = blank || !passOpensInDraw(file) || pages >= MAX_PASSES;
+    duplicate.title = blank ? "Draw a line or shape before duplicating this design."
+      : pages >= MAX_PASSES ? `A job can have up to ${MAX_PASSES} passes.`
+        : "Add an independent copy after this design. Edit, move or resize it separately.";
     const parts = [];
     // Where this design came from. Editing never rewrites the file on disk, so
     // a loaded SVG that has been drawn on says so out loud.
     const mark = window.claylineDraw?.pageMark(file);
     const madeLines = Lines.hasOriginal(file.svg);
-    if (mark && !madeLines) parts.push(mark);
+    if (blank) parts.push("No lines yet");
+    else if (mark && !madeLines) parts.push(mark);
     // Too long to sit beside the name, where the line gets cut short, and its tooltip
     // says something new rather than finishing it, so it has a line of its own.
     const tag = row.querySelector(".page-row-tag");
@@ -2097,34 +2132,26 @@ function updatePageMeta() {
       tag.title = madeLines ? LINES_MADE_TIP : "";
       tag.hidden = !madeLines;
     }
-    const measured = layoutFiles().includes(file);
     if (stacked) {
       const zRange = stackZRange(range.lo, range.hi);
-      const first = range.lo + 1;
-      const orderText = range.hi > range.lo
-        ? `prints ${ordinal(first)}–${ordinal(range.hi + 1)}`
-        : `prints ${ordinal(first)}`;
-      const place = range.lo === 0 ? " (bottom)" : range.hi === effectivePageCount() - 1 ? " (top)" : "";
-      parts.push(`${orderText}${place}`);
       if (zRange) {
-        parts.push(`height ${formatMm(zRange[0])}–${formatMm(zRange[1])} ${window.claylineUnits.label()}`);
+        const heights = zRange.map((mm) => formatMm(mm).replace(/\.0+$/, ""));
+        parts.push(`Height ${heights.join("–")} ${window.claylineUnits.label()}`);
       }
-    } else if (!measured) {
-      // Nothing to say about the bed yet: the row's own line says what is going on.
-    } else if (layoutPages && layoutPages[layoutFiles().indexOf(file)]) {
-      const spot = layoutPages[layoutFiles().indexOf(file)];
-      const w = Number(spot.w_mm);
-      const hMm = Number(spot.h_mm);
-      if (Number.isFinite(w) && Number.isFinite(hMm)) parts.push(`${formatMm(w)} × ${formatMm(hMm)} mm`);
-      if (effectivePageCount() > 1) parts.push(`pass ${range.lo + 1} of ${effectivePageCount()}`);
-    } else if (state.layoutUnsupported || (state.layout && state.layout.error)) {
-      parts.push(effectivePageCount() > 1 ? `pass ${range.lo + 1} of ${effectivePageCount()}` : "prints once");
-    } else if (state.files.length) {
-      parts.push(file.measurementStatus === "pending" ? "measuring design…" : "checking bed fit…");
+    } else if (passMeasurementReady(file)) {
+      const width = shapeSideMm(file, "w");
+      const height = shapeSideMm(file, "h");
+      if (Number.isFinite(width) && Number.isFinite(height)) {
+        parts.push(`${formatMm(width)} × ${window.claylineUnits.fmt(height)}`);
+      }
+    } else if (!state.layoutHeld && !passHeldByLines(file) && file.measurementStatus === "pending") {
+      parts.push("Measuring…");
     }
-    if (file.nudgeX || file.nudgeY) parts.push(`nudged ${formatMm(file.nudgeX)}, ${formatMm(file.nudgeY)} mm`);
     summary.textContent = parts.join(" · ");
-    summary.title = parts.join(" · ");
+    summary.hidden = !parts.length;
+    summary.title = file.nudgeX || file.nudgeY
+      ? `Offset ${formatMm(file.nudgeX)}, ${window.claylineUnits.fmt(file.nudgeY)}`
+      : "";
   });
 }
 
@@ -2132,6 +2159,7 @@ function applySelectionClasses() {
   $$("#pageList .page-row").forEach((row) => {
     const index = Number(row.dataset.index);
     row.classList.toggle("is-selected", state.selectedFile === index);
+    row.querySelector(".page-name-wrap").setAttribute("aria-pressed", String(state.selectedFile === index));
     row.classList.toggle("is-hover", state.hoverFile === index && state.hoverFile !== state.selectedFile);
   });
   updateBedMapHighlight();
@@ -2152,8 +2180,16 @@ function selectFile(index, options = {}) {
   // A number still being typed in the shape box belongs to the shape it was
   // typed for: it is recorded as its own step before the box moves on.
   if ($("#shapeBox")?.contains(document.activeElement)) commitFocusedField();
-  state.selectedFile = state.selectedFile === index && !options.forceSelect ? null : index;
+  // While editing, the size fields and the canvas must target the same pass.
+  const drawing = window.claylineDraw;
+  if (drawing?.isOpen() && drawing.activeFileIndex() !== index) {
+    drawing.openFile(index);
+    return;
+  }
+  state.selectedFile = state.selectedFile === index && !options.forceSelect && !drawing?.isOpen()
+    ? null : index;
   applyPreviewHighlight();
+  updateDesignSizeHint();
   renderShapeBox();
   if (options.scroll && state.selectedFile !== null) {
     const row = document.querySelector(`#pageList .page-row[data-index="${state.selectedFile}"]`);
@@ -2210,17 +2246,18 @@ function repeatPass(index) {
   const room = MAX_PASSES - effectivePageCount();
   repeated.copies = Math.max(1, Math.min(rowPasses(source), room));
   setFiles(files);
+  showPassRow(repeated);
 }
 
 const PASSES_TIP = "How many times this design prints, one pass on top of the other, with the same size and placement. Up to 100 passes in a job.";
 
-// The row's Passes number: type 60 instead of pressing Repeat pass 59 times.
+// Print count repeats one design. Duplicating it creates an independent row.
 function passesField(file) {
   const label = document.createElement("label");
   label.className = "pass-field field page-passes-field";
   label.title = PASSES_TIP;
   const caption = document.createElement("span");
-  caption.textContent = "Passes";
+  caption.textContent = "Print count";
   label.append(caption);
   const input = document.createElement("input");
   input.type = "number";
@@ -2229,7 +2266,10 @@ function passesField(file) {
   input.inputMode = "numeric";
   input.value = String(rowPasses(file));
   const roomFor = () => MAX_PASSES - (effectivePageCount() - rowPasses(file));
-  input.max = String(roomFor());
+  input.addEventListener("input", () => {
+    drawHistoryGestureActive = true;
+    input.setCustomValidity("");
+  });
   input.addEventListener("focus", () => { drawHistoryGestureActive = true; });
   input.addEventListener("change", () => {
     const next = Number(input.value);
@@ -2247,9 +2287,8 @@ function passesField(file) {
     input.setCustomValidity("");
     if (next === rowPasses(file)) return;
     file.copies = next;
-    markDirty("Passes changed. Slice again before export.");
-    renderPages();
-    updateDependencies();
+    markDirty("Print count changed. Slice again before export.");
+    window.claylineDraw?.noteFilesChanged();
     drawHistoryGestureActive = false;
     drawStateWriter?.flush();
   });
@@ -2262,10 +2301,11 @@ function passesField(file) {
   return label;
 }
 
-function pageRow(index, stacked) {
+function pageRow(index) {
   const file = state.files[index];
   const row = document.createElement("div");
   row.className = "page-row";
+  row.setAttribute("role", "group");
   row.dataset.index = String(index);
   row.classList.toggle("is-measuring", file.measurementStatus === "pending");
   row.classList.toggle("has-measurement-error", file.measurementStatus === "error");
@@ -2276,6 +2316,8 @@ function pageRow(index, stacked) {
   const grip = document.createElement("span");
   grip.className = "page-grip";
   grip.textContent = "⋮⋮";
+  grip.hidden = state.files.length === 1;
+  grip.setAttribute("aria-hidden", "true");
   grip.title = "Drag to reorder — earlier passes print first";
   grip.draggable = true;
   grip.addEventListener("dragstart", (event) => {
@@ -2317,21 +2359,22 @@ function pageRow(index, stacked) {
 
   const order = document.createElement("span");
   order.className = "page-order";
-  order.style.background = pageColor(index);
-  order.textContent = String(index + 1).padStart(2, "0");
-  order.title = index === 0
-    ? "Pass 1 prints first and forms the bottom tier"
-    : `Pass ${index + 1} prints after pass ${index}`;
 
-  const nameWrap = document.createElement("span");
+  const nameWrap = document.createElement("button");
+  nameWrap.type = "button";
   nameWrap.className = "page-name-wrap";
+  nameWrap.title = file.name;
+  nameWrap.addEventListener("click", () => selectFile(index));
   const name = document.createElement("span");
   name.className = "page-name";
   name.title = file.name;
   name.textContent = file.name.replace(/\.svg$/i, "");
+  nameWrap.append(name, order);
   const summary = document.createElement("small");
   summary.className = "page-row-sub";
-  nameWrap.append(name, summary);
+  const title = document.createElement("div");
+  title.className = "page-row-title";
+  title.append(nameWrap, summary);
 
   const up = document.createElement("button");
   up.className = "page-reorder";
@@ -2354,10 +2397,10 @@ function pageRow(index, stacked) {
   remove.className = "page-remove";
   remove.type = "button";
   remove.ariaLabel = `Remove ${file.name}`;
-  remove.title = "Remove this pass from the job";
+  remove.title = "Remove this design and all of its passes";
   remove.textContent = "×";
   remove.addEventListener("click", () => setFiles(state.files.filter((item) => item !== file)));
-  head.append(grip, thumbButton, order, nameWrap, up, down, remove);
+  head.append(grip, thumbButton, title, remove);
 
   const fields = document.createElement("div");
   fields.className = "page-row-fields";
@@ -2369,18 +2412,17 @@ function pageRow(index, stacked) {
   // 2026-12-06), beside the shape they change; the row keeps what is about
   // the pass itself.
   fields.append(passesField(file));
+  if (state.files.length > 1) fields.append(up, down);
 
   const actions = document.createElement("div");
   actions.className = "page-row-actions";
   const repeat = document.createElement("button");
   repeat.className = "page-edit-button page-repeat-button";
   repeat.type = "button";
-  repeat.textContent = "Repeat pass";
-  repeat.title = "Add the same design immediately above this pass, with the same size and placement.";
-  repeat.disabled = !canEdit || effectivePageCount() >= MAX_PASSES;
+  repeat.textContent = "Duplicate design";
   repeat.addEventListener("click", () => repeatPass(index));
   const edit = document.createElement("button");
-  edit.className = "page-edit-button";
+  edit.className = "page-edit-button page-open-button";
   edit.type = "button";
   edit.title = window.claylineDraw?.editTip(file) || "Edit on the bed";
   edit.textContent = "Edit drawing";
@@ -2390,16 +2432,23 @@ function pageRow(index, stacked) {
   save.className = "page-edit-button";
   save.type = "button";
   save.title = window.claylineDraw?.saveTip(file) || "Save this design as an SVG file";
-  save.textContent = window.claylineDraw?.saveLabel(file) || "Save SVG…";
+  save.textContent = "Save SVG As…";
   // Saving a file as it came is safe before it is sorted. Repeat and Edit drawing wait,
   // since a copy made now wouldn't get its lines and Draw would open a filled file blank.
   save.disabled = !canEdit && file.makingLines?.phase !== "sorting";
   save.addEventListener("click", () => window.claylineDraw?.saveSVG(index));
-  linesRowActions(file).forEach((button) => actions.append(button));
-  actions.append(repeat, edit, save);
+  actions.append(edit, repeat, save, ...linesRowActions(file));
   fields.append(actions);
   const note = linesRowNote(file);
   if (note) fields.append(note);
+
+  if (file.editBlockedSvg && file.editBlockedSvg === file.svg) {
+    const warning = document.createElement("p");
+    warning.className = "page-row-error";
+    warning.setAttribute("role", "alert");
+    warning.textContent = "Draw couldn't read all the lines in this SVG. Your pass is unchanged. Export the drawing as paths with visible strokes and open it again.";
+    fields.append(warning);
+  }
 
   if (file.measurementStatus === "error") {
     const error = document.createElement("p");
@@ -2455,8 +2504,7 @@ function renderPages() {
     empty.className = "muted-line";
     empty.textContent = "Load or draw a design to create its first pass.";
     list.append(empty);
-    $("#fileSummary").textContent = "No designs loaded";
-    $("#stackCaption").hidden = true;
+    updatePageMeta();
     renderShapeBox();
     renderLayoutCheck();
     syncLinesPreview();
@@ -2466,12 +2514,7 @@ function renderPages() {
 
   // Physical order is visible order: pass 1 is the first row and bottom tier;
   // each later row prints afterward and builds above it.
-  const stacked = effectivePageCount() > 1;
-  list.classList.toggle("is-stack", stacked);
-  state.files.forEach((_, index) => list.append(pageRow(index, stacked)));
-
-  const pages = effectivePageCount();
-  $("#fileSummary").textContent = `${pages} pass${pages === 1 ? "" : "es"} · one row prints once`;
+  state.files.forEach((_, index) => list.append(pageRow(index)));
   updatePageMeta();
   applySelectionClasses();
   renderShapeBox();
@@ -2783,9 +2826,7 @@ function layoutSignature() {
 
 function scheduleLayoutCheck() {
   window.clearTimeout(state.layoutTimer);
-  // Nothing about drawing touches the server (PRD §7): while the drawing
-  // surface is open the live bed-fit check is held, and the canvas's own
-  // out-of-bed finding is the live answer instead. It runs once on Done.
+  // Keep path edits local until the artist asks to check the drawing.
   if (state.layoutHeld) return;
   // A pass being made has no lines worth measuring yet. It runs when they land.
   if (anyPassMakingLines()) return;
@@ -2798,14 +2839,35 @@ function scheduleLayoutCheck() {
 }
 
 async function runLayoutCheck() {
+  // An immediate measurement supersedes the debounced one for the same edit.
+  window.clearTimeout(state.layoutTimer);
   if (anyPassMakingLines()) return;
+  const measuring = layoutFiles();
+  if (!measuring.length) return;
   const signature = layoutSignature();
-  if (state.layout && state.layout.signature === signature) {
+  // A cached map cannot supply missing source dimensions or retry a failure.
+  if (state.layout?.data && state.layout.signature === signature
+      && measuring.every(passMeasurementReady)) {
     renderLayoutCheck();
     return;
   }
   const token = ++state.layoutToken;
-  const measuring = layoutFiles();
+  // Even an identical SVG can be a different pass after undo or reimport.
+  // A change can also land before the next request gets its token.
+  const stillCurrent = () => {
+    if (token !== state.layoutToken) return false;
+    const current = layoutFiles();
+    return current.length === measuring.length
+      && current.every((file, index) => file === measuring[index])
+      && signature === layoutSignature();
+  };
+  const failUnmeasured = (message) => {
+    for (const file of measuring) {
+      if (passMeasurementReady(file)) continue;
+      file.measurementStatus = "error";
+      file.measurementError = message;
+    }
+  };
   const requestedScaleFactors = measuring.map((file) => passScaleFactor(file, 1));
   const files = measuring.map((file, index) => ({
     name: file.name,
@@ -2839,23 +2901,17 @@ async function runLayoutCheck() {
       body: JSON.stringify(body),
     });
     const payload = await response.json().catch(() => ({}));
-    if (token !== state.layoutToken || signature !== layoutSignature()) return;
+    if (!stillCurrent()) return;
     if (response.status === 404 || response.status === 405) {
       state.layoutUnsupported = true;
-      state.layout = null;
-      measuring.filter((file) => file.measurementStatus === "pending").forEach((file) => {
-        file.measurementStatus = "error";
-        file.measurementError = "This version of Clayline can't measure the size of a pass.";
-      });
+      state.layout = { signature, error: "This version of Clayline can't measure the size of a pass." };
+      failUnmeasured(state.layout.error);
     } else if (!response.ok) {
       state.layoutUnsupported = false;
       const refusal = structuredErrorFrom(payload, response, "Clayline couldn't measure the size of this pass.");
       const message = refusal.message;
       state.layout = { signature, error: message, code: refusal.code };
-      measuring.filter((file) => file.measurementStatus === "pending").forEach((file) => {
-        file.measurementStatus = "error";
-        file.measurementError = message;
-      });
+      failUnmeasured(message);
     } else {
       state.layoutUnsupported = false;
       const pages = Array.isArray(payload.pages) ? payload.pages : [];
@@ -2882,7 +2938,11 @@ async function runLayoutCheck() {
         }
         file.measurementStatus = "ready";
         file.measurementError = null;
-        state.sourceMeasurements.set(sourceMeasurementKey(file), { width, height, longest });
+        const strokes = page.source_strokes;
+        const travels = page.source_travels;
+        const counts = Number.isInteger(strokes) && Number.isInteger(travels)
+          ? { strokes, travels } : null;
+        state.sourceMeasurements.set(sourceMeasurementKey(file), { width, height, longest, counts });
         if (!wasReady) completedPendingMeasurement = true;
         const resolvedScale = passScaleFactor(file);
         if (Math.abs(resolvedScale - requestedScaleFactors[index]) > 1e-12) {
@@ -2908,12 +2968,9 @@ async function runLayoutCheck() {
       }
     }
   } catch {
-    if (token !== state.layoutToken) return;
-    state.layout = null;
-    measuring.filter((file) => file.measurementStatus === "pending").forEach((file) => {
-      file.measurementStatus = "error";
-      file.measurementError = "Clayline couldn't measure the size of this pass.";
-    });
+    if (!stillCurrent()) return;
+    state.layout = { signature, error: "Couldn’t check the bed. Try again." };
+    failUnmeasured("Clayline couldn't measure the size of this pass.");
   }
   renderPages();
   updateDependencies();
@@ -3267,9 +3324,9 @@ function overflowSentence(data) {
   const bedY = Number(data.bed_y_mm);
   const axis = (neededX - bedX) >= (neededY - bedY) ? [neededX, bedX] : [neededY, bedY];
   const subject = pages === 1
-    ? "This tile doesn't fit the bed"
+    ? "This design doesn't fit the bed"
     : "The stack's footprint doesn't fit the bed";
-  return `${subject} (${formatMm(axis[0])} mm needed, bed is ${formatMm(axis[1])} mm).`;
+  return `${subject} (${window.claylineUnits.fmt(axis[0])} needed, bed is ${window.claylineUnits.fmt(axis[1])}).`;
 }
 
 // Ways out of a bed overflow, shared by the live banner and structured slice
@@ -3348,7 +3405,7 @@ function renderLayoutCheck() {
   // says so rather than presenting a stale rectangle as current truth.
   $("#bedMapCaption").textContent = state.layoutHeld
     ? "checked again when you finish drawing"
-    : `needs ${formatMm(Number(data.needed_x_mm))} × ${formatMm(Number(data.needed_y_mm))} mm · bed ${formatMm(Number(data.bed_x_mm))} × ${formatMm(Number(data.bed_y_mm))} mm`;
+    : `needs ${formatMm(Number(data.needed_x_mm))} × ${window.claylineUnits.fmt(Number(data.needed_y_mm))} · bed ${formatMm(Number(data.bed_x_mm))} × ${window.claylineUnits.fmt(Number(data.bed_y_mm))}`;
   banner.classList.remove("is-error");
   if (data.fits) {
     banner.hidden = true;
@@ -3444,9 +3501,10 @@ function updateDependencies() {
 
   const pages = effectivePageCount();
   const multiPageUnavailable = pages < 2;
-  $("#pageModeHint").textContent = multiPageUnavailable
-    ? "Repeat this pass or add another design to build upward."
-    : "The first visible pass is the bottom tier; every row after it builds upward.";
+  $("#pageModeHint").hidden = !pages;
+  $("#pageModeHint").textContent = state.files.length > 1
+    ? "The first design prints at the bottom. Use the arrows or drag a handle to reorder."
+    : "Print count sets how many times this design prints.";
   $("#pagePause").disabled = multiPageUnavailable;
   $("#pagePauseField").classList.toggle("is-disabled", multiPageUnavailable);
   $("#pageOptionsHint").textContent = multiPageUnavailable
@@ -3518,7 +3576,7 @@ function updateDependencies() {
       : NaN;
   const passWord = `pass${totalPasses === 1 ? "" : "es"}`;
   $("#passMath").textContent = totalPasses <= 1
-    ? "One visible row prints once. Repeat the pass to build another tier."
+    ? "Increase Print count in Passes to build height."
     : Number.isFinite(stackTotal)
       ? `${totalPasses} ${passWord} · top pass at ${window.claylineUnits.fmt(stackTotal)}`
       : `${totalPasses} ${passWord}`;
@@ -3649,7 +3707,9 @@ function updateDependencies() {
           : wanted
             ? `Type ${wanted} before Slice.`
           : !allPassMeasurementsReady()
-            ? passMeasurementFailure() || "Measuring every pass before Slice can run."
+            ? state.layoutHeld
+              ? "Choose Done to check the drawing before slicing."
+              : passMeasurementFailure() || "Measuring every pass before Slice can run."
             : rippleTooDeep
               ? `The height ripple is deeper than the ${rippleFloorLabel} — see Character.`
               : canSlice
@@ -3860,7 +3920,7 @@ function requestPayload(snapshot = drawSettingsSnapshot()) {
   return payload;
 }
 
-function applyDrawSettings(snapshot) {
+function applyDrawSettings(snapshot, historyIds = []) {
   if (!validDrawSettings(normalizeDrawSettings(snapshot))) return false;
   const job = snapshot.job;
   const setValue = (selector, value) => {
@@ -3905,7 +3965,8 @@ function applyDrawSettings(snapshot) {
   $("#startCharge").value = Number.isFinite(job.start_charge_e) ? String(job.start_charge_e) : "";
   setDrawLeadIn(job.lead_in);
 
-  const files = snapshot.passes.map((pass) => hydratePassMeasurement(pendingPassFile({
+  const files = snapshot.passes.map((pass, index) => hydratePassMeasurement(pendingPassFile({
+    historyId: historyIds[index],
     name: pass.name,
     svg: pass.svg,
     sizeMm: Number(pass.size_mm),
@@ -3966,13 +4027,18 @@ function syncHistoryButtons() {
   $("#redoButton").disabled = !historyState?.canRedo;
 }
 
-function applyDrawHistorySnapshot(snapshot) {
-  if (!snapshot) return false;
-  drawStateWriter?.suspend(() => applyDrawSettings(snapshot));
+function drawHistoryEntry(snapshot = drawSettingsSnapshot()) {
+  return { ...snapshot, historyIds: state.files.map((file) => file.historyId) };
+}
+
+function applyDrawHistorySnapshot(entry) {
+  if (!entry) return false;
+  const { historyIds, ...snapshot } = entry;
+  drawStateWriter?.suspend(() => applyDrawSettings(snapshot, historyIds));
   saveDrawSettingsSnapshot(snapshot);
   // What the rail and the bed now say is this step, word for word, so the next
   // click that changes nothing finds nothing to record and Redo stays.
-  drawHistory?.amend(() => drawSettingsSnapshot());
+  drawHistory?.amend(() => drawHistoryEntry());
   // The project line describes what is on the bed.  An undo or a redo puts
   // something else there — an open can be undone back to an empty bed — so the
   // sentence about the project goes with it rather than outliving the work.
@@ -4008,6 +4074,91 @@ function redoDrawSettings() {
 
 function commitPendingDrawEdit() {
   if (!drawHistoryGestureActive) drawStateWriter?.flush();
+}
+
+// A page reload stays in this tab. Keep a one-use copy separate from the
+// shared settings store so a fresh launch still starts on an empty bed.
+const DRAW_RELOAD_KEY = "clayline.draw-reload.v1";
+
+function preserveDrawingOnReload(event) {
+  if (!state.drawSettingsRestored || window.claylineSettingsStorage) return;
+  try {
+    const storage = window.sessionStorage;
+    storage.removeItem(DRAW_RELOAD_KEY);
+    if (!state.files.length) return;
+    const snapshot = drawSettingsSnapshot();
+    if (!validDrawSettings(snapshot)) throw new Error("Incomplete drawing settings");
+    const saved = {
+      current: drawHistoryEntry(snapshot),
+      editor: window.claylineDraw?.editorState(),
+      selected: state.selectedFile,
+    };
+    // The live drawing gets priority over history, even at the storage limit.
+    storage.setItem(DRAW_RELOAD_KEY, JSON.stringify(saved));
+    try {
+      const back = [];
+      let room = 1_000_000;
+      for (let i = 0; room > 0; i++) {
+        const entry = drawHistory.current(-i);
+        if (!entry) break;
+        const encoded = JSON.stringify(entry);
+        if (!i && encoded === JSON.stringify(saved.current)) continue;
+        room -= encoded.length;
+        if (room >= 0) back.unshift(entry);
+      }
+      if (back.length) storage.setItem(DRAW_RELOAD_KEY, JSON.stringify({ ...saved, back }));
+    } catch { /* setItem leaves the first copy intact if extra steps do not fit. */ }
+  } catch {
+    // The browser can refuse storage or run out of room for a large SVG.
+    // In that case let the artist cancel navigation and save a project.
+    if (state.files.length) {
+      event.preventDefault();
+      event.returnValue = true;
+    }
+  }
+}
+
+function resumeReloadedDrawing() {
+  let saved;
+  try {
+    const storage = window.sessionStorage;
+    const raw = storage.getItem(DRAW_RELOAD_KEY);
+    storage.removeItem(DRAW_RELOAD_KEY);
+    const navigation = window.performance?.getEntriesByType?.("navigation")?.[0];
+    if (!raw || navigation?.type !== "reload" || state.files.length) return;
+    saved = JSON.parse(raw);
+  } catch {
+    return;
+  }
+  const valid = (entry) => {
+    if (!entry || !Array.isArray(entry.historyIds)) return false;
+    const { historyIds, ...snapshot } = entry;
+    return validDrawSettings(snapshot) && historyIds.length === snapshot.passes.length
+      && historyIds.every(id => Number.isSafeInteger(id) && id > 0)
+      && new Set(historyIds).size === historyIds.length;
+  };
+  if (!valid(saved?.current) || !saved.current.passes.length) return;
+  const { historyIds, ...snapshot } = saved.current;
+  const back = Array.isArray(saved.back) && saved.back.every(valid) ? saved.back : [];
+  for (const entry of [...back, saved.current]) {
+    for (const id of entry.historyIds) nextPassHistoryId = Math.max(nextPassHistoryId, id + 1);
+  }
+  drawStateWriter.suspend(() => applyDrawSettings(snapshot, historyIds));
+  if (Number.isInteger(saved.selected) && state.files[saved.selected]) {
+    selectFile(saved.selected, { forceSelect: true });
+  }
+  if (saved.editor) window.claylineDraw?.resumeEditor(saved.editor);
+  return back;
+}
+
+function seedDrawHistory(back) {
+  if (!back?.length) {
+    drawHistory?.seed(drawHistoryEntry());
+    return;
+  }
+  drawHistory.seed(back[0]);
+  for (const entry of back.slice(1)) drawHistory.push(entry);
+  drawHistory.push(drawHistoryEntry());
 }
 
 // A pass recorded while it was still being measured gets its measured size
@@ -5847,6 +5998,7 @@ function bindEvents() {
   // prints) and Smooth (its commit marks dirty itself, and a drag that
   // settles back at zero changes nothing at all).
   $$(`#tilesWorkspace input:not(#fileInput):not(#drawArrangeFade):not(#drawSmooth):not([data-scrub-navigation]), #tilesWorkspace select`).forEach((control) => {
+    if (control.closest("#drawInspector")) return;
     control.addEventListener("input", () => markDirty("Settings changed. Slice again before export."));
   });
   // Ring laps and Ring distance show only while Start is the lead-in ring.
@@ -5864,6 +6016,7 @@ function bindEvents() {
   });
   $$("#tilesWorkspace input[type='number']:not([data-scrub-navigation]), #tilesWorkspace input[type='text']:not([data-scrub-navigation])")
     .forEach((control) => {
+      if (control.closest("#drawInspector")) return;
       control.addEventListener("focus", () => { drawHistoryGestureActive = true; });
       // Typing again after Enter is a new edit of the same field: it waits
       // for its own commit instead of being recorded keystroke by keystroke.
@@ -5888,7 +6041,8 @@ function bindEvents() {
   tilesWorkspace?.addEventListener("click", (event) => {
     if (event.target instanceof Element && event.target.closest("button")) commitSoon();
   });
-  window.addEventListener("beforeunload", () => {
+  window.addEventListener("beforeunload", preserveDrawingOnReload);
+  window.addEventListener("pagehide", () => {
     revokeBlobUrls();
     state.files.forEach((file) => {
       if (file.thumbUrl) URL.revokeObjectURL(file.thumbUrl);
@@ -5933,7 +6087,7 @@ drawStateWriter = window.ClaylineStudioState?.createSettledWriter({
   mode: "draw",
   capture: drawSettingsSnapshot,
   onSettled: (snapshot) => {
-    if (!drawHistoryGestureActive) drawHistory?.push(snapshot);
+    if (!drawHistoryGestureActive) drawHistory?.push(drawHistoryEntry(snapshot));
   },
 });
 
@@ -5943,8 +6097,9 @@ updateDependencies();
 loadAppVersion();
 Promise.all([loadProfiles(), loadDefaults({ restore: false })]).then(() => {
   if (!state.drawSettingsRestored) restoreDrawSettings();
+  const back = resumeReloadedDrawing();
   updateDependencies();
-  drawHistory?.seed(drawSettingsSnapshot());
+  seedDrawHistory(back);
   syncHistoryButtons();
   // Boot is the only moment reference photos are swept from IndexedDB: any
   // pass loaded above keeps its photo, and mid-session an undo may still
@@ -5996,7 +6151,6 @@ window.claylineDesktop = Object.freeze({
     return downloadMesh();
   },
   exportDesignedSurface: () => window.claylineWeaveMode?.exportDesignedSurface?.(),
-  svgSaveResult: (payload) => window.claylineDraw?.svgSaveResult(payload),
   importFiles: (files) => {
     window.claylineWeaveMode?.activateTiles();
     return desktopImport(files);
@@ -6059,11 +6213,67 @@ window.claylineDrawHost = Object.freeze({
   replaceFile: (old, file) => setFiles(state.files.map((item) => (item === old ? file : item))),
   // Lines are on their way to this pass, or it has none to open.
   passHeld: (file) => passHeldByLines(file),
-  // A file that wants lines, or may yet: its Save asks where, whatever it holds now.
-  saveMustAsk: (file) => Boolean(file.makingLines) || passLinesAnswer(file)?.verdict === "convert",
+  editUnavailable: (file) => {
+    file.editBlockedSvg = file.svg;
+    renderPages();
+    const index = state.files.indexOf(file);
+    document.querySelector(`#pageList .page-row[data-index="${index}"] .page-row-error`)
+      ?.scrollIntoView({ block: "nearest" });
+  },
   removeFile: (index) => setFiles(state.files.filter((_, i) => i !== index)),
   selectFile: (index) => selectFile(index, { forceSelect: true, scroll: true }),
   markDirty: (message) => markDirty(message),
+  passLabel: passRangeLabel,
+  hasSlice: () => Boolean(state.result),
+  maxDrawingMm: LINES_LARGEST_SIZE_MM,
+  shapeVersion: (file) => passHash(file),
+  pathCounts: (file) => !drawHistoryGestureActive && passMeasurementReady(file)
+    ? state.sourceMeasurements.get(sourceMeasurementKey(file))?.counts : null,
+  sharedFrame: () => effectivePageCount() > 1 && !($("#helical").checked && passesCompatibleForHelix()),
+  review() {
+    const layout = state.layout?.signature === layoutSignature() ? state.layout : null;
+    const problem = linesSliceFootnote() || passMeasurementFailure() || layout?.error;
+    return {
+      passes: effectivePageCount(),
+      problem,
+      retry: Boolean(layout?.error || passMeasurementFailure()),
+      fit: layout?.data?.fits,
+      overflow: layout?.data && !layout.data.fits ? overflowSentence(layout.data) : "",
+    };
+  },
+  retryLayout: runLayoutCheck,
+  // A deliberate switch to Place can need one new measurement, e.g. after a
+  // line was added. Normal drawing and every drag stay local.
+  measurePass: async (file) => {
+    if (!passMeasurementReady(file) && layoutFiles().includes(file)) await runLayoutCheck();
+    return passMeasurementReady(file);
+  },
+  fitSize: passFitSize,
+  sizeFromSide: shapeSizeFromSide,
+  placePass(file, { sizeMm, nudgeX, nudgeY, rotation = file.rotation }) {
+    if (!state.files.includes(file) || !passMeasurementReady(file)) return "Measure the drawing first.";
+    const resized = file.sizeMm !== sizeMm;
+    if (resized) {
+      const refusal = linesSizeRefusal(file, sizeMm);
+      if (refusal) return refusal;
+      if (!(sizeMm >= file.sourceLongestMm * 0.01 && sizeMm <= file.sourceLongestMm * 100)) {
+        return "Choose a size between 1% and 10,000% of the original.";
+      }
+    } else if (nudgeX === file.nudgeX && nudgeY === file.nudgeY && rotation === file.rotation) return;
+    commitPendingDrawEdit();
+    beginDrawGesture();
+    file.nudgeX = nudgeX;
+    file.nudgeY = nudgeY;
+    file.rotation = rotation;
+    if (resized) {
+      file.sizeMm = sizeMm;
+      file.sizePinned = true;
+      remakeLinesIfStale(file);
+    }
+    markDirty("Pass size or placement changed. Slice again before export.");
+    renderPages();
+    endDrawGesture();
+  },
   invalidateMeasurement: (file) => {
     invalidatePassMeasurement(file);
     state.layout = null;
@@ -6074,12 +6284,12 @@ window.claylineDrawHost = Object.freeze({
   restoreStage: () => showState(state.stageKind),
   beginGesture: beginDrawGesture,
   endGesture: endDrawGesture,
-  // Held while the surface is open; releasing it runs the check that was
-  // skipped, so the bed-fit banner is current again the moment Done lands.
+  // Drawing is local. Place and Done release the hold for all passes.
   // Taking the hold cancels a check already in flight to fire — a page created
   // to be drawn on has no geometry yet, and the server would answer 422.
   holdLayoutCheck: (held) => {
     state.layoutHeld = Boolean(held);
+    updateDependencies();
     scheduleLayoutCheck();
     // The bed map's caption says which of the two views of the bed is live.
     renderLayoutCheck();

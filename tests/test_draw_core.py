@@ -132,15 +132,21 @@ def test_module_parses_and_loads_without_a_dom() -> None:
             "moveAnchor",
             "insertAnchor",
             "deleteAnchor",
+            "deleteSpan",
             "setBulgeThrough",
             "closeStroke",
             "fitFreehand",
             "rectStroke",
             "polygonStroke",
             "strokeFrame",
+            "boundsFrame",
             "frameHit",
             "reshapeStroke",
             "grabResize",
+            "transformHandles",
+            "shapeTransform",
+            "transformStroke",
+            "transformPoint",
             "radialCopies",
             "mirrorStroke",
             "hitAnchor",
@@ -563,6 +569,71 @@ def test_foreign_svg_reads_at_the_right_millimetre_scale_and_drops_unstroked_art
     assert result["lineEnd"] == {"x": 40, "y": 100}
     assert result["circleCentre"] == {"x": 50, "y": 50}
     assert abs(result["circleRadius"] - 20) < 1e-9
+
+
+def test_svg_styles_in_defs_supply_editable_strokes_and_stay_local_to_one_file() -> None:
+    result = _run_node(
+        """
+        const svg = `<svg viewBox="0 0 100 100">
+          <defs>
+            <style type="text/css">
+              /* .unused { stroke: red; } */
+              .st0, .outline {
+                fill: none;
+                stroke: #000;
+                stroke-linejoin: round;
+                stroke-width: .75px;
+              }
+            </style>
+            <path class="st0" d="M0 0H100"/>
+          </defs>
+          <path class="st0" d="M5,10l20,0,0,20-20,0ZM10,15H20V25Z"/>
+          <g class="other outline" transform="translate(30 10)">
+            <path d="M5 10H25"/>
+            <path stroke="none" d="M5 20H25"/>
+          </g>
+          <path class="unused" d="M0 40H100"/>
+        </svg>`;
+        const doc = core.fromSVG(svg);
+        const next = core.fromSVG('<svg><path class="st0" d="M0 0H10"/></svg>');
+        console.log(JSON.stringify({
+          strokes: doc.strokes.map(s => ({closed: s.closed, pts: s.pts})),
+          next: next.strokes.length,
+        }));
+        """
+    )
+    assert result["strokes"] == [
+        {
+            "closed": True,
+            "pts": [{"x": 5, "y": 90}, {"x": 25, "y": 90}, {"x": 25, "y": 70}, {"x": 5, "y": 70}],
+        },
+        {"closed": True, "pts": [{"x": 10, "y": 85}, {"x": 20, "y": 85}, {"x": 20, "y": 75}]},
+        {"closed": False, "pts": [{"x": 35, "y": 80}, {"x": 55, "y": 80}]},
+    ]
+    assert result["next"] == 0
+
+
+def test_svg_styles_override_presentation_attributes_and_yield_to_inline_style() -> None:
+    result = _run_node(
+        """
+        const doc = core.fromSVG(`<svg viewBox="0 0 100 100">
+          <style>
+            .ink { stroke: none; }
+            .ink { stroke: black; }
+            .paper { stroke: none; fill: red; }
+            .faded { stroke: black; stroke-opacity: 0; }
+          </style>
+          <path class="ink" stroke="none" d="M10 10H90"/>
+          <path class="paper" stroke="black" d="M20 20H90V25Z"/>
+          <path class="ink" style="stroke: none" d="M30 30H90"/>
+          <path class="paper" style="stroke: black" d="M40 40H90"/>
+          <path class="faded" stroke="black" d="M50 50H90"/>
+          <path class="faded" style="stroke-opacity: 1" d="M60 60H90"/>
+        </svg>`);
+        console.log(JSON.stringify({starts: doc.strokes.map(s => s.pts[0].x)}));
+        """
+    )
+    assert result["starts"] == [10, 40, 60]
 
 
 def test_path_grammar_reads_relative_implicit_and_shorthand_commands() -> None:
@@ -1107,6 +1178,80 @@ def test_a_shape_remembers_what_it_is_through_the_file_and_forgets_it_when_edite
     assert result["spun"] == "polygon"
     assert result["spunSides"] == 6
     assert result["flipped"] == "polygon"
+
+
+def test_transform_shape_preserves_curves_until_stretched_and_carries_the_fill() -> None:
+    result = _run_node(
+        """
+        const doc = core.createDocument({width:381, height:381});
+        const c = core.addStroke(doc, ring(75, 90, 36));
+        const centre = {x:75, y:90};
+        doc.fills = core.setFill(doc, centre, "rows").fills;
+        const source = ring(75, 90, 36);
+        const flipped = core.shapeTransform(centre, {sx:-1,turn:0.85});
+        assert.ok(core.transformStroke(c, source, flipped));
+        assert.deepEqual(c.bulges, source.bulges.map(b => -b));
+        const round = core.fromSVG(core.toSVG(doc)).strokes[0];
+        assert.ok(hausdorff(round, source) < 0.003);
+        const before = core.fillSnapshot(doc);
+        const start = core.createStroke(c.pts, c.bulges, true);
+        const matrix = core.shapeTransform(centre, {sx:2.5, sy:0.7, turn:0.43, dx:190,dy:100});
+        assert.ok(core.transformStroke(c, start, matrix, 0.025));
+        doc.fills = core.followFills(doc, before, {motion:{stroke:c, matrix}});
+        const back = core.fromSVG(core.toSVG(doc));
+        const away = Math.max(...sampleCurve(start, 160).map(p =>
+          curveDist(core.transformPoint(matrix, p), back.strokes[0])));
+        assert.ok(away < 0.026, away);
+        assert.equal(back.strokes[0].closed, true);
+        assert.ok(back.strokes[0].bulges.every(b => b === 0));
+        assert.equal(back.fills.length, 1);
+        // Fill seeds are re-centred in the printable region. Verify exactly
+        // which region survives the round trip, including the old location.
+        const target = core.areaAt(back, {x:265,y:190});
+        assert.equal(target.status, "closed");
+        assert.equal(core.areaAt(back, back.fills[0]).area.key, target.area.key);
+        assert.notEqual(core.areaAt(back, centre).status, "closed");
+        const safe = core.toSVG(doc);
+        for (const sx of [0, NaN, Infinity]) {
+          assert.equal(core.transformStroke(c, start, core.shapeTransform(centre, {sx})), false);
+          assert.equal(core.toSVG(doc), safe);
+        }
+        const box = core.rectStroke({x:4,y:10},{x:134,y:130});
+        for (const turn of [Math.PI/2,0.48,-1.8]) {
+          core.transformStroke(box,box,core.shapeTransform(centre, {turn}));
+          assert.equal(core.findings(box).corners.length,0);
+        }
+        console.log(JSON.stringify({pattern:back.fills[0].pattern}));
+        """
+    )
+    assert result == {"pattern": "rows"}
+
+
+def test_group_stretch_carries_each_ring_fill_through_new_span_counts() -> None:
+    result = _run_node(
+        """
+        const doc = core.createDocument({width:381,height:381});
+        const a = core.addStroke(doc,ring(50,80,26));
+        const b = core.addStroke(doc,ring(125,80,26));
+        const c = core.addStroke(doc,ring(285,80,26));
+        for (const [x,pattern] of [[50,"rows"],[125,"concentric"],[285,"rows"]]) {
+          doc.fills = core.setFill(doc,{x,y:80},pattern).fills;
+        }
+        const before = core.fillSnapshot(doc);
+        const matrix = core.shapeTransform({x:87.5,y:80},{sx:1.4,sy:0.8,turn:0.5,dx:65,dy:160});
+        const strokes = new Set([a,b]);
+        for (const s of strokes) assert.ok(core.transformStroke(s,s,matrix));
+        assert.ok(a.pts.length>4 && b.pts.length>4 && c.pts.length===4);
+        doc.fills = core.followFills(doc,before,{motion:{matrix,strokes,stroke:a}});
+        const copy = core.fromSVG(core.toSVG(doc));
+        const results = copy.fills.map(fill => {
+          const owner = core.areaAt(copy,fill).area.strokes[0];
+          return [copy.strokes.indexOf(owner),fill.pattern];
+        });
+        console.log(JSON.stringify(results));
+        """
+    )
+    assert result == [[0, "rows"], [1, "concentric"], [2, "rows"]]
 
 
 def test_a_grabbed_stroke_moves_and_scales_without_touching_its_bends() -> None:

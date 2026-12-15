@@ -22,11 +22,15 @@
 //
 //   view.camera.toPx({x, y})      bed millimetres  -> canvas-local CSS pixels
 //   view.camera.toMM(x, y)        canvas-local CSS pixels -> bed millimetres.
+//   view.camera.toPage(point)     bed millimetres -> active page millimetres
+//   view.camera.toBed(point)      active page millimetres -> bed millimetres
+//   pagePoint(placement, point)   page millimetres -> bed millimetres
 //        Those pixels are clientX/clientY minus the element rect — never
 //        offsetX/offsetY, which is wrong under page zoom and devicePixelRatio
 //        != 1 (measured, PRD §7).
 //   view.camera.px(mm) / .mm(px)  the same conversion for lengths
-//   view.camera.fit()             frames the whole bed
+//   view.camera.fit(factor = 1)   fits the bed, with optional room for oversize
+//                                 artwork, until the artist pans or zooms
 //   view.camera.panBy(dx, dy)     screen pixels
 //   view.camera.zoomAt(x, y, k)   zooms about a screen point, which stays put
 //   view.camera.scale             CSS pixels per millimetre, live
@@ -35,7 +39,8 @@
 //                  reference, tol, fill, fillAngle}) MERGES:
 //        scene fields are settings, and setScene({doc}) must not wipe the
 //        bed.  ghosts are the other pages, each {doc, placement}; placement is
-//        a millimetre translation from the page's own frame onto the bed.
+//        an optional turn {degrees, cx, cy} about a source point, then an
+//        offset in page millimetres followed by the pass scale.
 //        reference is the active pass's photo,
 //        {bitmap, x, y, widthMm, rotationDeg, opacity} in bed millimetres —
 //        a drawing aid drawn under everything, never printed.  While it is
@@ -51,7 +56,7 @@
 //   view.setOverlay(overlay)      REPLACES: gesture state is transient, and a
 //        stale rubber band is a lie about what the next click will do.  Its
 //        coordinates are the ACTIVE DOCUMENT's frame, the one the gesture
-//        machine hit-tests in.  `grab` is the frame Space is holding round a
+//        machine hit-tests in.  `grab` is the frame Move or Space puts around a
 //        stroke — a rectangle and its four corner grips, already measured by
 //        the gesture machine off the stroke as it moves.  `fillNote` is the
 //        pill at the cursor, `fillGaps` the loose ends a "not closed" answer
@@ -158,7 +163,7 @@
     ["warning", "--warning", "#a14c23"],
   ];
 
-  const ORIGIN = Object.freeze({ x: 0, y: 0 });
+  const ORIGIN = Object.freeze({ x: 0, y: 0, scale: 1 });
   const EMPTY_LIST = Object.freeze([]);
   const EMPTY_SCENE = Object.freeze({});
   const NO_DASH = [];
@@ -177,11 +182,33 @@
     return null;
   }
 
-  function pointOf(value) {
+  function placementOf(value) {
     if (!value) return ORIGIN;
     const x = finite(Number(value.x), 0);
     const y = finite(Number(value.y), 0);
-    return x === 0 && y === 0 ? ORIGIN : { x, y };
+    const scale = positive(Number(value.scale), 1);
+    const turn = value.turn;
+    if (turn && Number.isFinite(turn.degrees) && turn.degrees % 360
+        && Number.isFinite(turn.cx) && Number.isFinite(turn.cy)) {
+      return { x, y, scale, turn: { ...turn } };
+    }
+    return x === 0 && y === 0 && scale === 1 ? ORIGIN : { x, y, scale };
+  }
+
+  function turnPoint(p, turn, direction) {
+    if (!turn) return p;
+    const rad = direction * turn.degrees * Math.PI / 180;
+    const cos = Math.cos(rad);
+    const sin = Math.sin(rad);
+    const dx = p.x - turn.cx;
+    const dy = p.y - turn.cy;
+    return { x: turn.cx + dx * cos - dy * sin, y: turn.cy + dx * sin + dy * cos };
+  }
+
+  function pagePoint(at, p) {
+    const q = turnPoint(p, at.turn, 1);
+    const scale = at.scale ?? 1;
+    return { x: (q.x + at.x) * scale, y: (q.y + at.y) * scale };
   }
 
   function createCanvasView(canvasElement, options = {}) {
@@ -207,8 +234,7 @@
       scale: 1,
       originX: 0,
       originY: 0,
-      wantFit: true,
-      everFitted: false,
+      fitFactor: 1,  // null after a manual pan or zoom
       // scene
       doc: null,
       ghosts: EMPTY_LIST,
@@ -228,6 +254,8 @@
       fillTarget: null,
       hover: null,
       hoverAnchor: -1,
+      editTarget: false,
+      editPoint: null,
       chain: null,
       drag: null,
       active: null,
@@ -235,6 +263,7 @@
       ring: null,
       band: null,
       selection: null,
+      marquee: null,
       trace: null,
       traceCache: null,
       preview: null,
@@ -286,11 +315,17 @@
       const dpr = root.devicePixelRatio || 1;
       const width = Math.max(1, Math.round(box.width));
       const height = Math.max(1, Math.round(box.height));
-      if (width < 8 && height < 8) return S.width > 8;
+      if (width < 8 || height < 8) return false;
       const wantW = Math.round(width * dpr);
       const wantH = Math.round(height * dpr);
       if (S.width !== width || S.height !== height || S.dpr !== dpr
           || canvasElement.width !== wantW || canvasElement.height !== wantH) {
+        // Keep a manually framed detail at the centre, at the same zoom,
+        // when a side panel opens or the window changes size.
+        if (S.fitFactor === null) {
+          S.originX += (width - S.width) / 2;
+          S.originY += (height - S.height) / 2;
+        }
         S.width = width;
         S.height = height;
         S.dpr = dpr;
@@ -302,21 +337,18 @@
 
     /* ---------- camera ----------------------------------------------------- */
 
-    // Refuses to fit against a measurement that is not a real surface yet, so a
-    // sliver of a canvas mid-layout cannot latch a useless zoom; wantFit stays
-    // set and the next frame with a real box does the fitting.
+    // The fit is relative to the available surface. Each valid measurement
+    // honours it until the user deliberately moves the camera.
     function fitNow() {
-      if (!(S.bedWidth > 0 && S.bedHeight > 0) || S.width < 8 || S.height < 8) return false;
+      if (S.fitFactor === null || !(S.bedWidth > 0 && S.bedHeight > 0)) return;
       const room = Math.max(1, S.width - padding * 2);
       const tall = Math.max(1, S.height - padding * 2);
-      S.scale = clamp(Math.min(room / S.bedWidth, tall / S.bedHeight), minScale, maxScale);
+      const fitted = Math.min(room / S.bedWidth, tall / S.bedHeight);
+      S.scale = clamp(fitted * S.fitFactor, minScale, maxScale);
       S.originX = (S.width - S.bedWidth * S.scale) / 2;
       // originY is the bed's BOTTOM edge in screen pixels: bed y grows up while
       // screen y grows down, so the origin sits below the artwork.
       S.originY = (S.height + S.bedHeight * S.scale) / 2;
-      S.wantFit = false;
-      S.everFitted = true;
-      return true;
     }
 
     const camera = {
@@ -325,19 +357,26 @@
       toPx(p) {
         return { x: S.originX + p.x * S.scale, y: S.originY - p.y * S.scale };
       },
-      // Canvas-local CSS pixels to BED millimetres.  Subtract the active
-      // placement to reach document millimetres.
+      // Canvas-local CSS pixels to bed millimetres, before page placement.
       toMM(x, y) {
         return { x: (x - S.originX) / S.scale, y: (S.originY - y) / S.scale };
       },
+      toPage(bed) {
+        const at = S.placement;
+        return turnPoint({ x: bed.x / at.scale - at.x, y: bed.y / at.scale - at.y }, at.turn, -1);
+      },
+      toBed(point) { return pagePoint(S.placement, point); },
+      get pageDegrees() { return S.placement.turn?.degrees || 0; },
       px(mm) { return mm * S.scale; },
       mm(px) { return px / S.scale; },
-      fit() {
-        S.wantFit = true;
+      fit(factor = 1) {
+        S.fitFactor = positive(factor, 1);
         if (measure()) fitNow();
         requestDraw();
       },
       panBy(dx, dy) {
+        if (!dx && !dy) return;
+        S.fitFactor = null;
         S.originX += dx;
         S.originY += dy;
         requestDraw();
@@ -347,6 +386,7 @@
       zoomAt(x, y, factor) {
         const scale = clamp(S.scale * factor, minScale, maxScale);
         if (scale === S.scale) return;
+        S.fitFactor = null;
         const mmX = (x - S.originX) / S.scale;
         const mmY = (S.originY - y) / S.scale;
         S.scale = scale;
@@ -355,6 +395,7 @@
         requestDraw();
       },
       get scale() { return S.scale; },
+      get pageScale() { return S.placement.scale; },
     };
 
     /* ---------- cached geometry -------------------------------------------- */
@@ -542,10 +583,8 @@
     // lines' revisions), the fills and the coil spacing all stand, so a still
     // drawing is measured once, not once a frame.
     //
-    // While a gesture is in flight the lines are moving under the fills, and
-    // the fills only follow them when the edit lands (the shell's commit).  So
-    // the shading holds what it was when the gesture began, and the areas are
-    // never remeasured per pointer move.
+    // Hold onto the original areas during a drag. Move can then take a
+    // closed path's shading with it without finding all areas on every move.
     function shadesOf(doc) {
       if (!doc || !Array.isArray(doc.fills) || !doc.fills.length) return null;
       const held = shadeCache.get(doc);
@@ -585,8 +624,17 @@
     function viewCover(grow) {
       const a = camera.toMM(-S.width * grow, S.height * (1 + grow));
       const b = camera.toMM(S.width * (1 + grow), -S.height * grow);
-      const at = S.placement;
-      return { minX: a.x - at.x, minY: a.y - at.y, maxX: b.x - at.x, maxY: b.y - at.y };
+      // In a turned drawing either diagonal of the viewport can contain the
+      // extremes. Using only two corners would drop visible rows after a pan.
+      const lo = camera.toPage(a);
+      const hi = camera.toPage(b);
+      if (!S.placement.turn) return { minX: lo.x, minY: lo.y, maxX: hi.x, maxY: hi.y };
+      const c = camera.toPage({ x: a.x, y: b.y });
+      const d = camera.toPage({ x: b.x, y: a.y });
+      return {
+        minX: Math.min(lo.x, hi.x, c.x, d.x), minY: Math.min(lo.y, hi.y, c.y, d.y),
+        maxX: Math.max(lo.x, hi.x, c.x, d.x), maxY: Math.max(lo.y, hi.y, c.y, d.y),
+      };
     }
 
     const meets = (l, r) => l.minX <= r.maxX && r.minX <= l.maxX && l.minY <= r.maxY && r.minY <= l.maxY;
@@ -691,7 +739,7 @@
     // to its areas.  Laid out again when the fills, the zoom or this pass's
     // angle change, or when the view pans past what was laid; never per frame.
     function hatchOf(doc, shades) {
-      const step = HATCH_GAP_PX / S.scale;
+      const step = HATCH_GAP_PX / pagePixels();
       const view = viewCover(0);
       const held = hatchCache.get(doc);
       if (held && held.shades === shades && held.step === step && held.angle === S.fillAngle
@@ -732,7 +780,7 @@
           if (group.pattern === "rows") rowLines(lines, cover, step);
           else for (const area of group.areas) nestedLines(lines, area, cover, step);
         }
-        groups.push({ clip: unionPath(group.areas), lines, warn: group.warn });
+        groups.push({ clip: unionPath(group.areas), lines, warn: group.warn, pattern: group.pattern });
       }
       hatchCache.set(doc, { shades, step, angle: S.fillAngle, cover: laid, groups });
       return groups;
@@ -875,19 +923,43 @@
       }
     }
 
+    // The bed, reference photo and camera stay in printer millimetres.
+    // Only the geometry and its editing handles use the page's own units.
+    const pagePixels = () => S.scale * S.placement.scale;
+    const pageBead = () => S.bead / S.placement.scale;
+    const dimension = (mm) => root.claylineUnits?.fmt?.(mm, 1) ?? `${mm.toFixed(1)} mm`;
+
+    function placePage(placement) {
+      if (placement.scale !== 1) ctx.scale(placement.scale, placement.scale);
+      if (placement !== ORIGIN) ctx.translate(placement.x, placement.y);
+      if (placement.turn) {
+        const { cx, cy, degrees } = placement.turn;
+        ctx.translate(cx, cy);
+        ctx.rotate(degrees * Math.PI / 180);
+        ctx.translate(-cx, -cy);
+      }
+    }
+
+    // Place the label at its painted point. Text and its vertical gap always
+    // stay upright even when the drawing turns.
+    function pageLabel(text, p, color, lift = LABEL_LIFT_PX) {
+      const at = pagePoint(S.placement, p);
+      pushLabel(text, S.originX + at.x * S.scale, S.originY - at.y * S.scale - lift, color);
+    }
+
     function drawFindings(chunks) {
-      const scale = S.scale;
+      const scale = pagePixels();
       // Only the span that is actually too tight glows — never the whole line
       // (PRD §3.6): the artist has to see WHERE the nozzle cannot turn.
       ctx.globalAlpha = GLOW_ALPHA;
       ctx.strokeStyle = P.warning;
-      ctx.lineWidth = Math.max(GLOW_MIN_PX / scale, S.bead + GLOW_EXTRA_PX / scale);
+      ctx.lineWidth = Math.max(GLOW_MIN_PX / scale, pageBead() + GLOW_EXTRA_PX / scale);
       for (const chunk of chunks) if (chunk.tight) ctx.stroke(chunk.tight);
       // A sharp corner is a different failure: the head stops dead and pivots,
       // and clay piles at that one point.  So it is a dot, not a glow.
       ctx.globalAlpha = CORNER_ALPHA;
       ctx.fillStyle = P.warning;
-      const radius = Math.max(CORNER_MIN_PX / scale, S.bead * CORNER_FRACTION);
+      const radius = Math.max(CORNER_MIN_PX / scale, pageBead() * CORNER_FRACTION);
       for (const chunk of chunks) {
         for (let i = 0; i < chunk.cornerCount; i += 2) {
           ctx.beginPath();
@@ -904,20 +976,60 @@
     // too faint to read as this page's.  An area too narrow for a fill coil
     // keeps its tint and wears its hairlines in the warning colour, because
     // the slice will print it empty.
+    let movingFills = null;
     function drawFills(doc, shades, ghost) {
+      const motion = !ghost && S.grab?.motion;
+      if (!motion) {
+        if (!ghost) movingFills = null;
+        return paintFills(doc, shades, ghost);
+      }
+      const { stroke, strokes, matrix } = motion;
+      const selection = strokes || stroke;
+      if (movingFills?.shades !== shades || movingFills?.selection !== selection) {
+        const fixed = [], moved = [];
+        const moves = wall => strokes ? strokes.has(wall) : wall === stroke;
+        for (const shade of filledAreas(shades)) {
+          const walls = shade.area.strokes;
+          if (!walls.some(moves)) fixed.push(shade);
+          // Carry the hatch only when all its boundaries move together.
+          // Partial selections need fresh boundaries after the drag.
+          else if (walls.every(moves)) moved.push(shade);
+        }
+        movingFills = { selection, shades, fixed, moved };
+      }
+      const { fixed, moved } = movingFills;
+      // Use the two stable arrays as independent path cache keys.
+      paintFills(fixed, fixed, false);
+      if (!moved.length) return;
+      ctx.save();
+      const page = ctx.getTransform();
+      const { a, b, c, d, e, f } = matrix;
+      ctx.transform(a, b, c, d, e, f);
+      paintFills(moved, moved, false, page);
+      ctx.restore();
+    }
+
+    function paintFills(doc, shades, ghost, page = null) {
       if (!filledAreas(shades).length) return;
       ctx.globalAlpha = ghost ? GHOST_TINT_ALPHA : TINT_ALPHA;
       ctx.fillStyle = P.claySoft;
       ctx.fill(tintOf(doc, shades), "evenodd");
       ctx.globalAlpha = 1;
       if (ghost) return;
-      ctx.lineWidth = HATCH_PX / S.scale;
+      ctx.lineWidth = HATCH_PX / pagePixels();
       for (const group of hatchOf(doc, shades)) {
         ctx.save();
         ctx.clip(group.clip, "evenodd");
         ctx.globalAlpha = HATCH_ALPHA;
         ctx.strokeStyle = group.warn ? P.warning : P.clayDark;
-        ctx.stroke(group.lines);
+        if (page && group.pattern === "rows") {
+          // The pass determines the row direction. Move only the clipping
+          // outline, so the rows stay at the same angle through release.
+          ctx.setTransform(page);
+          const lines = new Path2D();
+          rowLines(lines, viewCover(0), HATCH_GAP_PX / pagePixels());
+          ctx.stroke(lines);
+        } else ctx.stroke(group.lines);
         ctx.restore();
       }
       ctx.globalAlpha = 1;
@@ -927,7 +1039,7 @@
     // tint: a dashed ring in the warning colour where its point is, drawn over
     // the lines so the gap that caused it is not hidden under it.
     function drawWaiting(shades) {
-      const scale = S.scale;
+      const scale = pagePixels();
       let any = false;
       for (const shade of shades) {
         if (shade.status !== "waiting") continue;
@@ -950,7 +1062,7 @@
       const shades = shadesOf(doc);
       if (!shades) return;
       ctx.save();
-      if (placement !== ORIGIN) ctx.translate(placement.x, placement.y);
+      placePage(placement);
       drawWaiting(shades);
       ctx.restore();
     }
@@ -964,9 +1076,9 @@
         if (!ghost) drawWaitingOn(doc, placement);
         return;
       }
-      const scale = S.scale;
+      const scale = S.scale * placement.scale;
       ctx.save();
-      if (placement !== ORIGIN) ctx.translate(placement.x, placement.y);
+      placePage(placement);
       ctx.lineJoin = "round";
       ctx.lineCap = "round";
 
@@ -982,17 +1094,20 @@
         ctx.globalAlpha = 1;
       }
 
-      // The clay first — what the coil will actually occupy at this thickness.
-      ctx.globalAlpha = ghost ? GHOST_BEAD_ALPHA : BEAD_ALPHA;
+      // Quiet the unselected lines while keeping them distinct from ghosts
+      // on other passes. Preserve the coil width even where paths overlap.
+      const selecting = !ghost && S.selection && (S.grab?.box || S.marquee || S.editTarget);
+      ctx.globalAlpha = ghost ? GHOST_BEAD_ALPHA : selecting ? 0.16 : BEAD_ALPHA;
       ctx.strokeStyle = ghost ? P.ink : P.clay;
-      ctx.lineWidth = Math.max(1 / scale, S.bead);
+      ctx.lineWidth = Math.max(1 / scale, S.bead / placement.scale);
       for (const chunk of chunks) ctx.stroke(chunk.body);
       ctx.globalAlpha = 1;
 
-      if (!ghost && S.selection) {
-        ctx.globalAlpha = SELECT_ALPHA;
-        ctx.strokeStyle = P.clayDark;
-        ctx.lineWidth = S.bead + GLOW_EXTRA_PX / scale;
+      if (!ghost && S.selection && !S.editPoint) {
+        ctx.globalAlpha = selecting ? 0.36 : SELECT_ALPHA;
+        ctx.strokeStyle = selecting ? P.clay : P.clayDark;
+        ctx.lineWidth = selecting ? Math.max(3 / scale, S.bead / placement.scale)
+          : S.bead / placement.scale + GLOW_EXTRA_PX / scale;
         for (const stroke of S.selection) ctx.stroke(strokeEntry(stroke).body);
         ctx.globalAlpha = 1;
       }
@@ -1000,15 +1115,29 @@
       // Then the line the artist actually drew, a hairline on top of the clay —
       // every centreline in one pass, so a later bead cannot wash out an
       // earlier line.
-      ctx.globalAlpha = ghost ? GHOST_LINE_ALPHA : 1;
+      ctx.globalAlpha = ghost ? GHOST_LINE_ALPHA : selecting ? 0.55 : 1;
       ctx.strokeStyle = ghost ? P.muted : P.clayDark;
       ctx.lineWidth = CENTRE_PX / scale;
       for (const chunk of chunks) ctx.stroke(chunk.body);
       ctx.globalAlpha = 1;
 
       if (!ghost) {
-        const hovered = S.hover || S.drag;
-        if (hovered) {
+        // In a crowded drawing the frame may contain several lines. Highlight
+        // the one Move will pick up even before the drag starts.
+        const hovered = S.hover || S.drag || S.grab?.stroke;
+        if (S.editPoint) {
+          ctx.fillStyle = P.sage;
+          ctx.strokeStyle = P.bed;
+          ctx.lineWidth = 2 / scale;
+          ctx.beginPath();
+          ctx.arc(S.editPoint.x, S.editPoint.y, 5 / scale, 0, TAU);
+          ctx.fill();
+          ctx.stroke();
+        } else if (selecting) {
+          if (S.editTarget) ctx.strokeStyle = P.sage;
+          ctx.lineWidth = (S.editTarget ? 3.5 : 2.25) / scale;
+          for (const stroke of S.selection) ctx.stroke(strokeEntry(stroke).body);
+        } else if (hovered) {
           ctx.lineWidth = CENTRE_HOVER_PX / scale;
           ctx.stroke(strokeEntry(hovered).body);
         }
@@ -1019,6 +1148,7 @@
     }
 
     function drawAnchors() {
+      if (S.grab || S.marquee || S.editPoint) return; // transform handles take the place of point handles
       // Anchors stay out of the way until the artist is on a line: quiet by
       // default is what keeps this a paint surface and not a CAD program.
       const set = S.anchorSet;
@@ -1027,9 +1157,12 @@
       if (S.chain) set.add(S.chain);
       if (S.drag) set.add(S.drag);
       if (S.active) for (const stroke of S.active) set.add(stroke);
-      if (S.selection) for (const stroke of S.selection) set.add(stroke);
+      if (S.editTarget) set.clear();
+      if (S.selection) for (const stroke of S.selection) {
+        if (!S.editTarget || stroke.pts.length === 2) set.add(stroke);
+      }
       if (!set.size) return;
-      const scale = S.scale;
+      const scale = pagePixels();
       const radius = ANCHOR_R_PX / scale;
       ctx.lineWidth = ANCHOR_EDGE_PX / scale;
       ctx.fillStyle = P.bed;
@@ -1054,7 +1187,7 @@
       }
     }
 
-    // The frame Space is holding: the stroke's own box in a quiet dashed clay
+    // The frame for Move or Space: the stroke's own box in a quiet dashed clay
     // outline with a grip at each corner, drawn the way the photo's arrange
     // grips are, and sized in SCREEN pixels over the live scale so a grip is
     // the same target at any zoom — exactly as an anchor is (PRD §7).
@@ -1063,10 +1196,54 @@
     // Standing the outline off the clay would read a little cleaner and would
     // put every grip somewhere the pointer does not find it, which is the one
     // thing a handle may never do.
+    function drawTransformHandles(grab, scale) {
+      const { box, grip } = grab;
+      const handles = core.transformHandles(box, 1 / scale);
+      const top = { x: (handles[2].x + handles[3].x) / 2, y: (handles[2].y + handles[3].y) / 2 };
+      ctx.save();
+      ctx.lineWidth = BAND_PX / scale;
+      ctx.strokeStyle = P.clayDark;
+      ctx.beginPath();
+      ctx.moveTo(top.x, top.y);
+      ctx.lineTo(handles[8].x, handles[8].y);
+      ctx.stroke();
+      ctx.save();
+      ctx.translate(box.center.x, box.center.y);
+      ctx.rotate(box.angle);
+      ctx.strokeRect(-box.width / 2, -box.height / 2, box.width, box.height);
+      ctx.restore();
+      ctx.lineWidth = ANCHOR_EDGE_PX / scale;
+      for (let i = 0; i < 8; i++) {
+        if (!handles[i]) continue;
+        const { x, y } = handles[i];
+        const r = (i < 4 ? 4.5 : 4) / scale;
+        ctx.fillStyle = i === grip ? P.clay : P.bed;
+        ctx.fillRect(x - r, y - r, 2 * r, 2 * r);
+        ctx.strokeRect(x - r, y - r, 2 * r, 2 * r);
+      }
+      // The turn control stays the same size and upright even when both the
+      // shape and the whole design have been turned.
+      ctx.translate(handles[8].x, handles[8].y);
+      ctx.rotate(-(S.placement.turn?.degrees || 0) * Math.PI / 180);
+      ctx.scale(1 / scale, 1 / scale);
+      ctx.lineWidth = 1.4;
+      ctx.fillStyle = grip === 8 ? P.clay : P.bed;
+      handleRing(0, 0, 9);
+      ctx.strokeStyle = grip === 8 ? P.bed : P.clayDark;
+      ctx.beginPath();
+      ctx.arc(0, 0, 4.4, -0.3, Math.PI * 1.64);
+      ctx.moveTo(2.2, -0.1);
+      ctx.lineTo(4.2, -1.4);
+      ctx.lineTo(5.7, 0.7);
+      ctx.stroke();
+      ctx.restore();
+    }
+
     function drawGrab() {
       const grab = S.grab;
       if (!grab) return;
-      const scale = S.scale;
+      const scale = pagePixels();
+      if (grab.box) return drawTransformHandles(grab, scale);
       dash[0] = BAND_DASH_PX[0] / scale;
       dash[1] = BAND_DASH_PX[1] / scale;
       ctx.setLineDash(dash);
@@ -1074,8 +1251,9 @@
       ctx.lineWidth = BAND_PX / scale;
       ctx.strokeRect(grab.minX, grab.minY, grab.maxX - grab.minX, grab.maxY - grab.minY);
       ctx.setLineDash(NO_DASH);
+      if (grab.hoverOnly) return;
       ctx.lineWidth = ANCHOR_EDGE_PX / scale;
-      const radius = GRAB_R_PX / scale;
+      const radius = (grab.whole ? 6 : GRAB_R_PX) / scale;
       for (let i = 0; i < 4; i++) {
         // The grip under the pointer is filled, the way the anchor under the
         // pointer is: "you are ON this corner" then needs no explaining.
@@ -1087,7 +1265,7 @@
     function drawBand(placement) {
       const band = S.band;
       if (!band) return;
-      const scale = S.scale;
+      const scale = pagePixels();
       const last = band.from;
       const target = band.to;
       dash[0] = BAND_DASH_PX[0] / scale;
@@ -1104,11 +1282,10 @@
       // is what it says.  A dragged mirror axis is the same dashed line saying
       // something else entirely — where the reflection lands — so the gesture
       // machine may name it, and a length would be no answer at all.
-      const length = Math.hypot(target.x - last.x, target.y - last.y);
-      pushLabel(
-        typeof band.label === "string" ? band.label : `${length.toFixed(1)} mm`,
-        S.originX + ((last.x + target.x) / 2 + placement.x) * scale,
-        S.originY - ((last.y + target.y) / 2 + placement.y) * scale - LABEL_LIFT_PX,
+      const length = Math.hypot(target.x - last.x, target.y - last.y) * placement.scale;
+      pageLabel(
+        typeof band.label === "string" ? band.label : dimension(length),
+        { x: (last.x + target.x) / 2, y: (last.y + target.y) / 2 },
         P.muted,
       );
     }
@@ -1116,10 +1293,10 @@
     function drawRing(placement) {
       const ring = S.ring;
       if (!ring || !ring.c || !(ring.r > 0)) return;
-      const scale = S.scale;
+      const scale = pagePixels();
       ctx.globalAlpha = BEAD_ALPHA;
       ctx.strokeStyle = P.clay;
-      ctx.lineWidth = Math.max(1 / scale, S.bead);
+      ctx.lineWidth = Math.max(1 / scale, pageBead());
       ctx.beginPath();
       ctx.arc(ring.c.x, ring.c.y, ring.r, 0, TAU);
       ctx.stroke();
@@ -1129,11 +1306,9 @@
       ctx.beginPath();
       ctx.arc(ring.c.x, ring.c.y, ring.r, 0, TAU);
       ctx.stroke();
-      pushLabel(
-        `⌀ ${(ring.r * 2).toFixed(1)} mm${ring.tangent ? " · touching" : ""}`,
-        S.originX + (ring.c.x + placement.x) * scale,
-        S.originY - (ring.c.y + placement.y) * scale - ring.r * scale - LABEL_LIFT_PX - 2,
-        P.muted,
+      pageLabel(
+        `⌀ ${dimension(ring.r * 2 * placement.scale)}${ring.tangent ? " · touching" : ""}`,
+        ring.c, P.muted, ring.r * scale + LABEL_LIFT_PX + 2,
       );
     }
 
@@ -1143,11 +1318,11 @@
     function drawPreview() {
       const list = S.preview;
       if (!list || !list.length) return;
-      const scale = S.scale;
+      const scale = pagePixels();
       const path = previewPath(list);
       ctx.globalAlpha = BEAD_ALPHA;
       ctx.strokeStyle = P.clay;
-      ctx.lineWidth = Math.max(1 / scale, S.bead);
+      ctx.lineWidth = Math.max(1 / scale, pageBead());
       ctx.stroke(path);
       ctx.globalAlpha = 1;
       ctx.strokeStyle = P.clayDark;
@@ -1158,42 +1333,34 @@
     // Its measurement — a box's size, a polygon's width across, how many copies
     // are about to land.  Kept apart from the ghost above because a drawing too
     // heavy to ghost at frame rate still has to say what the click will do.
-    function drawPreviewLabel(placement) {
+    function drawPreviewLabel() {
       const label = S.previewLabel;
       if (!label) return;
-      const scale = S.scale;
-      pushLabel(
-        label.text,
-        S.originX + (label.at.x + placement.x) * scale,
-        S.originY - (label.at.y + placement.y) * scale - LABEL_LIFT_PX,
-        P.muted,
-      );
+      pageLabel(label.text, label.at, P.muted, LABEL_LIFT_PX + (S.grab?.box ? 12 : 0));
     }
 
     // The sharp-corner mark the pointer is on, and the fix it offers.  The dot
     // is already painted by drawFindings; this is the ring round the one that is
     // a target, and the words for what taking it does to the clay.
-    function drawCorner(placement) {
+    function drawCorner() {
       const corner = S.corner;
       if (!corner) return;
-      const scale = S.scale;
+      const scale = pagePixels();
       ctx.strokeStyle = P.warning;
       ctx.lineWidth = SNAP_EDGE_PX / scale;
       ctx.beginPath();
       ctx.arc(corner.p.x, corner.p.y, SNAP_R_PX / scale, 0, TAU);
       ctx.stroke();
-      pushLabel(
+      pageLabel(
         typeof corner.label === "string" ? corner.label : "Round this corner",
-        S.originX + (corner.p.x + placement.x) * scale,
-        S.originY - (corner.p.y + placement.y) * scale - SNAP_R_PX - LABEL_LIFT_PX,
-        P.warning,
+        corner.p, P.warning, SNAP_R_PX + LABEL_LIFT_PX,
       );
     }
 
-    function drawSnap(placement) {
+    function drawSnap() {
       const snap = S.snap;
       if (!snap || !snap.p) return;
-      const scale = S.scale;
+      const scale = pagePixels();
       ctx.strokeStyle = P.sage;
       ctx.lineWidth = SNAP_EDGE_PX / scale;
       ctx.beginPath();
@@ -1204,12 +1371,7 @@
       const text = typeof snap.label === "string"
         ? snap.label
         : (snap.kind === "tangent" ? "touches — one stroke" : "joins here");
-      pushLabel(
-        text,
-        S.originX + (snap.p.x + placement.x) * scale,
-        S.originY - (snap.p.y + placement.y) * scale - SNAP_R_PX - LABEL_LIFT_PX,
-        P.sage,
-      );
+      pageLabel(text, snap.p, P.sage, SNAP_R_PX + LABEL_LIFT_PX);
     }
 
     // The area an armed click would fill, outlined dashed the way the grab
@@ -1217,7 +1379,7 @@
     function drawFillTarget() {
       const area = S.fillTarget;
       if (!area) return;
-      const scale = S.scale;
+      const scale = pagePixels();
       dash[0] = BAND_DASH_PX[0] / scale;
       dash[1] = BAND_DASH_PX[1] / scale;
       ctx.setLineDash(dash);
@@ -1232,7 +1394,7 @@
     function drawFillGaps() {
       const gaps = S.fillGaps;
       if (!gaps) return;
-      const scale = S.scale;
+      const scale = pagePixels();
       ctx.strokeStyle = P.warning;
       ctx.lineWidth = SNAP_EDGE_PX / scale;
       for (const p of gaps) {
@@ -1243,16 +1405,10 @@
     }
 
     // The pill at the cursor, lifted clear of the pointer that is over it.
-    function drawFillNote(placement) {
+    function drawFillNote() {
       const note = S.fillNote;
       if (!note) return;
-      const scale = S.scale;
-      pushLabel(
-        note.text,
-        S.originX + (note.at.x + placement.x) * scale,
-        S.originY - (note.at.y + placement.y) * scale - NOTE_LIFT_PX,
-        note.warn ? P.warning : P.clayDark,
-      );
+      pageLabel(note.text, note.at, note.warn ? P.warning : P.clayDark, NOTE_LIFT_PX);
     }
 
     function drawTrace() {
@@ -1260,9 +1416,27 @@
       if (!points || points.length < 2) return;
       ctx.globalAlpha = TRACE_ALPHA;
       ctx.strokeStyle = P.clay;
-      ctx.lineWidth = Math.max(1 / S.scale, S.bead);
+      ctx.lineWidth = Math.max(1 / pagePixels(), pageBead());
       ctx.stroke(tracePath(points));
       ctx.globalAlpha = 1;
+    }
+
+    function drawMarquee() {
+      if (!S.marquee) return;
+      const { left, top, right, bottom } = S.marquee;
+      ctx.save();
+      screenTransform();
+      ctx.fillStyle = P.clay;
+      ctx.globalAlpha = 0.09;
+      ctx.fillRect(left, top, right - left, bottom - top);
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = P.clayDark;
+      ctx.lineWidth = 1.25;
+      ctx.setLineDash([5, 3]);
+      ctx.strokeRect(left, top, right - left, bottom - top);
+      ctx.restore();
+      const count = S.selection?.length || 0;
+      pushLabel(`${count} selected`, (left + right) / 2, top - 8, P.clayDark);
     }
 
     function drawLabels() {
@@ -1272,13 +1446,19 @@
       ctx.textAlign = "center";
       for (let i = 0; i < labels.count; i++) {
         const text = labels.text[i];
-        const width = ctx.measureText(text).width;
+        // A measurement or refusal can be longer than the space between the
+        // pointer and an edge. Keep its background and text inside the view.
+        const room = Math.max(1, S.width - 16);
+        const width = Math.min(ctx.measureText(text).width, room);
+        const inset = width / 2 + 8;
+        const x = clamp(labels.x[i], inset, S.width - inset);
+        const y = clamp(labels.y[i], 15, S.height - 8);
         ctx.globalAlpha = LABEL_BACK_ALPHA;
         ctx.fillStyle = P.bed;
-        ctx.fillRect(labels.x[i] - width / 2 - 4, labels.y[i] - 11, width + 8, 15);
+        ctx.fillRect(x - width / 2 - 4, y - 11, width + 8, 15);
         ctx.globalAlpha = 1;
         ctx.fillStyle = labels.color[i];
-        ctx.fillText(text, labels.x[i], labels.y[i]);
+        ctx.fillText(text, x, y, room);
       }
       ctx.textAlign = "left";
     }
@@ -1286,7 +1466,7 @@
     function drawNow() {
       S.frame = 0;
       if (S.destroyed || !measure()) return;
-      if (S.wantFit || !S.everFitted) fitNow();
+      fitNow();
       labels.count = 0;
 
       drawBed();
@@ -1300,7 +1480,7 @@
       // convert them back out again.
       const placement = S.placement;
       ctx.save();
-      if (placement !== ORIGIN) ctx.translate(placement.x, placement.y);
+      placePage(placement);
       ctx.lineJoin = "round";
       ctx.lineCap = "round";
       drawTrace();
@@ -1310,14 +1490,15 @@
       drawGrab();
       drawBand(placement);
       drawRing(placement);
-      drawPreviewLabel(placement);
-      drawCorner(placement);
-      drawSnap(placement);
+      drawPreviewLabel();
+      drawCorner();
+      drawSnap();
       drawFillGaps();
-      drawFillNote(placement);
+      drawFillNote();
       ctx.restore();
 
       drawReferenceHandles();
+      drawMarquee();
       drawLabels();
     }
 
@@ -1335,7 +1516,7 @@
         if (!entry) continue;
         const doc = Array.isArray(entry.strokes) ? entry : entry.doc;
         if (!doc || !Array.isArray(doc.strokes)) continue;
-        out.push({ doc, placement: pointOf(entry.placement) });
+        out.push({ doc, placement: placementOf(entry.placement) });
       }
       return out.length ? out : EMPTY_LIST;
     }
@@ -1388,7 +1569,7 @@
       if (!scene) return;
       if ("doc" in scene) S.doc = scene.doc && Array.isArray(scene.doc.strokes) ? scene.doc : null;
       if ("ghosts" in scene) S.ghosts = normalizeGhosts(scene.ghosts);
-      if ("placement" in scene) S.placement = pointOf(scene.placement);
+      if ("placement" in scene) S.placement = placementOf(scene.placement);
       if ("bead" in scene) S.bead = positive(Number(scene.bead), core.DEFAULT_BEAD);
       if ("nozzle" in scene) S.nozzle = positive(Number(scene.nozzle), core.DEFAULT_BEAD);
       if ("tol" in scene) S.tol = positive(Number(scene.tol), core.DEFAULT_TOL);
@@ -1443,9 +1624,15 @@
       const grips = Array.isArray(value.grips) ? value.grips.map(pointLike) : [];
       if (grips.length !== 4 || grips.some((p) => !p)) return null;
       const grip = value.grip;
+      const box = value.box;
+      const selected = box && pointLike(box.center)
+        && [box.width, box.height, box.angle].every(Number.isFinite);
       return {
-        minX, minY, maxX, maxY, grips,
-        grip: Number.isInteger(grip) && grip >= 0 && grip < 4 ? grip : -1,
+        minX, minY, maxX, maxY, grips, whole: value.kind === "pass", stroke: strokeOf(value.stroke),
+        box: selected ? box : null,
+        motion: value.motion,
+        hoverOnly: Boolean(value.hoverOnly),
+        grip: Number.isInteger(grip) && grip >= 0 && grip < (selected ? 9 : 4) ? grip : -1,
       };
     }
 
@@ -1492,6 +1679,9 @@
       S.ring = ringOf(source.ringPreview || source.ring);
       S.band = bandOf(source);
       S.selection = strokeListOf(source.selection);
+      S.editTarget = Boolean(source.editTarget);
+      S.editPoint = pointLike(source.editPoint);
+      S.marquee = source.marquee || null;
       S.trace = Array.isArray(source.trace) ? source.trace
         : (Array.isArray(source.freehand) ? source.freehand : null);
       S.preview = strokeListOf(source.preview);
@@ -1524,6 +1714,8 @@
       S.active = null;
       S.band = null;
       S.selection = null;
+      S.editPoint = null;
+      S.marquee = null;
       S.trace = null;
       S.traceCache = null;
       S.preview = null;
@@ -1555,5 +1747,5 @@
 
   // The rotate grip's lift is published so the shell hit-tests the same spot
   // this file draws — one number, or the grip and its target drift apart.
-  return Object.freeze({ createCanvasView, REFERENCE_ROTATE_LIFT_PX: ROTATE_LIFT_PX });
+  return Object.freeze({ createCanvasView, pagePoint, REFERENCE_ROTATE_LIFT_PX: ROTATE_LIFT_PX });
 });

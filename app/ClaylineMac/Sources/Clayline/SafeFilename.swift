@@ -53,8 +53,17 @@ enum SafeFilename {
             }
         }
         sanitized = sanitized.trimmingCharacters(in: CharacterSet(charactersIn: "-._"))
-        sanitized = String(sanitized.prefix(maximumStemCharacters))
-            .trimmingCharacters(in: CharacterSet(charactersIn: "-._"))
+        // A long SVG name must keep the distinguishing copy suffix. Simply
+        // truncating it can suggest the exact name of an 80-character import.
+        if fileExtension == "svg", sanitized.count > maximumStemCharacters,
+           let suffix = sanitized.range(of: #"-(lines|copy(-[0-9]+)?)$"#, options: .regularExpression),
+           sanitized[suffix].count < maximumStemCharacters {
+            let tag = sanitized[suffix]
+            sanitized = String(sanitized.prefix(maximumStemCharacters - tag.count)) + tag
+        } else {
+            sanitized = String(sanitized.prefix(maximumStemCharacters))
+                .trimmingCharacters(in: CharacterSet(charactersIn: "-._"))
+        }
         guard !sanitized.isEmpty else {
             return emptyStemNames[fileExtension] ?? fallback
         }

@@ -19,7 +19,7 @@ plain language; this README is the developer's view.
 won't slice or a print that went wrong belongs under [Issues](https://github.com/peterkatz/clayline/issues), with the
 drawing or model and the settings you used.
 
-This is release `0.28.1`. See the [changelog](CHANGELOG.md) for the release
+This is release `0.29.0`. See the [changelog](CHANGELOG.md) for the release
 history. Draw in Clay tiles and Mesh Mode vessels have been printed on the
 PotterBot. Verification of the new features is software-only. The package
 is not on PyPI.
@@ -32,7 +32,7 @@ is not on PyPI.
 
 ## What you can do
 
-- **Draw in Clay:** sketch editable lines and curves on the bed, import stroked SVGs, or start from 98 gallery drawings. Mirror and repeat shapes, trace over a reference photo, and fill closed areas with concentric coils or straight rows. Arrange and repeat passes to build height, with calibrated layers or raised-nozzle drape settings.
+- **Draw in Clay.** Sketch on the bed, import an SVG or start from 98 gallery drawings. Select several shapes to move, stretch, rotate or flip together. Cut a single segment, trace a photo or fill an outline with rings or straight rows. Repeat passes to build height. [See the drawing tools](guide/tiles.md#drawing-inside-clayline).
 - **Make a vessel in Mesh Mode.** Start in Shape Maker or open STL, OBJ, PLY or 3MF. Drag the wall profile, choose a footprint and slice the model into rings. Layer up to three independent weaves to add ribs, spirals and custom textures.
 - **Add image relief:** combine up to three Images with those Weaves. Choose from 189 catalogue depth maps, including 20 paisley designs, or upload grayscale or color artwork. Repeat a tile around the exterior or place a single stamp; move, resize, rotate, flip and invert it. Repeating fields fit to a combination of angle and spacing that closes around the wall, with the applied result shown beside the controls.
 - **Control clay and structure:** every Weave and Image has independent depth, lobe/cove response, clay flow, extrusion track, skip layers and fades. Use hollow walls, solid fill or sparse ribs, floors and roof skins, or a continuously rising Vase path where the form permits.

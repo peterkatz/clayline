@@ -951,13 +951,15 @@ def test_undo_brings_fills_back_because_they_live_in_the_file() -> None:
 
 def test_the_commit_path_follows_fills_inside_the_one_undo_step() -> None:
     shell = (STATIC / "draw.js").read_text(encoding="utf-8")
-    commit = shell.split("  function commit() {", 1)[1].split("  function schedulePages()", 1)[0]
-    follow = commit.index("core.followFills(session.doc, session.fillBase, fillOptions(feel))")
+    commit = shell.split("  function commit(", 1)[1].split("  function schedulePages()", 1)[0]
+    follow = commit.index("core.followFills(session.doc, session.fillBase, {")
+    assert "...fillOptions(feel), motion, removed: deletion?.removed," in commit
+    rebase = commit.index("if (motion || deletion) keepPlacedSize(file);")
     snapshot = commit.index("session.fillBase = core.fillSnapshot(session.doc, fillOptions(feel))")
     written = commit.index("core.toSVG(session.doc")
     settled = commit.index("host.endGesture();")
     # Followed, then remembered, then written — all before the step closes.
-    assert follow < snapshot < written < settled
+    assert follow < rebase < snapshot < written < settled
     # No fill, no work: a drawing without one is written as it always was.
     assert "if (session.doc.fills && session.doc.fills.length) {" in commit
     # Every way a page arrives starts the next edit from what it holds.

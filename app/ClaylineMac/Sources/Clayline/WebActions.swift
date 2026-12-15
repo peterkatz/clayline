@@ -61,9 +61,6 @@ final class WebActions: ObservableObject {
     /// goes here even while the Recent Files window is in front.
     var studioWindow: NSWindow? { webView?.window }
     private var pendingImports: [ClaylineImportSelection] = []
-    /// Where each imported design was read from, so an edit can be written back
-    /// over the artist's own file instead of copied into Downloads.
-    private var svgSources = SVGSourceIndex()
 
     init(recentFiles: RecentFilesStore? = nil) {
         self.recentFiles = recentFiles ?? RecentFilesStore()
@@ -245,21 +242,6 @@ final class WebActions: ObservableObject {
         }
     }
 
-    /// The file a design was imported from, by the name the page knows it by.
-    func svgSourceURL(named name: String) -> URL? { svgSources.url(named: name) }
-
-    func saveSVGOverOriginal(name: String, svg: String) -> SVGSaveOutcome {
-        SVGSaver.saveOverOriginal(name: name, svg: svg, in: svgSources)
-    }
-
-    /// Hand the result back to the page, which is still showing "Saving…".
-    func reportSVGSaveResult(_ json: String) {
-        guard isReady else { return }
-        webView?.evaluateJavaScript(
-            "window.claylineDesktop && window.claylineDesktop.svgSaveResult(\(json))"
-        )
-    }
-
     /// Hand the save panel's outcome back to the page, which is still showing
     /// "Saving project…". A cancelled panel carries no reason and simply
     /// clears that line.
@@ -305,9 +287,6 @@ final class WebActions: ObservableObject {
             guard let data = Self.readBoundedBinaryFile(url, maximumBytes: maximumBytes) else {
                 return nil
             }
-            // Recorded before the page is told about it, because the page will
-            // ask to save by this same name and only the shell knows the path.
-            svgSources.remember(url)
             read.append(url)
             return ["name": url.lastPathComponent, "svg": Self.svgText(from: data)]
         }

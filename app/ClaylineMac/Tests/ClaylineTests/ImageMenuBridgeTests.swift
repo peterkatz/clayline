@@ -20,6 +20,22 @@ final class ImageMenuBridgeTests: XCTestCase {
 
     private var dataURL: String { "data:image/png;base64," + Self.png.base64EncodedString() }
 
+    func testStudioSkipsReloadInEveryLanguageAndPreservesEditingAndImageActions() {
+        let menu = NSMenu()
+        let reload = menu.addItem(withTitle: "Recharger", action: nil, keyEquivalent: "")
+        reload.identifier = NSUserInterfaceItemIdentifier("WKMenuItemIdentifierReload")
+        menu.addItem(.separator())
+        StudioWebView.removeReload(from: menu)
+        XCTAssertTrue(menu.items.isEmpty)
+        menu.addItem(withTitle: "Reload", action: NSSelectorFromString("reload:"), keyEquivalent: "")
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Paste", action: NSSelectorFromString("paste:"), keyEquivalent: "")
+        let image = menu.addItem(withTitle: "Copy Image", action: nil, keyEquivalent: "")
+        image.identifier = NSUserInterfaceItemIdentifier(ImageMenuBridge.copyImageIdentifier)
+        StudioWebView.removeReload(from: menu)
+        XCTAssertEqual(menu.items.map(\.title), ["Paste", "Copy Image"])
+    }
+
     func testReadsThePagesPicture() {
         let picture = ImageMenuBridge.picture(from: ["name": " 12 Leaf Burst ", "png": dataURL])
         XCTAssertEqual(picture, ImageMenuBridge.Picture(name: "12 Leaf Burst", png: Self.png))
