@@ -6,6 +6,24 @@
     <description>New versions of Clayline.</description>
     <language>en</language>
     <item>
+      <title>Clayline 0.28.1</title>
+      <link>https://github.com/peterkatz/clayline/releases/tag/v0.28.1</link>
+      <sparkle:version>93</sparkle:version>
+      <sparkle:shortVersionString>0.28.1</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0.0</sparkle:minimumSystemVersion>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+      <sparkle:fullReleaseNotesLink>https://peterkatz.github.io/clayline/whats-new/</sparkle:fullReleaseNotesLink>
+      <pubDate>Mon, 14 Dec 2026 12:00:00 +0000</pubDate>
+      <description sparkle:format="markdown">## 0.28.1
+
+### Keep the wall size when you change shrinkage
+
+In **Tessellations**, enter your clay’s shrinkage and keep working. If the wet tiles would be too long for the bed or too tall for the printer, Clayline adds rows or columns to fit. The finished wall stays the size you chose, and the preview stays visible while the layout updates.
+
+**Wall details** shows what changed. **Undo** takes the setting and the tile count back together. Saved walls still open with the layout you saved.</description>
+      <enclosure url="https://github.com/peterkatz/clayline/releases/download/v0.28.1/Clayline-0.28.1.zip" length="215622369" type="application/octet-stream" sparkle:edSignature="6sbWJF9UUeXV1o6g95IUHE/ImPLcqYTdXMlDw9u+h+UlUltdmdWG4p+Ht6D/SZsxv9jS0TJiQSfynMBf+suzBg==" />
+    </item>
+    <item>
       <title>Clayline 0.28.0</title>
       <link>https://github.com/peterkatz/clayline/releases/tag/v0.28.0</link>
       <sparkle:version>92</sparkle:version>
