@@ -27,6 +27,11 @@ struct ClaylineCommands: Commands {
                 .keyboardShortcut(",", modifiers: .command)
         }
 
+        CommandGroup(replacing: .appTermination) {
+            Button("Quit \(Bundle.main.studioName)") { WeaveEditorWindow.requestQuit() }
+                .keyboardShortcut("q", modifiers: .command)
+        }
+
         CommandGroup(replacing: .newItem) {
             Button("Open…") {
                 actions.openDocuments()

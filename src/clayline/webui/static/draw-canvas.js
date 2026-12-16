@@ -1705,6 +1705,7 @@
       if (S.frame) root.cancelAnimationFrame(S.frame);
       S.frame = 0;
       observer.disconnect();
+      root.removeEventListener?.("claylineappearance", repaint);
       S.doc = null;
       S.ghosts = EMPTY_LIST;
       S.reference = null;
@@ -1732,12 +1733,13 @@
     }
 
     readPalette();
-    // A re-layout is also the moment a palette change would become visible, and
-    // getComputedStyle is far too expensive to call from the draw loop.
-    const observer = new root.ResizeObserver(() => {
+    // Read CSS on appearance and size changes, outside the draw loop.
+    function repaint() {
       readPalette();
       requestDraw();
-    });
+    }
+    const observer = new root.ResizeObserver(repaint);
+    root.addEventListener?.("claylineappearance", repaint);
     observer.observe(canvasElement);
 
     const view = { camera, setScene, setOverlay, requestDraw, destroy };

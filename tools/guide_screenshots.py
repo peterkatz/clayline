@@ -152,6 +152,31 @@ def shape(page: Page) -> None:
     shot(page, "edit-weaves-skip", 2200)
 
 
+def transition(page: Page) -> None:
+    """A long shoulder and a star that becomes a triangle at the rim."""
+    page.emulate_media(color_scheme="dark")
+    page.click("#weaveModeButton")
+    page.click("#weaveShapeMaker")
+    page.click('#shapeMaker [data-outline="Star"]')
+    page.click('#shapeMaker [data-rim="Triangle"]')
+    page.click('#shapeMaker [data-profile="Vase"]')
+    for key, value in (("start", 15), ("end", 94), ("twist", 18), ("above", 31.5), ("below", 15.2)):
+        number(page, f'#shapeMaker [data-number="{key}"]', value)
+    shot(page, "shape-maker-transition")
+
+
+def handles(page: Page) -> None:
+    """Show the angled handles on the same shoulder readers can edit."""
+    page.emulate_media(color_scheme="dark")
+    page.set_input_files("#projectFileInput", ROOT / "guide/examples/flower-to-star.clayline")
+    page.wait_for_function(f"() => !!{API}.model().mesh && !{API}.model().busy", timeout=90000)
+    page.click("#weaveShapeMaker")
+    page.click('#shapeMaker [data-point="2"]')
+    page.wait_for_selector('#shapeMaker [data-grip="above"]')
+    page.wait_for_selector('#shapeMaker [data-grip="below"]')
+    shot(page, "shape-maker-handles")
+
+
 def cone(page: Page) -> None:
     make(page, "Circle", "Cone")
     page.click("#weaveShapeMaker")
@@ -302,7 +327,7 @@ def gallery(page: Page) -> None:
 def demo() -> None:
     """Assemble the site and README tour from the actual editor captures."""
     frames = (
-        "shape-maker",
+        "shape-maker-transition",
         "edit-weaves-skip",
         "woven-vase",
         "edit-images-flow",
@@ -344,6 +369,8 @@ EXAMPLES = {
     "draw": draw,
     "mesh-start": mesh_start,
     "shape": shape,
+    "transition": transition,
+    "handles": handles,
     "cone": cone,
     "images": images,
     "wall": wall,

@@ -37,10 +37,16 @@ private final class WeaveEditorPanel: NSPanel {
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        if event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command,
-           event.charactersIgnoringModifiers == "w" {
-            performClose(self)
-            return true
+        if event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command {
+            switch event.charactersIgnoringModifiers {
+            case "w":
+                performClose(self)
+                return true
+            case "q":
+                WeaveEditorWindow.requestQuit()
+                return true
+            default: break
+            }
         }
         return super.performKeyEquivalent(with: event)
     }
@@ -91,6 +97,37 @@ final class WeaveEditorWindow: NSObject, NSWindowDelegate {
     private var ticket: UUID?
     private var sheet: NSPanel?
     private var activeEditor: Editor?
+    private var quitting = false
+
+    /// The standard terminate: action is unavailable while a document sheet
+    /// is attached. Keep the editor alive if the artist changes their mind.
+    static func requestQuit() {
+        if let editor = NSApp.windows.compactMap({ ($0 as? WeaveEditorPanel)?.delegate as? WeaveEditorWindow }).first {
+            editor.confirmQuit()
+        } else {
+            terminateAfterEvent()
+        }
+    }
+
+    private static func terminateAfterEvent() {
+        // Termination waits for the engine's reply on the main queue.
+        // Start from the run loop, outside the sheet completion handler.
+        NSApp.perform(#selector(NSApplication.terminate(_:)), with: nil, afterDelay: 0)
+    }
+
+    private func confirmQuit() {
+        guard !quitting, let sheet, sheet.attachedSheet == nil else { return }
+        let alert = NSAlert()
+        alert.messageText = "Quit Clayline?"
+        alert.informativeText = "Unsaved changes will be lost. To save your work, choose Keep Editing, click Done, then save your project."
+        alert.addButton(withTitle: "Keep Editing").keyEquivalent = "\r"
+        alert.addButton(withTitle: "Quit Without Saving").hasDestructiveAction = true
+        alert.beginSheetModal(for: sheet) { [weak self, weak sheet] response in
+            guard let self, self.sheet === sheet, response == .alertSecondButtonReturn else { return }
+            self.quitting = true
+            self.dismiss()
+        }
+    }
 
     func close(from studio: WKWebView) {
         if holder?.studio === studio { dismiss() }
@@ -185,6 +222,10 @@ final class WeaveEditorWindow: NSObject, NSWindowDelegate {
             host.window?.makeFirstResponder(host.studio)
         }
         holder = nil
+        if quitting {
+            quitting = false
+            Self.terminateAfterEvent()
+        }
     }
 
     func invalidate() {

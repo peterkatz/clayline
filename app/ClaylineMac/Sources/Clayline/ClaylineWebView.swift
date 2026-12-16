@@ -600,10 +600,10 @@ struct ClaylineWebView: NSViewRepresentable {
             panel.allowsOtherFileTypes = false
             panel.canCreateDirectories = true
             panel.isExtensionHidden = false
-            if isProject && Bundle.main.isWeavePreview {
+            if isProject, let preview = Bundle.main.previewName {
                 let stem = (safeName as NSString).deletingPathExtension
-                panel.nameFieldStringValue = stem.hasSuffix(" - Mesh Preview")
-                    ? safeName : stem + " - Mesh Preview.clayline"
+                panel.nameFieldStringValue = stem.hasSuffix(" - " + preview)
+                    ? safeName : stem + " - " + preview + ".clayline"
             } else {
                 panel.nameFieldStringValue = safeName
             }

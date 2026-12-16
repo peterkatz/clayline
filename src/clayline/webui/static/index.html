@@ -3,12 +3,14 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="color-scheme" content="light">
+    <meta name="color-scheme" content="light dark">
     <meta name="theme-color" content="#eee9df">
     <title>Clayline Toolpath Studio</title>
     <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+    <script src="/static/appearance.js"></script>
     <link rel="stylesheet" href="/static/app.css">
     <link rel="stylesheet" href="/static/shape-maker.css">
+    <link rel="stylesheet" href="/static/appearance.css">
   </head>
   <body>
     <header class="app-header">
@@ -40,6 +42,14 @@
           <button type="button" data-unit-choice="mm" class="is-active" aria-pressed="true">mm</button>
           <button type="button" data-unit-choice="in" aria-pressed="false">in</button>
         </nav>
+        <label id="appearanceMenu" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M12 3a9 9 0 0 1 0 18Z" fill="currentColor"/></svg>
+          <select aria-label="Appearance">
+            <option value="system">System</option>
+            <option value="light">Light</option>
+            <option value="dark">Dark</option>
+          </select>
+        </label>
       </div>
     </header>
 

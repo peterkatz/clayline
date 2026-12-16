@@ -237,13 +237,13 @@ def _vessel_apex(source: Path, vertices: np.ndarray) -> Point | None:
     Geometry determines the center, including on asymmetric stars. Never infer
     a cap merely because an imported model happens to have a pointed feature.
     """
-    prefix = b"# Clayline vessel v1 "
+    prefixes = (b"# Clayline vessel v1 ", b"# Clayline vessel v2 ")
     with source.open("rb") as stream:
         header = stream.readline(4096)
-    if not header.startswith(prefix) or not header.endswith(b"\n"):
+    if not header.startswith(prefixes) or not header.endswith(b"\n"):
         return None
     try:
-        spec = json.loads(header[len(prefix) :])
+        spec = json.loads(header[len(prefixes[0]) :])
     except (ValueError, RecursionError):
         return None
     points = spec.get("points") if isinstance(spec, dict) else None

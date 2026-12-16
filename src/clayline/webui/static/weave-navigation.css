@@ -88,7 +88,7 @@
 }
 .preview-studio .app-header button:hover:not(:disabled) {
   color: var(--clay-dark);
-  background: #e9e4db;
+  background: var(--hover, #e9e4db);
 }
 .preview-studio .app-header button:active:not(:disabled) {
   transform: translateY(0.7px);
@@ -140,15 +140,15 @@
   padding: 6px;
 }
 .preview-studio .app-header :is(#weaveEditorButton, #imageEditorButton) {
-  color: #fff;
-  background: #a44627;
-  border: 1px solid #a44627;
+  color: var(--active-ink, white);
+  background: var(--clay);
+  border: 1px solid var(--clay);
   font-weight: 600;
   padding: 7px 11px;
 }
 .preview-studio .app-header :is(#weaveEditorButton, #imageEditorButton):hover:not(:disabled) {
-  color: #fff;
-  background: #80391f;
+  color: var(--active-ink, white);
+  background: var(--clay-dark);
 }
 /* The empty bed is for choosing a form. Keep the sidebar available for
  * people setting up artwork in advance, including a restored print file. */
@@ -236,7 +236,7 @@
 }
 .preview-studio .preview-toolbar,
 .preview-studio .preview-footer {
-  background: #f6f3ed;
+  background: var(--control, #f6f3ed);
 }
 .preview-studio .primary-button,
 .preview-studio .secondary-button,
@@ -384,13 +384,13 @@
 .preview-studio .weave-rail [data-weave-section="pattern"] .palette-summary { display: block; }
 .preview-studio :is(#weaveRailEditor, #imageRailEditor) {
   width: 100%;
-  background: #f6e7de;
-  border-color: #e7c4af;
-  color: #80391f;
+  background: var(--accent-tint, #f6e7de);
+  border-color: var(--accent-edge, #e7c4af);
+  color: var(--clay-dark);
   font-size: 12px;
 }
 .preview-studio :is(#weaveRailEditor, #imageRailEditor):hover {
-  background: #f0d8c9;
+  background: var(--accent-hover, #f0d8c9);
 }
 .preview-studio .artRailItem {
   display: flex;

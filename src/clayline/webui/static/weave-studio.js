@@ -487,7 +487,7 @@
     const brand = header.querySelector(".brand");
     brand.removeAttribute("href");
     brand.removeAttribute("aria-label");
-    if (window.claylineWeavePreview) brand.querySelector("small").textContent = "Mesh Preview";
+    if (window.claylineWeavePreview) brand.querySelector("small").textContent = window.claylinePreviewName || "Mesh Preview";
     else brand.querySelector("small").remove();
     symbols.pencil = "M15 4l5 5M3 21l5-1 13-13a2 2 0 0 0 0-3l-1-1a2 2 0 0 0-3 0L4 16zM4 16l4 4";
     symbols.weaves = "M3 7c6-10 12 10 18 0M3 12c6-10 12 10 18 0M3 17c6-10 12 10 18 0";
@@ -2217,6 +2217,11 @@
       } else finishEditor();
       return;
     }
+  });
+  window.addEventListener("claylineappearance", () => {
+    if (!focused()) return;
+    drawCurve();
+    schedule();
   });
   let resize;
   window.addEventListener("resize", () => {

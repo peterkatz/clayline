@@ -12,6 +12,7 @@ GALLERY_BUILDER="$ROOT/tools/build_gallery.py"
 GALLERY_MANIFEST="$ROOT/examples/gallery-manifest.json"
 
 APP_VARIANT="${CLAYLINE_APP_VARIANT:-standard}"
+PREVIEW_NAME=""
 case "$APP_VARIANT" in
   standard)
     APP_BASENAME="Clayline"
@@ -25,17 +26,22 @@ case "$APP_VARIANT" in
     APP_DISPLAY_NAME="Clayline Recovery"
     APP_BUNDLE_IDENTIFIER="com.clayline.recovery"
     ;;
-  preview)
-    # macOS will otherwise activate an open Weave Preview when asked to
-    # launch this build, even when it was opened by its full path.
-    APP_BASENAME="Clayline Mesh Preview"
-    APP_BUNDLE_NAME="ClaylineMeshPreview"
+  preview|shape-preview)
+    # Separate identities let an open draft stay in its original preview.
+    if [[ "$APP_VARIANT" == "shape-preview" ]]; then
+      PREVIEW_NAME="Shape"
+      APP_BUNDLE_IDENTIFIER="com.clayline.shapepreview"
+    else
+      PREVIEW_NAME="Mesh"
+      APP_BUNDLE_IDENTIFIER="com.clayline.meshpreview"
+    fi
+    APP_BASENAME="Clayline $PREVIEW_NAME Preview"
+    APP_BUNDLE_NAME="Clayline${PREVIEW_NAME}Preview"
     APP_DISPLAY_NAME="$APP_BASENAME"
-    APP_BUNDLE_IDENTIFIER="com.clayline.meshpreview"
     ICON_SOURCE="$SWIFT_PACKAGE/Assets/WeavePreviewIcon.svg"
     ;;
   *)
-    echo "package_app.sh: CLAYLINE_APP_VARIANT must be 'standard', 'preview' or 'recovery'" >&2
+    echo "package_app.sh: CLAYLINE_APP_VARIANT must be 'standard', 'preview', 'shape-preview' or 'recovery'" >&2
     exit 1
     ;;
 esac
@@ -283,7 +289,8 @@ if [[ "$APP_VARIANT" != "standard" ]]; then
   /usr/bin/plutil -replace CFBundleDisplayName -string "$APP_DISPLAY_NAME" \
     "$STAGED_APP/Contents/Info.plist"
 fi
-if [[ "$APP_VARIANT" == "preview" ]]; then
+if [[ -n "$PREVIEW_NAME" ]]; then
+  /usr/bin/plutil -replace ClaylinePreviewName -string "$PREVIEW_NAME Preview" "$STAGED_APP/Contents/Info.plist"
   # Keep the UTI descriptions for Open and Save, without claiming any files in Finder.
   for key in CFBundleDocumentTypes SUFeedURL SUPublicEDKey SUVerifyUpdateBeforeExtraction; do
     /usr/bin/plutil -remove "$key" "$STAGED_APP/Contents/Info.plist"
@@ -349,6 +356,10 @@ READY_LINE="$(/usr/bin/printf '%064d\n' 0 | "$HELPER_EXECUTABLE")"
   fail "managed helper did not emit the readiness schema"
 
 echo "[7/7] Publishing build/$APP_BASENAME.app"
+if [[ -n "$PREVIEW_NAME" && -f "$FINAL_APP/Contents/MacOS/Clayline" ]] &&
+    /usr/sbin/lsof -t "$FINAL_APP/Contents/MacOS/Clayline" >/dev/null 2>&1; then
+  fail "preview still in use, leaving the new build at $STAGED_APP"
+fi
 /bin/rm -rf "$FINAL_APP"
 /bin/mv "$STAGED_APP" "$FINAL_APP"
 

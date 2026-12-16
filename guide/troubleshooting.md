@@ -68,6 +68,14 @@ This option lowers the nozzle into gaps in the layer below, so there has to be a
 
 ## In Mesh Mode {#in-mesh-mode}
 
+### I want to bend just one side of a dot
+
+Select the dot in Shape Maker, then hold **Option** on Mac or **Alt** in the browser while dragging a green square. If the dots are too close to see both squares, use **Above** and **Below**. [See the curve controls](weave.md#make-a-longer-curve).
+
+### Deleting a dot made my pot shorter
+
+Deleting the top dot moves the rim down to the next dot. Choose **Undo** in Shape Maker to bring the rim back. To smooth the wall without changing the height, delete a dot between the base and the rim. Clayline keeps the base and one top dot.
+
 ### My model is sideways or the layers look tangled
 
 The model’s up axis is wrong. Change **02 Form → Advanced → Up axis**. For a Rhino export, try **Y up**.

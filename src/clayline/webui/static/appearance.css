@@ -1,0 +1,103 @@
+/* A studio preference only. Leave artwork, measured flow colors and the
+   surface of the clay alone. Controls inherit the palette into the sheets. */
+:root { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
+:root[data-theme="dark"],
+:root[data-theme="dark"] .preview-studio,
+:root[data-theme="dark"] #shapeMaker,
+:root[data-theme="dark"] #weaveEditor,
+:root[data-theme="dark"] .wall-studio {
+  --paper: #25231f;
+  --paper-deep: #322f29;
+  --canvas: #2c2a25;
+  --ink: #f7f3eb;
+  --muted: #c3bdaf;
+  --line: #4d4941;
+  --line-strong: #716b61;
+  --clay: #ffab83;
+  --clay-dark: #ffc3a6;
+  --clay-soft: #53372a;
+  --sage: #98d8bc;
+  --sage-soft: #294438;
+  --warning: #ffb578;
+  --danger: #ff9889;
+  --shadow: 0 8px 24px rgb(10 8 5 / 24%);
+  --control: #312e29;
+  --input: #211f1c;
+  --track: #5b554d;
+  --active-ink: #301b10;
+  --hover: #443f37;
+  --accent-edge: #925942;
+  --accent-hover: #6a4331;
+  --field-guide: #554e42;
+  --panel-tint: rgb(255 244 220 / 5%);
+  --panel-hover: rgb(255 244 220 / 10%);
+  --stage-bg: #322e29;
+  --stage-edge: #25221e;
+  --bed-surround: #211f1c;
+  --overlay: rgb(40 37 32 / 94%);
+  --grid-ink: rgb(235 225 202 / 10%);
+  --accent-tint: var(--clay-soft);
+  --positive-tint: var(--sage-soft);
+  --accent-label: var(--clay-dark);
+  --error-label: var(--danger);
+  --positive-label: var(--sage);
+  --meter: #d1c9ba;
+}
+:root[data-theme="dark"] #shapeMaker {
+  --bg: var(--paper);
+  --deep: var(--clay-dark);
+  --wash: var(--clay-soft);
+}
+:root[data-theme="dark"] #weaveEditor {
+  --bg: var(--stage-bg);
+  --soft: #c3bdaf;
+  --deep: var(--clay-dark);
+  --pale: var(--clay-soft);
+  --muted: var(--paper-deep);
+  --green: var(--sage);
+}
+:root[data-theme="dark"] .wall-studio {
+  --wash: var(--paper-deep);
+  --tint: var(--clay-soft);
+}
+:root[data-theme="dark"] .toolpath-tooltip { color: var(--ink); }
+:root[data-theme="dark"] .switch-row input[role="switch"]:checked::after { background: var(--active-ink); }
+:root[data-theme="dark"] .preview-studio .switch-row input:disabled { opacity: .5; }
+:root[data-theme="dark"] .sm-fill { fill: #b66b4770; }
+:root[data-theme="dark"] .sm-axis { stroke: var(--meter); }
+:root[data-theme="dark"] #shapeMaker .sm-choices svg { fill: #5d574c; stroke: var(--muted); }
+:root[data-theme="dark"] #shapeMaker .sm-choices [aria-pressed="true"] svg { fill: #b66b47; stroke: var(--clay); }
+:root[data-theme="dark"] #weaveEmptyState .sm-outline { stroke: var(--muted); }
+
+/* preview.py also makes a standalone SVG. Repaint only its paper, bed,
+   ticks and labels here. The drawn lines and the saved plan stay intact. */
+:root[data-theme="dark"] .plan-stack > svg > rect:first-of-type { fill: var(--paper); }
+:root[data-theme="dark"] .plan-stack > svg > rect[stroke="#27313A"] {
+  fill: var(--canvas);
+  stroke: var(--line-strong);
+}
+:root[data-theme="dark"] .plan-stack > svg text { fill: var(--muted); }
+:root[data-theme="dark"] .plan-stack > svg text[fill="#17212B"] { fill: var(--ink); }
+:root[data-theme="dark"] .plan-stack > svg text[fill="#9A3412"] { fill: var(--warning); }
+:root[data-theme="dark"] .plan-stack > svg circle[stroke="#17212B"] {
+  fill: var(--paper);
+  stroke: var(--ink);
+}
+:root[data-theme="dark"] :is(.bed-map-bed, .map-handle-stem) { stroke: var(--meter); }
+
+/* In the browser the selector takes one icon's worth of header space.
+   The Mac app has its own System / Light / Dark picker in Settings. */
+#appearanceMenu:not([hidden]) {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 6px;
+  color: var(--muted);
+}
+#appearanceMenu svg { width: 18px; height: 18px; }
+#appearanceMenu select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; }
+#appearanceMenu:hover { background: var(--paper-deep); color: var(--ink); }
+#appearanceMenu:focus-within { outline: 2px solid var(--clay); outline-offset: 2px; }

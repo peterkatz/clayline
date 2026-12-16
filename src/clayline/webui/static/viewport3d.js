@@ -24,6 +24,7 @@
 // clearTrace(), setTraceColors(), and getScrubSurface() near the bottom of
 // this file for the trace API and its exact payload/buffer shapes.
 (() => {
+  const bedTone = (light, dark) => window.claylineAppearance?.dark ? dark : light;
   const CLEAR_COLOR = 0xfbfaf6;
   const BED_COLOR = 0xefe9dd;
   const GRID_MINOR_COLOR = 0xd6d0c4;
@@ -601,7 +602,7 @@
     const ctx = canvas.getContext("2d");
     ctx.scale(scale, scale);
     ctx.font = "10px ui-monospace, SFMono-Regular, Menlo, monospace";
-    ctx.fillStyle = LABEL_COLOR;
+    ctx.fillStyle = bedTone(LABEL_COLOR, "#d1c9ba");
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.fillText(text, 48, 14);
@@ -633,8 +634,8 @@
     }
     const group = new THREE.Group();
     [
-      { positions: minorPositions, color: GRID_MINOR_COLOR, opacity: 1 },
-      { positions: majorPositions, color: GRID_MAJOR_COLOR, opacity: 1 },
+      { positions: minorPositions, color: bedTone(GRID_MINOR_COLOR, 0x49443d), opacity: 1 },
+      { positions: majorPositions, color: bedTone(GRID_MAJOR_COLOR, 0x70695f), opacity: 1 },
     ].forEach(({ positions, color, opacity }) => {
       if (!positions.length) return;
       const geometry = new THREE.BufferGeometry();
@@ -653,7 +654,7 @@
     const centerY = (bounds.minY + bounds.maxY) / 2;
 
     const planeGeometry = new THREE.PlaneGeometry(width, depth);
-    const planeMaterial = new THREE.MeshBasicMaterial({ color: BED_COLOR, side: THREE.FrontSide });
+    const planeMaterial = new THREE.MeshBasicMaterial({ color: bedTone(BED_COLOR, 0x332f29), side: THREE.FrontSide });
     const plane = new THREE.Mesh(planeGeometry, planeMaterial);
     plane.position.set(centerX, centerY, -0.01); // just under z=0 — no grid z-fighting
     group.add(plane);
@@ -670,7 +671,7 @@
     ];
     const borderGeometry = new THREE.BufferGeometry();
     borderGeometry.setAttribute("position", new THREE.Float32BufferAttribute(corners, 3));
-    const borderMaterial = new THREE.LineBasicMaterial({ color: GRID_MAJOR_COLOR });
+    const borderMaterial = new THREE.LineBasicMaterial({ color: bedTone(GRID_MAJOR_COLOR, 0x70695f) });
     group.add(new THREE.Line(borderGeometry, borderMaterial));
 
     // Ruler labels along the front (X, at Y=minY) and left (Y, at X=minX)
@@ -1889,6 +1890,14 @@
     },
   };
 
+  function refreshAppearance() {
+    const clear = bedTone(CLEAR_COLOR, 0x24221e);
+    renderer.setClearColor(clear, 1);
+    scene.background = new THREE.Color(clear);
+    if (lastBedBounds) api.setBed(lastBedBounds, unitFormatter);
+    requestRender();
+  }
+
   const api = {
     // Returns true only the one time it actually builds a renderer — the
     // caller's cue to frame the view once (resetView()) without fighting
@@ -1932,11 +1941,11 @@
       // paper-and-clay look reads identically at 1.5x and costs ~44% fewer
       // pixels than 2x on hiDPI.
       renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
-      renderer.setClearColor(CLEAR_COLOR, 1);
       wrapperEl.append(renderer.domElement);
 
       scene = new THREE.Scene();
-      scene.background = new THREE.Color(CLEAR_COLOR);
+      refreshAppearance();
+      window.addEventListener("claylineappearance", refreshAppearance);
 
       camera = new THREE.PerspectiveCamera(38, 1, 0.1, 100000);
       applyCameraPose();
@@ -2398,6 +2407,7 @@
       sourceMeshGhostActive = false;
       applyMeshPresentation();
       document.removeEventListener("keydown", onDocumentKeydown);
+      window.removeEventListener("claylineappearance", refreshAppearance);
       if (rafId !== null) {
         window.cancelAnimationFrame(rafId);
         rafId = null;

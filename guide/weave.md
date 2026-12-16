@@ -40,7 +40,7 @@ The printer can climb in two ways. Layer by layer, it finishes a ring, steps up 
 
 This builds a vase, gives it spiral ribs and saves the file for the printer.
 
-1. Choose **Mesh Mode → Shape Maker**. On the left, choose **Star** for the footprint, which is the shape seen from above. On the right, choose **Vase** for the wall, the shape seen from the side.
+1. Choose **Mesh Mode → Shape Maker**. On the left, choose **Star** under **Foot** and leave **Match foot** on. On the right, choose **Vase** for the wall, the shape seen from the side.
 2. Set **Twist** to **48°** so the star turns as it rises. Drag a dot on the right to change the curve of the wall, and pull the green arrow up to make the vase taller.
 3. Leave **Add a bottom** on for three layers of clay, or switch it off for an open base. Choose **Bottom** above the vase to look underneath, then click **Done**.
 
@@ -106,12 +106,36 @@ Once you have a form on the bed, **Edit Weaves…** and **Edit Images…** appea
 
 #### Shape the wall and rim
 
-In [Shape Maker](#shape-maker), **Footprint** is the shape you see from above and **Wall shape** is the side view. Try a star with a straight cylinder, then switch to a vase: each wall shape gives you a new curve and a starting height.
+In [Shape Maker](#shape-maker), **Foot** sets the outline at the base. With **Match foot** on, the **Rim** follows it. Choose a different rim to let the two ends change independently. You can also turn off **Match foot** to start with the same shape at both ends, then adjust just one end. Turn it back on to use the foot all the way up.
 
-- Use **Top** to look at the rim and **Bottom** to look at the base. The cone’s top and the vessel’s bottom are set independently.
-- **Twist** turns the footprint as the wall rises.
-- **Shape the wall** lets you drag dots or type a diameter and distance from the base. Click between dots to add one, or use **+ Point** to split the longest section. The arrow keys make small changes. The base and rim always stay at the two ends.
+Try **Star** for the foot, **Triangle** for the rim and **Vase** for the wall. Set **Start** to **15%** and **End** to **94%**. The bottom 15% stays star-shaped. The points soften as the pot rises until the top 6% is triangular. The five little outlines show the change from bottom to top. Set **Twist** to **18°** to match the picture, or choose **Circle** under **Rim** to try a round opening on the same base.
+
+![A five-pointed star becoming a triangular rim, with green curve handles on the shoulder, in Dark appearance](images/shape-maker-transition.png)
+
+**Try an editable example.** Download [Star to Triangle](examples/star-to-triangle.clayline){ download="star-to-triangle.clayline" }, [Star to Circle](examples/star-to-circle.clayline){ download="star-to-circle.clayline" } or [Flower to Star](examples/flower-to-star.clayline){ download="flower-to-star.clayline" }. In Clayline 0.30.0 or later, choose **Open project…**, select the `.clayline` file and click **Edit in Shape Maker**. Each example starts unsliced. Check your printer and nozzle settings before slicing.
+
+- **Start** and **End** are percentages of the height. Keep them at least ten percentage points apart. For a gradual change along the whole wall, use **0%** and **100%**.
+- **Twist** turns the form as it rises. You can add it to any change of outline.
+- **Top** looks into the rim. **Bottom** shows the foot. The cone’s top and the vessel’s bottom are set independently.
 - **Diameter** is the diameter of a circle around the widest part, so a star or polygon may take up less of the bed than the number suggests.
+
+#### Make a longer curve
+
+Choose **Wall shape** to start with a side profile and a height. Drag a dot sideways to change the width there, or up and down to move it along the wall. For a precise position, type **Diameter here** and **From base**. The base and rim stay at the two ends.
+
+Select a dot on the belly. Pull its upper green square up and sideways to shape the shoulder. The lower square controls the bend toward the foot. With **Linked** on, the other square turns with you for a smooth curve. The widest part can now fall between dots. **Diameter** includes that extra width.
+
+![Flower to Star in Dark appearance, with two linked handles angled across the shoulder of a fluted bottle](images/shape-maker-handles.png)
+
+In [Flower to Star](examples/flower-to-star.clayline){ download="flower-to-star.clayline" }, click the third dot up from the base. Pull the upper square toward the neck, then back toward the outside of the bottle. Watch how the shoulder rounds out while the dot stays put.
+
+Hold **Option** on Mac or **Alt** in the browser while dragging to bend just one side. You can also click **Linked** to split the handles. They stay independent until you click **Split** to join them again. **Auto curve** restores the automatic bend at the selected dot.
+
+For a broader sweep, select an intermediate dot and press **Delete** or **Backspace**. Lengthen the bend with the **Above** and **Below** sliders or type the vertical distances. These controls still work when dots are too close together to show both squares.
+
+To shorten a pot, select the top dot and press **Delete** or click **Remove point**. The next dot down becomes the rim and stays selected. You can trim again until only the base and one top dot remain. Removing a closed tip opens the cone at the dot below. The minimum height and diameter are 10 mm.
+
+Pull either edge of the profile between dots to add a bend in one gesture. **+ Point** splits the longest section. Use the arrow keys on a dot or square for small adjustments, or hold Shift for larger steps. **Undo** takes back one edit at a time, including a deleted point and its handles.
 
 #### Open or close a cone
 

@@ -1,7 +1,9 @@
 import SwiftUI
 
 extension Bundle {
-    var isWeavePreview: Bool { bundleIdentifier == "com.clayline.meshpreview" }
+    var previewName: String? { object(forInfoDictionaryKey: "ClaylinePreviewName") as? String }
+    var isWeavePreview: Bool { previewName != nil }
+    var studioName: String { object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "Clayline" }
 }
 
 @main
@@ -11,7 +13,7 @@ struct ClaylineApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
     var body: some Scene {
-        Window(Bundle.main.isWeavePreview ? "Clayline Mesh Preview" : "Clayline", id: Self.mainWindowID) {
+        Window(Bundle.main.studioName, id: Self.mainWindowID) {
             RootView(coordinator: appDelegate.coordinator)
         }
         .windowStyle(.titleBar)

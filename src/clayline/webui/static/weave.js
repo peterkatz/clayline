@@ -7140,12 +7140,23 @@
     return { width: canvas.width, height: canvas.height, scaleX: canvas.width / Math.max(1, rect.width), scaleY: canvas.height / Math.max(1, rect.height) };
   }
 
+  // Keep the print palette and the source image independent of the editor.
+  const graph = () => window.claylineAppearance?.dark ? darkGraph : lightGraph;
+  const lightGraph = {
+    paper: "#fbfaf6", grid: "#e2ddd3", axis: "#74736d", guide: "#a8a39a", band: "#e9e3d8",
+    clay: "#a94f32", ink: "#282724", flow: "#bd8a6f", trace: "#987c6c",
+  };
+  const darkGraph = {
+    paper: "#2c2a25", grid: "#4d4941", axis: "#c3bdaf", guide: "#918879", band: "#403b32",
+    clay: "#ffab83", ink: "#f7f3eb", flow: "#cf9c81", trace: "#c49a84",
+  };
+
   function drawGrid(context, width, height, baseline, underlay) {
     context.clearRect(0, 0, width, height);
-    context.fillStyle = "#fbfaf6";
+    context.fillStyle = graph().paper;
     context.fillRect(0, 0, width, height);
     if (underlay) underlay();
-    context.strokeStyle = "#e2ddd3";
+    context.strokeStyle = graph().grid;
     context.lineWidth = 1;
     for (let index = 0; index <= 8; index += 1) {
       const x = Math.round(index * width / 8) + 0.5;
@@ -7155,7 +7166,7 @@
       const y = Math.round(index * height / 4) + 0.5;
       context.beginPath(); context.moveTo(0, y); context.lineTo(width, y); context.stroke();
     }
-    context.strokeStyle = "#74736d";
+    context.strokeStyle = graph().axis;
     context.beginPath(); context.moveTo(0, baseline); context.lineTo(width, baseline); context.stroke();
   }
 
@@ -7174,7 +7185,7 @@
         const y = mapY(value);
         if (index === 0) context.moveTo(x, y); else context.lineTo(x, y);
       });
-      context.strokeStyle = cycle === 0 ? color : "#a8a39a";
+      context.strokeStyle = cycle === 0 ? color : graph().guide;
       context.globalAlpha = cycle === 0 ? 1 : (ghost ? 0.38 : 0);
       context.lineWidth = cycle === 0 ? 2.2 : 1;
       context.stroke();
@@ -7375,17 +7386,17 @@
     if (target) {
       context.save();
       context.translate(inset, 0);
-      context.fillStyle = "#e9e3d8";
+      context.fillStyle = graph().band;
       context.fillRect(-inset, 0, inset, height);
       context.fillRect(span, 0, inset, height);
     }
-    drawPeriodicLine(context, samples, span, mapY, "#a94f32", true);
+    drawPeriodicLine(context, samples, span, mapY, graph().clay, true);
     sortedPoints(S.wave).forEach((point) => {
       context.beginPath();
       const radius = point.id === S.selectedWavePoint ? 7 : 5;
       context.arc(editorPlace(point.u) * span, mapY(point.value), target ? radius + 2 : radius, 0, Math.PI * 2);
-      context.fillStyle = point.id === S.selectedWavePoint ? "#282724" : "#fbfaf6";
-      context.fill(); context.strokeStyle = "#a94f32"; context.lineWidth = target ? 3 : 2; context.stroke();
+      context.fillStyle = point.id === S.selectedWavePoint ? graph().ink : graph().paper;
+      context.fill(); context.strokeStyle = graph().clay; context.lineWidth = target ? 3 : 2; context.stroke();
     });
     if (target) context.restore();
   }
@@ -7435,7 +7446,7 @@
     const baseline = mapY(1);
     if (target) {
       context.save();
-      context.fillStyle = "#e9e3d8";
+      context.fillStyle = graph().band;
       context.fillRect(0, 0, canvas.width, height);
       context.translate(CURVE_INSET, 0);
     }
@@ -7445,7 +7456,7 @@
       const phases = Array.from({ length: 257 }, (_, i) => i / 256);
       samples = waveCurveValues(points, 0, phases).map((value, i) => [phases[i], value]);
     }
-    context.strokeStyle = "#bd8a6f";
+    context.strokeStyle = graph().flow;
     context.globalAlpha = 0.46;
     samples.forEach(([u, value], index) => {
       if (index % Math.max(1, Math.floor(samples.length / 42)) !== 0) return;
@@ -7453,14 +7464,14 @@
       context.beginPath(); context.moveTo(x, baseline); context.lineTo(x, mapY(value)); context.stroke();
     });
     context.globalAlpha = 1;
-    drawPeriodicLine(context, samples, width, mapY, "#a94f32");
+    drawPeriodicLine(context, samples, width, mapY, graph().clay);
     sortedPoints(points).forEach((point) => {
       context.beginPath();
       const picked = image ? point === selected : point.id === S.selectedExtrusionPoint;
       const radius = picked ? 7 : 5;
       context.arc(point.u * width, mapY(point.value), target ? radius + 2 : radius, 0, Math.PI * 2);
-      context.fillStyle = picked ? "#282724" : "#fbfaf6";
-      context.fill(); context.strokeStyle = "#a94f32"; context.lineWidth = target ? 3 : 2; context.stroke();
+      context.fillStyle = picked ? graph().ink : graph().paper;
+      context.fill(); context.strokeStyle = graph().clay; context.lineWidth = target ? 3 : 2; context.stroke();
     });
     if (target) context.restore();
   }
@@ -7509,7 +7520,7 @@
       }
       const multipliers = layer.extrusion_multiplier || [];
       const baseWidth = row === Math.floor(layers.length / 2) ? 2 : 1.2;
-      context.strokeStyle = row === Math.floor(layers.length / 2) ? "#a94f32" : "#987c6c";
+      context.strokeStyle = row === Math.floor(layers.length / 2) ? graph().clay : graph().trace;
       const flowVaries = multipliers.length === xs.length
         && multipliers.some((value) => Math.abs(Number(value) - Number(multipliers[0])) > 0.005);
       if (flowVaries) {
@@ -7535,7 +7546,7 @@
         context.lineWidth = baseWidth;
         context.stroke();
       }
-      context.fillStyle = "#74736d";
+      context.fillStyle = graph().axis;
       context.font = "9px ui-monospace, SFMono-Regular, Menlo, monospace";
       const layerLabel = layer.kind === "level_rim"
         ? "Level rim finish"
@@ -11950,10 +11961,10 @@
     const mapY = (value) => 12 + (Number(value) - 0.25) / 2.75 * (canvas.height - 24);
     drawGrid(context, canvas.width, canvas.height, mapY(1));
     const points = [...(image.extrusion || newImage().extrusion)].sort((a, b) => a.u - b.u);
-    drawPeriodicLine(context, editorSamples(points), canvas.width, mapY, "#a94f32");
+    drawPeriodicLine(context, editorSamples(points), canvas.width, mapY, graph().clay);
     points.forEach((point) => {
       context.beginPath(); context.arc(point.u * canvas.width, mapY(point.value), 5, 0, Math.PI * 2);
-      context.fillStyle = "#fbfaf6"; context.fill(); context.strokeStyle = "#a94f32"; context.lineWidth = 2; context.stroke();
+      context.fillStyle = graph().paper; context.fill(); context.strokeStyle = graph().clay; context.lineWidth = 2; context.stroke();
     });
   }
 
@@ -12424,6 +12435,11 @@
     syncProfileFacts();
     syncSettleButton();
     drawAllEditors();
+    window.addEventListener("claylineappearance", () => {
+      drawAllEditors();
+      drawImageExtrusion();
+      drawUnrolledInto($("#weaveUnrolledCanvas"), S.unrolled);
+    });
     Promise.all([loadDefaults(), loadProfiles(), loadTextures(), loadImageCatalogue()]).then(() => {
       if (!S.settingsRestored) restoreWeaveSettings();
       syncControls();

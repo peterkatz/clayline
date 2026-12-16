@@ -11,10 +11,10 @@
 }
 #weaveShapeMaker {
   color: var(--clay-dark);
-  background: #f6e7de;
-  border-color: #e7c4af;
+  background: var(--accent-tint, #f6e7de);
+  border-color: var(--accent-edge, #e7c4af);
 }
-#weaveShapeMaker:hover { background: #f0d8c9; }
+#weaveShapeMaker:hover { background: var(--accent-hover, #f0d8c9); }
 #weaveEmptyState .empty-actions { max-width: 360px; }
 #weaveEmptyState:has(#weaveEmptyShapeMaker:not([hidden])) #weaveEmptyOpenProjectButton {
   color: var(--clay-dark);
@@ -74,6 +74,7 @@
 #shapeMaker h1 svg { width: 23px; height: 23px; stroke: var(--clay); }
 #shapeMaker h2 { font-weight: 630; font-size: 15px; letter-spacing: -.22px; }
 #shapeMaker h3 { font-size: 13px; font-weight: 600; }
+#shapeMaker [hidden] { display: none !important; }
 #shapeMaker p { font-size: 12px; color: var(--muted); line-height: 1.48; }
 #shapeMaker button {
   display: inline-flex;
@@ -88,7 +89,7 @@
   font-weight: 500;
   line-height: 1.25;
 }
-#shapeMaker button:hover:not(:disabled) { background: #eee9e0; color: var(--deep); }
+#shapeMaker button:hover:not(:disabled) { background: var(--hover, #eee9e0); color: var(--deep); }
 #shapeMaker button:disabled { opacity: .42; cursor: default; }
 #shapeMaker :focus-visible { outline: 2px solid var(--clay); outline-offset: 2px; }
 #shapeMaker svg {
@@ -112,8 +113,8 @@
   border-bottom: 1px solid var(--line);
 }
 #shapeMaker [data-action="cancel"] { margin-inline: 14px 6px; }
-#shapeMaker [data-action="done"] { background: var(--clay); color: white; padding: 7px 19px; }
-#shapeMaker [data-action="done"]:hover { color: white; background: var(--deep); }
+#shapeMaker [data-action="done"] { background: var(--clay); color: var(--active-ink, white); padding: 7px 19px; }
+#shapeMaker [data-action="done"]:hover { color: var(--active-ink, white); background: var(--deep); }
 .sm-body {
   height: calc(100% - 61px);
   display: grid;
@@ -124,7 +125,7 @@
   padding: 22px 20px;
   overflow: auto;
   scrollbar-width: thin;
-  scrollbar-color: #d6cfc4 transparent;
+  scrollbar-color: var(--track, #d6cfc4) transparent;
 }
 .sm-left { border-right: 1px solid var(--line); }
 .sm-right { border-left: 1px solid var(--line); display: flex; flex-direction: column; }
@@ -139,8 +140,8 @@
   padding: 8px 1px;
   gap: 5px;
   font-size: 12px;
-  background: #f7f5f0;
-  border: 1px solid #e9e5db;
+  background: var(--control, #f7f5f0);
+  border: 1px solid var(--field-guide, #e9e5db);
 }
 #shapeMaker .sm-choices button[aria-pressed="true"] {
   background: var(--wash);
@@ -151,6 +152,17 @@
 }
 #shapeMaker .sm-choices svg { width: 38px; height: 38px; fill: #dfd8c9; stroke: #645e53; }
 #shapeMaker .sm-choices button[aria-pressed="true"] svg { stroke: var(--clay); fill: #dfa68a; }
+#shapeMaker .sm-outlines { grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; margin-top: 8px; }
+#shapeMaker .sm-outlines button { padding: 6px 1px; }
+#shapeMaker .sm-outlines button:hover:not([aria-pressed="true"]) { border-color: var(--clay); }
+#shapeMaker .sm-outlines svg { width: min(85%, 27px); height: auto; aspect-ratio: 1; }
+#shapeMaker aside h2 span { margin-left: 3px; font-size: 12px; font-weight: 500; color: var(--muted); }
+.sm-profile-name { display: none; }
+#shapeMaker .sm-heading [data-action="match"] { display: flex; gap: 4px; color: var(--muted); padding: 3px 6px; }
+#shapeMaker [data-action="match"][aria-pressed="true"] { color: var(--deep); background: var(--wash); }
+#shapeMaker [data-action="match"] svg { width: 14px; height: 14px; }
+#shapeMaker .sm-transition > svg { width: 100%; height: 37px; stroke: var(--clay); fill: var(--wash); margin-top: 5px; display: block; }
+.sm-transition .sm-controls { margin-top: 4px; }
 .sm-section {
   border-top: 1px solid var(--line);
   margin-top: 20px;
@@ -162,7 +174,7 @@
 .sm-box {
   border: 1px solid var(--line);
   border-radius: 5px;
-  background: white;
+  background: var(--input, white);
   padding-right: 7px;
   gap: 1px;
 }
@@ -182,15 +194,15 @@
   outline: none;
 }
 #shapeMaker .sm-box input::-webkit-inner-spin-button { appearance: none; }
-#shapeMaker .sm-box:has([aria-invalid="true"]) { border-color: #b33e28; background: #fff3ec; }
-#shapeMaker .sm-box:has(input:disabled) { opacity: .6; background: #f7f5f0; }
+#shapeMaker .sm-box:has([aria-invalid="true"]) { border-color: var(--error-label, #b33e28); background: var(--accent-tint, #fff3ec); }
+#shapeMaker .sm-box:has(input:disabled) { opacity: .6; background: var(--control, #f7f5f0); }
 #shapeMaker [type="range"] {
   display: block;
   margin: 3px 0 0;
   width: 100%;
   height: 17px;
   appearance: none;
-  background: linear-gradient(to right, var(--clay) var(--fill), #dcd6ca var(--fill)) center/100% 3px no-repeat;
+  background: linear-gradient(to right, var(--clay) var(--fill), var(--track, #dcd6ca) var(--fill)) center/100% 3px no-repeat;
 }
 #shapeMaker [type="range"]::-webkit-slider-thumb {
   appearance: none;
@@ -214,7 +226,7 @@
   position: relative;
   display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto;
-  background: #f3f0e9;
+  background: var(--stage-bg, #f3f0e9);
   min-width: 0;
   min-height: 0;
   padding: 18px 12px 24px;
@@ -229,7 +241,7 @@
 }
 .sm-model canvas:active { cursor: grabbing; }
 .sm-tabs {
-  background: #e7e3db;
+  background: var(--control, #e7e3db);
   border-radius: 8px;
   padding: 3px;
   gap: 2px;
@@ -264,6 +276,17 @@
 }
 .sm-wall { display: flex; flex-direction: column; flex: 1; gap: 8px; }
 #shapeMaker .sm-heading button { color: var(--clay); font-size: 12.5px; padding: 4px; }
+.sm-curve-heading { padding-top: 6px; border-top: 1px solid var(--line); margin-top: 6px; }
+#shapeMaker .sm-curve-heading button { color: var(--sage); }
+#shapeMaker .sm-curve-heading [data-action="link"] { gap: 4px; border: 1px solid var(--line); padding: 3px 7px; }
+#shapeMaker .sm-curve-heading [data-action="link"] svg { width: 14px; height: 14px; }
+#shapeMaker .sm-curve-heading [data-action="link"][aria-pressed="false"] { color: var(--clay); }
+.sm-reach { --clay: var(--sage); }
+.sm-reach .sm-number > span:first-child { min-width: 52px; }
+.sm-reach .sm-number > span:first-child::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 1px; margin-right: 6px; background: var(--sage); }
+.sm-reach:has(:disabled) { opacity: .48; }
+#shapeMaker .sm-reach .sm-box input { height: 22px; }
+#shapeMaker .sm-reach input:disabled { cursor: default; }
 .sm-plot {
   position: relative;
   margin: 3px 0;
@@ -274,14 +297,15 @@
   user-select: none;
   touch-action: none;
   cursor: crosshair;
-  border: 1px solid #e4dfd3;
-  background: radial-gradient(#cec7b9 0.8px, transparent 1px) center / 14px 14px #f7f5f0;
+  border: 1px solid var(--field-guide, #e4dfd3);
+  background: radial-gradient(var(--field-guide, #cec7b9) 0.8px, transparent 1px) center / 14px 14px var(--control, #f7f5f0);
   border-radius: 6px;
 }
 #shapeMaker .sm-plot > svg { width: 100%; height: 100%; position: absolute; inset: 0; }
 .sm-fill { fill: #e6b69d9c; stroke: var(--clay); stroke-width: 1.8; }
 .sm-axis { stroke: #938873; stroke-width: 1; stroke-dasharray: 3 4; }
 .sm-guide { stroke: var(--clay); stroke-width: 1; stroke-dasharray: 2 3; }
+.sm-arms { stroke: var(--sage); stroke-width: 1.8; pointer-events: none; }
 #shapeMaker .sm-plot button {
   position: absolute;
   padding: 0;
@@ -300,6 +324,17 @@
 }
 #shapeMaker .sm-plot .sm-lift:hover { background: #355345; }
 #shapeMaker .sm-plot .sm-point { cursor: move; background: transparent; }
+#shapeMaker .sm-plot .sm-grip { cursor: move; background: transparent; }
+.sm-grip::before {
+  content: "";
+  width: 10px;
+  height: 10px;
+  border: 1px solid var(--bg);
+  border-radius: 2px;
+  background: var(--sage);
+  box-shadow: 0 0 0 1px var(--sage);
+}
+.sm-grip:hover::before { transform: scale(1.2); }
 .sm-point::before {
   content: "";
   border-radius: 50%;
@@ -316,7 +351,20 @@
 .sm-coordinates { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .sm-coordinates .sm-number { display: grid; min-width: 0; font-size: 12px; }
 #shapeMaker .sm-coordinates input { width: 100%; text-align: left; padding-inline: 8px; }
-@media (max-height: 890px), (max-width: 1070px) {
+/* Keep both ends, the transition and dimensions visible together. */
+#shapeMaker .sm-left .sm-controls { margin-top: 9px; gap: 6px; }
+#shapeMaker .sm-control { display: grid; align-items: center; grid-template-columns: auto minmax(0, 1fr) auto; gap: 9px; }
+#shapeMaker .sm-control .sm-number { display: contents; font-size: 12px; }
+#shapeMaker .sm-control .sm-box { grid-column: 3; grid-row: 1; }
+#shapeMaker .sm-control .sm-box input { width: 54px; font-size: 12px; }
+#shapeMaker .sm-control [type="range"] { grid-column: 2; min-width: 0; margin: 0; }
+#shapeMaker .sm-control .sm-number > span:first-child { grid-column: 1; grid-row: 1; }
+@media (max-height: 875px) {
+  #shapeMaker .sm-left .sm-controls { gap: 3px; margin-top: 5px; }
+  #shapeMaker .sm-transition > svg { height: 28px; }
+  .sm-curve-heading { padding-top: 3px; margin-top: 3px; }
+}
+@media (max-height: 960px), (max-width: 1070px) {
   #shapeMaker aside { padding: 14px; }
   #shapeMaker .sm-choices button { padding: 5px 1px; gap: 2px; }
   #shapeMaker .sm-choices svg { width: 31px; height: 31px; }
@@ -326,7 +374,7 @@
   #shapeMaker .sm-floor { margin-top: 10px; padding-top: 9px; }
   .sm-wall { gap: 5px; }
 }
-@media (max-height: 778px) and (min-width: 750px) {
+@media (max-height: 830px) and (min-width: 750px) {
   #shapeMaker aside { padding-block: 10px; }
   #shapeMaker header { height: 50px; }
   .sm-body { height: calc(100% - 50px); }
@@ -336,7 +384,32 @@
   .sm-section { margin-top: 10px; padding-top: 8px; }
   .sm-plot { min-height: 161px; }
 }
+/* Keep the side view large enough to grab the handles around a short neck. */
+@media (max-height: 960px) {
+  .sm-profile-name { display: inline; }
+  .sm-right .sm-choices { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 4px; }
+  .sm-right .sm-choices button span { display: none; }
+  #shapeMaker .sm-right .sm-choices svg { height: 28px; width: 28px; }
+}
+@media (max-height: 920px) {
+  #shapeMaker .sm-floor { min-height: 32px; }
+  #shapeMaker .sm-floor > span { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
+  #shapeMaker .sm-left .sm-section p { margin-top: 4px; }
+}
+@media (max-height: 784px) {
+  #shapeMaker .sm-left .sm-section { margin-top: 6px; padding-top: 6px; }
+  #shapeMaker .sm-left .sm-controls { gap: 1px; }
+  #shapeMaker .sm-left .sm-floor { margin-top: 6px; padding-top: 6px; }
+  #shapeMaker .sm-outlines button { padding-block: 4px; }
+  #shapeMaker .sm-transition > svg { margin-top: 2px; height: 24px; }
+}
+@media (max-height: 655px) and (min-width: 750px) {
+  #shapeMaker .sm-wall { gap: 3px; }
+  #shapeMaker .sm-right .sm-section { margin-top: 5px; padding-top: 5px; }
+  #shapeMaker .sm-plot { margin-block: 0; }
+}
 @media (max-width: 890px) {
+  #shapeMaker .sm-outlines svg { width: min(85%, 23px); height: auto; }
   #shapeMaker { width: 100vw; height: 100dvh; border-radius: 0; }
   .sm-body { grid-template-columns: 228px minmax(0, 1fr) 254px; }
 }

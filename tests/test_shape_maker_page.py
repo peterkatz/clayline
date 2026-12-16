@@ -294,6 +294,38 @@ def test_closed_cone_and_original_rim_survive_project_reopen():
     assert out == {"opened": True, "pointed": True, "floor": 3, "same": True}
 
 
+def test_curve_and_transition_survive_undo_redo_and_project_reopen():
+    out = _run("""
+      const form = {
+        ...star, rim: {footprint: "polygon", count: 3, roundness: .14, depth: .5},
+        points: [[0,.72],[.4,1],[1,.51]], transition: [.13,.74],
+        handles: [[1/3,1/3],[.52,.71],[1/3,1/3]],
+      };
+      (await open("#weaveEmptyShapeMaker")).apply(file(cylinder));
+      await settle(1000);
+      (await open("#weaveShapeMaker")).apply(file(form));
+      await settle(1000);
+      const matches = async spec => await page.S.file.text() === obj(spec);
+      weaveMode.undo();
+      await settle(1000);
+      out.original = await matches(cylinder);
+      weaveMode.redo();
+      await settle(1000);
+      out.edited = await matches(form);
+      const saved = [];
+      const url = URL.createObjectURL;
+      URL.createObjectURL = blob => { saved.push(blob); return url(blob); };
+      out.saved = await weaveMode.saveProject();
+      click("#weaveRemoveModel");
+      await settle(1000);
+      out.opened = await weaveMode.openProject(await codec.read(saved[0]), "vase.clayline");
+      await settle(1000);
+      out.editable = view().editable;
+      out.same = await (await open("#weaveShapeMaker")).source.text() === obj(form);
+    """)
+    assert out == dict.fromkeys(["original", "edited", "saved", "opened", "editable", "same"], True)
+
+
 def test_project_reopen_restores_recipe_and_stale_editor_cannot_replace_an_import():
     out = _run(r"""
       const start = await open("#weaveEmptyShapeMaker");

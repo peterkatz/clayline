@@ -7,7 +7,7 @@ target is Pete's PotterBot 10 XL. Conventional layer heights and raised-nozzle
 **drape printing** are available: in Drape, the nozzle stays above the canvas
 while a soft clay coil falls into place.
 
-![Clayline drawing a flower, shaping a star vase and decorating one wall tile](docs/assets/clayline-demo.gif)
+![Clayline shaping a vase with a star foot and triangular rim, decorating a wall tile and drawing a flower](docs/assets/clayline-demo.gif)
 
 [Download the latest Mac release](https://github.com/peterkatz/clayline/releases/latest). It
 runs on Apple silicon Macs with macOS 14 or later. Unzip it, then drag Clayline
@@ -19,7 +19,7 @@ plain language; this README is the developer's view.
 won't slice or a print that went wrong belongs under [Issues](https://github.com/peterkatz/clayline/issues), with the
 drawing or model and the settings you used.
 
-This is release `0.29.0`. See the [changelog](CHANGELOG.md) for the release
+This is release `0.30.0`. See the [changelog](CHANGELOG.md) for the release
 history. Draw in Clay tiles and Mesh Mode vessels have been printed on the
 PotterBot. Verification of the new features is software-only. The package
 is not on PyPI.
@@ -33,7 +33,7 @@ is not on PyPI.
 ## What you can do
 
 - **Draw in Clay.** Sketch on the bed, import an SVG or start from 98 gallery drawings. Select several shapes to move, stretch, rotate or flip together. Cut a single segment, trace a photo or fill an outline with rings or straight rows. Repeat passes to build height. [See the drawing tools](guide/tiles.md#drawing-inside-clayline).
-- **Make a vessel in Mesh Mode.** Start in Shape Maker or open STL, OBJ, PLY or 3MF. Drag the wall profile, choose a footprint and slice the model into rings. Layer up to three independent weaves to add ribs, spirals and custom textures.
+- **Make a vessel in Mesh Mode.** In Shape Maker, blend a star foot into a round or triangular rim and pull the curve handles to shape the shoulder. You can also open STL, OBJ, PLY or 3MF. Slice the model into rings and layer up to three independent weaves to add ribs, spirals and custom textures.
 - **Add image relief:** combine up to three Images with those Weaves. Choose from 189 catalogue depth maps, including 20 paisley designs, or upload grayscale or color artwork. Repeat a tile around the exterior or place a single stamp; move, resize, rotate, flip and invert it. Repeating fields fit to a combination of angle and spacing that closes around the wall, with the applied result shown beside the controls.
 - **Control clay and structure:** every Weave and Image has independent depth, lobe/cove response, clay flow, extrusion track, skip layers and fades. Use hollow walls, solid fill or sparse ribs, floors and roof skins, or a continuously rising Vase path where the form permits.
 - **Hold up what leans out:** add a wider base, radial curtains of clay round the piece, or one support where you click. Each is laid as part of the wall's own line, so the nozzle never lifts or crosses the piece to reach it, and is trimmed off once the piece stiffens.
@@ -176,13 +176,20 @@ clayline --version
 
 ## Mesh Mode in 60 seconds
 
-Start in **Mesh Mode**. Choose **Open model** for an existing mesh or **Shape Maker**
-to build your own. Try **Star** with **Vase**, drag the green arrow to set the height,
-and pull the dots to shape the wall. **Done** places it on the bed. **Slice form**
-shows the result with your Weaves and Images. Use **Save project** to keep the
-wall editable. [Shape Maker walkthrough](guide/weave.md#shape-maker)
+Choose **Mesh Mode → Shape Maker**. Pick **Star** for the foot, **Triangle** for the rim
+and **Vase** for the wall. Set **Start** to **15%** and **End** to **94%**. Look at **Bottom**
+and **Top** to see the two outlines, then return to **3D**.
 
-![Shape Maker with a five-point star vase and an editable wall profile](guide/images/shape-maker.png)
+![Shape Maker in Dark appearance with a star foot, a triangular rim and green handles on the shoulder](guide/images/shape-maker-transition.png)
+
+Click a dot and drag a green square to shape the curve. Hold **Option** to adjust one
+side independently. **Delete** removes a dot, and deleting the top dot lowers the rim
+to the next one. **Done** places the vase on the bed. **Slice form** shows the result
+with your Weaves and Images. Use **Save project** to keep the wall editable.
+[Shape Maker walkthrough](guide/weave.md#shape-the-wall-and-rim) · [Curve controls](guide/weave.md#make-a-longer-curve)
+
+Choose **Clayline → Settings… → Appearance** for **System**, **Light** or **Dark**.
+In the browser, use the half-filled circle beside **mm / in**.
 
 Try **Cone** and choose **Closed top** to make a point. The slice shows
 where the last coil closes the tip.

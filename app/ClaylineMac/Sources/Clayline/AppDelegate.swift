@@ -7,6 +7,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var terminationReplyPending = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.appearance = StudioAppearance.saved().native
         // A copy opened from Downloads first offers to move itself into
         // Applications; if it does, it quits here and the moved copy opens.
         // The offer waits for the launch to finish, so the window is up

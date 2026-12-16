@@ -2,6 +2,22 @@
 
 What changed in each release of Clayline, newest first. Dates are release dates.
 
+## 0.30.0 — 2026-12-16
+
+### Start with a star and finish with a circle
+
+In **Mesh Mode → Shape Maker**, choose a **Foot** and a **Rim**. Try a star at the base and a circle or triangle at the opening. Set **Start** and **End** to choose where the change happens. The five outlines show how the pot changes as it rises. Turn **Match foot** back on to use one outline throughout.
+
+### Shape a longer curve
+
+Click a dot on the wall and drag a green square to turn or lengthen the curve. **Linked** keeps the two sides smooth. Hold **Option** while dragging to adjust just one side, or choose **Auto curve** to start over at that dot.
+
+Press **Delete** to remove the selected dot. Delete the top dot to shorten the pot to the next one down. The base and the last top dot stay in place. **Undo** brings back the dot and its handles.
+
+### Choose a darker studio
+
+Choose **Clayline → Settings… → Appearance** for **Light**, **Dark** or **System**. In the browser, use the half-filled circle beside the units. You can also quit the Mac app with **Command-Q** while Shape Maker is open. If you have unsaved changes, choose **Keep Editing** to finish and save them first.
+
 ## 0.29.0 — 2026-12-15
 
 ### Move several shapes together

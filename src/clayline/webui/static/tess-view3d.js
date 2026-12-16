@@ -1933,11 +1933,15 @@
     // WKWebView loses drawing contexts under pressure: 1.5 is plenty for
     // matte clay, as in Mesh Mode.
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
-    renderer.setClearColor(PAPER, window.claylineFinish ? 0 : 1);
     host.append(canvas);
 
     const scene = new THREE.Scene();
-    if (!window.claylineFinish) scene.background = new THREE.Color(PAPER);
+    function refreshAppearance() {
+      const paper = window.claylineAppearance?.dark ? 0x24221e : PAPER;
+      renderer.setClearColor(paper, window.claylineFinish ? 0 : 1);
+      if (!window.claylineFinish) scene.background = new THREE.Color(paper);
+    }
+    refreshAppearance();
     const camera = new THREE.PerspectiveCamera(FIELD, 1, 1, 10000);
     camera.up.set(0, 1, 0);
     // Soft light from all round, and one light from over the viewer's left
@@ -2087,6 +2091,12 @@
         // The view goes on as it was.
       }
     }
+
+    function repaint() {
+      refreshAppearance();
+      drawSoon();
+    }
+    window.addEventListener("claylineappearance", repaint);
 
     function drawSoon() {
       if (closed || frame) return;
@@ -2525,6 +2535,7 @@
       frame = 0;
       if (watcher) watcher.disconnect();
       else window.removeEventListener("resize", fit);
+      window.removeEventListener("claylineappearance", repaint);
       canvas.removeEventListener("pointerdown", onDown);
       canvas.removeEventListener("pointermove", onMove);
       canvas.removeEventListener("pointerup", onUp);

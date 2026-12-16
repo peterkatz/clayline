@@ -6,11 +6,13 @@ You need an **Apple silicon Mac** (M1 or newer) with **macOS 14 or later**, and 
 
 ## Get it running
 
-1. [Download the latest release](https://github.com/peterkatz/clayline/releases/latest). Under **Assets**, choose the Clayline app zip. The source code archives are for developers.
+1. [Download the latest release](https://github.com/peterkatz/clayline/releases/latest). Under **Assets**, choose the zip with **Clayline** followed by the version number. The source code archives are for developers.
 2. Double-click the zip in **Downloads**.
 3. Open **Clayline** and choose **Move to Applications**. You can also drag the app into **Applications** yourself.
 
 If you already have a copy in Applications, **Move to Applications** puts the old app in the Trash. Your saved projects stay where you put them. macOS may ask whether Clayline can access Downloads; it only wants to remove the extra copy there, so you can decline and delete that copy yourself.
+
+For a copy of this guide you can read offline, download the **Clayline-Guide** zip from the same release. Unzip it and open **index.html**. The [three Shape Maker projects](weave.md#shape-the-wall-and-rim) are included.
 
 ## Try an example first
 
@@ -28,6 +30,14 @@ If you already have a copy in Applications, **Move to Applications** puts the ol
 **Tessellations** is arranged around a wall instead: use **Wall**, **Tiles**, **Surface** and **Print** to lay it out, click a tile to see its details on the right, and choose **Review & save** when you’re ready to make the files.
 
 The **mm / in** switch changes the units you see. To change how you pan, zoom or turn a model, open **Clayline → Settings…**. With the 3Dconnexion driver installed, a 3D mouse can also move the view.
+
+### Choose a light or dark studio {#appearance}
+
+For a darker workspace, choose **Clayline → Settings… → Appearance → Dark**. **System** follows the Mac and **Light** keeps the light background. In the browser, use the half-filled circle beside **mm / in**. Your choice stays with the app or browser, and the print file stays the same.
+
+### Quit from Shape Maker
+
+You can quit from Shape Maker with **Command-Q** or **Clayline → Quit Clayline**. To save the draft first, choose **Keep Editing**, then **Done** and **Save**. **Quit Without Saving** discards unsaved changes.
 
 ## Try Images on a model
 

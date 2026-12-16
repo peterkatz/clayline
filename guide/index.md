@@ -11,7 +11,7 @@
 [How to install](install.md){ .cl-quiet }
 </div>
 
-<p class="cl-fineprint">Version 0.29.0 · Apple silicon · macOS 14 or later</p>
+<p class="cl-fineprint">Version 0.30.0 · Apple silicon · macOS 14 or later</p>
 
 </div>
 
@@ -55,9 +55,9 @@ Draw in Clay lets you do essentially that. You can lay down flat lines of clay t
 
 ### Mesh Mode {#mesh-mode}
 
-Mesh Mode lets you create and work with 3D objects like cups, bowls, vases or even sculptures.
+Shape a cup, bowl or vase, or open a 3D model you already have. In Shape Maker, try a star at the foot and a circle at the rim. Pull the green handles to give the pot a long, smooth shoulder.
 
-[Make a vase in Shape Maker](weave.md#shape-maker)
+[Make a vase in Shape Maker](weave.md#shape-maker) · [Try three editable pots](weave.md#shape-the-wall-and-rim)
 
 </div>
 
@@ -142,14 +142,16 @@ These six pieces are a small sample of what can be printed. Four of them are cof
 <figure class="cl-demo" markdown>
 
 <picture>
-  <source media="(prefers-reduced-motion: reduce)" srcset="images/shape-maker.png">
-  <img src="assets/clayline-demo.gif" width="1184" height="768" loading="lazy" alt="Clayline showing a star vase, a wall of tiles and a flower drawing">
+  <source media="(prefers-reduced-motion: reduce)" srcset="images/shape-maker-transition.png">
+  <img src="assets/clayline-demo.gif" width="1184" height="768" loading="lazy" alt="Clayline showing a vase with a star foot and triangular rim, a wall of tiles and a flower drawing">
 </picture>
 
-<figcaption>To make the vase, choose Star and Vase in Shape Maker and set Twist to 48°.</figcaption>
+<figcaption>The first vase changes from a five-pointed star at the foot to a triangle at the rim.</figcaption>
 </figure>
 
-Try [wrapping a picture around a pot](weave.md#05-images) or [drawing your own tile](tiles.md#drawing-inside-clayline). You can save a project and come back to it later.
+Try [shaping the curve of a bottle](weave.md#make-a-longer-curve), [wrapping a picture around a pot](weave.md#05-images) or [drawing your own tile](tiles.md#drawing-inside-clayline). You can save a project and come back to it later.
+
+[Switch to a darker studio](install.md#appearance) · [See what’s new in Clayline](whats-new.md)
 
 Clayline is open source and runs entirely on your Mac. There’s no account, and the only time it goes online is to look for a newer version of itself, which it asks you about first. Nothing ever prints from the app: it writes a file, you look the file over, and you take it to the printer.
 

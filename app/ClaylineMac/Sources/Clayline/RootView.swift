@@ -2,10 +2,13 @@ import SwiftUI
 
 struct RootView: View {
     @ObservedObject var coordinator: AppCoordinator
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         ZStack {
-            Color(red: 0.933, green: 0.914, blue: 0.875)
+            (scheme == .dark
+                ? Color(red: 0.145, green: 0.137, blue: 0.122)
+                : Color(red: 0.933, green: 0.914, blue: 0.875))
                 .ignoresSafeArea()
 
             if let launch = coordinator.launch {

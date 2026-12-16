@@ -216,3 +216,186 @@ def test_decorated_cone_prints_a_plain_closing_turn(tmp_path, spiral):
     assert np.linalg.norm(points - [apex.x, apex.y], axis=1).max() < 2.5
     assert np.array_equal(points[0], points[-1])
     assert result.emission.gcode.count("G1 ") > 500
+
+
+def test_independent_reaches_extend_the_belly_without_moving_the_dots():
+    _node("""
+        const points = [[0,.5],[.42,1],[.71,.31],[1,.4]];
+        const auto = points.map(() => [1/3, 1/3]);
+        const above = points.map(() => [1/3, 1/3]);
+        above[1][1] = .8;
+        const long = points.map(() => [.85, .85]);
+        for (let i = 0; i <= 100; i++) {
+          const z = i/100;
+          assert.equal(g.sample(points, z, auto), g.sample(points, z));
+          if (z <= .42 || z >= .71)
+            assert.equal(g.sample(points, z, above), g.sample(points, z));
+        }
+        assert(g.sample(points, .55, above) > g.sample(points, .55) + .1);
+        assert.equal(g.grip(points, long, 0, -1), null);
+        assert.equal(g.grip(points, long, 3, 1), null);
+        for (const [t, r] of points) assert.equal(g.sample(points, t, long), r);
+        for (const curve of [points, [[0,1],[.03,.52],[.97,.51],[1,0]]]) {
+          for (let i = 1; i < curve.length; i++) {
+            const [a, r] = curve[i-1], [b, s] = curve[i];
+            let last = r;
+            for (let j = 1; j <= 1000; j++) {
+              const value = g.sample(curve, a+(b-a)*j/1000, long);
+              assert((value-last) * (s-r) >= -1e-12);
+              assert(value >= Math.min(r,s)-1e-9 && value <= Math.max(r,s)+1e-9);
+              last = value;
+            }
+          }
+        }
+    """)
+
+
+def test_turning_linked_and_split_handles_can_bend_a_straight_wall():
+    _node("""
+        const {points} = spec;
+        const third = 1/3;
+        const handles = points.map(() => [third, third]);
+        handles[1].push(-2);
+        const lower = g.grip(points, handles, 1, -1);
+        const upper = g.grip(points, handles, 1, 1);
+        assert.equal(lower.gradient, upper.gradient);
+        assert(lower.point[1] > 1 && upper.point[1] < 1);
+        const profile = t => g.sample(points, t, handles);
+        const left = (1 - profile(.5 - 1e-5)) / 1e-5;
+        const right = (profile(.5 + 1e-5) - 1) / 1e-5;
+        assert(Math.abs(left + 2) < .001 && Math.abs(right - left) < .001);
+        const peak = g.peak(points, handles);
+        assert(Math.abs(peak - 31/27) < 1e-12);
+        assert(Math.abs(profile(1/3) - peak) < 1e-9);
+        const untouched = profile(.29);
+        handles[1].push(2);
+        assert(g.split(handles[1]));
+        assert.equal(profile(.29), untouched);
+        assert(profile(.71) > 1);
+        assert.equal(profile(.5), 1);
+        // Diameter describes the outside of the curve, even between dots.
+        const form = {...spec, points:points.map(([z,r])=>[z,r/peak]),
+          handles:[[third,third],[third,third,-2/peak,2/peak],[third,third]]};
+        assert(g.validate(form));
+        const {positions:p,ringSize:n} = g.mesh(form);
+        let widest = 0;
+        for (let i=0;i<p.length-6;i+=n*3) widest = Math.max(widest, 2*Math.hypot(p[i],p[i+1]));
+        assert(Math.abs(widest - spec.diameter) < 1e-5);
+    """)
+
+
+def test_angled_handles_keep_a_single_radius_per_height_even_when_pulled_past_center():
+    _node("""
+        const points = [[0,.8],[.43,.32],[.46,.08],[.52,1],[1,0]];
+        const handles = [[.3,.04,45],[.85,.85,-150],[.02,.8,480,-200],[.3,.72,5],[.5,.3,1]];
+        for (const [z,r] of points) assert.equal(g.sample(points,z,handles),r);
+        const peak = g.peak(points, handles);
+        for (let k=0; k<5000; k++) {
+          const radius = g.sample(points,k/5000,handles);
+          assert(radius > 0 && radius <= peak + 1e-9);
+        }
+        for (const arm of [[.3,.4,NaN],[.3,.5,0,Infinity],[.3,.5,1,1,1],[.3,.2,{}],[0,.5,0]]) {
+          assert.equal(g.validate({...spec,handles:[[.3,.3],arm,[.3,.3]]}), false);
+        }
+    """)
+
+
+def test_morph_keeps_both_outlines_and_holds_the_ends():
+    _node("""
+        const transition = [.2,.8];
+        const shapes = [
+          spec, {...spec, footprint:"oval"}, {...spec, footprint:"polygon", count:3, roundness:0},
+          {...spec, footprint:"polygon", count:4, roundness:.24},
+          {...spec, footprint:"star", count:5, depth:.6},
+          {...spec, footprint:"star", count:12, roundness:1},
+          {...spec, footprint:"flower", count:7},
+        ];
+        for (const base of shapes) for (const rim of shapes) {
+          const form = {...base, rim, transition};
+          const rings = g.sections(form);
+          if (base === rim) {
+            assert.equal(rings.rim, undefined);
+            assert.deepEqual(g.mesh(form), g.mesh(base));
+            continue;
+          }
+          assert.equal(rings.foot.length, rings.rim.length);
+          for (const [outline, ring] of [[base,rings.foot], [rim,rings.rim]]) {
+            // Every original corner survives, with a single vertex on the seam.
+            for (const [x,y] of g.outline(outline))
+              assert(ring.some(([u,v]) => Math.hypot(u-x,v-y) < .0001));
+            for (let i=0; i<ring.length; i++) {
+              const [x,y] = ring[i], [u,v] = ring[(i+1)%ring.length];
+              assert(x*v - y*u > 1e-7);
+              assert(Math.hypot(x,y) <= 1+1e-10);
+              const [a,b] = rings.rim[i];
+              assert(Math.abs(x*b-y*a) < 1e-10);
+            }
+          }
+        }
+        const shape = {...shapes[4], rim:shapes[2], transition};
+        const {foot,rim} = g.sections(shape);
+        const {positions:p,ringSize:n} = g.mesh(shape);
+        for (const [t,amount] of [[0,0],[.2,0],[.5,.5],[.8,1],[1,1]]) {
+          let row = 0;
+          while (row < p.length && Math.abs(p[row+2]/60-t) > 1e-6) row += 3*n;
+          assert(row < p.length-6);
+          for (let i=0; i<n; i++) {
+            for (let k=0; k<2; k++) {
+              const value = 40*(foot[i][k]*(1-amount) + rim[i][k]*amount);
+              assert(Math.abs(p[row+3*i+k]-value) < .00001);
+            }
+          }
+        }
+        assert(Math.abs(g.blend(transition, .35) - .15625) < 1e-10);
+    """)
+
+
+def test_invalid_shape_extensions_cannot_be_imported():
+    _node("""
+        const rim = {footprint:"star", count:6, roundness:.3, depth:.35};
+        for (const extra of [
+          {rim}, {transition:[.2,.8]}, {rim, transition:[0,1.01]},
+          {rim, transition:[.7,.75]}, {rim, transition:[.7,.2]},
+          {rim:{...rim,count:149}, transition:[0,1]},
+          {rim:{...rim,footprint:"bad"}, transition:[0,1]},
+          {handles:[null,null,null]}, {handles:[[.5,.4]]},
+          {handles:[[.3,.3],[.2,Infinity],[.2,.3]]},
+          {handles:[[.3,.3],[.2,.9],[.2,.3]]},
+          {handles:[[.3,.3],[.2,-.2],[.2,.3]]},
+        ]) {
+          assert.equal(g.validate({...spec, ...extra}), false);
+          assert.throws(() => g.obj({...spec, ...extra}), RangeError);
+        }
+    """)
+
+
+@pytest.mark.parametrize(
+    ("rim", "twist", "top"),
+    [("circle", 0, 0.72), ("polygon", -40, 0.5), ("polygon", 25, 0.0)],
+)
+def test_blended_star_slices_as_one_wall(tmp_path, rim, twist, top):
+    recipe = {
+        **SPEC,
+        "footprint": "star",
+        "rim": {"footprint": rim, "depth": 0.33, "count": 3, "roundness": 0.24},
+        "transition": [0.2, 0.8],
+        "twist": twist,
+        "points": [[0, 0.72], [0.35, 1], [1, top]],
+        "handles": [[1 / 3, 1 / 3], [0.48, 0.66], [0.24, 1 / 3]],
+    }
+    path = tmp_path / "blended-star.obj"
+    obj = _node("process.stdout.write(g.obj(spec));", **recipe)
+    path.write_text(obj)
+    assert json.loads(obj.partition("\n")[0].removeprefix("# Clayline vessel v2 ")) == recipe
+    form = load_mesh(path)
+    assert form.honesty.watertight and form.honesty.hole_count == 0
+    solid = trimesh.Trimesh(vertices=form.vertices, faces=form.faces, process=False)
+    assert solid.is_volume and solid.euler_number == 2 and solid.area_faces.min() > 0
+    assert (form.shape_maker_tip is not None) == (top == 0)
+    sliced = form.slice(layer_height=2, first_layer_height=2, sample_spacing=1, bead_width=5)
+    # The cone replaces the last two sub-bead sections with one closing turn.
+    assert len(sliced.layers) == (29 if top == 0 else 30)
+    for layer in sliced.layers:
+        (ring,) = layer.rings
+        assert ring.closed and not ring.is_hole and Polygon(ring.points).is_valid
+    assert sliced.layers[-1].rings[0].tip_finish == (top == 0)

@@ -2,6 +2,23 @@ import AppKit
 import SwiftUI
 import WebKit
 
+enum StudioAppearance: String, CaseIterable {
+    case system, light, dark
+    static let defaultsKey = "clayline.appearance.v1"
+
+    static func saved(in defaults: UserDefaults = .standard) -> Self {
+        Self(rawValue: defaults.string(forKey: defaultsKey) ?? "") ?? .system
+    }
+
+    var native: NSAppearance? {
+        switch self {
+        case .system: nil
+        case .light: NSAppearance(named: .aqua)
+        case .dark: NSAppearance(named: .darkAqua)
+        }
+    }
+}
+
 /// Stored in the preview's app domain, never in the document or Undo stack.
 /// The sheet and studio use the same web view, even if the server port changes.
 @MainActor
@@ -15,10 +32,20 @@ final class NavigationPreferences: ObservableObject {
     private let defaults: UserDefaults
     private weak var webView: WKWebView?
     @Published private(set) var reversed: Set<Axis>
+    @Published private(set) var appearance: StudioAppearance
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         reversed = Set((defaults.stringArray(forKey: Self.defaultsKey) ?? []).compactMap(Axis.init))
+        appearance = .saved(in: defaults)
+    }
+
+    func setAppearance(_ next: StudioAppearance) {
+        guard next != appearance else { return }
+        appearance = next
+        defaults.set(next.rawValue, forKey: StudioAppearance.defaultsKey)
+        NSApp?.appearance = next.native
+        sync()
     }
 
     func attach(_ webView: WKWebView?) {
@@ -48,8 +75,8 @@ final class NavigationPreferences: ObservableObject {
 
     private func sync() {
         webView?.callAsyncJavaScript(
-            "window.claylineNavigation?.configure(axes)",
-            arguments: ["axes": keys], in: nil, in: .page,
+            "window.claylineNavigation?.configure(axes); window.claylineAppearance?.set(appearance)",
+            arguments: ["axes": keys, "appearance": appearance.rawValue], in: nil, in: .page,
             completionHandler: nil
         )
     }
@@ -108,6 +135,21 @@ private struct NavigationSettings: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 20) {
+                Label("Appearance", systemImage: "circle.lefthalf.filled")
+                    .font(.headline)
+                Picker("Appearance", selection: Binding(
+                    get: { preferences.appearance },
+                    set: { preferences.setAppearance($0) }
+                )) {
+                    ForEach(StudioAppearance.allCases, id: \.self) { mode in
+                        Text(mode.rawValue.capitalized).tag(mode)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+            }
+            Divider().padding(.vertical, 16)
             Label("Navigation", systemImage: "move.3d")
                 .font(.title2.bold()).padding(.bottom, 12)
             Picker("Device", selection: $spaceMouse) {

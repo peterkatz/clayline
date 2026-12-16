@@ -63,7 +63,7 @@
   background: none;
 }
 #wallTasks button:hover {
-  background: rgb(255 255 255/0.6);
+  background: var(--panel-hover, rgb(255 255 255/0.6));
   color: var(--ink);
 }
 #wallTasks button[aria-selected="true"] {
@@ -147,7 +147,7 @@
   border-radius: 5px;
   min-height: 33px;
   padding: 6px 9px;
-  background: #fffefa;
+  background: var(--input, #fffefa);
   color: var(--ink);
 }
 .wall-studio .field input:is([type="number"], [type="text"]):disabled {
@@ -194,7 +194,7 @@
 }
 .wall-studio .wall-action:hover:not(:disabled),
 .wall-studio .wall-link:hover:not(:disabled) {
-  background: #f3e8df;
+  background: var(--accent-tint, #f3e8df);
   color: var(--clay-dark);
 }
 .wall-studio .wall-link {
@@ -208,7 +208,7 @@
 .wall-studio #tessEmptyBlankButton {
   background: var(--clay);
   border: 1px solid var(--clay);
-  color: #fffefb;
+  color: var(--active-ink, white);
   box-shadow: none;
 }
 .wall-studio .wall-accent:hover:not(:disabled),
@@ -218,7 +218,7 @@
   border-color: var(--clay-dark);
 }
 .wall-studio #tessSaveAllButton:disabled {
-  background: #e8e4dc;
+  background: var(--control, #e8e4dc);
   color: var(--muted);
   border-color: transparent;
 }
@@ -270,8 +270,8 @@
   white-space: normal;
 }
 .wall-studio .tess-section .segmented[class*="tess-"] input:not(:disabled) + span:hover {
-  background: #f6f0e8;
-  border-color: #d0b8a6;
+  background: var(--control, #f6f0e8);
+  border-color: var(--accent-edge, #d0b8a6);
 }
 .wall-studio .tess-section .segmented[class*="tess-"] input:checked + span {
   color: var(--clay-dark);
@@ -422,13 +422,13 @@
 #wallSupportsNote,
 #wallCheck {
   border-radius: 7px;
-  border: 1px solid #e5c5b1;
+  border: 1px solid var(--accent-edge, #e5c5b1);
   padding: 11px 12px;
   font-size: 12.5px;
   line-height: 1.4;
   margin: 10px 0;
-  background: #fbf0e5;
-  color: #733d26;
+  background: var(--accent-tint, #fbf0e5);
+  color: var(--accent-label, #733d26);
 }
 #wallLayoutImpact strong,
 #wallConflict strong {
@@ -586,7 +586,7 @@
   border-radius: 6px;
 }
 .wall-weave button:hover {
-  background: #ede5db;
+  background: var(--control, #ede5db);
   color: var(--clay-dark);
 }
 .wall-weave button svg {
@@ -666,7 +666,7 @@
   display: flex;
   gap: 12px;
   padding: 0 16px;
-  background: #f7f5ef;
+  background: var(--control, #f7f5ef);
   align-items: center;
 }
 .wall-studio .tess-preview-toolbar > div:not(.tess-view-tabs, .preview-actions) {
@@ -685,7 +685,7 @@
   align-self: center;
   display: flex;
   flex: none;
-  background: #eae6de;
+  background: var(--control, #eae6de);
   padding: 3px;
   gap: 2px;
   border-radius: 8px;
@@ -728,7 +728,7 @@
 }
 .wall-studio .tess-preview-stage,
 .wall-studio #tess3dState {
-  background: radial-gradient(ellipse at 46% 36%, #f6f3ed, #e6e1d7 106%);
+  background: radial-gradient(ellipse at 46% 36%, var(--control, #f6f3ed), var(--stage-edge, #e6e1d7) 106%);
 }
 .wall-studio #tess3dViews {
   display: flex;
@@ -736,7 +736,7 @@
   right: 14px;
   top: 14px;
   padding: 3px;
-  background: rgba(252, 251, 248, 0.88);
+  background: var(--overlay, rgba(252, 251, 248, 0.88));
   border-radius: 8px;
   border: 1px solid var(--line);
 }
@@ -1013,7 +1013,7 @@
 }
 .wall-studio #tessTileCard #tessOpenTileButton {
   background: var(--clay);
-  color: white;
+  color: var(--active-ink, white);
   border-color: var(--clay);
 }
 .wall-studio #tessTileCard #tessOpenTileButton:not(:disabled):hover {
@@ -1048,7 +1048,7 @@
   background: #237775;
 }
 .wall-studio #tessTileBacking {
-  color: #1c6662;
+  color: var(--positive-label, #1c6662);
 }
 .wall-studio #tessWarningSection h3 {
   font: 600 14px/1.3 var(--studio-type);
@@ -1062,8 +1062,8 @@
 .wall-studio #tessWarningList > * {
   border-radius: 7px;
   padding: 10px 11px;
-  border: 1px solid #e9d4bc;
-  background: #fbf2e8;
+  border: 1px solid var(--accent-edge, #e9d4bc);
+  background: var(--accent-tint, #fbf2e8);
   font-size: 12px;
   line-height: 1.45;
 }
@@ -1369,7 +1369,7 @@
   align-items: stretch;
   border-radius: 8px;
   border: 1px solid var(--line);
-  background: #fbfaf7cc;
+  background: var(--overlay, #fbfaf7cc);
   gap: 2px;
   padding: 3px;
   min-width: 0;

@@ -1,9 +1,32 @@
-import Foundation
+import AppKit
 import Testing
 @testable import Clayline
 
 @MainActor
 struct NavigationSettingsTests {
+    @Test
+    func appearanceIsALaunchPreferenceIndependentOfProjectAndNavigation() throws {
+        let suite = "Clayline.appearance.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        let oldAppearance = NSApp?.appearance
+        defer {
+            NSApp?.appearance = oldAppearance
+            defaults.removePersistentDomain(forName: suite)
+        }
+        let preferences = NavigationPreferences(defaults: defaults)
+        #expect(preferences.appearance == .system)
+        for mode in [StudioAppearance.dark, .light, .system] {
+            preferences.setAppearance(mode)
+            #expect(NavigationPreferences(defaults: defaults).appearance == mode)
+            let script = StudioSettingsStore(defaults: defaults).injectionSource()
+            #expect(script.contains("window.claylineNativeAppearance = \"\(mode.rawValue)\""))
+            #expect(defaults.object(forKey: NavigationPreferences.defaultsKey) == nil)
+            #expect(defaults.object(forKey: StudioSettingsStore.defaultsKey) == nil)
+        }
+        defaults.set("unknown", forKey: StudioAppearance.defaultsKey)
+        #expect(StudioAppearance.saved(in: defaults) == .system)
+    }
+
     @Test
     func reversedAxesSurviveLaunchAndRestoreSeparately() throws {
         let suite = "Clayline.navigation.\(UUID().uuidString)"
