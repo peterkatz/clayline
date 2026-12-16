@@ -2,9 +2,9 @@
 
 Start Clayline with "clayline ui --no-browser". In a second terminal, run
 "python tools/guide_screenshots.py [URL]" with Playwright and Chromium
-installed. Each example uses a fresh browser context, gallery artwork and
-Shape Maker. Use --demo with ffmpeg installed to refresh the tour after
-the captures. No project files or printer are required.
+installed. Each example uses a fresh browser context with the included
+gallery artwork, Shape Maker or guide projects. Use --demo with ffmpeg
+installed to refresh the tour after the captures. No printer is required.
 """
 
 from __future__ import annotations
@@ -165,16 +165,49 @@ def transition(page: Page) -> None:
     shot(page, "shape-maker-transition")
 
 
+def flower_to_star(page: Page) -> None:
+    page.set_input_files("#projectFileInput", ROOT / "guide/examples/flower-to-star.clayline")
+    page.wait_for_function(f"() => !!{API}.model().mesh && !{API}.model().busy", timeout=90000)
+
+
 def handles(page: Page) -> None:
     """Show the angled handles on the same shoulder readers can edit."""
     page.emulate_media(color_scheme="dark")
-    page.set_input_files("#projectFileInput", ROOT / "guide/examples/flower-to-star.clayline")
-    page.wait_for_function(f"() => !!{API}.model().mesh && !{API}.model().busy", timeout=90000)
+    flower_to_star(page)
     page.click("#weaveShapeMaker")
     page.click('#shapeMaker [data-point="2"]')
     page.wait_for_selector('#shapeMaker [data-grip="above"]')
     page.wait_for_selector('#shapeMaker [data-grip="below"]')
     shot(page, "shape-maker-handles")
+
+
+def turntable(page: Page) -> None:
+    """Select the example on the bed, then show a tilt before releasing it."""
+    page.emulate_media(color_scheme="light")
+    flower_to_star(page)
+    frame(page)
+    canvas = page.locator("#weaveToolpathHost canvas")
+    canvas.hover()
+    page.mouse.wheel(0, 100)  # Leave room for the dial in front of the foot.
+    canvas.click()
+    controls = page.locator(".mesh-turntable")
+    controls.locator('[data-turn-axis="z"][aria-pressed="true"]').wait_for()
+    controls.locator('[data-turn-handle="height"]').wait_for()
+    shot(page, "turntable")
+
+    page.emulate_media(color_scheme="dark")
+    controls.locator('[data-turn-axis="x"]').click()
+    controls.locator('[data-turn-axis="x"][aria-pressed="true"]').wait_for()
+    dial = controls.locator('[data-turn-handle="angle"]')
+    dial.hover()
+    box = dial.bounding_box()
+    assert box
+    page.mouse.down()
+    page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2 - 20, steps=6)
+    dial.get_by_text("-15°", exact=True).wait_for()
+    page.locator("#weaveToolpathHost").screenshot(path=OUT / "turntable-tilt.png")
+    page.keyboard.press("Escape")
+    page.mouse.up()
 
 
 def cone(page: Page) -> None:
@@ -371,6 +404,7 @@ EXAMPLES = {
     "shape": shape,
     "transition": transition,
     "handles": handles,
+    "turntable": turntable,
     "cone": cone,
     "images": images,
     "wall": wall,

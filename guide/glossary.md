@@ -48,6 +48,7 @@
 | Transition | The part of the wall where the foot outline changes into the rim outline. **Start** and **End** are measured as percentages of the height. |
 | Curve handles | The [green squares](weave.md#make-a-longer-curve) that control how the wall bends above and below a dot. |
 | Twist | How far the outline turns between the base and the rim. |
+| Turntable | The [controls for turning, tilting and resizing the whole piece](weave.md#open-and-place-a-model). Click the piece in **Form preview** before slicing. |
 | Ring | One horizontal slice through a wall. |
 | Seam | Where a new layer starts. **Chained** groups the starts, **Scatter** spreads them out and **Pinned** fixes their position. |
 | Vase mode | One continuous coil climbs the wall without a seam between layers. |

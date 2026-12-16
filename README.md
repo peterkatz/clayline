@@ -19,7 +19,7 @@ plain language; this README is the developer's view.
 won't slice or a print that went wrong belongs under [Issues](https://github.com/peterkatz/clayline/issues), with the
 drawing or model and the settings you used.
 
-This is release `0.30.0`. See the [changelog](CHANGELOG.md) for the release
+This is release `0.31.0`. See the [changelog](CHANGELOG.md) for the release
 history. Draw in Clay tiles and Mesh Mode vessels have been printed on the
 PotterBot. Verification of the new features is software-only. The package
 is not on PyPI.
@@ -184,9 +184,15 @@ and **Top** to see the two outlines, then return to **3D**.
 
 Click a dot and drag a green square to shape the curve. Hold **Option** to adjust one
 side independently. **Delete** removes a dot, and deleting the top dot lowers the rim
-to the next one. **Done** places the vase on the bed. **Slice form** shows the result
-with your Weaves and Images. Use **Save project** to keep the wall editable.
+to the next one. **Done** places the vase on the bed. Use **Save project** to keep the wall editable.
 [Shape Maker walkthrough](guide/weave.md#shape-the-wall-and-rim) · [Curve controls](guide/weave.md#make-a-longer-curve)
+
+Click the vase to show the [turntable](guide/weave.md#open-and-place-a-model).
+Drag the angle at its foot to turn the vase, or choose **Tilt X** or **Tilt Y**.
+Drag the height beside it to resize the whole form. Choose **Slice form** to see
+the result with your Weaves and Images.
+
+![Flower to Star on the Mesh Mode turntable with the height gauge beside it](guide/images/turntable.png)
 
 Choose **Clayline → Settings… → Appearance** for **System**, **Light** or **Dark**.
 In the browser, use the half-filled circle beside **mm / in**.

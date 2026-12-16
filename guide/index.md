@@ -11,7 +11,7 @@
 [How to install](install.md){ .cl-quiet }
 </div>
 
-<p class="cl-fineprint">Version 0.30.0 · Apple silicon · macOS 14 or later</p>
+<p class="cl-fineprint">Version 0.31.0 · Apple silicon · macOS 14 or later</p>
 
 </div>
 
@@ -149,7 +149,7 @@ These six pieces are a small sample of what can be printed. Four of them are cof
 <figcaption>The first vase changes from a five-pointed star at the foot to a triangle at the rim.</figcaption>
 </figure>
 
-Try [shaping the curve of a bottle](weave.md#make-a-longer-curve), [wrapping a picture around a pot](weave.md#05-images) or [drawing your own tile](tiles.md#drawing-inside-clayline). You can save a project and come back to it later.
+Try [shaping the curve of a bottle](weave.md#make-a-longer-curve) and [turning it on the bed](weave.md#open-and-place-a-model), [wrapping a picture around a pot](weave.md#05-images) or [drawing your own tile](tiles.md#drawing-inside-clayline). You can save a project and come back to it later.
 
 [Switch to a darker studio](install.md#appearance) · [See what’s new in Clayline](whats-new.md)
 

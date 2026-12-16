@@ -3743,24 +3743,30 @@
   }
 
   function commitGizmoScale(factor) {
-    // #weaveScale is blank while Fit height drives placement — treat that
-    // as a baseline of 1 rather than reading numberValue's blank-is-0
-    // fallback, so the drag's own ratio becomes the new raw scale factor.
-    const rawScale = $("#weaveScale").value;
-    const current = rawScale === "" ? 1 : (Number(rawScale) || 1);
-    // Round to 0.01: the field is the artist-visible truth, and a 16-digit
-    // float in it reads like a malfunction.
-    const next = Math.max(0.0001, Math.round(current * factor * 100) / 100);
-    setControlValue("#weaveScale", next);
+    // Keep a typed target height authoritative. Dropping it and applying
+    // the drag ratio directly to the source file would jump in size.
+    const fit = numberValue("#weaveFitHeight");
+    const field = fit > 0 ? "#weaveFitHeight" : "#weaveScale";
+    const value = fit > 0 ? fit : numberValue("#weaveScale", 1) || 1;
+    setControlValue(field, Math.max(0.0001, Number((value * factor).toFixed(6))));
     beginMetric();
-    // The field's own "input" listener clears #weaveFitHeight for us
-    // (mutual exclusivity, see bindMeshControls) and calls scheduleMesh().
-    $("#weaveScale").dispatchEvent(new Event("input", { bubbles: true }));
+    $(field).dispatchEvent(new Event("input", { bubbles: true }));
     commitWeaveStep();
   }
 
   function bindViewportInteraction() {
     window.claylineViewport3d?.setInteractionHandlers({
+      rotationPlacement() {
+        return {
+          stretch: ["#weaveScaleX", "#weaveScaleY", "#weaveScaleZ"].map(stretchValue),
+          fitHeight: numberValue("#weaveFitHeight") > 0,
+        };
+      },
+      angleForAxis(axis, delta) {
+        if (!delta) return numberValue({ x: "#weaveRotateX", y: "#weaveRotateY", z: "#weaveRotate" }[axis], 0);
+        const next = matMul3(axisRotationMatrix(axis, delta), currentRotationMatrix());
+        return decomposeRotationZYX(next)["r" + axis];
+      },
       onReadout: setGizmoReadout,
       onMoveCommit: commitGizmoMove,
       onRotateCommit: commitGizmoRotate,

@@ -3148,7 +3148,11 @@ input[type="range"] {
   min-height: 0;
 }
 
+.weave-preview-toolbar .icon-button { flex: none; }
+.weave-preview-toolbar .preview-actions { flex-wrap: wrap; }
+.weave-tool-readout:not([hidden]) + #weavePreviewTruth { display: none; }
 .weave-tool-readout {
+  color: var(--clay-dark);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
@@ -5651,4 +5655,135 @@ input[type="range"] {
   .tess-wall-state {
     padding: 26px;
   }
+}
+
+/* The dial lives in the scene. Its controls stay the same size on screen. */
+.mesh-turntable {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow: hidden;
+  container-type: inline-size;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  font-variant-numeric: tabular-nums;
+  --dial-paper: var(--control, var(--canvas));
+  --dial-shadow: 0 2px 8px rgb(30 21 10 / 12%);
+}
+.mesh-turntable[hidden] { display: none; }
+.mesh-turntable button {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 5px;
+  pointer-events: auto;
+  touch-action: none;
+  padding: 0 8px;
+  margin: 0;
+  border: 0;
+  color: var(--ink);
+  background: var(--dial-paper);
+  font-size: 12px;
+  font-weight: 550;
+  white-space: nowrap;
+  line-height: 1;
+}
+.mesh-turntable button:focus-visible { outline: 2px solid var(--clay); outline-offset: 3px; }
+.mesh-turntable button svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.65;
+}
+.turntable-modes {
+  display: flex;
+  position: absolute;
+  bottom: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  gap: 2px;
+  pointer-events: auto;
+  padding: 4px;
+  background: var(--dial-paper);
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  box-shadow: var(--shadow);
+}
+.turntable-modes button {
+  border-radius: 6px;
+  height: 31px;
+  min-width: 76px;
+  color: var(--muted);
+}
+.turntable-modes button:hover { color: var(--ink); background: var(--paper-deep); }
+.turntable-modes button[aria-pressed="true"] {
+  background: var(--clay-soft);
+  color: var(--clay-dark);
+}
+.mesh-turntable [data-turn-handle] {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  box-shadow: var(--dial-shadow);
+  height: 29px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  cursor: ns-resize;
+  min-width: 80px;
+}
+.mesh-turntable [data-turn-handle]::after { content: ""; position: absolute; inset: -7px -3px; }
+.mesh-turntable [data-turn-handle="angle"] {
+  justify-content: space-between;
+  color: var(--clay);
+  border: 1.5px solid currentColor;
+  border-radius: 16px;
+  background: var(--input, var(--canvas));
+  min-width: 72px;
+  cursor: ew-resize;
+  font-weight: 650;
+}
+.mesh-turntable [data-turn-handle="angle"] svg { width: 12px; height: 12px; stroke-width: 2; }
+.mesh-turntable.is-tilted [data-turn-handle="angle"] { cursor: ns-resize; }
+.mesh-turntable.is-tilted [data-turn-handle="angle"] svg { transform: rotate(90deg); }
+.mesh-turntable [data-turn-handle="angle"]:is(:hover, .is-active) {
+  background: var(--clay);
+  border-color: var(--clay);
+  color: var(--active-ink, var(--canvas));
+}
+.turntable-gauge {
+  position: absolute;
+  width: 1px;
+  background: var(--line-strong);
+}
+.turntable-gauge::before, .turntable-gauge::after {
+  position: absolute;
+  content: "";
+  box-sizing: border-box;
+  width: 40px;
+  left: -34px;
+  height: 1px;
+  border-top: 1px dashed var(--line-strong);
+  border-right: 12px solid var(--muted);
+}
+.turntable-gauge::after { bottom: 0; }
+.turntable-gauge.on-left::before, .turntable-gauge.on-left::after { transform: scaleX(-1); left: -6px; }
+.turntable-gauge button { left: 50%; top: 50%; }
+.turntable-gauge button svg { color: var(--clay); width: 14px; }
+.turntable-gauge button:is(:hover, .is-active) { background: var(--clay-soft); border-color: var(--clay); }
+.turntable-axes { position: absolute; bottom: 5px; left: 6px; width: 86px; height: 86px; }
+.turntable-axes path { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
+.turntable-axes text { fill: currentColor; font-size: 11px; font-weight: 650; text-anchor: middle; }
+.turntable-axes g:nth-child(1) { color: var(--clay); }
+.turntable-axes g:nth-child(2) { color: var(--sage); }
+.turntable-axes g:nth-child(3) { color: #456e95; }
+:root[data-theme="dark"] .turntable-axes g:nth-child(3) { color: #95bedf; }
+@container (max-width: 480px) {
+  .turntable-axes { display: none; }
+  .turntable-modes button { min-width: 62px; padding-inline: 5px; }
+}
+@media (pointer: coarse) {
+  .turntable-modes button { height: 42px; }
 }

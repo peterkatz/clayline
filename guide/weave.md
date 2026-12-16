@@ -64,7 +64,7 @@ This builds a vase, gives it spiral ribs and saves the file for the printer.
 
 </div>
 
-4. Click **Slice form** and turn the vase to look at it from every side. This is the plain shape, cut into rings.
+4. Check [where the vase sits on the bed](#open-and-place-a-model), then click **Slice form**. Drag empty space to look at it from every side. This is the plain shape, cut into rings.
 5. Now the ribs. Choose **Edit Weaves… → Wave** and select **Sine** in **Edit shape & points**. Set **Depth** to **1.1 mm**, **Spacing** to **26 mm** and **Base layer shift** to **−0.018 cycles**, and turn on **Keep wave count through tapers**. That small shift puts each ring’s wave slightly to one side of the one below, which is what turns ribs into a spiral. Choose **Done**.
 
 ![A five-pointed star vase with spiralling ribs in the print preview](images/woven-vase.png)
@@ -149,13 +149,25 @@ A line of clay has width, so the last turn reaches the centre a little below the
 
 #### Open and place a model
 
-Open or drop an **STL, OBJ, PLY or 3MF** into **02 Form**, then look at the size shown. The file is assumed to be in millimetres. If a model drawn in inches comes in tiny, use the suggested 25.4× conversion or type the intended height, and the rest of the model scales with it.
+Open or drop an **STL, OBJ, PLY or 3MF** into **02 Form**, then check [the size shown under the file name](images/weave-loaded.png). Clayline reads the file in millimetres. If a model drawn in inches comes in tiny, use the suggested 25.4× conversion or type the intended height.
 
-![The star vase placed on the bed before slicing](images/weave-loaded.png)
+Before slicing, click the piece in **Form preview** to show the turntable. Try it with [Flower to Star](examples/flower-to-star.clayline){ download="flower-to-star.clayline" } or a vase you’ve made in Shape Maker.
+
+![Flower to Star selected in Form preview with Turn, Tilt X, Tilt Y and the height gauge](images/turntable.png)
+
+- Drag the body of the vase to move it across the bed. Drag empty space to look around it while leaving it in place.
+- With **Turn** selected, drag the angle left or right to spin the vase in place.
+- Choose **Tilt X** to tip it forward or back, or **Tilt Y** to tip it sideways. Drag the angle up or down.
+- Drag the height gauge beside the vase up to make it taller or down to make it shorter. The width and depth change in proportion. Use **mm / in** to change units, or type an exact height in **02 Form**.
+
+The dial snaps as you get close to 15°, 30°, 45° and so on. For fixed 15° steps, start dragging the angle, then hold **Shift**. For small adjustments, click the angle or height, or use **Tab** to reach it, then press the arrow keys.
+
+![Flower to Star in Dark appearance with Tilt X selected and the angle at −15°](images/turntable-tilt.png)
+
+Try **Tilt X** on the upright bottle. Drag the angle up to **−15°**. The gauge now reads **181.7 mm** because it measures from the bed to the highest point of the tilted rim. Press **Esc** before letting go to stand the bottle up again. If you’ve already let go, choose **Undo**.
 
 | To do this | Use |
 | --- | --- |
-| Move, rotate or resize the piece | Drag the model to move it, a ring to rotate it or the corner cube to resize it. Drag empty space to turn the view. |
 | Put a particular face on the bed | Click **Lay flat…**, turn the view and point at the face. Click the highlighted area or press Esc to cancel. Selecting the top turns the model over. |
 | Correct a tilted base | **Flatten base** uses a flat face within 30° of the bottom. If none is available, choose **Lay flat…**. |
 | Correct a sideways model | Change **Advanced → Up axis**. If the sliced rings look like a tangled contour map, this is the cause. For a Rhino export, try **Y up**. |

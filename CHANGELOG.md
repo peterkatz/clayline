@@ -2,6 +2,16 @@
 
 What changed in each release of Clayline, newest first. Dates are release dates.
 
+## 0.31.0 — 2026-12-16
+
+### Turn a piece on the bed
+
+Click a form in **Mesh Mode** to see a turntable at its foot. Drag the angle left or right to turn the piece. Choose **Tilt X** or **Tilt Y** and drag up or down to tip it. Only the dial you’re using appears. Drag the clay itself to slide the piece across the bed.
+
+Drag the **height** beside the form to resize it in proportion. If you already typed a height, the gauge starts there and keeps that setting up to date in millimetres or inches.
+
+Use the arrow keys on either handle for small adjustments. Hold **Shift** during a turn to snap to 15° steps. Press **Esc** to cancel a drag or **Undo** to take it back after release.
+
 ## 0.30.0 — 2026-12-16
 
 ### Start with a star and finish with a circle

@@ -80,6 +80,10 @@ Deleting the top dot moves the rim down to the next dot. Choose **Undo** in Shap
 
 The model’s up axis is wrong. Change **02 Form → Advanced → Up axis**. For a Rhino export, try **Y up**.
 
+### I turned the view and my vase moved
+
+Drag empty space beside the vase to look around it. Dragging the vase itself moves it on the bed. Press **Esc** if you’re still dragging, or **Undo** if you’ve let go. To turn the piece in place, click it and use the [turntable](weave.md#open-and-place-a-model) before slicing.
+
 ### The model is the wrong size
 
 One unit in the file is read as one millimetre, so a model drawn in inches or centimetres comes in at the wrong scale. Enter the intended height in **02 Form** and the width and depth scale with it.

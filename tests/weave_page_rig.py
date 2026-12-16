@@ -29,6 +29,9 @@ what the page asks of it is kept in
 window.webkit.messageHandlers.claylineChooseFolder.asked. Left out, neither is
 there and the page runs exactly as it did before they were added.
 
+With ``viewport=True``, the real Three.js scene, camera, raycaster and pointer
+handlers run too. Only the WebGL drawing is replaced.
+
 Nothing here is the app: it is only how the tests reach the page.
 """
 
@@ -112,6 +115,7 @@ def run_page(
     studio_controls: bool = False,
     tessellations: bool = False,
     folder_panel: bool = False,
+    viewport: bool = False,
 ) -> dict[str, Any]:
     """Run ``script`` against the Weave page and return its ``out`` object."""
 
@@ -142,6 +146,7 @@ def run_page(
             "CLAYLINE_PAGE_CONTROLS": "1" if studio_controls else "0",
             "CLAYLINE_PAGE_TESSELLATIONS": "1" if tessellations else "0",
             "CLAYLINE_PAGE_FOLDER_PANEL": "1" if folder_panel else "0",
+            "CLAYLINE_PAGE_VIEWPORT": "1" if viewport else "0",
         }
         result: dict[str, Any] | None = None
         with errors.open("w", encoding="utf-8") as stderr, TestClient(create_app()) as client:

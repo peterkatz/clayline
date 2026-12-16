@@ -45,13 +45,6 @@
   const DEFAULT_ELEVATION = (28 * Math.PI) / 180;
   const ELEVATION_LIMIT = (89 * Math.PI) / 180;
 
-  // Gizmo: three rotation rings (world X/Y/Z, interface-charter palette)
-  // plus one corner scale handle. Colors match the rail's own rotate fields.
-  const GIZMO_AXES = Object.freeze([
-    { axis: "x", color: 0xc0392b, rotX: 0, rotY: Math.PI / 2 },
-    { axis: "y", color: 0x27ae60, rotX: -Math.PI / 2, rotY: 0 },
-    { axis: "z", color: 0x2980b9, rotX: 0, rotY: 0 },
-  ]);
   // --- Sliced-trace layer -----------------------------------------------
   // A second content layer in the SAME scene/camera as the placed mesh, so
   // Weave can switch views by hiding one and showing the other without ever
@@ -77,18 +70,12 @@
   const PULSE_DURATION_MS = 650;
   const OVERLAY_NOZZLE_SIZE = 6;
 
-  const SCALE_HANDLE_COLOR = 0x5e605b;
   const MESH_COLOR_HOVER = brightenHex(MESH_COLOR, 0.14);
-  const AXIS_UNIT_VECTORS = {
-    x: new THREE.Vector3(1, 0, 0),
-    y: new THREE.Vector3(0, 1, 0),
-    z: new THREE.Vector3(0, 0, 1),
-  };
   const HOVER_THROTTLE_MS = 45;
   const SCALE_SNAP_FRACTION = 0.02; // snap to x1.0 within 2%
   const ROTATE_SNAP_DEG = 15;
   const ROTATE_SNAP_WINDOW_DEG = 3;
-  // Lay flat's pick: the area about to go down, in the gizmo's own Z blue so it
+  // Lay flat's pick: the area about to go down, in blue so it
   // reads on clay and adds no hue. A press that travels less than this is a click;
   // further, it is turning the view.
   const SURFACE_PICK_COLOR = 0x2980b9;
@@ -116,8 +103,8 @@
   // is clicked, and this state is what survives a setMesh() geometry swap
   // (rebuilt fresh against the new bounds, re-applied visibility).
   let selected = false;
-  let gizmoGroup = null; // THREE.Group at the mesh bbox center; never rotates
-  let gizmoHandles = []; // [{mesh, kind:"rotate"|"scale", axis}]
+  let turntable = null;
+  let liveBounds = null; // preview bounds until the newly placed mesh arrives
   let hoverTarget = null; // null | "mesh" | "scale" | "x" | "y" | "z"
   let gizmoDrag = null; // active move/rotate/scale gesture, or null
   let hoverRaycastAt = 0;
@@ -303,7 +290,7 @@
   const direction = (axis) => window.claylineNavigation?.sign(axis) ?? 1;
 
   function onPointerDown(event) {
-    if (!hostEl) return;
+    if (!hostEl || gizmoDrag || pointer.active || event.target?.closest?.(".turntable-modes")) return;
     if (surfacePick) {
       // Nothing on the form moves while picking. Every drag turns the view,
       // which is how the potter gets round to its base; a press that never
@@ -311,11 +298,11 @@
       surfacePick.press = event.button === 0 && !event.shiftKey
         ? { pointerId: event.pointerId, x: event.clientX, y: event.clientY }
         : null;
-    } else if (event.button === 0 && !event.shiftKey && tryStartGizmoDrag(event)) {
-      // Plain left-button (no shift — shift is always pan, see below) tries
-      // the gizmo/mesh pick first: a hit hijacks the gesture into move/rotate/
-      // scale and the camera never sees it. A miss falls through to orbit
-      // unchanged, so dragging empty space always still orbits.
+    } else if (event.button === 0
+      && (!event.shiftKey || event.target?.closest?.('[data-turn-handle="angle"]'))
+      && tryStartGizmoDrag(event)) {
+      // Shift on the angle grip snaps from the first movement. Everywhere
+      // else Shift-drag pans, and dragging empty space still orbits.
       event.preventDefault();
       return;
     }
@@ -378,6 +365,7 @@
 
   function onWheel(event) {
     event.preventDefault();
+    if (gizmoDrag) return;
     const factor = Math.exp(event.deltaY * 0.0015 * direction("scroll"));
     cam.radius = clamp(cam.radius * factor, MIN_RADIUS, MAX_RADIUS);
     applyCameraPose();
@@ -589,6 +577,7 @@
     const gestureLive = pointer.active || Boolean(gizmoDrag);
     if ((needsRender || gestureLive) && renderer && scene && camera) {
       needsRender = false;
+      updateTurntable();
       renderer.render(scene, camera);
     }
     rafId = window.requestAnimationFrame(renderLoop);
@@ -707,11 +696,6 @@
   }
 
   // --- Gizmo: pick, hover, move/rotate/scale --------------------------------
-  // Select-to-show: clicking the mesh builds and reveals the gizmo; clicking
-  // empty space or Escape hides it. `selected` is the only piece of state
-  // that survives a setMesh() geometry swap — the gizmo itself is always
-  // rebuilt fresh against the new bounds and re-shown if it was showing.
-  //
   // Every live drag (move/rotate/scale) is a pure display-layer transform on
   // top of the already-baked mesh geometry: meshObject.position/quaternion/
   // scale carry the in-progress delta, never the vertex buffer. The rail
@@ -749,7 +733,9 @@
   }
 
   function resetLiveMeshTransform() {
+    liveBounds = null;
     if (!meshObject) return;
+    meshObject.matrixAutoUpdate = true;
     meshObject.position.set(0, 0, 0);
     meshObject.quaternion.identity();
     meshObject.scale.set(1, 1, 1);
@@ -762,11 +748,6 @@
     );
   }
 
-  function projectToScreen(vec3, rect) {
-    const v = vec3.clone().project(camera);
-    return { x: (v.x * 0.5 + 0.5) * rect.width, y: (1 - (v.y * 0.5 + 0.5)) * rect.height };
-  }
-
   function intersectBedPlaneAtEvent(event, rect) {
     if (!camera) return null;
     raycaster.setFromCamera(pointerToNDCFromRect(event, rect), camera);
@@ -774,23 +755,19 @@
     return raycaster.ray.intersectPlane(bedPlane, out) ? out : null;
   }
 
-  // Gizmo handles are hit-tested before the mesh body (a ring drawn over the
-  // model must always win the pick), and the mesh is only tested at all if
-  // the ray actually reaches it — real THREE.Raycaster triangle/bounds
-  // intersection, no plotly hover events anywhere in this view.
+  // Only a deliberate grip press takes precedence over the clay. The narrow
+  // strip around the dial is grabbable where the pointer misses the form.
   function pickAtPointer(event, rect) {
-    if (!camera) return null;
-    raycaster.setFromCamera(pointerToNDCFromRect(event, rect), camera);
-    if (selected && gizmoGroup && gizmoGroup.visible && gizmoHandles.length) {
-      const hits = raycaster.intersectObjects(gizmoHandles.map((h) => h.mesh), false);
-      if (hits.length) {
-        const hit = gizmoHandles.find((h) => h.mesh === hits[0].object);
-        if (hit) return hit.kind === "scale" ? { kind: "scale" } : { kind: "rotate", axis: hit.axis };
-      }
+    if (!camera || event.target?.closest?.(".turntable-modes")) return null;
+    if (turntable && showingHandles()) {
+      const handle = event.target?.closest?.("[data-turn-handle]")?.dataset.turnHandle;
+      if (handle === "height") return { kind: "scale" };
+      if (handle === "angle") return { kind: "rotate", axis: turntable.axis };
     }
-    if (meshObject) {
-      const hits = raycaster.intersectObject(meshObject, false);
-      if (hits.length) return { kind: "mesh" };
+    raycaster.setFromCamera(pointerToNDCFromRect(event, rect), camera);
+    if (meshObject && raycaster.intersectObject(meshObject, false).length) return { kind: "mesh" };
+    if (turntable && showingHandles() && turntable.hits(event.clientX - rect.left, event.clientY - rect.top)) {
+      return { kind: "rotate", axis: turntable.axis };
     }
     return null;
   }
@@ -807,13 +784,7 @@
       if (meshObject) meshObject.material.color.setHex(on ? MESH_COLOR_HOVER : MESH_COLOR);
       return;
     }
-    const handle = gizmoHandles.find((h) => (h.kind === "scale" ? key === "scale" : h.axis === key));
-    if (!handle) return;
-    // Highlight the VISIBLE part — a pick may have landed on the invisible
-    // fat proxy, whose material must never be touched.
-    const target = handle.visual || handle.mesh;
-    const base = target.userData.baseColor;
-    target.material.color.setHex(on ? brightenHex(base, 0.4) : base);
+    turntable?.highlight(on ? key : null);
   }
 
   function updateCursor() {
@@ -823,10 +794,10 @@
       return;
     }
     if (gizmoDrag) {
-      hostEl.style.cursor = gizmoDrag.kind === "scale" ? "nwse-resize" : "grabbing";
+      hostEl.style.cursor = gizmoDrag.kind === "scale" ? "ns-resize" : "grabbing";
       return;
     }
-    if (hoverTarget === "scale") hostEl.style.cursor = "nwse-resize";
+    if (hoverTarget === "scale") hostEl.style.cursor = "ns-resize";
     else if (hoverTarget) hostEl.style.cursor = "grab";
     else hostEl.style.cursor = "";
   }
@@ -934,89 +905,63 @@
   }
 
   function disposeGizmo() {
-    requestRender();
-    if (gizmoGroup) {
-      if (gizmoGroup.parent) gizmoGroup.parent.remove(gizmoGroup);
-      disposeObject3D(gizmoGroup);
-    }
-    gizmoGroup = null;
-    gizmoHandles = [];
+    turntable?.dispose();
+    turntable = null;
   }
 
-  // Ring radius/tube and handle size all scale with the mesh so the gizmo
-  // stays grabbable on both a thimble and a full-bed form.
-  function buildGizmo(bounds) {
+  function showingHandles() {
+    return Boolean(selected && meshObject && !traceActive && !surfacePick);
+  }
+
+  function syncTurntable() {
+    const show = showingHandles();
+    if (show && !turntable && window.claylineTurntable && hostEl.querySelector(".mesh-turntable")) {
+      turntable = window.claylineTurntable.create(hostEl, scene, requestRender, nudgeHandle);
+    }
+    turntable?.setVisible(show);
     requestRender();
-    disposeGizmo();
-    if (!bounds) return;
-    const center = {
-      x: (bounds.min[0] + bounds.max[0]) / 2,
-      y: (bounds.min[1] + bounds.max[1]) / 2,
-      z: (bounds.min[2] + bounds.max[2]) / 2,
-    };
-    const halfX = Math.max(0, (bounds.max[0] - bounds.min[0]) / 2);
-    const halfY = Math.max(0, (bounds.max[1] - bounds.min[1]) / 2);
-    const halfZ = Math.max(0, (bounds.max[2] - bounds.min[2]) / 2);
-    const halfHoriz = Math.max(halfX, halfY);
-    const radius = Math.max(25, 1.15 * halfZ, 0.55 * halfHoriz);
-    const tube = Math.max(1.5, radius * 0.045);
+  }
 
-    gizmoGroup = new THREE.Group();
-    gizmoGroup.position.set(center.x, center.y, center.z);
+  function meshHeight() {
+    return lastMeshBounds.max[2] - lastMeshBounds.min[2];
+  }
 
-    GIZMO_AXES.forEach(({ axis, color, rotX, rotY }) => {
-      const geometry = new THREE.TorusGeometry(radius, tube, 14, 72);
-      const material = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.92, depthTest: false });
-      const ring = new THREE.Mesh(geometry, material);
-      ring.rotation.set(rotX, rotY, 0);
-      ring.renderOrder = 10;
-      ring.userData = { baseColor: color };
-      gizmoGroup.add(ring);
-      gizmoHandles.push({ mesh: ring, kind: "rotate", axis, visual: ring });
-      // Invisible fat pick proxy: the visible tube is ~3-5 screen px — a
-      // sniper target. Picking rays test this wider ghost instead, so a
-      // near-miss still grabs the ring (classic gizmo trick).
-      const proxyGeometry = new THREE.TorusGeometry(radius, tube * 3.5, 8, 48);
-      const proxy = new THREE.Mesh(proxyGeometry, new THREE.MeshBasicMaterial({ visible: false }));
-      proxy.rotation.set(rotX, rotY, 0);
-      gizmoGroup.add(proxy);
-      gizmoHandles.push({ mesh: proxy, kind: "rotate", axis, visual: ring });
-    });
+  function centerOfMesh() {
+    const { min, max } = lastMeshBounds;
+    return new THREE.Vector3(...min.map((v, i) => (v + max[i]) / 2));
+  }
 
-    const handleSize = Math.max(4, radius * 0.09);
-    const handleGeometry = new THREE.BoxGeometry(handleSize, handleSize, handleSize);
-    const handleMaterial = new THREE.MeshBasicMaterial({
-      color: SCALE_HANDLE_COLOR, transparent: true, opacity: 0.95, depthTest: false,
-    });
-    const handle = new THREE.Mesh(handleGeometry, handleMaterial);
-    handle.position.set(halfX, halfY, halfZ);
-    handle.renderOrder = 11;
-    handle.userData = { baseColor: SCALE_HANDLE_COLOR };
-    gizmoGroup.add(handle);
-    gizmoHandles.push({ mesh: handle, kind: "scale", axis: null, visual: handle });
-    const scaleProxy = new THREE.Mesh(
-      new THREE.BoxGeometry(handleSize * 2.4, handleSize * 2.4, handleSize * 2.4),
-      new THREE.MeshBasicMaterial({ visible: false }),
-    );
-    scaleProxy.position.copy(handle.position);
-    gizmoGroup.add(scaleProxy);
-    gizmoHandles.push({ mesh: scaleProxy, kind: "scale", axis: null, visual: handle });
+  function updateTurntable() {
+    if (!turntable || !showingHandles()) return;
+    camera.updateMatrixWorld();
+    const delta = gizmoDrag?.kind === "rotate" ? gizmoDrag.deltaDeg : 0;
+    const degrees = interactionHandlers.angleForAxis?.(turntable.axis, delta) ?? delta;
+    const bounds = liveBounds || lastMeshBounds;
+    const mm = bounds.max[2] - bounds.min[2];
+    const units = window.claylineUnits;
+    const heightText = units ? Number(units.fmtBare(mm, 1)) + " " + units.label() : Math.round(mm) + " mm";
+    turntable.update(camera, bounds, meshObject, degrees, heightText);
+  }
 
-    gizmoGroup.visible = selected;
-    scene.add(gizmoGroup);
+  function nudgeHandle(handle, axis, sign, shift) {
+    if (!showingHandles() || gizmoDrag) return;
+    if (handle === "angle") {
+      interactionHandlers.onRotateCommit?.(axis, sign * (shift ? 15 : 1));
+    } else if (meshHeight() > 0) {
+      const step = window.claylineUnits?.label() === "in" ? 0.254 : 1;
+      const mm = meshHeight() + sign * step * (shift ? 10 : 1);
+      if (mm > 0) interactionHandlers.onScaleCommit?.(mm / meshHeight());
+    }
   }
 
   function showGizmo() {
     selected = true;
-    if (gizmoGroup) gizmoGroup.visible = true;
-    requestRender();
+    syncTurntable();
   }
 
   function hideGizmo() {
-    requestRender();
-    if (!selected && (!gizmoGroup || !gizmoGroup.visible)) return;
     selected = false;
-    if (gizmoGroup) gizmoGroup.visible = false;
+    syncTurntable();
     applyHoverState(null);
   }
 
@@ -1047,7 +992,6 @@
       dxMm: 0,
       dyMm: 0,
       moved: false,
-      gizmoBasePos: gizmoGroup ? gizmoGroup.position.clone() : null,
     };
   }
 
@@ -1064,80 +1008,79 @@
     const dy = point.y - gizmoDrag.startPoint.y;
     gizmoDrag.dxMm = dx;
     gizmoDrag.dyMm = dy;
+    meshObject.matrixAutoUpdate = true;
     meshObject.position.set(dx, dy, 0);
+    const shift = ([x, y, z]) => [x + dx, y + dy, z];
+    liveBounds = { min: shift(lastMeshBounds.min), max: shift(lastMeshBounds.max) };
     meshObject.quaternion.identity();
     meshObject.scale.set(1, 1, 1);
-    // The rings/handle ride the move with the form (Pete 2026-07-20: a ghost
-    // left floating at the old spot until the re-prep round trip reads as a
-    // glitch every single move) — same fix, ported to a live group offset.
-    if (gizmoGroup && gizmoDrag.gizmoBasePos) {
-      gizmoGroup.position.set(
-        gizmoDrag.gizmoBasePos.x + dx,
-        gizmoDrag.gizmoBasePos.y + dy,
-        gizmoDrag.gizmoBasePos.z,
-      );
-    }
     emitReadout({ kind: "move", dxMm: dx, dyMm: dy });
   }
 
-  function beginRotateDrag(event, axis, rect) {
-    if (!gizmoGroup) return;
-    const pivot = gizmoGroup.position.clone();
-    const pivotScreen = projectToScreen(pivot, rect);
-    const mouseStart = { x: event.clientX - rect.left, y: event.clientY - rect.top };
-    const startAngle = Math.atan2(mouseStart.y - pivotScreen.y, mouseStart.x - pivotScreen.x);
-    const forward = new THREE.Vector3();
-    camera.getWorldDirection(forward);
-    // A positive angle about +axis is CCW as seen from the +axis side
-    // (right-hand rule). `forward` points from the eye into the scene; if it
-    // aligns with +axis the viewer is actually standing on the -axis (far)
-    // side, where the same rotation reads as CW on screen — negate there.
-    const facingSign = AXIS_UNIT_VECTORS[axis].dot(forward) < 0 ? 1 : -1;
+  function beginRotateDrag(event, axis) {
     gizmoDrag = {
-      kind: "rotate", axis, pointerId: event.pointerId, pivot, pivotScreen, startAngle, facingSign, deltaDeg: 0,
+      kind: "rotate", axis, pointerId: event.pointerId, pivot: centerOfMesh(),
+      downX: event.clientX, downY: event.clientY, deltaDeg: 0,
+      placement: interactionHandlers.rotationPlacement?.(),
     };
   }
 
-  function updateRotateDrag(event, rect) {
-    if (!meshObject || !gizmoDrag) return;
-    const mouseCur = { x: event.clientX - rect.left, y: event.clientY - rect.top };
-    const currentAngle = Math.atan2(mouseCur.y - gizmoDrag.pivotScreen.y, mouseCur.x - gizmoDrag.pivotScreen.x);
-    let deltaScreen = currentAngle - gizmoDrag.startAngle;
-    if (deltaScreen > Math.PI) deltaScreen -= 2 * Math.PI;
-    if (deltaScreen < -Math.PI) deltaScreen += 2 * Math.PI;
-    let degrees = Math.round(deltaScreen * gizmoDrag.facingSign * (180 / Math.PI));
+  function updateRotateDrag(event) {
+    const drag = gizmoDrag;
+    const distance = drag.axis === "z" ? event.clientX - drag.downX : event.clientY - drag.downY;
+    let degrees = Math.round(distance * 0.75);
     const nearest = Math.round(degrees / ROTATE_SNAP_DEG) * ROTATE_SNAP_DEG;
-    if (Math.abs(degrees - nearest) <= ROTATE_SNAP_WINDOW_DEG) degrees = nearest;
-    gizmoDrag.deltaDeg = degrees;
-    const rad = (degrees * Math.PI) / 180;
-    applyPivotedTransform(meshObject, gizmoDrag.pivot, axisRotationMatrix4(gizmoDrag.axis, rad));
-    emitReadout({ kind: "rotate", axis: gizmoDrag.axis, deg: degrees });
+    if (event.shiftKey || Math.abs(degrees - nearest) <= ROTATE_SNAP_WINDOW_DEG) degrees = nearest;
+    if (drag.deltaDeg === degrees) return;
+    drag.deltaDeg = degrees;
+    // Match mesh.py: rotation precedes bed-axis stretch, then a held height
+    // is fitted and the result is centered and lowered onto the bed. Work on
+    // the display copy only. A nonuniform stretch needs the full matrix.
+    const [x, y, z] = drag.placement?.stretch || [1, 1, 1];
+    const matrix = axisRotationMatrix4(drag.axis, degrees * Math.PI / 180);
+    matrix.multiply(new THREE.Matrix4().makeScale(1 / x, 1 / y, 1 / z));
+    matrix.premultiply(new THREE.Matrix4().makeScale(x, y, z));
+    meshObject.matrixAutoUpdate = false;
+    meshObject.matrix.copy(matrix);
+    meshObject.matrixWorldNeedsUpdate = true;
+    const box = new THREE.Box3().setFromObject(meshObject, true);
+    const span = box.max.z - box.min.z;
+    const fit = drag.placement?.fitHeight && span > 0 ? meshHeight() / span : 1;
+    const offset = box.getCenter(new THREE.Vector3()).multiplyScalar(-fit);
+    offset.x += drag.pivot.x;
+    offset.y += drag.pivot.y;
+    offset.z = lastMeshBounds.min[2] - box.min.z * fit;
+    meshObject.matrix.premultiply(new THREE.Matrix4().makeScale(fit, fit, fit)).setPosition(offset);
+    meshObject.matrixWorldNeedsUpdate = true;
+    liveBounds = {
+      min: box.min.multiplyScalar(fit).add(offset).toArray(),
+      max: box.max.multiplyScalar(fit).add(offset).toArray(),
+    };
+    emitReadout({ kind: "rotate", axis: drag.axis, deg: degrees });
   }
 
-  function beginScaleDrag(event, rect) {
-    const handle = gizmoHandles.find((h) => h.kind === "scale");
-    if (!gizmoGroup || !handle) return;
-    const pivot = gizmoGroup.position.clone();
-    const handleWorld = new THREE.Vector3();
-    handle.mesh.getWorldPosition(handleWorld);
-    const pivotScreen = projectToScreen(pivot, rect);
-    const handleScreen = projectToScreen(handleWorld, rect);
-    const startDist = Math.max(1, Math.hypot(handleScreen.x - pivotScreen.x, handleScreen.y - pivotScreen.y));
-    const startHeightMm = lastMeshBounds ? lastMeshBounds.max[2] - lastMeshBounds.min[2] : 0;
-    gizmoDrag = { kind: "scale", pointerId: event.pointerId, pivot, pivotScreen, startDist, factor: 1, startHeightMm };
+  function beginScaleDrag(event) {
+    // Keep the foot on the bed. Measure from the press, including when the
+    // press catches the outside of the grip or height was typed in the rail.
+    const pivot = centerOfMesh();
+    pivot.z = lastMeshBounds.min[2];
+    gizmoDrag = {
+      kind: "scale", pointerId: event.pointerId, pivot, downY: event.clientY,
+      pixels: Math.max(55, turntable.projectedHeight), factor: 1, startHeightMm: meshHeight(),
+    };
   }
 
-  function updateScaleDrag(event, rect) {
-    if (!meshObject || !gizmoGroup || !gizmoDrag) return;
-    const mouseCur = { x: event.clientX - rect.left, y: event.clientY - rect.top };
-    const dist = Math.hypot(mouseCur.x - gizmoDrag.pivotScreen.x, mouseCur.y - gizmoDrag.pivotScreen.y);
-    let factor = dist / gizmoDrag.startDist;
+  function updateScaleDrag(event) {
+    const drag = gizmoDrag;
+    let factor = 1 + (drag.downY - event.clientY) / drag.pixels;
     if (Math.abs(factor - 1) <= SCALE_SNAP_FRACTION) factor = 1;
     factor = clamp(factor, 0.02, 100);
-    gizmoDrag.factor = factor;
-    applyPivotedTransform(meshObject, gizmoDrag.pivot, new THREE.Matrix4().makeScale(factor, factor, factor));
-    gizmoGroup.scale.setScalar(factor);
-    emitReadout({ kind: "scale", factor, heightMm: gizmoDrag.startHeightMm * factor });
+    drag.factor = factor;
+    meshObject.matrixAutoUpdate = true;
+    applyPivotedTransform(meshObject, drag.pivot, new THREE.Matrix4().makeScale(factor, factor, factor));
+    const scale = (p) => new THREE.Vector3(...p).sub(drag.pivot).multiplyScalar(factor).add(drag.pivot).toArray();
+    liveBounds = { min: scale(lastMeshBounds.min), max: scale(lastMeshBounds.max) };
+    emitReadout({ kind: "scale", factor, heightMm: drag.startHeightMm * factor });
   }
 
   function startGizmoDragChrome() {
@@ -1183,11 +1126,13 @@
         showGizmo();
         beginMoveDrag(event, rect);
       } else if (pick.kind === "rotate") {
-        beginRotateDrag(event, pick.axis, rect);
+        beginRotateDrag(event, pick.axis);
       } else if (pick.kind === "scale") {
-        beginScaleDrag(event, rect);
+        beginScaleDrag(event);
       }
-      if (!gizmoDrag) return false; // a begin* bailed (no gizmoGroup, etc.)
+      if (!gizmoDrag) return false;
+      event.target?.closest?.("[data-turn-handle]")?.focus?.({ preventScroll: true });
+      applyHoverState(pick);
       startGizmoDragChrome();
       return true;
     } catch {
@@ -1202,10 +1147,9 @@
 
   function onGizmoPointerMove(event) {
     if (!gizmoDrag || event.pointerId !== gizmoDrag.pointerId || !hostEl) return;
-    const rect = hostEl.getBoundingClientRect();
-    if (gizmoDrag.kind === "move") updateMoveDrag(event, rect);
-    else if (gizmoDrag.kind === "rotate") updateRotateDrag(event, rect);
-    else if (gizmoDrag.kind === "scale") updateScaleDrag(event, rect);
+    if (gizmoDrag.kind === "move") updateMoveDrag(event, hostEl.getBoundingClientRect());
+    else if (gizmoDrag.kind === "rotate") updateRotateDrag(event);
+    else if (gizmoDrag.kind === "scale") updateScaleDrag(event);
   }
 
   function onGizmoPointerUp(event) {
@@ -1220,7 +1164,6 @@
         // A plain click: nothing to commit — the mesh is already selected
         // (set at pointerdown), just revert the zero-delta ghost transform.
         resetLiveMeshTransform();
-        if (gizmoGroup && drag.gizmoBasePos) gizmoGroup.position.copy(drag.gizmoBasePos);
       }
     } else if (drag.kind === "rotate") {
       if (drag.deltaDeg) interactionHandlers.onRotateCommit?.(drag.axis, drag.deltaDeg);
@@ -1230,11 +1173,11 @@
         interactionHandlers.onScaleCommit?.(drag.factor);
       } else {
         resetLiveMeshTransform();
-        if (gizmoGroup) gizmoGroup.scale.setScalar(1);
       }
     }
     emitReadout(null);
-    updateCursor();
+    applyHoverState(null);
+    requestRender();
   }
 
   function onGizmoPointerCancel(event) {
@@ -1248,16 +1191,12 @@
   function cancelGizmoDrag() {
     requestRender();
     if (!gizmoDrag) return;
-    const drag = gizmoDrag;
     endGizmoDragChrome();
     resetLiveMeshTransform();
-    if (gizmoGroup) {
-      if (drag.gizmoBasePos) gizmoGroup.position.copy(drag.gizmoBasePos);
-      gizmoGroup.scale.setScalar(1);
-    }
     gizmoDrag = null;
     emitReadout(null);
-    updateCursor();
+    applyHoverState(null);
+    requestRender();
   }
 
   function onDocumentKeydown(event) {
@@ -1836,7 +1775,7 @@
     if (transparencyChanged) material.needsUpdate = true;
     meshObject.renderOrder = ghosted ? SOURCE_MESH_GHOST_RENDER_ORDER : 0;
     meshObject.visible = !traceActive || ghosted || Boolean(surfacePick);
-    if (gizmoGroup) gizmoGroup.visible = !traceActive && selected && !surfacePick;
+    syncTurntable();
     // Hidden, not torn down: Esc brings the print path back as it was.
     [traceGroup, overlayGroup, auxGroup].forEach((group) => {
       if (group) group.visible = !surfacePick;
@@ -1908,6 +1847,8 @@
       if (renderer) {
         // Re-parent into the new host rather than tearing the GL context
         // down — cheaper and avoids a context-loss flash on mode switches.
+        cancelGizmoDrag();
+        disposeGizmo();
         unbindInteraction();
         if (resizeObserver) resizeObserver.disconnect();
         hostEl = hostElement;
@@ -1995,7 +1936,7 @@
         active: Boolean(surfacePick),
         litFaces: surfacePick?.region ? surfacePick.region.faces.length : 0,
         pathShowing: Boolean(traceGroup?.visible),
-        gizmoShowing: Boolean(gizmoGroup?.visible),
+        gizmoShowing: showingHandles(),
         meshShowing: Boolean(meshObject?.visible),
       };
     },
@@ -2083,10 +2024,6 @@
       if (fitCoating) renderer.domElement.dataset.clayView = "model";
       resetLiveMeshTransform();
       hoverTarget = null;
-      // The gizmo (rings + scale handle) is always rebuilt against the
-      // fresh bounds; `selected` alone decides whether it's shown — select-
-      // to-show survives every geometry swap, per B.
-      buildGizmo(lastMeshBounds);
       applyMeshPresentation();
       updateCursor();
     },
@@ -2100,6 +2037,7 @@
     setTrace(payload) {
       requestRender();
       if (!scene) return;
+      cancelGizmoDrag();
       clearTraceInternal();
       traceActive = false;
       sourceMeshGhostActive = false;

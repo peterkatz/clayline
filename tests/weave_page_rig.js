@@ -607,6 +607,24 @@ if (process.env.CLAYLINE_PAGE_CONTROLS === "1") {
 vm.runInThisContext(fs.readFileSync(`${STATIC}/studio-state.js`, "utf8"), { filename: "studio-state.js" });
 vm.runInThisContext(fs.readFileSync(`${STATIC}/project-file.js`, "utf8"), { filename: "project-file.js" });
 vm.runInThisContext(fs.readFileSync(`${STATIC}/lay-flat.js`, "utf8"), { filename: "lay-flat.js" });
+if (process.env.CLAYLINE_PAGE_VIEWPORT === "1") {
+  const host = document.getElementById("weaveToolpathHost");
+  host.width = 800;
+  host.height = 600;
+  host.getClientRects = () => [host.getBoundingClientRect()];
+  globalThis.ResizeObserver = class { observe() {} disconnect() {} };
+  // Use the page's actual script order, including Three's line add-ons.
+  for (const script of document.querySelectorAll("script[src]")) {
+    const path = script.getAttribute("src").replace(/^\/static\//, "");
+    if (!/^(three\.min\.js|three-lines\/\w+\.js|turntable\.js|viewport3d\.js)$/.test(path)) continue;
+    vm.runInThisContext(fs.readFileSync(`${STATIC}/${path}`, "utf8"), { filename: path });
+  }
+  THREE.WebGLRenderer = class {
+    constructor() { this.domElement = document.createElement("canvas"); }
+    setPixelRatio() {} setClearColor() {} setSize() {} dispose() {}
+    render(scene, camera) { scene.updateMatrixWorld(); camera.updateMatrixWorld(); }
+  };
+}
 // weave.js itself, with one line added at its end that hands the test its
 // internals. Nothing else in it changes.
 const marker = "\n  initialise();\n})();";

@@ -29,7 +29,7 @@ For a copy of this guide you can read offline, download the **Clayline-Guide** z
 
 **Tessellations** is arranged around a wall instead: use **Wall**, **Tiles**, **Surface** and **Print** to lay it out, click a tile to see its details on the right, and choose **Review & save** when you’re ready to make the files.
 
-The **mm / in** switch changes the units you see. To change how you pan, zoom or turn a model, open **Clayline → Settings…**. With the 3Dconnexion driver installed, a 3D mouse can also move the view.
+The **mm / in** switch changes the units you see. To change how you pan, zoom or turn the view, open **Clayline → Settings…**. With the 3Dconnexion driver installed, a 3D mouse can also move the view.
 
 ### Choose a light or dark studio {#appearance}
 
@@ -42,7 +42,7 @@ You can quit from Shape Maker with **Command-Q** or **Clayline → Quit Clayline
 ## Try Images on a model
 
 1. Switch to **Mesh Mode**. Choose **Shape Maker → Vase → Done** or open an STL, OBJ, PLY or 3MF file.
-2. Check the size and click **Slice form**.
+2. Check the size. To [move, turn or resize the piece](weave.md#open-and-place-a-model), click it in **Form preview**. When you’re happy with its position, click **Slice form**.
 3. Open **Edit Images…** and pick a picture. Choose **Repeat** to wrap it around the pot or **Place once** to stamp it in one spot.
 4. Change **Depth** and turn the pot to see the result, then choose **Done**. Press **Command-S** to save the model, artwork and settings together.
 
