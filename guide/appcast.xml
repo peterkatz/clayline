@@ -6,6 +6,26 @@
     <description>New versions of Clayline.</description>
     <language>en</language>
     <item>
+      <title>Clayline 0.34.0</title>
+      <link>https://github.com/peterkatz/clayline/releases/tag/v0.34.0</link>
+      <sparkle:version>99</sparkle:version>
+      <sparkle:shortVersionString>0.34.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0.0</sparkle:minimumSystemVersion>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+      <sparkle:fullReleaseNotesLink>https://peterkatz.github.io/clayline/whats-new/</sparkle:fullReleaseNotesLink>
+      <pubDate>Thu, 17 Dec 2026 12:00:00 +0000</pubDate>
+      <description sparkle:format="markdown">## 0.34.0
+
+### Space horizontal bands up a pot
+
+In **Mesh Mode → Edit Weaves…**, select a rotated weave and turn on **Horizontal bands** below **Vary spacing**. Set **Band spacing** to move the rings farther apart or closer together. They stay level, and the other weaves keep their settings.
+
+Try **14 mm** with **Vary spacing → Gradual** at **3×**. The gaps grow from about 7 mm at the first active layer to 21 mm at the last. Choose **Off** under **Vary spacing** for even gaps.
+
+Turn off **Horizontal bands** to bring back the weave’s original spacing, layer shift, curves and rotation. Projects saved with bands turned on require Clayline 0.34.0 or later.</description>
+      <enclosure url="https://github.com/peterkatz/clayline/releases/download/v0.34.0/Clayline-0.34.0.zip" length="215734254" type="application/octet-stream" sparkle:edSignature="hUducZ0jgglM9BsDnvPJj4giCeAq6p0RbLTjM6kWRBfZtgEJEdXP55rLycDHd2oMFC05nrEVZwjunnqTdmYUBQ==" />
+    </item>
+    <item>
       <title>Clayline 0.33.0</title>
       <link>https://github.com/peterkatz/clayline/releases/tag/v0.33.0</link>
       <sparkle:version>98</sparkle:version>
