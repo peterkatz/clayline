@@ -6,6 +6,26 @@
     <description>New versions of Clayline.</description>
     <language>en</language>
     <item>
+      <title>Clayline 0.31.0</title>
+      <link>https://github.com/peterkatz/clayline/releases/tag/v0.31.0</link>
+      <sparkle:version>96</sparkle:version>
+      <sparkle:shortVersionString>0.31.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0.0</sparkle:minimumSystemVersion>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+      <sparkle:fullReleaseNotesLink>https://peterkatz.github.io/clayline/whats-new/</sparkle:fullReleaseNotesLink>
+      <pubDate>Wed, 16 Dec 2026 12:00:00 +0000</pubDate>
+      <description sparkle:format="markdown">## 0.31.0
+
+### Turn a piece on the bed
+
+Click a form in **Mesh Mode** to see a turntable at its foot. Drag the angle left or right to turn the piece. Choose **Tilt X** or **Tilt Y** and drag up or down to tip it. Only the dial you’re using appears. Drag the clay itself to slide the piece across the bed.
+
+Drag the **height** beside the form to resize it in proportion. If you already typed a height, the gauge starts there and keeps that setting up to date in millimetres or inches.
+
+Use the arrow keys on either handle for small adjustments. Hold **Shift** during a turn to snap to 15° steps. Press **Esc** to cancel a drag or **Undo** to take it back after release.</description>
+      <enclosure url="https://github.com/peterkatz/clayline/releases/download/v0.31.0/Clayline-0.31.0.zip" length="215676371" type="application/octet-stream" sparkle:edSignature="rAdCGa7qf9UjN+6cFOszDpEZRXNs8S9QFES/7HJ0UBcqPVFR7fz+x51WJL3PvaKIzXHG1E4dCs6Dr50N6DjTCQ==" />
+    </item>
+    <item>
       <title>Clayline 0.30.0</title>
       <link>https://github.com/peterkatz/clayline/releases/tag/v0.30.0</link>
       <sparkle:version>95</sparkle:version>
