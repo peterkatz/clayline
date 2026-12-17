@@ -2,6 +2,16 @@
 
 What changed in each release of Clayline, newest first. Dates are release dates.
 
+## 0.33.0 — 2026-12-17
+
+### Shape the foot and rim by hand
+
+In **Mesh Mode → Shape Maker**, click **Customize…** beside **Foot** or **Rim** to work on the outline you already have. Drag dots to reshape it and pull the green squares to bend the curves. Watch the pot change as you work.
+
+Try a triangular rim. Choose **Top** and pull the middle of one side inward a little. With **Repeat on all 3 sides** checked, all three sides curve together and the corners stay put. Uncheck it to shape one side at a time.
+
+Choose **Apply**, then **Done**, and save the project. **Customize…** reopens your points and handles. Earlier versions can open the mesh, but editing a custom outline requires Clayline 0.33.0 or later.
+
 ## 0.32.0 — 2026-12-16
 
 ### Return to the turntable after slicing

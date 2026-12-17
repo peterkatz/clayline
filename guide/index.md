@@ -7,11 +7,11 @@
 <p class="cl-promise">A free Mac app for 3D printing with clay.</p>
 
 <div class="cl-hero-actions" markdown>
-[Download for Mac](https://github.com/peterkatz/clayline/releases/download/v0.32.0/Clayline-0.32.0.zip){ .md-button .md-button--primary }
+[Download for Mac](https://github.com/peterkatz/clayline/releases/download/v0.33.0/Clayline-0.33.0.zip){ .md-button .md-button--primary }
 [How to install](install.md){ .cl-quiet }
 </div>
 
-<p class="cl-fineprint">Version 0.32.0 · Apple silicon · macOS 14 or later</p>
+<p class="cl-fineprint">Version 0.33.0 · Apple silicon · macOS 14 or later</p>
 
 </div>
 
@@ -149,9 +149,11 @@ These six pieces are a small sample of what can be printed. Four of them are cof
 <figcaption>The first vase changes from a five-pointed star at the foot to a triangle at the rim.</figcaption>
 </figure>
 
-Try [shaping the curve of a bottle](weave.md#make-a-longer-curve) and [turning it on the bed](weave.md#open-and-place-a-model), [wrapping a picture around a pot](weave.md#05-images) or [drawing your own tile](tiles.md#drawing-inside-clayline). You can save a project and come back to it later.
+Try [curving the three sides of that triangular rim](weave.md#customize-a-foot-or-rim) while keeping the corners in place.
 
-[Switch to a darker studio](install.md#appearance) · [Control Clayline from Terminal](automation.md) · [See what’s new](whats-new.md) · [Download the offline guide](https://github.com/peterkatz/clayline/releases/download/v0.32.0/Clayline-Guide-0.32.0.zip)
+You can also [shape the curve of a bottle](weave.md#make-a-longer-curve) and [turn it on the bed](weave.md#open-and-place-a-model), [wrap a picture around a pot](weave.md#05-images) or [draw your own tile](tiles.md#drawing-inside-clayline). Save a project and come back to it later.
+
+[Switch to a darker studio](install.md#appearance) · [Control Clayline from Terminal](automation.md) · [See what’s new](whats-new.md) · [Download the offline guide](https://github.com/peterkatz/clayline/releases/download/v0.33.0/Clayline-Guide-0.33.0.zip)
 
 Clayline is open source and runs entirely on your Mac. There’s no account, and the only time it goes online is to look for a newer version of itself, which it asks you about first. Nothing ever prints from the app: it writes a file, you look the file over, and you take it to the printer.
 

@@ -274,7 +274,7 @@
     const gl = window.THREE && (canvas.getContext("webgl2", options) || canvas.getContext("webgl", options));
     const viewer = gl ? sceneView(canvas, gl) : drawingView(canvas);
     let [turn, tilt] = views.perspective;
-    let drag, mesh, pending, frame, radius, bottom;
+    let drag, mesh, pending, frame, radius, bottom, radii;
 
     function schedule() {
       if (!frame) frame = requestAnimationFrame(draw);
@@ -287,6 +287,17 @@
       if (pending) {
         mesh = window.ClaylineVesselGeometry.mesh(pending);
         radius = pending.diameter / 2;
+        // A custom contour may be narrow at the seam. Fit to each ring's
+        // widest point once per edit, not on every frame while orbiting.
+        const { positions, ringSize } = mesh;
+        radii = [];
+        for (let i = 0; i < positions.length - 6; i += 3 * ringSize) {
+          let maxSquared = 0;
+          for (let j = i; j < i + 3 * ringSize; j += 3) {
+            maxSquared = max(maxSquared, positions[j] ** 2 + positions[j + 1] ** 2);
+          }
+          radii.push(Math.sqrt(maxSquared));
+        }
         viewer.update?.(mesh, pending, bottom);
         pending = null;
       }
@@ -295,9 +306,9 @@
       // as the lobes rotate. The tilt and wall profile can still change.
       const { positions, ringSize } = mesh;
       let low = Infinity, high = positions.at(-1) * cos(tilt);
-      for (let i = 0; i < positions.length - 6; i += 3 * ringSize) {
-        const r = Math.hypot(positions[i], positions[i + 1]) * Math.abs(sin(tilt));
-        const z = positions[i + 2] * cos(tilt);
+      for (let i = 0; i < radii.length; i++) {
+        const r = radii[i] * Math.abs(sin(tilt));
+        const z = positions[i * 3 * ringSize + 2] * cos(tilt);
         low = min(low, z - r);
         high = max(high, z + r);
       }

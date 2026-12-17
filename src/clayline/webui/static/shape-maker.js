@@ -34,10 +34,17 @@
   const pointed = (spec) => spec.points.at(-1)[1] === 0;
   const profileName = (spec) => spec.coneRim !== undefined ? "Cone"
     : Object.keys(presets).find((name) => same(presets[name][1], spec.points));
-  const outlineName = (spec) => spec.footprint === "polygon"
+  const presetName = (spec) => spec.footprint === "polygon"
     ? (spec.count === 3 ? "Triangle" : spec.count === 4 ? "Square" : "Polygon")
     : spec.footprint[0].toUpperCase() + spec.footprint.slice(1);
-  const outlineOf = ({ footprint, count, depth, roundness }) => ({ footprint, count, depth, roundness });
+  const outlineName = end => end.custom ? "Custom" : presetName(end);
+  const outlineOf = ({ footprint, count, depth, roundness, custom }) =>
+    ({ footprint, count, depth, roundness, ...(custom && { custom }) });
+  function chooseOutline(end, name) {
+    delete end.custom;
+    Object.assign(end, outlines[name]);
+  }
+  const round = end => end.footprint === "circle" && !end.custom;
 
   // The project's own source OBJ is the portable copy. Never parse an
   // entire imported mesh just to decide whether it offers an Edit action.
@@ -45,12 +52,13 @@
   async function readRecipe(file) {
     if (!/\.obj$/i.test(file.name)) return null;
     try {
-      const header = await file.slice(0, 4096).text();
-      const prefix = /^# Clayline vessel v[12] /.exec(header);
+      const header = await file.slice(0, 32768).text();
+      const prefix = /^# Clayline vessel v[123] /.exec(header);
       if (!prefix || !header.includes("\n")) return null;
       const saved = JSON.parse(header.slice(prefix[0].length, header.indexOf("\n")));
       if (!geometry.validate(saved)) return null;
       const shape = Object.fromEntries(Object.keys(cylinder).map((key) => [key, saved[key]]));
+      if (saved.custom) shape.custom = saved.custom;
       if (saved.rim) {
         shape.rim = outlineOf(saved.rim);
         shape.transition = saved.transition;
@@ -154,13 +162,17 @@
     </header>
     <div class="sm-body">
       <aside class="sm-left" aria-label="Foot, rim and size">
-        <h2>Foot <span class="sm-foot-name"></span></h2>
+        <div class="sm-heading sm-end-heading">
+          <h2>Foot <span class="sm-foot-name"></span></h2>
+          <button data-customize="foot" aria-label="Customize foot" aria-haspopup="dialog">Customize…</button>
+        </div>
         <div class="sm-choices sm-outlines" role="group" aria-label="Foot">${choices(outlines, "outline")}</div>
         <div class="sm-controls sm-foot-controls">${outlineControls.map(slider).join("")}</div>
         <div class="sm-section">
-          <div class="sm-heading"><h2>Rim <span class="sm-rim-name"></span></h2>
+          <div class="sm-heading sm-end-heading"><h2>Rim <span class="sm-rim-name"></span></h2>
             <button data-action="match" aria-pressed="true" title="Use the same shape and settings at both ends">
               ${icon("M9 15l6-6m-5 0 4-4a4 4 0 0 1 6 6l-4 4m-2 0-4 4a4 4 0 0 1-6-6l4-4")}Match foot</button>
+            <button data-customize="rim" aria-label="Customize rim" aria-haspopup="dialog">Customize…</button>
           </div>
           <div class="sm-choices sm-outlines" role="group" aria-label="Rim">${choices(outlines, "rim")}</div>
           <div class="sm-controls sm-rim-controls">${outlineControls.map(key => slider(rimKey(key))).join("")}</div>
@@ -221,7 +233,7 @@
     </div>`;
   }
 
-  let dialog, preview, history, observer, session, spec, bottom, selected, drag;
+  let dialog, preview, history, observer, session, spec, bottom, selected, drag, editor;
   const $ = (selector) => dialog.querySelector(selector);
   const all = (selector) => dialog.querySelectorAll(selector);
   const isOpen = () => Boolean(dialog?.open);
@@ -273,6 +285,7 @@
 
   function close() {
     if (dialog) {
+      editor?.cancel();
       observer?.disconnect();
       preview?.dispose();
       dialog.close();
@@ -307,6 +320,7 @@
   }
 
   function step(direction) {
+    if (editor) return editor.step(direction);
     if (drag) return true;
     clearInvalid();
     const next = history[direction]();
@@ -339,12 +353,38 @@
     const visible = { count: polygon || star || flower, depth: flower || star, roundness: polygon || star };
     for (const key of outlineControls) {
       const row = $(`[data-control="${rim ? rimKey(key) : key}"]`);
-      row.hidden = !visible[key] || (rim && !spec.rim);
+      row.hidden = !!end.custom || !visible[key] || (rim && !spec.rim);
       const label = key === "count" ? (polygon ? "Sides" : star ? "Points" : "Petals") : controls[key][0];
       row.querySelector(".sm-number > span").textContent = label;
       row.querySelectorAll("input").forEach(input => input.setAttribute(
         "aria-label", (rim ? "Rim " : "Foot ") + label.toLowerCase()));
     }
+  }
+  function customize(rim) {
+    const end = outlineOf(rim ? spec.rim || spec : spec);
+    // Only Apply may detach a matched rim, and the whole edit is one undo.
+    function draft(custom) {
+      const next = { ...spec };
+      if (rim) {
+        next.rim = { ...end };
+        next.transition ??= [.2, .8];
+      }
+      const target = rim ? next.rim : next;
+      if (custom) target.custom = custom;
+      else delete target.custom;
+      if (round(next) && round(next.rim || next)) next.twist = 0;
+      return next;
+    }
+    editor = window.ClaylineOutlineEditor({
+      parent: dialog, end, rim, name: presetName(end), matched: !spec.rim, twist: spec.twist,
+      update: custom => preview.update(same(custom, end.custom) ? spec : draft(custom), bottom),
+      finish(custom) {
+        editor = null;
+        if (same(custom, end.custom)) return preview.update(spec, bottom);
+        spec = draft(custom);
+        commit();
+      },
+    });
   }
   let lastSections;
   function drawTransition() {
@@ -366,7 +406,7 @@
     }).join("");
   }
   function render() {
-    const { footprint, diameter, height } = spec;
+    const { diameter, height } = spec;
     drawEnd(spec, false);
     drawEnd(spec.rim || spec, true);
     action("match").setAttribute("aria-pressed", !spec.rim);
@@ -385,7 +425,7 @@
     $(".sm-help").textContent = cone
       ? pointed(spec) ? "Pull the tip outward to reopen the cone." : "Pull the rim to the center to close the cone."
       : `Drag squares to bend. ${bridge ? "Option" : "Alt"}-drag just one side.`;
-    $('[data-control="twist"]').hidden = footprint === "circle" && (spec.rim || spec).footprint === "circle";
+    $('[data-control="twist"]').hidden = round(spec) && round(spec.rim || spec);
     $(".sm-caption strong").textContent = `${mm(height)} ${units.label()} tall · Ø ${mm(diameter)} ${units.label()}`;
     drawProfile();
     showValues();
@@ -883,13 +923,16 @@
       const button = e.target.closest("button");
       if (!button || drag) return;
       const { action: task, view, outline, rim, profile, point, top } = button.dataset;
+      if (view) return preview.view(view);
+      if (editor) return;
       if (task === "done") return finish();
       if (task === "cancel") return close();
       if (task === "undo" || task === "redo") return step(task);
-      if (!view && $('[aria-invalid="true"]')) {
+      if ($('[aria-invalid="true"]')) {
         clearInvalid();
         showValues();
       }
+      if (button.dataset.customize) return customize(button.dataset.customize === "rim");
       if (task === "add") return insertPoint();
       if (task === "remove") return removePoint();
       if (task === "link" && !endpoint()) {
@@ -908,12 +951,11 @@
         } else {
           spec.rim ??= outlineOf(spec);
           spec.transition ??= [.2, .8];
-          if (rim && rim !== outlineName(spec.rim)) Object.assign(spec.rim, outlines[rim]);
+          if (rim && rim !== outlineName(spec.rim)) chooseOutline(spec.rim, rim);
         }
-        if (spec.footprint === "circle" && (spec.rim || spec).footprint === "circle") spec.twist = 0;
+        if (round(spec) && round(spec.rim || spec)) spec.twist = 0;
         return commit();
       }
-      if (view) return preview.view(view);
       if (top) {
         setConeTop(top === "closed" ? 0 : spec.coneRim * spec.diameter);
         commit();
@@ -925,8 +967,8 @@
         drawProfile();
         showValues();
       } else if (outline && outline !== outlineName(spec)) {
-        Object.assign(spec, outlines[outline]);
-        if (outline === "Circle" && (!spec.rim || spec.rim.footprint === "circle")) spec.twist = 0;
+        chooseOutline(spec, outline);
+        if (round(spec) && round(spec.rim || spec)) spec.twist = 0;
         commit();
       } else if (profile) {
         const [aspect, points] = presets[profile];
@@ -975,7 +1017,7 @@
 
   window.claylineShapeMaker = Object.freeze({
     sync, request, present, isOpen, step, close,
-    hasChanges: () => isOpen() && (!same(session.original || cylinder, spec)
+    hasChanges: () => isOpen() && (!!editor?.changed() || !same(session.original || cylinder, spec)
       || bottom !== session.floor.on || Boolean($('[aria-invalid="true"]'))),
     owns: (file) => Boolean(recipe && file === observed),
     pointed: (file) => Boolean(recipe && file === observed && pointed(recipe)),

@@ -10,6 +10,7 @@
 })(typeof window !== "undefined" ? window : globalThis, () => {
   const TAU = 2 * Math.PI;
   const footprints = ["circle", "oval", "polygon", "star", "flower"];
+  const maxOutlineNodes = 64;
   const inRange = (x, lo, hi) => Number.isFinite(x) && x >= lo && x <= hi;
   const minReach = .1, turnedMin = .02, maxReach = .85, autoReach = 1 / 3;
   // Two vertical reaches, followed by either one shared tangent or two
@@ -25,7 +26,8 @@
   function validOutline(o) {
     return o && footprints.includes(o.footprint)
       && Number.isInteger(o.count) && inRange(o.count, 3, 12)
-      && inRange(o.depth, .05, .6) && inRange(o.roundness, 0, 1);
+      && inRange(o.depth, .05, .6) && inRange(o.roundness, 0, 1)
+      && (o.custom === undefined || customRing(o.custom) !== null);
   }
 
   // Recipes can also come from an imported OBJ. Bound the work before
@@ -159,19 +161,25 @@
   const polar = (angle, r) => [r * Math.cos(angle), r * Math.sin(angle)];
   const mix = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
 
-  // The polygon and the star keep genuinely straight sides. Trim the two
-  // edges at each corner and join them with a tangent quadratic. Include the
-  // midpoint of each arc, so the true outer radius sets the diameter.
-  function corners({ footprint, count, depth, roundness }) {
+  // Trim the two edges at each corner and join them with a tangent quadratic.
+  function cornerArcs({ footprint, count, depth, roundness }) {
     const n = footprint === "star" ? 2 * count : count;
     const vertices = Array.from({ length: n }, (_, i) =>
       polar(TAU * i / n, footprint === "star" && i % 2 ? 1 - depth : 1));
     const cut = roundness < 0.001 ? 0 : 0.46 * roundness;
+    const arcs = vertices.map((p, i) => [
+      mix(p, vertices[(i + n - 1) % n], cut), p, mix(p, vertices[(i + 1) % n], cut),
+    ]);
+    return { arcs, cut };
+  }
+
+  // Include the midpoint of each arc, so the true outer radius sets the diameter.
+  function corners(spec) {
+    const { arcs, cut } = cornerArcs(spec);
     const ring = [];
     let start = 0;
-    for (let i = 0; i < n; i++) {
-      const p = vertices[i], q = vertices[(i + 1) % n];
-      const a = mix(p, vertices[(i + n - 1) % n], cut), b = mix(p, q, cut);
+    for (let i = 0; i < arcs.length; i++) {
+      const [a, p, b] = arcs[i];
       if (cut) {
         const bend = Math.hypot(a[0] + b[0] - 2 * p[0], a[1] + b[1] - 2 * p[1]);
         const steps = 2 * Math.max(1, Math.ceil(Math.sqrt(bend / 0.016)));
@@ -181,7 +189,7 @@
           ring.push(mix(mix(a, p, t), mix(p, b, t), t));
         }
       }
-      const c = mix(q, p, cut);
+      const c = arcs[(i + 1) % arcs.length][0];
       const steps = Math.ceil(Math.hypot(c[0] - b[0], c[1] - b[1]) / 0.08);
       for (let j = 0; j < steps; j++) ring.push(mix(b, c, j / steps));
     }
@@ -189,8 +197,118 @@
     return ring.slice(start).concat(ring.slice(0, start)).map(([x, y]) => [x / radius, y / radius]);
   }
 
+  // Each anchor carries absolute incoming and outgoing cubic controls. Turn
+  // the existing quadratic corners into exact cubics, and split each straight
+  // polygon side so its middle can move without disturbing the two corners.
+  function cornerNodes(spec) {
+    const { arcs, cut } = cornerArcs(spec), n = arcs.length;
+    const polygon = spec.footprint === "polygon", nodes = [];
+    for (let i = 0; i < n; i++) {
+      const [a, p, b] = arcs[i];
+      const prev = arcs[(i + n - 1) % n][2], next = arcs[(i + 1) % n][0];
+      const left = mix(a, prev, polygon ? 1 / 6 : 1 / 3);
+      const right = mix(b, next, polygon ? 1 / 6 : 1 / 3);
+      if (cut) {
+        nodes.push([...a, ...left, ...mix(a, p, 2 / 3)], [...b, ...mix(b, p, 2 / 3), ...right]);
+      } else nodes.push([...p, ...left, ...right]);
+      if (polygon) nodes.push([...mix(b, next, .5), ...mix(b, next, 1 / 3), ...mix(b, next, 2 / 3)]);
+    }
+    const [a, p, b] = arcs[0], radius = (a[0] + 2 * p[0] + b[0]) / 4;
+    return nodes.map(node => node.map(v => v / radius));
+  }
+
+  function outlineNodes(spec) {
+    if (spec.custom) return spec.custom.map(node => node.slice());
+    const { footprint, count, depth } = spec;
+    if (footprint === "polygon" || footprint === "star") return cornerNodes(spec);
+    // Anchor every flower tip, valley and the points halfway between. Its
+    // polar formula expands into three circular motions at frequencies 1,
+    // 1+count and 1-count. Blend standard cubic arc handles in the same
+    // proportions so each segment agrees at its ends and its midpoint.
+    const flower = footprint === "flower", n = flower ? 4 * count : 8;
+    const yScale = footprint === "oval" ? .7 : 1;
+    return Array.from({ length: n }, (_, i) => {
+      const t = TAU * i / n;
+      const handle = k => polar(t * k + Math.PI / 2, 4 / 3 * Math.tan(TAU * k / (4 * n)));
+      const [x, y] = polar(t, flower ? 1 - depth * (1 - Math.cos(count * t)) / 2 : 1);
+      const [dx, dy] = flower
+        ? mix(handle(1), mix(handle(1 + count), handle(1 - count), .5), depth / 2) : handle(1);
+      return [x, y * yScale, x - dx, (y - dy) * yScale, x + dx, (y + dy) * yScale];
+    });
+  }
+
+  // Cap triangles and foot/rim alignment need a single, counter-clockwise
+  // crossing of each ray. Never sort folded curves into a different shape.
+  function customRing(nodes) {
+    if (!Array.isArray(nodes) || !inRange(nodes.length, 3, maxOutlineNodes)) return null;
+    let scale = 0;
+    for (const node of nodes) {
+      if (!Array.isArray(node) || node.length !== 6) return null;
+      for (const v of node) if (!inRange(v, -3, 3)) return null;
+      scale = Math.max(scale, Math.hypot(node[0], node[1]));
+    }
+    if (scale < 1e-6) return null;
+    const points = [];
+    const cross = (a, b) => a[0] * b[1] - a[1] * b[0];
+    const ordered = (a, b) => cross(a, b) >= -1e-12 * scale * scale;
+    const flat = (a, b, c) =>
+      Math.hypot(a[0] - 2*b[0] + c[0], a[1] - 2*b[1] + c[1]) < .0015 * scale;
+    // Split at least once to hit the middle of every rounded corner. Bound
+    // the cubic's second derivative and require angularly ordered controls on
+    // each piece, catching even folds that lie between its sampled endpoints.
+    function trace(a, b, c, d, depth) {
+      if (points.length >= 1024 || !ordered(a, b) || !ordered(c, d)) return false;
+      if (depth && Math.hypot(d[0] - a[0], d[1] - a[1]) <= .08 * scale
+          && flat(a, b, c) && flat(b, c, d) && ordered(b, c) && ordered(a, c) && ordered(b, d)) {
+        if (cross(a, d) <= 0) return false;
+        points.push(a);
+        return true;
+      }
+      if (depth >= 12) return false;
+      const ab = mix(a, b, .5), bc = mix(b, c, .5), cd = mix(c, d, .5);
+      const left = mix(ab, bc, .5), right = mix(bc, cd, .5), mid = mix(left, right, .5);
+      return trace(a, ab, left, mid, depth + 1) && trace(mid, right, cd, d, depth + 1);
+    }
+    for (let i = 0; i < nodes.length; i++) {
+      const a = nodes[i], b = nodes[(i + 1) % nodes.length];
+      if (!trace(a.slice(0, 2), a.slice(4), b.slice(2, 4), b.slice(0, 2), 0)) return null;
+    }
+    let seam = -1;
+    const n = points.length;
+    for (let i = 0; i < n; i++) {
+      if (points[i][1] <= 0 && points[(i + 1) % n][1] > 0) {
+        if (seam !== -1) return null; // More than one winding.
+        seam = i;
+      }
+    }
+    if (seam === -1) return null;
+    // Put a single vertex on +X, even when the first anchor moved. Discard
+    // neighboring rays closer than the tolerance used by sections().
+    const a = points[seam], b = points[(seam + 1) % n];
+    const ring = [[cross(a, b) / (b[1] - a[1]), 0]];
+    let last = 0;
+    for (let i = 1; i <= n; i++) {
+      const [x, y] = points[(seam + i) % n];
+      const theta = Math.atan2(y, x), angle = theta < 0 ? theta + TAU : theta;
+      if (angle - last <= 1e-5 || TAU - angle <= 1e-5) continue;
+      ring.push([x, y]);
+      last = angle;
+    }
+    const radius = Math.max(...ring.map(([x, y]) => Math.hypot(x, y)));
+    // Keep the entire sampled edge clear of the axis, including the nearest
+    // point between samples at a narrow waist.
+    for (let i = 0; i < ring.length; i++) {
+      const [x, y] = ring[i], [u, v] = ring[(i + 1) % ring.length];
+      const dx = u - x, dy = v - y;
+      const t = Math.min(1, Math.max(0, -(x * dx + y * dy) / (dx * dx + dy * dy)));
+      if (Math.hypot(x + t * dx, y + t * dy) < .08 * radius) return null;
+    }
+    return ring.map(([x, y]) => [x / radius, y / radius]);
+  }
+
   // Always counter-clockwise from +X. No duplicate vertex at the seam.
   function outline(spec) {
+    if (spec.custom) return customRing(spec.custom);
     const { footprint, count, depth } = spec;
     if (footprint === "polygon" || footprint === "star") return corners(spec);
     const n = footprint === "flower" ? Math.max(32, 4 * Math.ceil(40 / count)) * count : 160;
@@ -344,7 +462,7 @@
     const { positions, indices } = mesh(spec);
     // An older editor can slice these meshes, but must not unknowingly
     // discard a different rim or a hand-shaped curve when editing one.
-    const version = spec.rim || spec.handles ? 2 : 1;
+    const version = spec.custom || spec.rim?.custom ? 3 : spec.rim || spec.handles ? 2 : 1;
     const lines = [`# Clayline vessel v${version} ` + JSON.stringify(spec)];
     for (let i = 0; i < positions.length; i += 3) {
       lines.push(`v ${positions[i]} ${positions[i + 1]} ${positions[i + 2]}`);
@@ -356,5 +474,5 @@
   }
 
   return Object.freeze({ validate, sample, grip, minReach, turnedMin, maxReach, autoReach, split, turned,
-    peak, widestDot, outline, sections, blend, mesh, obj });
+    peak, widestDot, outline, outlineNodes, customRing, maxOutlineNodes, sections, blend, mesh, obj });
 });

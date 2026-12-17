@@ -6,13 +6,13 @@ You need an **Apple silicon Mac** (M1 or newer) with **macOS 14 or later**, and 
 
 ## Get it running
 
-1. [Download Clayline 0.32.0 for Mac](https://github.com/peterkatz/clayline/releases/download/v0.32.0/Clayline-0.32.0.zip).
+1. [Download Clayline 0.33.0 for Mac](https://github.com/peterkatz/clayline/releases/download/v0.33.0/Clayline-0.33.0.zip).
 2. Double-click the zip in **Downloads**.
 3. Open **Clayline** and choose **Move to Applications**. You can also drag the app into **Applications** yourself.
 
 If you already have a copy in Applications, **Move to Applications** puts the old app in the Trash. Your saved projects stay where you put them. macOS may ask whether Clayline can access Downloads; it only wants to remove the extra copy there, so you can decline and delete that copy yourself.
 
-[Download the offline guide for 0.32.0](https://github.com/peterkatz/clayline/releases/download/v0.32.0/Clayline-Guide-0.32.0.zip), unzip it and open **index.html**. The [three Shape Maker projects](weave.md#shape-the-wall-and-rim) are included.
+[Download the offline guide for 0.33.0](https://github.com/peterkatz/clayline/releases/download/v0.33.0/Clayline-Guide-0.33.0.zip), unzip it and open **index.html**. The [three Shape Maker projects](weave.md#shape-the-wall-and-rim) are included.
 
 ## Try an example first
 
@@ -39,7 +39,7 @@ For a darker workspace, choose **Clayline → Settings… → Appearance → Dar
 
 When you close the studio window or quit Clayline, the Mac app asks about each unsaved project, including work in another mode. Choose **Save…** to keep a project, **Don’t Save** to discard it, or **Cancel** to keep working. Canceling the file panel also leaves the studio open.
 
-In Shape Maker, **Done** adds the shape to your Mesh Mode project. If you try to quit with a draft open, choose **Keep Editing** and then **Done** to keep it. **Discard Draft** leaves the underlying project in place for the usual save check.
+In Shape Maker, **Done** adds the shape to your Mesh Mode project. If you try to quit with a draft open, choose **Keep Editing**. If you’re [customizing the foot or rim](weave.md#customize-a-foot-or-rim), choose **Apply** first, then **Done** in Shape Maker. **Discard Draft** leaves the underlying project in place for the usual save check.
 
 ## Try Images on a model
 

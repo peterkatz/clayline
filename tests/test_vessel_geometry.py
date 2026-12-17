@@ -93,6 +93,74 @@ def test_footprints_stay_ordered_and_rim_twist_matches_preview():
     """)
 
 
+def test_custom_outline_seeds_follow_presets_including_round_corners():
+    _node("""
+        for (const footprint of ["circle", "oval", "polygon", "star", "flower"]) {
+          for (const count of [3, 5, 12]) for (const roundness of [0, .24, 1]) {
+            const shape = {...spec, footprint, count, roundness, depth: .6};
+            const custom = g.outlineNodes(shape);
+            assert(custom.length <= g.maxOutlineNodes);
+            if (footprint === "circle" || footprint === "oval") assert.equal(custom.length, 8);
+            if (footprint === "polygon") assert.equal(custom.length, count * (roundness ? 3 : 2));
+            const ring = g.customRing(custom);
+            assert(ring[0][0] > 0 && ring[0][1] === 0);
+            assert(Math.abs(Math.max(...ring.map(([x,y]) => Math.hypot(x,y))) - 1) < 1e-12);
+            for (let i = 0; i < ring.length; i++) {
+              const [x,y] = ring[i], [u,v] = ring[(i+1)%ring.length];
+              assert(x*v - y*u > 0);
+            }
+            // Compare both perimeters on all rays through either one's samples.
+            const {foot,rim} = g.sections({...shape, rim:{...shape,custom}});
+            const tolerance = footprint === "flower" ? .0045 : .002;
+            if (rim) foot.forEach(([x,y],i) =>
+              assert(Math.hypot(x-rim[i][0], y-rim[i][1]) < tolerance));
+          }
+        }
+    """)
+
+
+def test_custom_outline_has_one_seam_and_sizes_to_the_curve_between_anchors():
+    _node("""
+        const custom = g.outlineNodes(spec);
+        const copy = g.outlineNodes({...spec, custom});
+        assert.deepEqual(copy, custom);
+        copy[0][0] = 0;
+        assert.equal(custom[0][0], 1);
+        // Slide the first anchor up, then pull a segment beyond the anchors.
+        for (const k of [1,3,5]) custom[0][k] += .12;
+        custom[0][4] += .3;
+        custom[1][2] += .3;
+        const ring = g.outline({...spec,custom});
+        assert(ring[0][0] > 0 && ring[0][1] === 0);
+        assert.equal(ring.filter(([x,y]) => x > 0 && Math.abs(y) < 1e-6).length, 1);
+        assert(Math.abs(Math.max(...ring.map(([x,y]) => Math.hypot(x,y))) - 1) < 1e-12);
+        assert(ring.some(([x,y]) => Math.abs(x) < 1e-8 && y > .7 && y < .95));
+        assert(g.obj({...spec, custom}).startsWith("# Clayline vessel v3 "));
+    """)
+
+
+def test_custom_outlines_reject_malformed_folded_or_multiple_turns():
+    _node("""
+        const nodes = g.outlineNodes(spec);
+        const badFirst = first => [first, ...nodes.slice(1)];
+        const fold = g.outlineNodes(spec);
+        fold[0][5] = 1.8;
+        fold[1][2] = 1.8;
+        fold[1][3] = -1.3;
+        for (const custom of [
+          null, {}, [], nodes.slice(0,2), Array(g.maxOutlineNodes+1).fill(nodes[0]),
+          badFirst(null), badFirst([1,0]), badFirst([1,0,0,0,NaN,0]),
+          badFirst([1,0,0,0,1e8,0]), badFirst(nodes[0].map(v => v*.02)),
+          [nodes[0], ...nodes], [...nodes].reverse(), [...nodes, ...nodes], fold,
+        ]) {
+          assert.equal(g.customRing(custom), null);
+          assert.equal(g.validate({...spec,custom}), false);
+          const rim = {...spec, custom};
+          assert.throws(() => g.mesh({...spec, rim, transition:[0,1]}), RangeError);
+        }
+    """)
+
+
 @pytest.mark.parametrize(
     ("footprint", "twist", "points"),
     [
@@ -395,6 +463,48 @@ def test_blended_star_slices_as_one_wall(tmp_path, rim, twist, top):
     sliced = form.slice(layer_height=2, first_layer_height=2, sample_spacing=1, bead_width=5)
     # The cone replaces the last two sub-bead sections with one closing turn.
     assert len(sliced.layers) == (29 if top == 0 else 30)
+    for layer in sliced.layers:
+        (ring,) = layer.rings
+        assert ring.closed and not ring.is_hole and Polygon(ring.points).is_valid
+    assert sliced.layers[-1].rings[0].tip_finish == (top == 0)
+
+
+@pytest.mark.parametrize("top", [0.68, 0])
+def test_custom_triangle_rim_slices_as_one_wall_and_preserves_a_pointed_tip(tmp_path, top):
+    obj = _node(
+        """
+        const rim = {footprint:"polygon", count:3, roundness:.24, depth:.33};
+        rim.custom = g.outlineNodes(rim);
+        // Move each side midpoint and both its controls inward together.
+        for (let i = 2; i < rim.custom.length; i += 3) {
+          const node = rim.custom[i], [x,y] = node;
+          for (const j of [0,2,4]) {
+            node[j] -= .15*x;
+            node[j+1] -= .15*y;
+          }
+        }
+        const ring = g.outline(rim);
+        assert(ring.some(([x,y]) => x < -.45 && x > -.47 && Math.abs(y) < 1e-8));
+        assert(Math.abs(ring[0][0] - 1) < 1e-12);
+        if (!spec.points.at(-1)[1]) {
+          Object.assign(spec, {footprint:"flower", count:12, depth:.08});
+          spec.custom = g.outlineNodes(spec);
+        }
+        process.stdout.write(g.obj({...spec, rim, transition:[.2,.8]}));
+        """,
+        twist=25,
+        points=[[0, 0.72], [0.35, 1], [1, top]],
+    )
+    header = obj.partition("\n")[0]
+    assert header.startswith("# Clayline vessel v3 ")
+    assert len(json.loads(header.removeprefix("# Clayline vessel v3 "))["rim"]["custom"]) == 9
+    if top == 0:
+        assert 4096 < len(header) < 32768
+    path = tmp_path / "sculpted-triangle.obj"
+    path.write_text(obj)
+    form = load_mesh(path)
+    assert form.honesty.watertight and (form.shape_maker_tip is not None) == (top == 0)
+    sliced = form.slice(layer_height=2, first_layer_height=2, sample_spacing=1, bead_width=5)
     for layer in sliced.layers:
         (ring,) = layer.rings
         assert ring.closed and not ring.is_hole and Polygon(ring.points).is_valid

@@ -430,3 +430,78 @@
   #shapeMaker aside { overflow: visible; border: 0; }
   .sm-body > * { flex-shrink: 0; }
 }
+
+/* Keep customization in the two existing heading rows. */
+#shapeMaker .sm-end-heading { gap: 4px; }
+#shapeMaker .sm-end-heading h2 { margin-right: auto; }
+#shapeMaker .sm-end-heading [data-customize] { padding: 3px 0; font-size: 12px; }
+#shapeMaker .sm-end-heading [data-action="match"] { padding: 3px; font-size: 12px; }
+#shapeMaker .sm-left { container-type: inline-size; }
+@container (max-width: 249px) {
+  #shapeMaker .sm-rim-name { display: none; }
+}
+#shapeMaker .sm-outline-editor {
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  color: var(--ink);
+  background: var(--bg);
+  width: min(980px, 94vw);
+  height: min(700px, 90dvh);
+  box-shadow: 0 18px 80px #180e0840;
+}
+#shapeMaker .sm-outline-editor::backdrop { background: #1d181479; }
+#shapeMaker .sm-outline-editor[open] { display: flex; flex-direction: column; }
+#shapeMaker .sm-outline-editor header { flex-shrink: 0; }
+#shapeMaker [data-edit="cancel"] { margin-inline: 14px 6px; }
+#shapeMaker [data-edit="apply"] { background: var(--clay); color: var(--active-ink, white); padding: 7px 19px; }
+#shapeMaker [data-edit="apply"]:hover { background: var(--deep); }
+.sm-outline-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(310px, 1fr);
+  flex: 1;
+  min-height: 0;
+}
+.sm-outline-tools {
+  display: flex;
+  flex-direction: column;
+  padding: 16px 20px;
+  gap: 8px;
+  border-right: 1px solid var(--line);
+  overflow: auto;
+}
+#shapeMaker .sm-outline-editor .sm-plan { max-height: none; min-height: 230px; margin: 0; }
+.sm-plan .sm-segments path { cursor: copy; stroke: transparent; stroke-width: 16; fill: none; }
+#shapeMaker .sm-plan .sm-fill { fill: var(--wash); }
+#shapeMaker .sm-plan .sm-axis { opacity: .6; }
+#shapeMaker .sm-plan .sm-point.sm-paired::before { background: var(--clay); }
+#shapeMaker .sm-plan .sm-grip { z-index: 1; }
+#shapeMaker .sm-plan .sm-point[aria-pressed="true"] { z-index: 2; }
+#shapeMaker .sm-outline-buttons { justify-content: flex-start; gap: 12px; }
+#shapeMaker .sm-outline-buttons [data-edit="link"] {
+  margin-right: auto;
+  padding: 4px 8px;
+  color: var(--sage, #50685b);
+  border: 1px solid var(--line);
+}
+#shapeMaker .sm-outline-buttons [data-edit="link"][aria-pressed="true"] {
+  background: var(--positive-tint, #e7efe8);
+}
+#shapeMaker .sm-repeat {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  cursor: pointer;
+}
+#shapeMaker .sm-repeat:has(:disabled) { opacity: .5; cursor: default; }
+#shapeMaker .sm-repeat input { margin: 0; accent-color: var(--clay); }
+#shapeMaker .sm-outline-editor .sm-stage .sm-tabs button { padding-inline: 9px; }
+#shapeMaker .sm-body > .sm-right { grid-column: -2; }
+@media (max-width: 740px) {
+  #shapeMaker .sm-outline-editor { width: 96vw; height: 96dvh; }
+  .sm-outline-body { display: flex; flex-direction: column; overflow: auto; }
+  .sm-outline-tools { min-height: 440px; flex: 1; padding: 10px; gap: 5px; border: 0; }
+  #shapeMaker .sm-outline-editor .sm-stage { position: static; height: 30dvh; order: 0; }
+  #shapeMaker .sm-outline-buttons { gap: 3px; }
+}

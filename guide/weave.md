@@ -119,6 +119,18 @@ Try **Star** for the foot, **Triangle** for the rim and **Vase** for the wall. S
 - **Top** looks into the rim. **Bottom** shows the foot. The cone’s top and the vessel’s bottom are set independently.
 - **Diameter** is the diameter of a circle around the widest part, so a star or polygon may take up less of the bed than the number suggests.
 
+#### Customize a foot or rim
+
+Click **Customize…** beside **Foot** or **Rim** to edit the current outline. Try it on the [Star to Triangle](examples/star-to-triangle.clayline){ download="star-to-triangle.clayline" } project. Choose **Edit in Shape Maker**, click **Customize…** beside **Rim** and switch the preview to **Top**. Pull the dot in the middle of one side a little toward the center. With **Repeat on all 3 sides** checked, the three sides bow inward together and the corners stay put. Uncheck it to change just one side.
+
+![Customize rim with the three sides of a triangle bowed inward and the vessel shown from above](images/shape-maker-customize.png)
+
+Drag the green squares to bend the curve at a dot. Hold **Option** on Mac or **Alt** in the browser to move one square independently. Click the outline to add a dot, or select a dot and press **Delete** to remove it. Keep the outline around the center without folding it back on itself.
+
+**Apply** brings the outline back to Shape Maker. **Cancel** leaves it as it was. With **Match foot** on, editing the foot changes both ends. Applying a change to the rim unlinks it. Choose **Done** and save the project. **Customize…** opens your points and handles again, even after you reopen the project.
+
+If you share the project, use Clayline 0.33.0 or later to edit its custom outlines. Earlier versions can open the mesh.
+
 #### Make a longer curve
 
 Choose **Wall shape** to start with a side profile and a height. Drag a dot sideways to change the width there, or up and down to move it along the wall. For a precise position, type **Diameter here** and **From base**. The base and rim stay at the two ends.

@@ -26,7 +26,7 @@ struct ShapeMakerWebTests {
                 arguments: ["css": css], in: nil, contentWorld: .page
             )
         }
-        for name in ["appearance", "shell", "studio-state", "vessel-geometry", "shape-maker"] {
+        for name in ["appearance", "shell", "studio-state", "vessel-geometry", "outline-editor", "shape-maker"] {
             let source = try String(contentsOf: directory.appendingPathComponent(name + ".js"), encoding: .utf8)
             _ = try await view.evaluateJavaScript(source)
         }
@@ -44,6 +44,33 @@ struct ShapeMakerWebTests {
               saved = source;
               return true;
             }, {on:true, count:3});
+            const reopenShape = async () => {
+              // A project reload gives us a new File, outside the recipe cache.
+              const file = new File([saved], saved.name);
+              const button = document.getElementById("weaveShapeMaker");
+              const ready = new Promise((resolve, reject) => {
+                const observer = new MutationObserver(() => {
+                  if (!button.hidden) { observer.disconnect(); clearTimeout(timer); resolve(); }
+                });
+                observer.observe(button, {attributes:true, attributeFilter:["hidden"]});
+                const timer = setTimeout(() => { observer.disconnect(); reject(Error("no Edit action")); }, 3000);
+              });
+              maker.sync(file, false);
+              await ready;
+              openShape(file);
+              return file;
+            };
+            const matched = () => pick("action=match").getAttribute("aria-pressed") === "true";
+            const nudgeOutline = (target, key) => {
+              pick(target).focus();
+              pick(target).dispatchEvent(new KeyboardEvent("keydown", {key, bubbles:true, cancelable:true}));
+            };
+            const customRecipe = async () => {
+              const header = (await saved.text()).split("\\n", 1)[0];
+              const prefix = "# Clayline vessel v3 ";
+              if (!header.startsWith(prefix)) throw Error("expected a custom recipe");
+              return JSON.parse(header.slice(prefix.length));
+            };
             maker.sync(null, false);
             openShape();
             """)
@@ -217,6 +244,97 @@ struct ShapeMakerWebTests {
     }
 
     @Test
+    func rimCustomizationKeepsLocalHistoryAndDetachesOnlyOnApply() async throws {
+        let view = try await editor()
+        let result = try await view.callAsyncJavaScript("""
+            tap("outline=Triangle");
+            tap("customize=rim");
+            tap("edit=apply");
+            if (!matched() || document.querySelector(".sm-outline-editor[open]")) return "no-op apply";
+            tap("customize=rim");
+            nudgeOutline('node="0"', "ArrowUp");
+            tap("edit=cancel");
+            if (!matched()) return "cancel detached rim";
+            maker.step("undo");
+            if (maker.hasChanges()) return "extra undo step";
+            maker.step("redo");
+            tap("customize=rim");
+            nudgeOutline('node="0"', "ArrowUp");
+            tap("edit=undo");
+            if (!pick("edit=undo").disabled || pick("edit=redo").disabled) return "local undo";
+            tap("edit=redo");
+            tap("edit=apply");
+            if (matched()) return "rim stayed linked";
+            maker.step("undo");
+            if (!matched() || pick("outline=Triangle").getAttribute("aria-pressed") !== "true") return "main undo";
+            maker.step("redo");
+            tap("action=done");
+            const shape = await customRecipe();
+            return !shape.custom && shape.rim?.custom?.length ? "ok" : "wrong end";
+            """, arguments: [:], in: nil, contentWorld: .page) as? String
+        #expect(result == "ok")
+    }
+
+    @Test
+    func triangleSidePullKeepsCornersAndReopensTheEditedPoints() async throws {
+        let view = try await editor()
+        let result = try await view.callAsyncJavaScript("""
+            tap("rim=Triangle");
+            tap("customize=rim");
+            const x = i => parseFloat(pick('node="' + i + '"').style.left);
+            const positions = () => Array.from({length:9}, (_, i) => x(i));
+            const before = positions();
+            nudgeOutline('node="5"', "ArrowRight");
+            const bowed = positions();
+            for (let i = 0; i < 9; i++) {
+              const dx = i === 5 ? 1 : i === 2 || i === 8 ? -.5 : 0;
+              if (Math.abs(bowed[i] - before[i] - dx) > .01) return "wrong movement at " + i;
+            }
+            tap("edit=apply");
+            tap("action=done");
+            await reopenShape();
+            tap("customize=rim");
+            if (String(positions()) !== String(bowed)) return "lost the bow";
+            document.querySelector(".sm-repeat input").click();
+            nudgeOutline('node="5"', "ArrowRight");
+            if (x(2) !== bowed[2] || x(8) !== bowed[8] || x(5) <= bowed[5]) return "single side";
+            tap("edit=reset");
+            if (String(positions()) !== String(before)) return "reset";
+            tap("edit=cancel");
+            return maker.hasChanges() ? "cancel" : "ok";
+            """, arguments: [:], in: nil, contentWorld: .page) as? String
+        #expect(result == "ok")
+    }
+
+    @Test
+    func customFootAndRimSurviveReopeningAndResizing() async throws {
+        let view = try await editor()
+        let result = try await view.callAsyncJavaScript("""
+            tap("outline=Triangle");
+            tap("customize=foot");
+            nudgeOutline('node="0"', "ArrowUp");
+            tap("edit=apply");
+            if (!matched()) return "foot detached rim";
+            tap("customize=rim");
+            tap('node="0"');
+            nudgeOutline("arm=out", "ArrowRight");
+            tap("edit=apply");
+            tap("action=done");
+            const before = await customRecipe();
+            const ends = shape => JSON.stringify([shape.custom, shape.rim.custom]);
+            if (!before.custom?.length || !before.rim?.custom?.length) return "missing custom outline";
+            if (JSON.stringify(before.custom) === JSON.stringify(before.rim.custom)) return "shared handles";
+            await reopenShape();
+            if (matched()) return "lost independent rim";
+            enter("height", 145);
+            tap("action=done");
+            const after = await customRecipe();
+            return after.height === 145 && ends(before) === ends(after) ? "ok" : "resize changed the curves";
+            """, arguments: [:], in: nil, contentWorld: .page) as? String
+        #expect(result == "ok")
+    }
+
+    @Test
     func reopenedRecipeSurvivesCancelAndAnotherEditInWebKit() async throws {
         let view = try await editor()
         let result = try await view.callAsyncJavaScript("""
@@ -228,19 +346,7 @@ struct ShapeMakerWebTests {
             enter("above", 28);
             enter("below", 16);
             tap("action=done");
-            // A project reload gives us a new File, outside the recipe cache.
-            const file = new File([saved], saved.name);
-            const button = document.getElementById("weaveShapeMaker");
-            const ready = new Promise(resolve => {
-              const observer = new MutationObserver(() => {
-                if (!button.hidden) { observer.disconnect(); resolve(true); }
-              });
-              observer.observe(button, {attributes: true, attributeFilter: ["hidden"]});
-              setTimeout(() => { observer.disconnect(); resolve(false); }, 3000);
-            });
-            maker.sync(file, false);
-            if (!(await ready)) return "no Edit action";
-            openShape(file);
+            const file = await reopenShape();
             tap("action=match");
             tap("action=auto");
             maker.close();
