@@ -82,7 +82,11 @@ The model’s up axis is wrong. Change **02 Form → Advanced → Up axis**. For
 
 ### I turned the view and my vase moved
 
-Drag empty space beside the vase to look around it. Dragging the vase itself moves it on the bed. Press **Esc** if you’re still dragging, or **Undo** if you’ve let go. To turn the piece in place, click it and use the [turntable](weave.md#open-and-place-a-model) before slicing.
+Drag empty space beside the vase to look around it. Dragging the vase itself moves it on the bed. Press **Esc** if you’re still dragging, or **Undo** if you’ve let go. To turn the piece in place, click it and use the [turntable](weave.md#open-and-place-a-model).
+
+### Where did the turntable go after slicing?
+
+Choose **Rotate & resize** where **Slice form** was. If you haven’t changed anything, **Back to print path** or **Esc** restores your place in the preview. After an edit, choose **Slice form** again.
 
 ### The model is the wrong size
 
@@ -95,6 +99,10 @@ One unit in the file is read as one millimetre, so a model drawn in inches or ce
 ### I can’t download G-code
 
 The button unlocks once the final path has finished and passed its checks. If it’s still grey after that, open **Before you print → Warnings** to see what’s blocking the export.
+
+### My old print file still shows steps across the bottom
+
+Reopen your `.clayline` project in 0.32.0 or later and let it slice again. Check the first few layers, then export new G-code. A [smooth spiral](weave.md#how-the-bottom-prints) fits more shapes now, though some floors still need separate rings. Updating the app leaves existing G-code unchanged.
 
 ### I want to change the pattern on a previous print
 
@@ -147,6 +155,10 @@ Clayline needs Apple silicon and macOS 14 or later, and it won’t run on an Int
 ### My settings went back to the defaults
 
 The round arrow resets the current mode. Press **Command-Z** or choose **Edit → Undo** to undo the reset. If that step brings back a form you already sliced, its slice returns too.
+
+### I saved my project and Clayline still asks when I quit
+
+Check which mode the prompt names. The Mac app [checks each project](install.md#closing-your-work), including work in a different mode. Exporting G-code or using [`studio save`](automation.md#check-the-bottom-and-save-the-result) to make a copy leaves the open project marked as changed. Choose **Save…** to keep it or **Cancel** to go back and look.
 
 ### I still need help
 

@@ -2,6 +2,26 @@
 
 What changed in each release of Clayline, newest first. Dates are release dates.
 
+## 0.32.0 — 2026-12-16
+
+### Return to the turntable after slicing
+
+Choose **Rotate & resize** in Mesh Mode to bring back the turntable and height gauge. If you’re just looking, **Back to print path** or **Esc** takes you back to the same point in the preview. After changing the piece, choose **Slice form** again.
+
+### Review unsaved projects before closing
+
+When you close the window or quit, the Mac app asks about unsaved work in each mode. You can save one project, discard another or cancel to keep working. An unfinished Shape Maker draft gets its own check.
+
+### Faster previews and smoother floors
+
+Mesh Mode shows changes to the surface sooner while Clayline finishes checking the full path. More vessel bottoms now fit a smooth spiral without a row of little steps from the wall toward the centre.
+
+**Re-slice older projects and export fresh G-code** to get the new floor path. Existing print files stay the same.
+
+### Work with the open project from Terminal
+
+The Mac app includes a `studio` command for you or a coding agent. Inspect the current piece, change settings, slice, check individual moves and save a project copy. Any process running as your Mac user with access to the local socket can read and edit your projects. Native file and confirmation dialogs still need your input.
+
 ## 0.31.0 — 2026-12-16
 
 ### Turn a piece on the bed

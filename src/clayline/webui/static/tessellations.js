@@ -8812,6 +8812,7 @@
       projectStatus(NO_PROJECT_FILE);
       return false;
     }
+    if (window.claylineProjectFiles?.beginSave?.("tessellations", kept.settings.job) === false) return false;
     if (gridFit && !planDeferred && !gridFit.waiting) {
       gridFit.save = kept;
       if (planTimer) {
@@ -8827,6 +8828,7 @@
     try {
       blob = await wallFile(kept);
     } catch {
+      window.claylineProjectFiles?.finishSave?.(false);
       projectStatus(NO_PROJECT_FILE);
       return;
     }
@@ -8842,6 +8844,7 @@
     link.href = url;
     link.download = downloadName;
     link.click();
+    if (!nativeShell()) window.claylineProjectFiles?.finishSave?.(true);
     window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
   }
 
@@ -9437,6 +9440,16 @@
       weaves,
       printer: { slice: pick(weave.slice, STEP_SLICE), export: pick(weave.export, STEP_EXPORT) },
     };
+  }
+
+  function projectRevision() {
+    if (!S.relief) return null;
+    // Leaving the wall captures its last step before the shared controls
+    // go back to the form. Never read the form's artwork as the wall's.
+    const step = S.showing ? stepNow(true) : wallHistory.now;
+    if (!step) return null;
+    const { heldLayout: _held, ...revision } = step;
+    return revision;
   }
 
   // A box typed in, and whether one has the keys: its number is a step once
@@ -12637,6 +12650,24 @@
     // the Mac app's answer to a save, the open app.js routes here, and the
     // wall's own status line.
     saveProject,
+    projectRevision,
+    automationStatus() {
+      return {
+        name: S.file?.name || (isBlank() ? "Blank wall" : null),
+        busy: Boolean(S.reading || S.working || S.surfaceWorking || S.saving || planTimer),
+        error: S.refusal || S.plan?.problems?.[0] || null,
+        warnings: S.plan?.warnings || [],
+        facts: S.plan?.facts || null,
+        tiles: S.plan?.tiles?.length ?? null,
+      };
+    },
+    automationSettings: wallSettings,
+    automationOpen: take,
+    async automationCopy() {
+      if (gridFit && !planDeferred && !gridFit.waiting) throw new Error("Wait for the wall to fit.");
+      const name = (projectStem(suggestedProjectName()) || "wall") + PROJECT_SUFFIX;
+      return { name, blob: await wallFile(wallNow()) };
+    },
     projectSaveResult,
     openProject,
     projectStatus,

@@ -102,11 +102,15 @@ final class WeaveEditorWindow: NSObject, NSWindowDelegate {
     /// The standard terminate: action is unavailable while a document sheet
     /// is attached. Keep the editor alive if the artist changes their mind.
     static func requestQuit() {
-        if let editor = NSApp.windows.compactMap({ ($0 as? WeaveEditorPanel)?.delegate as? WeaveEditorWindow }).first {
-            editor.confirmQuit()
-        } else {
-            terminateAfterEvent()
-        }
+        if !requestQuitFromEditor() { terminateAfterEvent() }
+    }
+
+    static func requestQuitFromEditor() -> Bool {
+        guard let editor = NSApp.windows.compactMap({
+            ($0 as? WeaveEditorPanel)?.delegate as? WeaveEditorWindow
+        }).first else { return false }
+        editor.confirmQuit()
+        return true
     }
 
     private static func terminateAfterEvent() {
@@ -117,15 +121,27 @@ final class WeaveEditorWindow: NSObject, NSWindowDelegate {
 
     private func confirmQuit() {
         guard !quitting, let sheet, sheet.attachedSheet == nil else { return }
+        if activeEditor != .shapeMaker {
+            // Done commits live surface edits into the project. Review it
+            // through the ordinary quit path once the sheet is down.
+            quitting = true
+            closeEditor(sheet)
+            return
+        }
+        confirmDiscardDraft(quitting: true)
+    }
+
+    private func confirmDiscardDraft(quitting: Bool) {
+        guard let sheet, sheet.attachedSheet == nil else { return }
         let alert = NSAlert()
-        alert.messageText = "Quit Clayline?"
-        alert.informativeText = "Unsaved changes will be lost. To save your work, choose Keep Editing, click Done, then save your project."
+        alert.messageText = "Discard your Shape Maker draft?"
+        alert.informativeText = "To keep the shape, choose Keep Editing, then Done to add it to your project."
         alert.addButton(withTitle: "Keep Editing").keyEquivalent = "\r"
-        alert.addButton(withTitle: "Quit Without Saving").hasDestructiveAction = true
+        alert.addButton(withTitle: "Discard Draft").hasDestructiveAction = true
         alert.beginSheetModal(for: sheet) { [weak self, weak sheet] response in
-            guard let self, self.sheet === sheet, response == .alertSecondButtonReturn else { return }
-            self.quitting = true
-            self.dismiss()
+            guard let self, let sheet, self.sheet === sheet, response == .alertSecondButtonReturn else { return }
+            self.quitting = quitting
+            self.closeEditor(sheet)
         }
     }
 
@@ -195,13 +211,25 @@ final class WeaveEditorWindow: NSObject, NSWindowDelegate {
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         guard sender === sheet, let editor = activeEditor else { return true }
-        // Closing discards a Shape Maker draft. Surface editors commit their
-        // edits. Each page action answers with "close" once it is finished.
-        holder?.studio.evaluateJavaScript(editor.closeScript) {
-            [weak self, weak sender] _, error in
-            if error != nil, self?.sheet === sender { self?.dismiss() }
+        if editor == .shapeMaker {
+            holder?.studio.evaluateJavaScript("window.claylineShapeMaker.hasChanges()") {
+                [weak self, weak sender] value, _ in
+                guard let self, let sender, self.sheet === sender else { return }
+                if value as? Bool == false { self.closeEditor(sender) }
+                else { self.confirmDiscardDraft(quitting: false) }
+            }
+        } else {
+            closeEditor(sender)
         }
         return false
+    }
+
+    private func closeEditor(_ sender: NSWindow) {
+        guard let editor = activeEditor else { return }
+        holder?.studio.evaluateJavaScript(editor.closeScript) {
+            [weak self, weak sender] _, error in
+            if error != nil, self?.sheet === sender { self?.quitting = false }
+        }
     }
 
     private func dismiss() {

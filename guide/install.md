@@ -6,13 +6,13 @@ You need an **Apple silicon Mac** (M1 or newer) with **macOS 14 or later**, and 
 
 ## Get it running
 
-1. [Download the latest release](https://github.com/peterkatz/clayline/releases/latest). Under **Assets**, choose the zip with **Clayline** followed by the version number. The source code archives are for developers.
+1. [Download Clayline 0.32.0 for Mac](https://github.com/peterkatz/clayline/releases/download/v0.32.0/Clayline-0.32.0.zip).
 2. Double-click the zip in **Downloads**.
 3. Open **Clayline** and choose **Move to Applications**. You can also drag the app into **Applications** yourself.
 
 If you already have a copy in Applications, **Move to Applications** puts the old app in the Trash. Your saved projects stay where you put them. macOS may ask whether Clayline can access Downloads; it only wants to remove the extra copy there, so you can decline and delete that copy yourself.
 
-For a copy of this guide you can read offline, download the **Clayline-Guide** zip from the same release. Unzip it and open **index.html**. The [three Shape Maker projects](weave.md#shape-the-wall-and-rim) are included.
+[Download the offline guide for 0.32.0](https://github.com/peterkatz/clayline/releases/download/v0.32.0/Clayline-Guide-0.32.0.zip), unzip it and open **index.html**. The [three Shape Maker projects](weave.md#shape-the-wall-and-rim) are included.
 
 ## Try an example first
 
@@ -35,9 +35,11 @@ The **mm / in** switch changes the units you see. To change how you pan, zoom or
 
 For a darker workspace, choose **Clayline → Settings… → Appearance → Dark**. **System** follows the Mac and **Light** keeps the light background. In the browser, use the half-filled circle beside **mm / in**. Your choice stays with the app or browser, and the print file stays the same.
 
-### Quit from Shape Maker
+### Closing your work
 
-You can quit from Shape Maker with **Command-Q** or **Clayline → Quit Clayline**. To save the draft first, choose **Keep Editing**, then **Done** and **Save**. **Quit Without Saving** discards unsaved changes.
+When you close the studio window or quit Clayline, the Mac app asks about each unsaved project, including work in another mode. Choose **Save…** to keep a project, **Don’t Save** to discard it, or **Cancel** to keep working. Canceling the file panel also leaves the studio open.
+
+In Shape Maker, **Done** adds the shape to your Mesh Mode project. If you try to quit with a draft open, choose **Keep Editing** and then **Done** to keep it. **Discard Draft** leaves the underlying project in place for the usual save check.
 
 ## Try Images on a model
 
@@ -72,6 +74,6 @@ Command-S saves the project you can keep editing, which is a different file from
 
 Choose **Clayline → Check for Updates…** or allow automatic checks when Clayline asks on its second launch. To read the release notes, choose **Clayline → What’s New in Clayline**.
 
-When an update is ready, choose **Install Update**, save your work with **Command-S**, then choose **Restart Now**. Save first, because anything unsaved is lost when Clayline restarts. **Later** finishes the update the next time you quit.
+When an update is ready, choose **Install Update**, then **Restart Now**. Clayline lets you [review unsaved projects](#closing-your-work) before it closes. **Later** finishes the update the next time you quit.
 
 If you’re using a version older than 0.16.0, save your project, quit Clayline and [install the current app](#get-it-running) once. After that, updates happen in the app.

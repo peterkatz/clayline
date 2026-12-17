@@ -230,6 +230,7 @@ def pattern_payload(
     sliced: SlicedForm | None = None,
     *,
     zblend_path: ZBlendPath | None = None,
+    defer_path: bool = False,
 ) -> dict[str, Any]:
     """Return canonical scope curves, physical readouts, and the unrolled strip."""
 
@@ -310,11 +311,17 @@ def pattern_payload(
     if pattern.images:
         payload["images"] = images_payload(pattern, sliced)
     if sliced is not None:
+        payload["readout"] = wavelength_readout(sliced, pattern)
+        if defer_path and pattern.settings.z_blend and zblend_path is None:
+            # The slice landing is followed immediately by an exact build.
+            # Leave path-dependent fields empty until that one build returns.
+            if pattern.extra_weaves:
+                payload.update(weaves_payload(pattern))
+            return payload
         if pattern.settings.z_blend and zblend_path is None:
             from clayline.weave_zblend import build_zblend_path
 
             zblend_path = build_zblend_path(sliced, pattern)
-        payload["readout"] = wavelength_readout(sliced, pattern)
         payload["unrolled"] = unrolled_pattern_payload(
             sliced,
             pattern,

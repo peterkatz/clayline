@@ -616,7 +616,7 @@ if (process.env.CLAYLINE_PAGE_VIEWPORT === "1") {
   // Use the page's actual script order, including Three's line add-ons.
   for (const script of document.querySelectorAll("script[src]")) {
     const path = script.getAttribute("src").replace(/^\/static\//, "");
-    if (!/^(three\.min\.js|three-lines\/\w+\.js|turntable\.js|viewport3d\.js)$/.test(path)) continue;
+    if (!/^(three\.min\.js|three-lines\/\w+\.js|scrubber\.js|turntable\.js|viewport3d\.js)$/.test(path)) continue;
     vm.runInThisContext(fs.readFileSync(`${STATIC}/${path}`, "utf8"), { filename: path });
   }
   THREE.WebGLRenderer = class {

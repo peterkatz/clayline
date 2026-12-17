@@ -975,6 +975,8 @@
 
   window.claylineShapeMaker = Object.freeze({
     sync, request, present, isOpen, step, close,
+    hasChanges: () => isOpen() && (!same(session.original || cylinder, spec)
+      || bottom !== session.floor.on || Boolean($('[aria-invalid="true"]'))),
     owns: (file) => Boolean(recipe && file === observed),
     pointed: (file) => Boolean(recipe && file === observed && pointed(recipe)),
   });

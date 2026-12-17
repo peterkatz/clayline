@@ -47,6 +47,7 @@ from clayline.wave import (
 )
 from clayline.weave_bottom import takes_turns
 from clayline.weave_models import Pattern, Ring, SeamPolicy, SlicedForm, WeaveSettings
+from clayline.work_cancel import check_cancelled
 
 
 def _whole_count(count: object) -> bool:
@@ -98,7 +99,7 @@ class ZBlendExtraWeave:
             self.pattern_scale,
             self.curvature_flow_scale,
         )
-        if not all(math.isfinite(value) for value in numeric):
+        if not all(map(math.isfinite, numeric)):
             raise ValueError("z-blend point values must be finite")
         if (
             self.amplitude_scale < 0.0
@@ -163,7 +164,7 @@ class ZBlendPoint:
             self.profile_z_offset,
             self.pattern_scale,
         )
-        if not all(math.isfinite(value) for value in numeric):
+        if not all(map(math.isfinite, numeric)):
             raise ValueError("z-blend point values must be finite")
         if self.source_layer_index < 0 or self.target_layer_index < 0:
             raise ValueError("z-blend layer provenance cannot be negative")
@@ -709,6 +710,7 @@ def _wall_revolutions(
         _seeded_cursor(rings[0], extra.settings, source_layer_offset) for extra in extras
     )
     for revolution_index, (source, target) in enumerate(pairwise(rings)):
+        check_cancelled()
         if pattern.settings.layer_skip_enabled:
             pattern_active = pattern_layer_is_active(
                 pattern.settings,
@@ -1583,8 +1585,10 @@ def _with_image_relief(
     """Drape artwork over the actual rising original surface, lap by lap."""
 
     by_layer = {ring.provenance.layer_index: ring for ring in rings}
-    output: list[ZBlendRevolution] = []
-    for revolution in revolutions:
+    # Replace each lap as we go so the source and relieved versions of
+    # the entire vessel never have to be resident together.
+    for position, revolution in enumerate(revolutions):
+        check_cancelled()
         source = by_layer[revolution.source_layer_index]
         target = by_layer[revolution.target_layer_index]
         u = source.u
@@ -1618,12 +1622,13 @@ def _with_image_relief(
         if revolution.is_level_rim:
             displacement *= 1.0 - u
             flow *= 1.0 - u
+        normals = _lap_normals(source, target, blend)
         points: list[ZBlendPoint] = []
         for index, point in enumerate(revolution.points):
-            normal = (1.0 - blend[index]) * source.outward_normals[index] + (
-                blend[index] * target.outward_normals[index]
-            )
-            normal /= np.linalg.norm(normal)
+            if displacement[index] == 0 and flow[index] == 0:
+                points.append(point)
+                continue
+            normal = normals[index]
             points.append(
                 replace(
                     point,
@@ -1642,10 +1647,10 @@ def _with_image_relief(
                     image_flow_delta=float(flow[index]),
                 )
             )
-        if output:
+        if position:
             # Both samples describe the same point on the source surface.
             # Copying avoids a final-bit discrepancy after normal blending.
-            previous = output[-1].points[-1]
+            previous = revolutions[position - 1].points[-1]
             points[0] = replace(
                 points[0],
                 x=previous.x,
@@ -1654,8 +1659,8 @@ def _with_image_relief(
                 image_flow_delta=previous.image_flow_delta,
                 extrusion_multiplier=previous.extrusion_multiplier,
             )
-        output.append(replace(revolution, points=tuple(points)))
-    return output
+        revolutions[position] = replace(revolution, points=tuple(points))
+    return revolutions
 
 
 def _silenced_wall_pattern(pattern: Pattern) -> Pattern:
@@ -2010,18 +2015,18 @@ def _blend_revolution(
     )
     sharpened = _lap_sharpened(pattern, extra_laps)
     shaped = _shaped_lap(pattern.settings, source, phase_start, lap_u, wave_count, climb)
+    phases = phase_start + lap_u * (wave_count + climb) if shaped is None else shaped
+    waves = evaluate_wave(pattern, phases)
+    clay = evaluate_curve(pattern.extrusion, phases + pattern.settings.extrusion_phase_offset)
+    fade = effect_fade_scale(pattern.settings, climbed, fade_layer_count or source.layer_count)
+    bases = (1.0 - outline_u[:, None]) * source.points + outline_u[:, None] * target.points
+    normals = _lap_normals(source, target, outline_u)
     points: list[ZBlendPoint] = []
     for index, u_value in enumerate(source.u):
         u = float(u_value)
         wall_u = float(outline_u[index])
-        base = (1.0 - wall_u) * source.points[index] + wall_u * target.points[index]
-        normal = _interpolated_unit_normal(
-            source.outward_normals[index],
-            target.outward_normals[index],
-            wall_u,
-            source_layer=source.provenance.layer_index,
-            sample_index=index,
-        )
+        base = bases[index]
+        normal = normals[index]
         z = source.z + u * (target.z - source.z)
         if index == 0:
             z = source.z
@@ -2066,11 +2071,9 @@ def _blend_revolution(
                 layer_coordinate=(float(source.provenance.layer_index + source_layer_offset) + u),
                 revolution_u=u,
                 wave_count=wave_count,
-                phase=(
-                    phase_start + u * (wave_count + climb)
-                    if shaped is None
-                    else float(shaped[index])
-                ),
+                phase=float(phases[index]),
+                wave_value=float(waves[index]),
+                clay=float(clay[index]),
                 amplitude_scale=(1.0 - wall_u) * source_scale[index] + wall_u * target_scale[index],
                 profile_scale=profile_amplitude_scale(
                     nominal_z,
@@ -2090,11 +2093,7 @@ def _blend_revolution(
                     previous_pattern_active,
                     pattern_active,
                 )
-                * effect_fade_scale(
-                    pattern.settings,
-                    source.provenance.layer_index + u,
-                    fade_layer_count or source.layer_count,
-                ),
+                * float(fade[index]),
                 tip_scale=(1.0 - wall_u) * source.tip_scale + wall_u * target.tip_scale,
                 extras=extra_samples[index],
                 keep_push=sharpened,
@@ -2138,18 +2137,17 @@ def _level_rim_revolution(
     )
     sharpened = _lap_sharpened(pattern, extra_laps)
     shaped = _shaped_lap(pattern.settings, top, phase_start, rim_u, wave_count, climb, rim=True)
+    phases = phase_start + rim_u * (wave_count + climb) if shaped is None else shaped
+    waves = evaluate_wave(pattern, phases)
+    clay = evaluate_curve(pattern.extrusion, phases + pattern.settings.extrusion_phase_offset)
+    fade = effect_fade_scale(pattern.settings, climbed, fade_layer_count or top.layer_count)
+    normals = _lap_normals(top, top, rim_u)
     points: list[ZBlendPoint] = []
     layer = top.provenance.layer_index
     for index, u_value in enumerate(top.u):
         u = float(u_value)
         base = top.points[index]
-        normal = _interpolated_unit_normal(
-            top.outward_normals[index],
-            top.outward_normals[index],
-            u,
-            source_layer=layer,
-            sample_index=index,
-        )
+        normal = normals[index]
         amplitude_scale = float(form_scale[index]) * (1.0 - u)
         profile_z_offset = (
             0.0
@@ -2172,11 +2170,9 @@ def _level_rim_revolution(
                 layer_coordinate=float(layer + source_layer_offset) + u,
                 revolution_u=u,
                 wave_count=wave_count,
-                phase=(
-                    phase_start + u * (wave_count + climb)
-                    if shaped is None
-                    else float(shaped[index])
-                ),
+                phase=float(phases[index]),
+                wave_value=float(waves[index]),
+                clay=float(clay[index]),
                 amplitude_scale=amplitude_scale,
                 profile_scale=profile_amplitude_scale(
                     top.z,
@@ -2194,9 +2190,7 @@ def _level_rim_revolution(
                     previous_pattern_active,
                     pattern_active,
                 )
-                * effect_fade_scale(
-                    pattern.settings, layer + u, fade_layer_count or top.layer_count
-                ),
+                * float(fade[index]),
                 tip_scale=top.tip_scale,
                 extras=extra_samples[index],
                 keep_push=sharpened,
@@ -2651,6 +2645,8 @@ def _pattern_point(
     revolution_u: float,
     wave_count: int,
     phase: float,
+    wave_value: float,
+    clay: float,
     amplitude_scale: float,
     profile_scale: float,
     curvature_flow_scale: float,
@@ -2671,7 +2667,6 @@ def _pattern_point(
     are laid (Sharpness, requested 2026-12-10).
     """
 
-    wave_value = float(evaluate_wave(pattern, phase))
     pattern_scale *= tip_scale
     amplitude_scale *= profile_scale
     displacement = pattern.settings.amplitude * amplitude_scale * pattern_scale * wave_value
@@ -2716,9 +2711,7 @@ def _pattern_point(
         extra_weaves = tuple(records)
     xy = base + displacement * normal
     extrusion_phase = phase + pattern.settings.extrusion_phase_offset
-    extrusion_multiplier = 1.0 + pattern_scale * (
-        float(evaluate_curve(pattern.extrusion, extrusion_phase)) * curvature_flow_scale - 1.0
-    )
+    extrusion_multiplier = 1.0 + pattern_scale * (clay * curvature_flow_scale - 1.0)
     unheld_extrusion_multiplier = extrusion_multiplier + extra_flow
     weave_one_extrusion_multiplier = extrusion_multiplier
     if tracked:
@@ -2767,22 +2760,20 @@ def _pattern_transition_scale(u: float, previous_active: bool, active: bool) -> 
     return start + (end - start) * smooth
 
 
-def _interpolated_unit_normal(
-    source: np.ndarray,
-    target: np.ndarray,
-    u: float,
-    *,
-    source_layer: int,
-    sample_index: int,
-) -> np.ndarray:
-    blended = (1.0 - u) * source + u * target
-    length = float(np.linalg.norm(blended))
-    if not math.isfinite(length) or length <= 1e-12:
+def _lap_normals(source: Ring, target: Ring, blend: np.ndarray) -> np.ndarray:
+    """Interpolate and validate one lap in bulk, reporting the first bad sample."""
+    u = blend[:, None]
+    blended = (1.0 - u) * source.outward_normals + u * target.outward_normals
+    lengths = np.linalg.norm(blended, axis=1)
+    invalid = ~np.isfinite(lengths) | (lengths <= 1e-12)
+    if invalid.any():
+        source_layer = source.provenance.layer_index
+        sample_index = int(invalid.argmax())
         raise ZBlendGeometryError(
             f"Layers {source_layer}\N{EN DASH}{source_layer + 1} have opposing normals "
             f"at ring sample {sample_index}; reslice the form before enabling Z-blend."
         )
-    return blended / length
+    return blended / lengths[:, None]
 
 
 def _lap_climb(source: Ring, target: Ring | None, settings: WeaveSettings, layer: float) -> float:

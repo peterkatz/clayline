@@ -12,7 +12,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from clayline import __version__
+from clayline import __version__, studio_cli
 from clayline import defaults as _defaults
 from clayline.api import load_mesh, load_svg
 from clayline.calibrate import (
@@ -561,6 +561,9 @@ def build_parser() -> argparse.ArgumentParser:
     ui = subparsers.add_parser("ui", help="launch the private local web studio")
     ui.add_argument("--port", type=int, default=8765)
     ui.add_argument("--no-browser", action="store_true", help="do not open a browser tab")
+    studio_cli.add_arguments(
+        subparsers.add_parser("studio", help="inspect and control a running Clayline Mac studio")
+    )
     return parser
 
 
@@ -589,6 +592,8 @@ def main(argv: list[str] | None = None) -> int:
             return _lint_command(args)
         if args.command == "ui":
             return _ui_command(args)
+        if args.command == "studio":
+            return studio_cli.run(args)
     except (OSError, ValueError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1

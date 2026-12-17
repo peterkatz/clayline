@@ -95,6 +95,99 @@ def test_body_drag_moves_and_turntable_steps_aside_for_face_picking_and_slice() 
     assert out["shown"] == [True, False, True, False, True, False]
 
 
+def test_return_to_turntable_preserves_the_print_until_a_placement_edit() -> None:
+    out = _page(
+        r"""
+  escape(); // A form that was not selected when sliced.
+  type("#weaveHeightEdit", 36);
+  await settle(1000);
+  const button = $("#weavePlacementButton");
+  const slice = $("#weaveSettleButton");
+  const scrub = window.claylineScrubber;
+  const viewState = () => ({
+    path: view.surfacePickState().pathShowing,
+    handles: visible(),
+    action: button.hidden ? "" : $("#weavePlacementLabel").textContent,
+    scrub: !$("#scrubDock").hidden,
+    export: !$("#weaveDownloadButton").disabled,
+  });
+  out.before = button.hidden && !slice.hidden;
+  click(slice);
+  await settle(3000);
+  scrub.locate(50);
+  await settle(32);
+  const saved = page.S.exactResult;
+  const step = index();
+  const sent = requests.length;
+  out.sliced = viewState();
+  click(button);
+  await settle(32);
+  out.open = viewState();
+  down(handle("height"));
+  move(0, -40);
+  escape();
+  up();
+  out.cancel = viewState();
+  escape();
+  out.escape = viewState();
+  click(button);
+  click(button);
+  out.back = viewState();
+  out.same = saved === page.S.exactResult && index() === step
+    && requests.length === sent && scrub.getState().hi === 50;
+
+  // Draw with an empty bed clears the shared renderer's path.
+  window.claylineTilesMode = { restoreScrubber: () => view.clearTrace() };
+  weaveMode.activateTiles();
+  weaveMode.activate();
+  await settle(32);
+  out.returned = viewState();
+  click(button);
+  await settle(32);
+  down(handle("angle"));
+  move(48, 0, true);
+  up(48, 0);
+  // Even before the debounced model upload, the old path cannot be exported.
+  out.changed = viewState();
+  out.pending = slice.disabled && !slice.hidden && !page.S.slice && !page.S.exactResult;
+  await settle(1000);
+  out.ready = !slice.disabled && !slice.hidden && visible();
+  out.steps = index() - step;
+  out.rotation = rotation();
+  weaveMode.undo();
+  await settle(3000);
+  out.undone = viewState();
+"""
+    )
+    assert out["before"]
+    assert out["sliced"] == {
+        "path": True,
+        "handles": False,
+        "action": "Rotate & resize",
+        "scrub": True,
+        "export": True,
+    }
+    assert out["escape"] == out["back"] == out["returned"] == out["undone"] == out["sliced"]
+    assert out["open"] == {
+        "path": False,
+        "handles": True,
+        "action": "Back to print path",
+        "scrub": False,
+        "export": True,
+    }
+    assert out["cancel"] == out["open"]
+    assert out["same"]
+    assert out["changed"] == {
+        "path": False,
+        "handles": True,
+        "action": "",
+        "scrub": False,
+        "export": False,
+    }
+    assert out["pending"] and out["ready"] and out["steps"] == 1
+    assert out["rotation"][2] != 0
+
+
 def test_turn_and_both_tilts_snap_on_shift_and_commit_once_each() -> None:
     out = _page(
         r"""

@@ -153,6 +153,8 @@ Open or drop an **STL, OBJ, PLY or 3MF** into **02 Form**, then check [the size 
 
 Before slicing, click the piece in **Form preview** to show the turntable. Try it with [Flower to Star](examples/flower-to-star.clayline){ download="flower-to-star.clayline" } or a vase you’ve made in Shape Maker.
 
+After slicing, choose **Rotate & resize** where **Slice form** was. The turntable opens with your piece selected. If you haven’t changed anything, **Back to print path** or **Esc** returns to the same slice. After moving, turning or resizing the piece, choose **Slice form** again.
+
 ![Flower to Star selected in Form preview with Turn, Tilt X, Tilt Y and the height gauge](images/turntable.png)
 
 - Drag the body of the vase to move it across the bed. Drag empty space to look around it while leaving it in place.
@@ -337,6 +339,8 @@ In **Vase mode**, the nozzle closes a level loop before the spiral climbs. The n
 
 A continuous floor needs a single base without holes. Scattered seams, an uneven path through the base or a split top with **Z-blend** can force separate passes. Where a connection would cut across fresh clay, the nozzle lifts instead.
 
+Clayline 0.32.0 can fit a smooth spiral into more bottoms, avoiding a row of small steps from the wall toward the centre. **Re-slice older projects and export fresh G-code** to use the new path. Reopening a previously sliced `.clayline` project starts that calculation for you. Check the first few layers before exporting.
+
 #### Adjust infill
 
 **Rib spacing** counts coil widths, not millimetres. Change the nozzle and the physical distance between ribs changes with it.
@@ -381,7 +385,7 @@ Look at the preview wherever a model splits into separate parts, such as the poi
 
 Opening **Edit Weaves…** or **Edit Images…** slices the form if it needs it, and both editors reuse the same rings until the model or slice settings change. To look at a form without opening an editor, click **Slice form** in Mesh Mode.
 
-As you edit, **Surface preview** can show the decorated walls while the full path, including the floor, is still being calculated. Wait for the path check to finish before exporting.
+**Surface preview** updates faster as you edit. You can see the decorated walls while Clayline calculates the full path, including the floor. Wait for the path check to finish before exporting.
 
 ### Saving your project
 

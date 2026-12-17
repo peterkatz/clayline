@@ -118,8 +118,8 @@
 
   // Trace (sliced-toolpath) layer state. Built fresh by setTrace(), torn
   // down by clearTrace()/dispose(); independent of meshObject geometry and
-  // gizmo state.  Trace mode only switches the persistent mesh material
-  // between its canonical opaque presentation and a display-only ghost.
+  // gizmo state. During placement the path stays built (traceGroup) but
+  // inactive, so a round trip leaves the exact path and scrub position alone.
   let traceActive = false;
   let sourceMeshGhostActive = false;
   let traceGroup = null; // THREE.Group: deposit + tail + travel + markers
@@ -1119,7 +1119,8 @@
       const rect = hostEl.getBoundingClientRect();
       const pick = pickAtPointer(event, rect);
       if (!pick) {
-        hideGizmo();
+        // Keep the turntable up while orbiting in explicit placement mode.
+        if (!traceGroup) hideGizmo();
         return false;
       }
       if (pick.kind === "mesh") {
@@ -1204,6 +1205,7 @@
     if (surfacePick) { cancelSurfacePick(); return; }
     if (!hostEl || hostEl.getClientRects().length === 0) return; // pane hidden
     if (gizmoDrag) { cancelGizmoDrag(); return; }
+    if (traceGroup && !traceActive) { interactionHandlers.onExitPlacement?.(); return; }
     if (selected && !traceActive) hideGizmo();
   }
 
@@ -1778,7 +1780,7 @@
     syncTurntable();
     // Hidden, not torn down: Esc brings the print path back as it was.
     [traceGroup, overlayGroup, auxGroup].forEach((group) => {
-      if (group) group.visible = !surfacePick;
+      if (group) group.visible = traceActive && !surfacePick;
     });
   }
 
@@ -1913,6 +1915,20 @@
       interactionHandlers = handlers || {};
     },
 
+    // Show the source on its turntable without clearing the print, changing
+    // the camera, or requiring a second click to select the form.
+    setPlacementView(placing) {
+      if (!meshObject || !traceGroup) return false;
+      cancelGizmoDrag();
+      cancelSurfacePick();
+      applyHoverState(null);
+      stopPulse();
+      traceActive = !placing;
+      if (placing) selected = true;
+      applyMeshPresentation();
+      return true;
+    },
+
     // Lay flat's pick mode. regionAt(faceIndex) names the connected area under
     // the pointer ({faces}, or null), the same object for the same area. onPick
     // gets the area clicked; the mode has ended by then. onCancel hears Esc, and
@@ -2037,7 +2053,9 @@
     setTrace(payload) {
       requestRender();
       if (!scene) return;
-      cancelGizmoDrag();
+      // A check started before the turntable opened may finish mid-drag.
+      const placing = Boolean(traceGroup && !traceActive);
+      if (!placing) cancelGizmoDrag();
       clearTraceInternal();
       traceActive = false;
       sourceMeshGhostActive = false;
@@ -2114,7 +2132,7 @@
       buildOverlaySurface(count, beadWidth);
       buildAuxSurface(count);
 
-      traceActive = true;
+      traceActive = !placing;
       sourceMeshGhostActive = payload.showSourceMeshGhost === true;
       applyMeshPresentation();
     },
@@ -2308,6 +2326,10 @@
 
     getCanvas() {
       return renderer ? renderer.domElement : null;
+    },
+
+    showsTraceIn(host) {
+      return hostEl === host && traceActive;
     },
 
     // Draw's toolpath hover/click (the plotly-hover replacement): raycasts

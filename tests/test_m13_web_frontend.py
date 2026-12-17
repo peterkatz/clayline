@@ -240,7 +240,7 @@ def test_stage_a_slice_is_explicit_and_slice_controls_do_not_auto_slice() -> Non
     assert "if (!S.slice) { beginMetric(); runSlice(); }" in bind_actions
     assert "invalidateSlice" in bind_slice
     assert "scheduleSlice" not in WEAVE
-    assert "const patternPreview = await canonicalPatternRequest()" in WEAVE
+    assert "await canonicalPatternRequest(patternObject(), { defer_path: true })" in WEAVE
     assert "renderPatternVisuals(patternPreview.pattern)" in WEAVE
     assert "Slice ready — checking the final path…" in WEAVE
 
@@ -1750,9 +1750,10 @@ def test_an_opened_print_file_keeps_its_rule_until_its_model_comes_or_the_job_ch
     # sliced; a restore never calls it, because a restore sets the rule it brings.
     release = _function("releaseOldTopRule", "function scheduleMesh")
     assert 'S.topLayer = "nearest";' in release
-    assert "releaseOldTopRule();\n    invalidateExact();" in _function(
-        "scheduleMesh", "function invalidateSlice"
-    )
+    schedule = _function("scheduleMesh", "function invalidateSlice")
+    changed = schedule.index("releaseOldTopRule();")
+    assert changed < schedule.index("if (S.placing) invalidateSlice();")
+    assert "else invalidateExact();" in schedule
     controls = _function("bindSliceControls", "function bindPatternControls")
     for handler in (
         '"#weaveNozzle").addEventListener("change", () => {\n      releaseOldTopRule();',

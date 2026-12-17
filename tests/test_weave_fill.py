@@ -1095,6 +1095,34 @@ def test_bottom_reuses_only_the_same_placed_outline_and_spacing(
     assert not cache
 
 
+def test_seated_bottom_reuses_only_the_same_wall_and_seam(monkeypatch) -> None:
+    monkeypatch.setattr(weave_bottom, "_OUTLINE_SPIRALS", OrderedDict())
+    form = _slice("cylinder.obj")
+    (plan,) = weave_bottom.build_bottom_plan(form, bottom_layers=1, overlap_fraction=0.2).strokes
+    original = weave_bottom.fill_region
+    calls = 0
+
+    def counted(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(weave_bottom, "fill_region", counted)
+    for wall, seam in (
+        (plan.region, (100.0, 0.0)),
+        (plan.region, (0.0, 100.0)),
+        (plan.region.buffer(-0.1), (0.0, 100.0)),
+    ):
+        before = calls
+        first, _ = weave_bottom.one_way_spiral(form, plan, wall, seat=seam, overlap_fraction=0.2)
+        assert calls > before
+        after = calls
+        again, _ = weave_bottom.one_way_spiral(form, plan, wall, seat=seam, overlap_fraction=0.2)
+        assert calls == after
+        assert not again.flags.writeable
+        assert np.array_equal(first, again)
+
+
 def test_the_bottom_hands_each_fill_kind_its_historical_tolerance(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

@@ -9,18 +9,20 @@ while a soft clay coil falls into place.
 
 ![Clayline shaping a vase with a star foot and triangular rim, decorating a wall tile and drawing a flower](docs/assets/clayline-demo.gif)
 
-[Download the latest Mac release](https://github.com/peterkatz/clayline/releases/latest). It
-runs on Apple silicon Macs with macOS 14 or later. Unzip it, then drag Clayline
-into your Applications folder. The **[user guide](https://peterkatz.github.io/clayline/)**
-covers installing, all three modes, printing, calibration, and troubleshooting in
-plain language; this README is the developer's view.
+[Download Clayline 0.32.0 for Mac](https://github.com/peterkatz/clayline/releases/download/v0.32.0/Clayline-0.32.0.zip)
+for Apple silicon Macs running macOS 14 or later. Unzip it, then drag Clayline
+into your Applications folder. Read the [user guide](https://peterkatz.github.io/clayline/)
+online or [download the offline guide](https://github.com/peterkatz/clayline/releases/download/v0.32.0/Clayline-Guide-0.32.0.zip)
+and open `index.html` after unzipping.
 
 **Questions:** ask under [Q&A in Discussions](https://github.com/peterkatz/clayline/discussions/categories/q-a). A file that
 won't slice or a print that went wrong belongs under [Issues](https://github.com/peterkatz/clayline/issues), with the
 drawing or model and the settings you used.
 
-This is release `0.31.0`. See the [changelog](CHANGELOG.md) for the release
-history. Draw in Clay tiles and Mesh Mode vessels have been printed on the
+Release `0.32.0` (build 97) updates Mesh Mode previews faster and fits a
+smoother spiral into more vessel floors. **Re-slice older projects and export
+fresh G-code** to use the new floor path. See the [changelog](CHANGELOG.md).
+Draw in Clay tiles and Mesh Mode vessels have been printed on the
 PotterBot. Verification of the new features is software-only. The package
 is not on PyPI.
 
@@ -129,7 +131,14 @@ G-code through the native macOS save panel. **Command-S** saves the whole job in
 model, and every setting — as one Clayline project file, and **Shift-Command-O**
 opens one again with everything as you left it. **Command-O** imports more SVGs,
 and SVGs or `.clayline` projects opened from Finder are handed to the running
-app.
+app. When you close the window or quit, Clayline asks you to
+[review unsaved work](guide/install.md#closing-your-work) in each mode.
+
+To work on the open piece from Terminal, Codex or Claude Code, see
+[Control the running Mac app](guide/automation.md). The bundled `studio` command
+can inspect the active project, adjust a form, check individual toolpath moves
+and save a project copy. Any process running as your Mac user with access to
+the local socket can read and change the studio’s work.
 
 In Draw, each row in **Passes** prints once and builds above the previous row.
 **Repeat pass** adds another tier; drag rows to change their order. Each keeps its
@@ -190,7 +199,9 @@ to the next one. **Done** places the vase on the bed. Use **Save project** to ke
 Click the vase to show the [turntable](guide/weave.md#open-and-place-a-model).
 Drag the angle at its foot to turn the vase, or choose **Tilt X** or **Tilt Y**.
 Drag the height beside it to resize the whole form. Choose **Slice form** to see
-the result with your Weaves and Images.
+the result with your Weaves and Images. **Rotate & resize** brings the
+turntable back after slicing. If you made no changes, **Back to print path**
+returns you to the same slice.
 
 ![Flower to Star on the Mesh Mode turntable with the height gauge beside it](guide/images/turntable.png)
 

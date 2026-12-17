@@ -36,9 +36,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard !terminationReplyPending else {
             return .terminateLater
         }
+        // Quit from the Dock and an update can bypass the editor's menu.
+        if WeaveEditorWindow.requestQuitFromEditor() { return .terminateCancel }
         terminationReplyPending = true
-        coordinator.shutdown {
-            sender.reply(toApplicationShouldTerminate: true)
+        Task { @MainActor in
+            guard await coordinator.webActions.closeGuard.review() else {
+                terminationReplyPending = false
+                sender.reply(toApplicationShouldTerminate: false)
+                return
+            }
+            coordinator.shutdown {
+                sender.reply(toApplicationShouldTerminate: true)
+            }
         }
         return .terminateLater
     }

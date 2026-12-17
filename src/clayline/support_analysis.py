@@ -304,7 +304,9 @@ def analyze_mesh_support(
         move.role in _GENERATED_ROLES for move in prepared.source_stream.moves
     )
     try:
-        if prepared is not None:
+        # Without generated supports, only the original mesh enters _inspect_mesh.
+        # Keep the extraction and its budget check for any potentially oversized job.
+        if prepared is not None and (generated or len(prepared.events) > _MAX_DEPOSITS):
             deposits, unresolved, volume, seconds = _deposits(prepared)
             generated = bool(unresolved) or any(item.generated for item in deposits)
         # Compare support and source mesh on the same nominal slice planes.
@@ -913,7 +915,7 @@ def deposition_role(event: EmissionMotion) -> str:
     if event.source_move.role is not None:
         return event.source_move.role
     note = event.source_move.comment or event.comment or ""
-    if any(word in note for word in ("bottom", "floor", "infill", "solid fill")):
+    if "bottom" in note or "floor" in note or "infill" in note or "solid fill" in note:
         return "floor"
     return "wall"
 

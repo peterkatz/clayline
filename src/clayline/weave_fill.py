@@ -52,6 +52,7 @@ from shapely.geometry.polygon import orient
 from shapely.ops import polylabel, substring, unary_union
 
 from clayline.weave_models import SlicedForm
+from clayline.work_cancel import check_cancelled
 
 FloatArray = NDArray[np.float64]
 _EPSILON = 1e-9
@@ -255,6 +256,10 @@ _DEFAULT_RING_SUBJECT = "lowest-slice"
 
 class FillError(ValueError):
     """Raised when a safe one-stroke fill cannot be proved."""
+
+
+class _SpiralFitError(FillError):
+    """The laps did not fit at this starting depth. A different entry may fit."""
 
 
 class OffLatticeError(FillError):
@@ -804,9 +809,17 @@ def fill_region(
                     rounded=False,
                 )
             )
-            try:
-                return (
-                    _smooth_spiral_for_region(
+            # The first two turns ease in from the outer ring. Where the
+            # last turn lands badly, try a smaller entry gap before falling
+            # back to the row of steps through the closed rings. Keep the
+            # requested pitch, seam, and every coverage and crossing check.
+            widest = max(
+                spacing,
+                min(_SMOOTH_WIDEST_SPACINGS * spacing, (1 - _SMOOTH_RIM_OVERLAP) * 2 * first_inset),
+            )
+            for entry in dict.fromkeys((widest, (widest + spacing) / 2.0, spacing)):
+                try:
+                    spiral = _smooth_spiral_for_region(
                         region,
                         first_inset=first_inset,
                         spacing=spacing,
@@ -814,13 +827,15 @@ def fill_region(
                         subject=subject,
                         tolerance=tolerance,
                         start_near=start_near,
-                        rounded=rounded,
-                    ),
-                )
-            except (FillError, ShapelyError):
-                # Geometry it cannot lay or measure keeps the closed rings.
-                if rings is not None:
-                    return (rings,)
+                        widest=entry,
+                    )
+                except _SpiralFitError:
+                    continue
+                except (FillError, ShapelyError):
+                    break
+                return (spiral,)
+            if rings is not None:
+                return (rings,)
         return (
             _spiral_for_region(
                 region,
@@ -2163,7 +2178,7 @@ def _smooth_spiral_for_region(
     subject: str,
     tolerance: float | None,
     start_near: tuple[float, float] | None = None,
-    rounded: bool = False,
+    widest: float,
 ) -> FloatArray:
     """A floor as one spiral that never steps across from one lap to the next.
 
@@ -2171,8 +2186,8 @@ def _smooth_spiral_for_region(
     just short of it.  Inside it the spiral eases in over two laps and then
     turns inward one spacing a lap (see ``_SMOOTH_LEVEL_MM`` and
     ``_SMOOTH_RIM_OVERLAP``).  Every inset here,
-    the outermost ring's included, is the rounded one, whatever ``rounded``
-    says: only rounded insets lie a true distance apart, so the outermost ring
+    the outermost ring's included, is rounded. Only rounded insets lie a
+    true distance apart, so the outermost ring
     and the laps inside it never cross where a weave notches the wall.  Where
     the floor runs out the last lap closes on the middle of the deepest inset,
     or, where that inset is long and thin, runs on round it as far as the
@@ -2195,9 +2210,6 @@ def _smooth_spiral_for_region(
         raise FillError(
             f"{subject} {island_index} has its lines too near edge to edge for a smooth spiral"
         )
-    widest = max(
-        spacing, min(_SMOOTH_WIDEST_SPACINGS * spacing, (1.0 - _SMOOTH_RIM_OVERLAP) * bead)
-    )
     first_turn = widest / 2.0
     lead = widest - first_turn
     levels_per_lap = max(1, math.ceil(spacing / _SMOOTH_LEVEL_MM - 1e-9))
@@ -2215,6 +2227,7 @@ def _smooth_spiral_for_region(
     def ring_at(distance: float) -> FloatArray | None:
         """The rounded inset's ring, ``None`` past the floor, and ``()`` where it splits."""
 
+        check_cancelled()
         inset = _inset(region, distance, rounded=True)
         if inset.is_empty:
             return None
@@ -2246,7 +2259,11 @@ def _smooth_spiral_for_region(
             # piece, if a line round it covers everything beyond it.
             beyond = first_inset + lead + (len(levels) - 1) * level_step + first_inset
             if not levels or _inset(region, beyond, rounded=True).area > _SMOOTH_UNCOVERED_MM2:
-                raise FillError(
+                # In nearly round sections, rounding a deep offset can
+                # produce a microscopic separate polygon at just this
+                # depth. Try the other sampling depths. Never discard an
+                # island or bridge it with a line across the floor.
+                raise _SpiralFitError(
                     f"{subject} {island_index} splits in two inside its outermost ring, "
                     "so no one smooth spiral fills it"
                 )
@@ -2361,7 +2378,7 @@ def _smooth_spiral_for_region(
     if not _covers(region, line, tolerance):
         raise FillError(f"{subject} {island_index} smooth spiral leaves material or crosses a hole")
     if not line.is_simple:
-        raise FillError(f"{subject} {island_index} smooth spiral would cross its own line")
+        raise _SpiralFitError(f"{subject} {island_index} smooth spiral would cross its own line")
     lanes = laps if lane_last is None else [*laps[:-1], lane_last]
     for outer, inner in pairwise(lanes):
         if len(outer) < 2 or len(inner) < 2:
@@ -2373,7 +2390,7 @@ def _smooth_spiral_for_region(
             and float(np.max(shapely.distance(LineString(outer), shapely.points(middle_part))))
             > bead + 1e-6
         ):
-            raise FillError(
+            raise _SpiralFitError(
                 f"{subject} {island_index} smooth spiral would leave floor bare between two laps"
             )
     return readonly_points(points)
@@ -2447,7 +2464,7 @@ def _smooth_ending(
             laid_here = covered.union(LineString(ending).buffer(first_inset, quad_segs=8))
         if rest.difference(laid_here).area <= _SMOOTH_UNCOVERED_MM2:
             return ending
-    raise FillError(
+    raise _SpiralFitError(
         f"{subject} {island_index} smooth spiral cannot finish round its middle "
         "without laying clay on clay"
     )

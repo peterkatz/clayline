@@ -3151,6 +3151,9 @@ input[type="range"] {
 .weave-preview-toolbar .icon-button { flex: none; }
 .weave-preview-toolbar .preview-actions { flex-wrap: wrap; }
 .weave-tool-readout:not([hidden]) + #weavePreviewTruth { display: none; }
+/* Keep path-specific controls and their values for the trip back. */
+.weave-workspace.is-placing :is(#weaveSupportLegend, #weaveTransientStamp, #weavePreviewTruth,
+    #weaveFlowLegend, #weaveGcodePanel, #weaveGcodeButton, #weaveFlowColorButton) { display: none; }
 .weave-tool-readout {
   color: var(--clay-dark);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;

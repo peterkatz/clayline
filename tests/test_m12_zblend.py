@@ -70,6 +70,52 @@ def _pattern(
     )
 
 
+def test_landing_a_slice_defers_only_the_costly_spiral_until_settle(monkeypatch) -> None:
+    from clayline import weave_zblend
+    from clayline.webui.weave_payload import pattern_payload
+
+    sliced = _slice("cone.obj")
+    pattern = _pattern(level_rim=True)
+    original = weave_zblend.build_zblend_path
+    calls = 0
+
+    def counted(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(weave_zblend, "build_zblend_path", counted)
+    early = pattern_payload(pattern, sliced, defer_path=True)
+    assert calls == 0
+    path = counted(sliced, pattern)
+    settled = pattern_payload(pattern, sliced, zblend_path=path)
+    assert calls == 1
+    for key in ("canonical_json", "scope", "readout"):
+        assert early[key] == settled[key]
+    assert not early["unrolled"]["layers"]
+    assert settled["unrolled"]["layers"]
+
+
+def test_a_superseded_spiral_stops_before_the_next_lap(monkeypatch) -> None:
+    from threading import Event
+
+    from clayline import weave_zblend
+    from clayline.work_cancel import WorkCancelled, cancellation_scope
+
+    sliced = _slice("cone.obj")
+    original = weave_zblend._blend_revolution
+    stopped = Event()
+
+    def first_lap(*args, **kwargs):
+        assert not stopped.is_set()
+        stopped.set()
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(weave_zblend, "_blend_revolution", first_lap)
+    with pytest.raises(WorkCancelled), cancellation_scope(stopped):
+        build_zblend_path(sliced, _pattern(level_rim=False))
+
+
 def test_cone_uses_each_source_ring_count_and_is_strictly_monotonic_without_rim() -> None:
     sliced = _slice("cone.obj")
     pattern = _pattern(level_rim=False, wavelength=18.0, twist=0.37)

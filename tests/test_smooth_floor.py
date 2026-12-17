@@ -24,7 +24,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from shapely.geometry import LineString, Point, Polygon
+from shapely.geometry import LineString, MultiPolygon, Point, Polygon
 from shapely.ops import unary_union
 
 import clayline as cl
@@ -161,6 +161,63 @@ def test_a_box_and_an_oval_are_laid_smooth_too(
     # About the clay the rings take: a little more where a lap runs beside the
     # closed outermost ring, never a great deal either way.
     assert LineString(smooth).length == pytest.approx(LineString(rings).length, rel=0.1)
+
+
+def test_a_polygon_can_finish_smoothly_when_the_first_entry_would_plow_the_middle() -> None:
+    # At 5 mm bead and 20% overlap the last turn on this rounded polygon
+    # used to be refused. Falling back to closed rings left a radial seam.
+    angles = np.arange(8) * math.tau / 8 + math.pi / 6
+    region = Polygon(np.column_stack((54 * 1.3 * np.cos(angles), 54 * np.sin(angles))))
+    region = region.buffer(-4).buffer(4, quad_segs=4)
+    seat = tuple(region.exterior.coords[2])
+    options = dict(
+        fill_kind="spiral", first_inset=2.5, spacing=4.0, island_index=0, start_near=seat
+    )
+    (rings,) = fill_region(region, **options)
+    (smooth,) = fill_region(region, smooth=True, **options)
+    # Check both the planned path and the coordinates the printer will read.
+    for points in (smooth, np.round(smooth, 6)):
+        assert LineString(points).is_simple
+        assert region.covers(LineString(points))
+        assert (
+            math.dist(points[0], seat) <= Point(seat).distance(region.buffer(-2.5).exterior) + 1e-6
+        )
+    # The new entry still needs to fill the centre and keep the rim joined.
+    inside = region.buffer(-2.5)
+    assert inside.difference(LineString(smooth).buffer(2.5, quad_segs=8)).area <= 0.5
+    assert LineString(smooth).length == pytest.approx(LineString(rings).length, rel=0.1)
+
+
+def test_a_fragment_at_one_offset_does_not_force_a_seam(monkeypatch) -> None:
+    # A rounded polygon at a 5 mm bead produced a separate ~1e-6 mm²
+    # polygon at 67.75 and 67.625 mm. Reproduce this independently of the
+    # local GEOS version. The alternative must not ignore any polygon.
+    region = Point(0, 0).buffer(75, quad_segs=32)
+    original = weave_fill._inset
+    splits = []
+
+    def fragmented(area, distance, *, rounded):
+        inset = original(area, distance, rounded=rounded)
+        if rounded and distance in (67.75, 67.625):
+            splits.append(distance)
+            return MultiPolygon([inset, Point(7.5, 0).buffer(0.0006)])
+        return inset
+
+    monkeypatch.setattr(weave_fill, "_inset", fragmented)
+    (points,) = fill_region(
+        region,
+        fill_kind="spiral",
+        first_inset=2.5,
+        spacing=4.0,
+        island_index=0,
+        start_near=(75, 0),
+        smooth=True,
+    )
+    assert 67.75 in splits
+    line = LineString(points)
+    assert line.is_simple and region.covers(line)
+    assert region.buffer(-2.5).difference(line.buffer(2.5, quad_segs=8)).area <= 0.5
+    assert np.max(-np.diff(np.hypot(*points.T))[1:-1]) < 3.0
 
 
 def test_a_floor_with_a_hole_keeps_its_rings() -> None:

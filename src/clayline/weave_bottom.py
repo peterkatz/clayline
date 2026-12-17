@@ -298,10 +298,12 @@ def build_bottom_plan(
     return BottomPlan(strokes=tuple(paths))
 
 
-# Drag and settle both start with the same unadorned outline before seating
-# the floor against the current wall. Retain at most 4 MiB of outline and
-# point data, never the source mesh, slice or wall-dependent placement.
-_OUTLINE_SPIRALS: OrderedDict[tuple[bytes, float, float, int], FloatArray] = OrderedDict()
+# Drag and settle often share both the original outline and the floor
+# seated inside a wall. Retain at most 4 MiB of outline and point data,
+# never a source mesh or slice. A seated spiral has its own key.
+_Seat = tuple[tuple[float, float], bool, float | None]
+_OutlineKey = tuple[bytes, float, float, int, _Seat | None]
+_OUTLINE_SPIRALS: OrderedDict[_OutlineKey, FloatArray] = OrderedDict()
 _OUTLINE_LOCK = threading.Lock()
 _OUTLINE_LIMIT = 8
 _OUTLINE_ENTRY_BYTES = 512 * 1024
@@ -313,11 +315,13 @@ def _outline_spiral(
     overlap_fraction: float,
     region_ordinal: int,
     build: Callable[[], tuple[FloatArray, ...]],
+    *,
+    placement: _Seat | None = None,
 ) -> tuple[FloatArray, ...]:
     # Exact coordinates in their original order, including the seam. Rebuild
     # the stroke's Z, label and provenance for this layer even on a hit.
     outline = polygon.wkb
-    key = (outline, bead_width, overlap_fraction, region_ordinal)
+    key = (outline, bead_width, overlap_fraction, region_ordinal, placement)
     with _OUTLINE_LOCK:
         if key in _OUTLINE_SPIRALS:
             _OUTLINE_SPIRALS.move_to_end(key)
@@ -720,18 +724,29 @@ def one_way_spiral(
     )
     # The plan's own outline keeps the insets it was filled with.
     tries.append((stroke.region, stroke.rounded))
+
+    def seated(area: Polygon, rounded: bool) -> tuple[FloatArray, ...]:
+        return fill_region(
+            area,
+            fill_kind="spiral",
+            first_inset=sliced.bead_width / 2.0,
+            spacing=spacing,
+            island_index=stroke.region_ordinal,
+            tolerance=stroke.tolerance,
+            start_near=seat,
+            rounded=rounded,
+            smooth=True,
+        )
+
     for area, rounded in tries:
         try:
-            (points,) = fill_region(
+            (points,) = _outline_spiral(
                 area,
-                fill_kind="spiral",
-                first_inset=sliced.bead_width / 2.0,
-                spacing=spacing,
-                island_index=stroke.region_ordinal,
-                tolerance=stroke.tolerance,
-                start_near=seat,
-                rounded=rounded,
-                smooth=True,
+                sliced.bead_width,
+                overlap_fraction,
+                stroke.region_ordinal,
+                lambda area=area, rounded=rounded: seated(area, rounded),
+                placement=(seat, rounded, stroke.tolerance),
             )
         except (FillError, ShapelyError):
             continue

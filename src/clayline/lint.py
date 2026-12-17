@@ -597,13 +597,15 @@ def lint_gcode(
 
         motion_count += 1
         old = (state.x, state.y, state.z)
-        target = tuple(
-            _target_axis(getattr(state, axis.lower()), words.get(axis), state.xyz_absolute)
-            for axis in "XYZ"
+        target = (
+            _target_axis(state.x, words.get("X"), state.xyz_absolute),
+            _target_axis(state.y, words.get("Y"), state.xyz_absolute),
+            _target_axis(state.z, words.get("Z"), state.xyz_absolute),
         )
-        for axis, value in zip("xyz", target, strict=True):
-            setattr(state, axis, value)
-        if block == "body" and any(value is None for value in target):
+        state.x, state.y, state.z = target
+        target_known = None not in target
+        endpoints_known = target_known and None not in old
+        if block == "body" and not target_known:
             issue("modal_position", "body motion has an unknown modal XYZ coordinate", line_number)
         # A thread launch is taught the same way CARRY and other special
         # motions are: its kind marker in the comment. Parsed early so the
@@ -620,7 +622,7 @@ def lint_gcode(
                 issue("coordinates", "every body motion must declare full X Y Z", line_number)
 
         bounds = profile.work_bounds if block == "body" else profile.machine_envelope
-        if all(value is not None for value in target):
+        if target_known:
             point = (float(target[0]), float(target[1]), float(target[2]))
             if not _in_bounds(point, bounds):
                 issue(
@@ -704,7 +706,7 @@ def lint_gcode(
                     "material Z facts are only valid on body print/carry motion",
                     line_number,
                 )
-            if all(value is not None for value in (*old, *target)) and (
+            if endpoints_known and (
                 material_z_pair[0] > float(old[2]) + CLEARANCE_REPLAY_TOLERANCE_MM
                 or material_z_pair[1] > float(target[2]) + CLEARANCE_REPLAY_TOLERANCE_MM
             ):
@@ -737,7 +739,7 @@ def lint_gcode(
                     line_number,
                 )
                 support_motion = False
-            if support_motion and all(value is not None for value in (*old, *target)):
+            if support_motion and endpoints_known:
                 distance_xy = math.hypot(
                     float(target[0]) - float(old[0]), float(target[1]) - float(old[1])
                 )
@@ -747,11 +749,7 @@ def lint_gcode(
                     support_slope
                 ):
                     issue("weave_support_slope", "support path Z changes too steeply", line_number)
-            length = (
-                math.dist(old, target)
-                if all(value is not None for value in (*old, *target))
-                else 0.0
-            )
+            length = math.dist(old, target) if endpoints_known else 0.0
             if kind in ("print", "carry"):
                 # A shaped wall may descend within one revolution, so its
                 # emitted endpoints carry immutable revolution/sample
@@ -814,7 +812,7 @@ def lint_gcode(
                         )
                     last_weave_path_z = target_z
                     last_weave_path_shaped = top_follow_motion or shaped_motion
-                    if top_follow_marker and all(value is not None for value in target):
+                    if top_follow_marker and target_known:
                         stroke_match = _STROKE.search(comment)
                         if stroke_match is None:
                             issue(
@@ -892,7 +890,7 @@ def lint_gcode(
                 print_motion_count += 1
                 print_path += length
                 if (
-                    any(value is None for value in (*old, *target))
+                    not endpoints_known
                     or _xy_changed(old, target)
                     or float(target[2]) <= float(old[2])
                 ):
@@ -933,7 +931,7 @@ def lint_gcode(
             and delta_e > 1e-9
         )
         if keep_clay_flowing and block == "body" and not pressure and kind in _CROSSING_KINDS:
-            moved = all(value is not None for value in (*old, *target))
+            moved = endpoints_known
             length = math.dist(old, target) if moved else 0.0
             deferred = _E_DEFERRED.search(comment)
             # A crossing fragment shorter than one E step carries its clay
@@ -1184,7 +1182,7 @@ def lint_gcode(
             and block == "body"
             and not pressure
             and kind is not None
-            and all(value is not None for value in (*old, *target))
+            and endpoints_known
         ):
             start = (float(old[0]), float(old[1]), float(old[2]))
             end = (float(target[0]), float(target[1]), float(target[2]))
@@ -1222,7 +1220,7 @@ def lint_gcode(
             and block == "body"
             and not pressure
             and kind is not None
-            and all(value is not None for value in (*old, *target))
+            and endpoints_known
         ):
             start = (float(old[0]), float(old[1]), float(old[2]))
             end = (float(target[0]), float(target[1]), float(target[2]))
@@ -1248,7 +1246,7 @@ def lint_gcode(
             and delta_e is not None
             and delta_e > 1e-9
             and line_page is not None
-            and all(value is not None for value in (*old, *target))
+            and endpoints_known
         ):
             layer_match = _LAYER.search(comment)
             stroke_match = _STROKE.search(comment)
@@ -2775,9 +2773,13 @@ def _xy_changed(
     old: tuple[float | None, float | None, float | None],
     new: tuple[float | None, float | None, float | None],
 ) -> bool:
-    return any(
-        before is None or after is None or not math.isclose(before, after, abs_tol=1e-9)
-        for before, after in zip(old[:2], new[:2], strict=True)
+    return (
+        old[0] is None
+        or new[0] is None
+        or not math.isclose(old[0], new[0], abs_tol=1e-9)
+        or old[1] is None
+        or new[1] is None
+        or not math.isclose(old[1], new[1], abs_tol=1e-9)
     )
 
 

@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from clayline.models import ExtrusionMode, MoveKind, deposition_run_key
+from clayline.work_cancel import check_cancelled
 
 # Every coordinate in the file is written with this many decimals, so the
 # smallest difference a file can express is this quantum. Anything that has to
@@ -124,7 +125,9 @@ def render_body(
     strokes: set[tuple[Any, ...]] = set()
     pages: set[int] = set()
 
-    for event in events:
+    for index, event in enumerate(events):
+        if index % 2048 == 0:
+            check_cancelled()
         if _is_literal(event):
             body.append(event.line)
             dwell = _DWELL.fullmatch(event.line)
@@ -460,6 +463,8 @@ def _is_motion(event: Any) -> bool:
 def _zblend_path_facts(move: Any) -> str:
     """Render additive top-follow coordinates for independent G-code lint."""
 
+    if not move.metadata:
+        return ""
     metadata = dict(move.metadata)
     revolution = metadata.get("zblend_revolution")
     sample = metadata.get("zblend_sample")
@@ -480,8 +485,10 @@ def _print_metadata_facts(move: Any) -> str:
     suffix, even when it carries unrelated metadata.
     """
 
+    if not move.metadata:
+        return ""
     metadata = dict(move.metadata)
-    if not any(key in metadata for key in _PRINT_REVISION3_TRIGGER_KEYS):
+    if _PRINT_REVISION3_TRIGGER_KEYS.isdisjoint(metadata):
         return ""
     return "".join(
         f" {key}={_metadata_comment_value(key, metadata[key])}"

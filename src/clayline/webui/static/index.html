@@ -663,7 +663,7 @@
                 <label class="height-edit"><span>height</span><input id="weaveHeightEdit" type="number" min="0.1" step="0.5" data-unit="mm"><span id="weaveHeightUnit">mm</span></label>
               </div>
               <p class="field-hint" id="weaveModelFacts">The model's size and any holes in it show once it loads.</p>
-              <p class="field-hint" title="Drag the form to move it. Drag the angle to turn or tilt it, or the height to resize it. Drag empty space to turn the view.">Click the form to show the turntable.</p>
+              <p class="field-hint" id="weaveTurntableHint" title="Drag the form to move it. Drag the angle to turn or tilt it, or the height to resize it. Drag empty space to turn the view.">Click the form to show the turntable.</p>
               <details class="advanced-controls">
                 <summary>Advanced</summary>
                 <div class="control-grid">
@@ -1186,6 +1186,10 @@
         </div>
 
         <div class="slice-dock weave-slice-dock">
+          <button class="secondary-button" id="weavePlacementButton" type="button" aria-controls="weaveToolpathHost" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 7C14 4 4 6 3 11c-2 6 10 9 17 4 M16 3l3 4-5 2 M19 18l2-3-4-2"/></svg>
+            <span id="weavePlacementLabel">Rotate &amp; resize</span>
+          </button>
           <button class="primary-button" id="weaveSettleButton" type="button" disabled title="Cuts the mesh into printable rings — the pattern controls then play against them live.">
             <span id="weaveSettleLabel">Slice form</span>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-5-5 5 5-5 5"/></svg>
@@ -1953,6 +1957,7 @@
     <script src="/static/project-file.js" defer></script>
     <script src="/static/shape-lines.js" defer></script>
     <script src="/static/app.js" defer></script>
+    <script src="/static/studio-automation.js" defer></script>
     <script src="/static/draw-core.js" defer></script>
     <script src="/static/draw-canvas.js" defer></script>
     <script src="/static/draw-input.js" defer></script>

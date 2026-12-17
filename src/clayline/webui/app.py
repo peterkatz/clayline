@@ -768,7 +768,11 @@ def create_app(
                 Response,
                 {
                     "schema": "clayline.ui.weave-pattern.v1",
-                    "pattern": pattern_payload(resolve_pattern(payload), sliced),
+                    "pattern": pattern_payload(
+                        resolve_pattern(payload),
+                        sliced,
+                        defer_path=payload.get("defer_path") is True,
+                    ),
                 },
             )
             _set_weave_cookie(response, token, created=created)
@@ -3735,6 +3739,7 @@ def _prepared_trace_payload(
     from clayline.emit import EmissionMotion, is_flowing_crossing
     from clayline.models import MoveKind
     from clayline.support_analysis import deposition_role
+    from clayline.work_cancel import check_cancelled
 
     indices = {} if stroke_indices is None else dict(stroke_indices)
     elements = {} if stroke_elements is None else dict(stroke_elements)
@@ -3750,7 +3755,9 @@ def _prepared_trace_payload(
     # vase ramp. Keep the design's range separately from the delivered
     # multipliers in moves[start:stop], without adding columns to the trace.
     vase_rise_runs: list[list[int | float]] = []
-    for event in prepared.events:
+    for index, event in enumerate(prepared.events):
+        if index % 2048 == 0:
+            check_cancelled()
         if not isinstance(event, EmissionMotion):
             continue
         flow = event.source_move.flow_multiplier

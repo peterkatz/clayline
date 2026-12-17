@@ -114,6 +114,7 @@ from clayline.weave_zblend import (
     profile_silhouette_shapes,
     vase_floor,
 )
+from clayline.work_cancel import check_cancelled
 
 _GOLDEN_ANGLE_FRACTION = (math.sqrt(5.0) - 1.0) / 2.0
 _FIRST_LAYER_FLOW_FACTOR = JobSettings().first_layer_flow_factor
@@ -1356,6 +1357,7 @@ def build_form_move_stream(
         # the one the pot shows inside.
         from_the_rim = rim_start and count >= 3 and count % 2 == 1
         for layer_index, walls in enumerate(walls_by_layer):
+            check_cancelled()
             (item,) = bottom_fills_by_layer[layer_index]
             plan = item.plan
             line = floor_lines.get(layer_index)
@@ -1560,11 +1562,15 @@ def build_form_move_stream(
     if pattern.settings.z_blend:
         blended = zblend_path if zblend_path is not None else build_zblend_path(sliced, pattern)
         top_follow_active = blended.top_follow is not None
-        point_locations = {
-            id(point): (revolution.index, sample_index)
-            for revolution in blended.revolutions
-            for sample_index, point in enumerate(revolution.points)
-        }
+        # Only top-follow writes per-sample coordinates into the print file.
+        # For ordinary spirals only the ends of level base turns are special.
+        level_ends = {id(lap.points[-1]) for lap in blended.revolutions if lap.is_level_base}
+        if top_follow_active:
+            point_locations = {
+                id(point): (revolution.index, sample_index)
+                for revolution in blended.revolutions
+                for sample_index, point in enumerate(revolution.points)
+            }
         previous_phase: float | None = None
         previous_curvature_flow = 1.0
         previous_thickness_flow = 1.0
@@ -1636,8 +1642,11 @@ def build_form_move_stream(
             extra_spiral_flows = spiral_flow.tolist()
         for source_layer_index, geometry_points in point_groups:
             path_points: list[_PathPoint] = []
-            for point in geometry_points:
-                revolution_index, sample_index = point_locations[id(point)]
+            for position, point in enumerate(geometry_points):
+                if position % 2048 == 0:
+                    check_cancelled()
+                if top_follow_active:
+                    revolution_index, sample_index = point_locations[id(point)]
                 flow = point.extrusion_multiplier
                 if previous_phase is not None:
                     pattern_flow = 1.0 + point.pattern_scale * (
@@ -1671,8 +1680,7 @@ def build_form_move_stream(
                     )
                 layer = (
                     point.target_layer_index
-                    if point.revolution_u == 1.0
-                    and not blended.revolutions[revolution_index].is_level_base
+                    if point.revolution_u == 1.0 and id(point) not in level_ends
                     else point.source_layer_index
                 )
                 path_points.append(

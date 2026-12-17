@@ -331,6 +331,7 @@
     weavesTakenOffSaid: "",
     mesh: null,
     slice: null,
+    placing: false, // inspecting the source form while its slice is still valid
     result: null,
     exactResult: null,
     wavePreset: "flat",
@@ -737,6 +738,7 @@
 
   function activateMode(mode) {
     if (!["tiles", "weave", "tessellations"].includes(mode)) return;
+    setPlacementView(false);
     cancelLayFlat();
     cancelSupportPick();
     const cameFrom = S.activeMode;
@@ -805,7 +807,19 @@
     }
     moveScrubber(mode);
     if (mode === "tiles") window.claylineTilesMode?.restoreScrubber();
-    else attachWeaveScrubber();
+    else {
+      // Draw borrows this renderer or clears its trace on an empty bed.
+      // Put the form's own path back before attaching its scrubber.
+      const view = window.claylineViewport3d;
+      const host = weaveToolpathHost();
+      if (cameFrom !== "weave" && S.mesh && S.slice && view?.getCanvas?.() && !view.showsTraceIn(host)) {
+        view.init(host);
+        renderTrace(S.lastTrace || S.slice.centerline);
+        updateSupportMarkers();
+        updateSupportGuides();
+      }
+      attachWeaveScrubber();
+    }
     window.claylineHistoryControls?.sync();
   }
 
@@ -1829,8 +1843,9 @@
   function switchWeaveModel(token) {
     const file = token ? weaveModelShelf?.get(token) : null;
     window.clearTimeout(S.timers.mesh);
+    S.timers.mesh = null;
     window.clearTimeout(S.timers.modulate);
-    window.clearTimeout(S.timers.settle);
+    cancelPendingSettle();
     // Aborting does not stop an answer the engine has already sent; only a new
     // sequence number does. Without it a slice that finished just after the
     // model left would land and put the model's rings back on the table.
@@ -1999,7 +2014,7 @@
     dropFinalPath();
     if ($("#weaveLoadingState").hidden) idle();
     window.clearTimeout(S.timers.modulate);
-    window.clearTimeout(S.timers.settle);
+    cancelPendingSettle();
     const modelChanged = (entry.model || null) !== (S.modelToken || null);
     // The wall's own Weaves and Images as they stand before a step on
     // another model lands, so a wall tile the step brings back is held
@@ -2190,11 +2205,13 @@
     $("#weaveErrorState").hidden = kind !== "error";
     $("#weaveActiveState").hidden = kind !== "active";
     if (kind !== "active") {
+      setPlacementView(false);
       showRoughPreview(false);
       cancelLayFlat();
       cancelSupportPick();
     }
     syncLayFlatButton();
+    syncSettleButton();
     if (kind === "empty" || kind === "error") scheduleBaseLine();
     if (kind === "loading" && message) $("#weaveLoadingLabel").textContent = message;
     if (kind === "error") {
@@ -2297,7 +2314,7 @@
 
   function stopCheck() {
     window.clearTimeout(S.timers.modulate);
-    window.clearTimeout(S.timers.settle);
+    cancelPendingSettle();
     abortStage("supportAnalysis");
     S.sequence.supportAnalysis += 1;
     S.supportEstimateKey = null;
@@ -2485,8 +2502,14 @@
         }
       }
     } finally {
-      if (sequence === S.sequence.slice) idle();
+      finishSlice(sequence);
     }
+  }
+
+  function finishSlice(sequence) {
+    if (sequence !== S.sequence.slice) return;
+    S.controllers.slice = null;
+    idle();
   }
 
   // A slice landing, fresh from the engine or back from the undo cache.
@@ -2501,7 +2524,9 @@
     const plot = await renderTrace(payload.centerline);
     if (sequence !== S.sequence.slice) return false;
     $("#weaveFitButton").disabled = !plot;
-    const patternPreview = await canonicalPatternRequest();
+    // Validate the slice (including undo-cache hits) and show the curves now.
+    // The automatic settle below supplies the full spiral and its readouts.
+    const patternPreview = await canonicalPatternRequest(patternObject(), { defer_path: true });
     // Asked first: finding this slice gone has already moved the sequence on.
     if (patternPreview.sliceCleared && patternPreview.clearedSequence === sequence) {
       // The engine no longer holds this slice: make it again.
@@ -2545,6 +2570,7 @@
   // same rings. Once those rings are gone, draw the new mesh or contours
   // until its own path arrives. A cached pattern view also holds image fits.
   function forgetSliceReadouts() {
+    setPlacementView(false);
     $("#weaveStatWaveLabel").textContent = "Waves";
     S.lastTrace = null;
     S.editorDraft = null;
@@ -2620,7 +2646,7 @@
         }
       }
     } finally {
-      if (sequence === S.sequence.slice) idle();
+      finishSlice(sequence);
     }
   }
 
@@ -2811,7 +2837,7 @@
     // Preserve the already-rendered exact trace and canonical pattern.  The
     // finalize response only adds artifacts produced from those same cached
     // immutable objects; it never sends or renders another geometry copy.
-    const finalized = { ...preparedPayload, ...payload };
+    const finalized = { ...preparedPayload, ...payload, geometry_timing_ms: preparedPayload.timing_ms };
     S.result = finalized;
     S.exactResult = finalized;
     if (payload.geometry_repaired === true) {
@@ -2864,9 +2890,12 @@
   function scheduleMesh() {
     S.supportedRestore = null;
     releaseOldTopRule();
-    invalidateExact();
     window.clearTimeout(S.timers.mesh);
     if (S.file) S.timers.mesh = window.setTimeout(uploadMesh, 120);
+    // On the first placement edit the previous path is no longer a view
+    // we can return to, even during the short wait for the new mesh.
+    if (S.placing) invalidateSlice();
+    else invalidateExact();
     weaveStateWriter?.schedule();
   }
 
@@ -2938,7 +2967,7 @@
     // rough callback begin later and abort the exact request through newStage.
     window.clearTimeout(S.timers.modulate);
     S.timers.modulate = null;
-    window.clearTimeout(S.timers.settle);
+    cancelPendingSettle();
     if (wallHasThePattern(true)) {
       if (commit) weaveStateWriter?.flush();
       return;
@@ -2946,15 +2975,29 @@
     // Pointer release is already the debounce boundary.  Starting the exact
     // settle immediately preserves the W9.3 budget for real work instead of
     // spending 180 ms of it waiting after the artist has stopped dragging.
-    if (S.slice) S.timers.settle = window.setTimeout(() => runModulation("settle"), 0);
+    if (S.slice) queueSettle(0);
     if (commit) weaveStateWriter?.flush();
+  }
+
+  // A queued exact check still counts as work when the studio is polled
+  // between the slice landing and the next turn of the event loop.
+  function cancelPendingSettle() {
+    window.clearTimeout(S.timers.settle);
+    S.timers.settle = null;
+  }
+
+  function queueSettle(delay) {
+    S.timers.settle = window.setTimeout(() => {
+      S.timers.settle = null;
+      return runModulation("settle");
+    }, delay);
   }
 
   function scheduleDebouncedSettle(delay = 600) {
     if (wallHasThePattern(true)) return;
-    window.clearTimeout(S.timers.settle);
+    cancelPendingSettle();
     // A drag without a release still gets an exact check after a pause.
-    if (S.slice) S.timers.settle = window.setTimeout(() => runModulation("settle"), delay);
+    if (S.slice) queueSettle(delay);
     weaveStateWriter?.schedule();
   }
 
@@ -3756,6 +3799,7 @@
 
   function bindViewportInteraction() {
     window.claylineViewport3d?.setInteractionHandlers({
+      onExitPlacement: () => setPlacementView(false),
       rotationPlacement() {
         return {
           stretch: ["#weaveScaleX", "#weaveScaleY", "#weaveScaleZ"].map(stretchValue),
@@ -3772,6 +3816,23 @@
       onRotateCommit: commitGizmoRotate,
       onScaleCommit: commitGizmoScale,
     });
+  }
+
+  // Switching views alone leaves the slice, exports, history and scrub
+  // position intact. A real edit goes through the same fields as before.
+  function setPlacementView(placing) {
+    if (placing === S.placing) return;
+    if (placing) {
+      if (!S.slice || !S.mesh || S.timers.mesh !== null || $("#weaveActiveState").hidden) return;
+      cancelLayFlat();
+      cancelSupportPick();
+    }
+    const switched = window.claylineViewport3d?.setPlacementView?.(placing);
+    if (placing && !switched) return;
+    S.placing = placing;
+    $("#weaveWorkspace").classList.toggle("is-placing", placing);
+    window.claylineScrubber?.setSuspended?.(placing);
+    syncSettleButton();
   }
 
   // --- Lay flat and Flatten base (docs/plan-mesh-mode-fixes.md, section 3) --
@@ -3921,6 +3982,7 @@
       return;
     }
     if (!(await placedMeshSettled()) || $("#weaveActiveState").hidden) return;
+    setPlacementView(false);
     cancelSupportPick();
     const began = window.claylineViewport3d?.beginSurfacePick({
       regionAt: surfaceRegionAtFace,
@@ -4065,6 +4127,7 @@
       activeView: "toolpath",
       supportColors: supportColorsRequested(),
     });
+    if (S.placing) window.claylineScrubber?.setSuspended?.(true);
   }
 
   function renderPatternVisuals(pattern) {
@@ -6040,6 +6103,7 @@
   function locateSupportCurtain() {
     const location = supportCurtainLocation();
     if (!location) return;
+    setPlacementView(false);
     if (Number.isInteger(location.index)) window.claylineScrubber?.locate(location.index);
     const center = location.min.map((coordinate, axis) => (coordinate + location.max[axis]) / 2);
     const span = Math.max(...location.min.map((coordinate, axis) => location.max[axis] - coordinate));
@@ -6101,6 +6165,7 @@
   function locateSupportDiagnostic() {
     const span = supportDiagnostic();
     if (!Array.isArray(span?.end)) return;
+    setPlacementView(false);
     if (!supportDiagnosticsUseReference() && Number.isInteger(span.end_move)) {
       window.claylineScrubber?.locate(span.end_move);
     }
@@ -6414,6 +6479,7 @@
       return;
     }
     cancelLayFlat();
+    setPlacementView(false);
     S.supportPick = { kind, id: S.supportPlacementId };
     S.supportPickMessage = "Click the wall where it needs holding up. Esc cancels.";
     syncSupportPickControls();
@@ -7074,12 +7140,22 @@
   function syncSettleButton() {
     const button = $("#weaveSettleButton");
     const label = $("#weaveSettleLabel");
+    const placement = $("#weavePlacementButton");
+    const sliced = Boolean(S.mesh && S.slice && !$("#weaveActiveState").hidden);
+    button.hidden = sliced;
+    placement.hidden = !sliced;
+    placement.disabled = S.timers.mesh !== null;
+    $("#weavePlacementLabel").textContent = S.placing ? "Back to print path" : "Rotate & resize";
+    $("#weaveTurntableHint").textContent = S.placing
+      ? "Press Esc to return to the print path."
+      : sliced ? "Choose Rotate & resize below to show the turntable."
+      : "Click the form to show the turntable.";
     label.textContent = "Slice form";
     if (!S.mesh) {
       button.disabled = true;
       $("#weaveSettleFootnote").textContent = "Create or open a form to begin.";
     } else if (!S.slice) {
-      button.disabled = S.busy;
+      button.disabled = S.busy || S.timers.mesh !== null;
       $("#weaveSettleFootnote").textContent = S.sliceDirty
         ? "Slice controls changed. Choose Slice form or open Weaves or Images to rebuild the rings."
         : window.claylineShapeMaker?.pointed?.(S.file)
@@ -7089,7 +7165,9 @@
           : "The form is on the bed. Check its size, then choose Slice form.";
     } else {
       button.disabled = true;
-      $("#weaveSettleFootnote").textContent = "Sliced \u2014 the final path rebuilds automatically as you edit the pattern.";
+      $("#weaveSettleFootnote").textContent = S.placing
+        ? "Drag the angle, height or form. Slice again after a change."
+        : "Sliced \u2014 the final path rebuilds automatically as you edit the pattern.";
     }
   }
 
@@ -9450,7 +9528,7 @@
     if (S.activeMode !== "tessellations") return false;
     S.patternChangedOnWall = true;
     window.clearTimeout(S.timers.modulate);
-    window.clearTimeout(S.timers.settle);
+    cancelPendingSettle();
     weaveStateWriter?.schedule();
     window.claylineTessellations?.patternChanged?.(atOnce);
     return true;
@@ -10792,6 +10870,7 @@
 
   function bindActions() {
     $$('[data-clayline-mode]').forEach((button) => button.addEventListener("click", () => activateMode(button.dataset.claylineMode)));
+    $("#weavePlacementButton").addEventListener("click", () => setPlacementView(!S.placing));
     $("#weaveSettleButton").addEventListener("click", () => {
       // The button is disabled once S.slice exists (syncSettleButton) —
       // the exact pass runs on its own from there. Slicing is the only
@@ -10987,21 +11066,50 @@
     return S.projectName || weaveProjectStem(S.file?.name) || "form";
   }
 
+  function projectRevision() {
+    if (!S.file) return null;
+    // Read the form's surface and Inside even while the wall owns the panels.
+    const snapshot = asTheWall(historyWeaveSnapshot());
+    const slice = withParkedRange(snapshot.slice);
+    // A freshly calculated layer count or suggested stop is not an edit.
+    // A range chosen by the artist and a declined stop both are.
+    const selection = slice.range_enabled && !slice.range_auto_island_stop
+      ? [slice.range_from, slice.range_to] : null;
+    for (const key of SLICE_BOOKKEEPING_KEYS) delete slice[key];
+    return { model: S.modelToken, ...snapshot, slice, selection };
+  }
+
+  // While a job is waiting for its slice the disabled range checkbox does
+  // not describe the selection that will be printed.
+  function weaveJobSettings() {
+    const settings = weaveSettingsSnapshot();
+    settings.slice = withParkedRange(settings.slice);
+    return settings;
+  }
+
+  // Capture the source and its settings in the same turn, whether making a
+  // separate copy or saving the open job through the studio's save panel.
+  function writeWeaveProject(codec) {
+    return codec.write({
+      mode: "weave",
+      // A wall tile's own Weaves and Images stay the tile's: the project
+      // holds the wall's (requested 2026-12-09).
+      settings: asTheWall(weaveJobSettings()),
+      state: { sliced: Boolean(S.slice) },
+      sources: [{ name: S.file.name, bytes: S.file }],
+      savedWith: window.claylineProjectFiles?.appVersion(),
+    });
+  }
+
   async function saveWeaveProject() {
     const codec = projectCodec();
     if (!codec || !S.file) return false;
+    if (window.claylineProjectFiles?.beginSave?.("weave") === false) return false;
     let blob = null;
     try {
-      blob = await codec.write({
-        mode: "weave",
-        // A wall tile's own Weaves and Images stay the tile's: the project
-        // holds the wall's (requested 2026-12-09).
-        settings: asTheWall(weaveSettingsSnapshot()),
-        state: { sliced: Boolean(S.slice) },
-        sources: [{ name: S.file.name, bytes: S.file }],
-        savedWith: window.claylineProjectFiles?.appVersion(),
-      });
+      blob = await writeWeaveProject(codec);
     } catch (_error) {
+      window.claylineProjectFiles?.finishSave?.(false);
       setWeaveProjectStatus("Clayline couldn't make a project file from this form.");
       return false;
     }
@@ -11022,6 +11130,7 @@
     link.href = url;
     link.download = downloadName;
     link.click();
+    if (!nativeShell()) window.claylineProjectFiles?.finishSave?.(true);
     window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
     return true;
   }
@@ -11092,6 +11201,8 @@
       applyWeaveSettings(project.settings, { settle: false });
     });
     S.projectName = weaveProjectDisplayName(name) || null;
+    // The artist can already edit these controls while the mesh is loading.
+    window.claylineProjectFiles?.markOpened?.("weave");
     setWeaveProjectStatus(`Project opened · ${name}`);
     syncWeaveProjectControls();
     beginMetric();
@@ -12725,7 +12836,305 @@
     }),
   });
 
+  // The live agent reads the same exact trace as the scrubber. S.result may
+  // still be showing a rough pass or the path from before the last edit.
+  function automationExportable(result) {
+    return Boolean(result?.exportable && result.result_id && !result.finalizing
+      && !$("#weaveDownloadButton").disabled && S.timers.mesh === null);
+  }
+
+  function inspectWeave() {
+    const result = S.exactResult;
+    const placing = Boolean(meshUploadPromise || S.timers.mesh !== null || S.restoreRebuilding);
+    const working = Boolean(placing || S.controllers.slice || S.busy || (S.slice && S.timers.settle !== null));
+    const status = $("#weaveResponseState");
+    const error = working ? null
+      : !$("#weaveErrorState").hidden ? $("#weaveErrorMessage").textContent
+      : status.classList.contains("is-error") ? status.textContent : null;
+    const finalized = result?.finalizing === false;
+    const exportable = automationExportable(result);
+    const phase = placing ? "placing" : error ? "error"
+      : S.controllers.slice ? "slicing"
+      : working && result?.finalizing ? "finalizing"
+      : working ? "checking" : exportable ? "ready"
+      : S.slice ? "sliced" : S.mesh ? "placed" : "empty";
+    const warnings = result ? pathWarnings(result) : (S.slice?.warnings || S.mesh?.warnings || []);
+    const totals = result?.report?.totals || {};
+    const metrics = {};
+    for (const key of ["layer_count", "stroke_count", "travel_count", "estimated_print_time_seconds",
+      "clay_volume_mm3", "wet_weight_g", "total_stack_height_mm", "print_path_mm", "travel_path_mm"]) {
+      if (Number.isFinite(totals[key])) metrics[key] = totals[key];
+    }
+    return {
+      name: S.file?.name || null,
+      dimensions_mm: S.mesh && !placing ? S.lastDims : null,
+      sliced: Boolean(S.slice),
+      layer_count: S.slice?.stats?.slice?.layer_count ?? 0,
+      busy: working, phase, error,
+      quality: result?.quality || (S.quality === "drag" && S.slice && working ? "drag" : null),
+      timing_ms: {
+        mesh: S.mesh?.timing_ms || null,
+        slice: S.slice?.timing_ms || null,
+        geometry: result?.geometry_timing_ms || result?.timing_ms || null,
+        finalize: finalized ? result.timing_ms : null,
+      },
+      warning_count: warnings.length,
+      warnings: warnings.slice(0, 50).map((item) => ({
+        code: item.code?.value ?? item.code ?? null,
+        message: typeof item === "string" ? item : item.message,
+      })),
+      finalized, exportable,
+      move_count: result?.trace?.moves?.length || 0,
+      metrics,
+    };
+  }
+
+  function weaveMovePage({ start = 1, count = 200, layer = null, floor_only = false }) {
+    const result = S.exactResult;
+    if (!result?.geometry_exact || !result.trace) throw new Error("No current exact print path.");
+    if (!Number.isSafeInteger(start) || start < 1 || !Number.isInteger(count) || count < 1 || count > 2000
+      || (layer !== null && (!Number.isSafeInteger(layer) || layer < 1)) || typeof floor_only !== "boolean") {
+      throw new Error("Use positive motion and layer numbers, count 1–2000 and a boolean floor_only.");
+    }
+    const { moves, meta } = result.trace;
+    const labels = meta.layer_labels || [];
+    const roles = moves[0]?.length > 9;
+    const rows = [];
+    const floors = new Map();
+    let next = null;
+    // A filtered page keeps the original motion numbers, G-code line numbers
+    // and lengths. Even a filtered-out move is the start of the following one.
+    for (let i = start - 1; i < moves.length; ++i) {
+      const move = moves[i];
+      const pass = move[4] + 1;
+      if (layer !== null && layer !== pass) continue;
+      const label = labels[move[4]] || null;
+      const role = roles ? move[9] : (label?.startsWith("bottom ") ? "floor" : "wall");
+      if (floor_only && role !== "floor") continue;
+      if (rows.length === count) { next = i + 1; break; }
+      const from = i ? moves[i - 1] : meta.start;
+      const length = from ? Math.hypot(move[0] - from[0], move[1] - from[1], move[2] - from[2]) : null;
+      rows.push([i + 1, move[0], move[1], move[2], ["travel", "deposit", "tail"][move[3]],
+        pass, label, role, move[8], length, result.gcode_line_map?.[i] ?? null]);
+      if (role === "floor" && move[3] === 1) {
+        const floor = floors.get(pass) || { layer: pass, label, deposits: 0, longest_mm: 0 };
+        floor.deposits++;
+        if (length > floor.longest_mm) {
+          floor.longest_mm = length;
+          floor.motion = i + 1;
+          floor.from = from.slice(0, 3);
+          floor.to = move.slice(0, 3);
+        }
+        floors.set(pass, floor);
+      }
+    }
+    return {
+      columns: ["motion", "x_mm", "y_mm", "z_mm", "kind", "layer", "label", "role",
+        "flow_multiplier", "length_mm", "gcode_line"],
+      moves: rows, start, next_start: next, total_moves: moves.length, finalized: !result.finalizing,
+      role_source: roles ? "deposition_role" : "layer_label",
+      floors: [...floors.values()], floor_summary_scope: "page",
+    };
+  }
+
+  const isSettingsObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+
+  // Merge records, replace arrays as a whole. Use the snapshot for the shape
+  // of studio settings. The pattern has its own versioned validator in the
+  // engine, including fields absent from a plain weave (images, extra weaves).
+  function mergeSettingsPatch(base, patch, path = "") {
+    if (!isSettingsObject(patch)) throw new Error(`Expected an object for ${path || "patch"}.`);
+    const next = { ...base };
+    for (const [key, value] of Object.entries(patch)) {
+      const name = path ? `${path}.${key}` : key;
+      const pattern = path === "pattern" || path.startsWith("pattern.");
+      if (["__proto__", "prototype", "constructor"].includes(key)
+          || (!pattern && !Object.hasOwn(next, key))) throw new Error(`Unknown setting ${name}.`);
+      if (name === "export.lead_in" && value === null) {
+        delete next.lead_in;
+        continue;
+      }
+      const old = next[key];
+      if (isSettingsObject(old) || (pattern && isSettingsObject(value))) {
+        next[key] = mergeSettingsPatch(old, value, name);
+      } else {
+        const nullable = ["placement.scale", "placement.fit_height", "export.start_charge_e",
+          "support_settings.repeated_curtains.top_height_mm"].includes(name);
+        if (!pattern && !(nullable && value === null) && (nullable ? !Number.isFinite(value)
+          : (typeof value !== typeof old || Array.isArray(value) !== Array.isArray(old)
+            || (typeof old === "number" && !Number.isFinite(value))))) {
+          throw new Error(`Invalid value for ${name}.`);
+        }
+        next[key] = value;
+      }
+    }
+    return next;
+  }
+
+  async function weaveSettingsPatch(current, patch) {
+    if (!isSettingsObject(patch)) throw new Error("Expected a settings patch.");
+    const { pattern, pattern_json, ...fields } = patch;
+    if (pattern !== undefined && pattern_json !== undefined) throw new Error("Choose pattern or pattern_json.");
+    if (pattern_json !== undefined && typeof pattern_json !== "string") throw new Error("Expected a JSON string.");
+    const base = {
+      ...current,
+      slice: { top_layer: "nearest", hollows: "keep", ...withParkedRange(current.slice) },
+      export: { keep_clay_flowing: true, ...current.export },
+    };
+    if (fields.export?.lead_in !== undefined && !base.export.lead_in) base.export.lead_in = { laps: 2, clearance_mm: 15 };
+    if (fields.support_settings && !base.support_settings) base.support_settings = supportSettings();
+    const next = mergeSettingsPatch(base, fields);
+    const { placement: p, slice: s, export: e, support_settings: supports } = next;
+    if (next.schema !== current.schema || s.range_total !== base.slice.range_total
+        || e.reproducible !== true || e.filename !== "") throw new Error("Cannot change generated fields.");
+    if (fields.placement?.fit_height != null && fields.placement.scale === undefined) p.scale = null;
+    if (fields.placement?.scale != null && fields.placement.fit_height === undefined) p.fit_height = null;
+    if (!["z", "y"].includes(p.up_axis) || [p.scale_x, p.scale_y, p.scale_z].some(n => n < 0.0001)
+        || [p.scale, p.fit_height].some(n => n !== null && n < 0.0001)
+        || (p.scale !== null && p.fit_height !== null)) throw new Error("Invalid mesh placement.");
+    const profile = S.profiles.get(s.profile);
+    if (!profile?.nozzle_diameters?.includes(s.nozzle)) throw new Error("Unknown printer or nozzle size.");
+    if (s.layer_height < 0.1 || s.first_layer_height < 0.1 || s.bead_width < 0.1 || s.sample_spacing < 0.05
+        || !["nearest", "below"].includes(s.top_layer) || !["keep", "ignore"].includes(s.hollows)
+        || ![s.range_from, s.range_to].every(n => Number.isInteger(n) && n > 0)
+        || (s.range_enabled && (s.range_from > s.range_to || (s.range_total && s.range_to > s.range_total)))) {
+      throw new Error("Invalid slice dimensions or layer range.");
+    }
+    const lead = e.lead_in;
+    if (e.flow_multiplier < 0.5 || e.flow_multiplier > 1.5 || e.start_charge_e < 0
+        || (lead && (!Number.isInteger(lead.laps) || lead.laps < 1 || lead.laps > 10
+          || lead.clearance_mm <= 0 || lead.clearance_mm > 100))) throw new Error("Invalid extrusion or lead-in.");
+    if (supports && (supports.metric !== "unsupported_bead_width_v1" || supports.placements.length > SUPPORT_CURTAIN_LIMIT
+        || supports.placements.some(row => !isSettingsObject(row) || !row.id || !row.origin)
+        || [supports.max_unsupported_fraction, supports.base_max_unsupported_fraction,
+          supports.curtain_max_unsupported_fraction].some(n => n < 0 || n > 1))) {
+      throw new Error("Invalid support settings.");
+    }
+    if (fields.slice?.range_from !== undefined || fields.slice?.range_to !== undefined) s.range_auto_island_stop = false;
+    for (const [field, follow] of [["layer_height", "layer_height_follows_nozzle"],
+      ["first_layer_height", "first_layer_follows"], ["bead_width", "bead_width_follows_nozzle"],
+      ["sample_spacing", "sample_spacing_auto"]]) {
+      if (fields.slice?.[field] !== undefined && fields.slice[follow] === undefined) s[follow] = false;
+    }
+    if (s.nozzle !== current.slice.nozzle) {
+      if (s.layer_height_follows_nozzle) s.layer_height = derivedLayerHeight(s.nozzle);
+      if (s.bead_width_follows_nozzle) s.bead_width = s.nozzle;
+    }
+    if (s.first_layer_follows && s.layer_height !== current.slice.layer_height) s.first_layer_height = s.layer_height;
+    const changes = pattern_json === undefined ? pattern : JSON.parse(pattern_json);
+    if (changes !== undefined || s.bead_width !== current.slice.bead_width) {
+      const draft = mergeSettingsPatch(JSON.parse(current.pattern_json), changes === undefined ? {} : changes, "pattern");
+      if (changes?.settings?.wavelength_follows_nozzle !== undefined) {
+        s.wavelength_follows_nozzle = changes.settings.wavelength_follows_nozzle;
+      } else if (changes?.settings?.wavelength !== undefined && fields.slice?.wavelength_follows_nozzle === undefined) {
+        s.wavelength_follows_nozzle = false;
+      }
+      draft.settings.wavelength_follows_nozzle = s.wavelength_follows_nozzle;
+      if (s.wavelength_follows_nozzle && s.bead_width !== current.slice.bead_width) {
+        draft.settings.wavelength = derivedWavelength(s.bead_width);
+      }
+      const checked = await canonicalPatternRequest(draft, { defer_path: true }, { withoutSlice: true });
+      next.pattern_json = checked.pattern.canonical_json;
+    }
+    next.schema = weaveSettingsSchemaFor(next.pattern_json, supports);
+    if (!validWeaveSettings(next)) throw new Error("Invalid Mesh Mode settings.");
+    return next;
+  }
+
+  async function configureWeave(patch) {
+    if (weaveHistoryGestureActive || !weaveStateWriter || S.restoreRebuilding || meshUploadPromise
+        || S.timers.mesh !== null || S.controllers.slice) {
+      throw new Error("Finish the current model edit or slice before changing settings.");
+    }
+    const file = S.file;
+    const current = weaveSettingsSnapshot();
+    const slice = S.slice;
+    const next = await weaveSettingsPatch(current, patch);
+    if (S.file !== file || S.slice !== slice || S.activeMode !== "weave" || weaveHistoryGestureActive
+        || S.controllers.slice || S.timers.mesh !== null || meshUploadPromise
+        || JSON.stringify(weaveSettingsSnapshot()) !== JSON.stringify(current)) {
+      throw new Error("The job changed while validating settings. Read its settings again.");
+    }
+
+    // Keep one undo step. A placed model stays unsliced, but editing an
+    // existing sliced job always checks a fresh path at the new settings.
+    commitPendingWeaveEdit();
+    window.clearTimeout(S.timers.modulate);
+    cancelPendingSettle();
+    invalidateExact();
+    if (S.mesh && !$("#weaveErrorState").hidden) showWeaveState("active");
+    function land(action) {
+      beginMetric();
+      if (action === "mesh") {
+        const pending = uploadMesh({ fromHistory: true });
+        const sequence = S.sequence.mesh;
+        if (slice) pending.then(() => {
+          if (sequence === S.sequence.mesh && S.mesh && !S.slice && S.timers.mesh === null) runSlice();
+        });
+      } else if (action === "slice" || (slice && !S.slice)) {
+        invalidateSlice();
+        if (slice && S.mesh) runSlice();
+      } else if (slice) {
+        scheduleModulation("settle");
+      }
+    }
+    weaveStateWriter.suspend(() => applyWeaveSettings(next, { settle: true, land }));
+    commitWeaveStep();
+    return inspectWeave();
+  }
+
+  async function weaveAutomation(request) {
+    if (S.activeMode !== "weave") throw new Error("Switch to Mesh Mode first.");
+    switch (request.action) {
+      case "inspect": return inspectWeave();
+      case "settings": return { settings: weaveJobSettings(), sliced: Boolean(S.slice) };
+      case "configure": return configureWeave(request.patch);
+      case "slice":
+        if (!S.mesh || S.timers.mesh !== null || meshUploadPromise) throw new Error("Place a model before slicing.");
+        if (S.controllers.slice) throw new Error("The form is already being sliced.");
+        window.clearTimeout(S.timers.modulate);
+        cancelPendingSettle();
+        beginMetric();
+        runSlice();
+        return inspectWeave();
+      case "stop":
+        if (S.controllers.slice) invalidateSlice();
+        else if (S.slice && (S.busy || S.timers.settle !== null)) stopCheck();
+        return inspectWeave();
+      case "moves": return weaveMovePage(request);
+      case "gcode": {
+        const result = S.exactResult;
+        if (!automationExportable(result)) throw new Error("No current finalized G-code.");
+        const response = await fetch(API.gcode(result.result_id));
+        if (!response.ok) throw new Error(errorMessage(await response.json().catch(() => ({})), response));
+        const text = await response.text();
+        if (S.exactResult !== result || !automationExportable(result)) throw new Error("The print path changed.");
+        return { name: normalizedWeaveGcodeName(result.filename || "clayline-weave.gcode"), text };
+      }
+      case "mesh": {
+        const file = S.file;
+        if (!file) throw new Error("No model is loaded.");
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        if (S.file !== file) throw new Error("The model changed.");
+        // Encode whole triples in bounded chunks to avoid a large argument list.
+        const chunks = [];
+        for (let i = 0; i < bytes.length; i += 24576) {
+          chunks.push(btoa(String.fromCharCode(...bytes.subarray(i, i + 24576))));
+        }
+        return { name: file.name, base64: chunks.join("") };
+      }
+      case "copy": {
+        const codec = projectCodec();
+        if (!codec || !S.file) throw new Error("No project is available to copy.");
+        const name = `${suggestedWeaveProjectName()}${PROJECT_SUFFIX}`;
+        return { name, blob: await writeWeaveProject(codec) };
+      }
+      default: throw new Error("Unknown Mesh Mode action.");
+    }
+  }
+
   window.claylineWeaveMode = Object.freeze({
+    automation: weaveAutomation,
     surface: surfaceEditor,
     activate: () => activateMode("weave"),
     activateTiles: () => activateMode("tiles"),
@@ -12794,6 +13203,7 @@
     },
     importPrintFile: desktopImportPrintFile,
     saveProject: saveWeaveProject,
+    projectRevision,
     openProject: openWeaveProject,
     projectSaveResult: weaveProjectSaveResult,
     projectStatus: setWeaveProjectStatus,
@@ -12808,7 +13218,7 @@
     refitWallImages,
   });
 
-  window.addEventListener("beforeunload", () => {
+  window.addEventListener("pagehide", () => {
     Object.keys(S.controllers).forEach(abortStage);
     Object.values(S.timers).forEach(window.clearTimeout);
   });

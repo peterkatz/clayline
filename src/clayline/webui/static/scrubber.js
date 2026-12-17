@@ -1706,6 +1706,12 @@
   window.claylineScrubber = Object.freeze({
     attach,
     detach,
+    // The turntable temporarily covers a valid path. Keep its move and
+    // layer selection, but pause playback and its keyboard shortcuts.
+    setSuspended(suspended) {
+      if (suspended) stopPlaying();
+      dom.dock.hidden = suspended || !S.trace;
+    },
     viewChanged,
     locate,
     getState,

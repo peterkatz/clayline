@@ -462,6 +462,7 @@ def prepare_weave_result(
             if render_pattern.settings.z_blend
             else None
         )
+        check_cancelled()
         primary = build_form_move_stream(
             vase_form,
             render_pattern,
@@ -472,6 +473,7 @@ def prepare_weave_result(
             rim_start=rim_start,
             join_meeting_walls=join_meeting_walls,
         )
+        check_cancelled()
         if vase_wall is None:
             return path, _SupportSource(primary, None, None)
         layered_pattern = replace(
@@ -1609,9 +1611,11 @@ def _finalize_once(prepared_result: PreparedWeaveResult) -> WeaveResult:
                 draft=prepared_result,
             )
     _check_vase_start(prepared_result)
+    check_cancelled()
     gcode, motion_line_numbers = emit_gcode_with_motion_lines(
         stream, profile, settings=settings, prepared=prepared
     )
+    check_cancelled()
     lint_report = lint_gcode(gcode, profile)
     if not lint_report.ok:
         details = "; ".join(f"{item.code}: {item.message}" for item in lint_report.errors[:5])
@@ -1638,6 +1642,7 @@ def _finalize_once(prepared_result: PreparedWeaveResult) -> WeaveResult:
             "and are laid differently now. Change any Supports setting to lay them again.",
             support_analysis,
         )
+    check_cancelled()
     emission = WeaveEmission(stream, settings, prepared, gcode, lint_report, motion_line_numbers)
     report = build_report(
         stream,

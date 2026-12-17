@@ -41,18 +41,14 @@ final class ClaylineUpdater: NSObject, ObservableObject {
         NSWorkspace.shared.open(Self.whatsNewURL)
     }
 
-    /// The studio keeps no unsaved-work mark the shell can read, and quitting
-    /// drops whatever was not saved. So before Sparkle quits Clayline to swap
-    /// in the new version, say so and let the potter save first. Later leaves
-    /// the downloaded update in place; Sparkle installs it when Clayline quits.
+    /// A restart still goes through the ordinary review of unsaved projects.
     fileprivate func confirmRestart(version: String, restart: @escaping () -> Void) {
         let alert = NSAlert()
         alert.alertStyle = .informational
         alert.messageText = "Restart Clayline to finish the update?"
         alert.informativeText = """
-            Clayline closes and opens again as version \(version). Anything you \
-            have not saved is lost, so save your project first (Command-S) if you \
-            want to keep it.
+            Clayline closes and opens again as version \(version). You can save \
+            any changed projects before it closes.
 
             Choose Later to finish the update the next time you quit Clayline.
             """

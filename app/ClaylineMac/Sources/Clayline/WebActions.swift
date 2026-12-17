@@ -50,6 +50,8 @@ final class WebActions: ObservableObject {
     @Published private(set) var isReady = false
     /// File → Open Recent. The menu watches it itself.
     let recentFiles: RecentFilesStore
+    let closeGuard = StudioCloseGuard()
+    private var automation: StudioAutomation?
     lazy var navigationSettings = NavigationSettingsWindow()
     var onMeshSelected: ((URL) -> Void)?
     /// The project the page has just taken, so the shell can remember the
@@ -67,12 +69,21 @@ final class WebActions: ObservableObject {
     }
 
     func attach(_ webView: WKWebView) {
+        automation?.stop()
+        automation = nil
         self.webView = webView
         isReady = false
     }
 
     func markReady() {
         isReady = true
+        if let webView {
+            closeGuard.attach(to: webView)
+            // Only an actual Clayline app should advertise a live studio.
+            if automation == nil, Bundle.main.object(forInfoDictionaryKey: "ClaylineEngineExecutable") != nil {
+                automation = StudioAutomation(studio: webView, closeGuard: closeGuard)
+            }
+        }
         navigationSettings.preferences.attach(webView)
         let queued = pendingImports
         pendingImports = []
@@ -81,6 +92,9 @@ final class WebActions: ObservableObject {
 
     func detach(_ webView: WKWebView) {
         guard self.webView === webView else { return }
+        automation?.stop()
+        automation = nil
+        closeGuard.detach()
         self.webView = nil
         isReady = false
         onMeshSelected = nil

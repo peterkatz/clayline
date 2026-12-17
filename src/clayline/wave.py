@@ -1785,6 +1785,12 @@ def held_flow(weave_one_flow: Any, extra_flow: Any) -> Any:
     """
 
     total = weave_one_flow + extra_flow
+    if isinstance(total, (int, float)) and isinstance(weave_one_flow, (int, float)):
+        # A spiral holds each point and segment individually. Avoid four
+        # NumPy dispatches per scalar while preserving Weave 1's own bounds.
+        low = min(FLOW_HOLD_LOW, weave_one_flow)
+        high = max(FLOW_HOLD_HIGH, weave_one_flow)
+        return float(min(max(total, low), high))
     low = np.minimum(FLOW_HOLD_LOW, weave_one_flow)
     high = np.maximum(FLOW_HOLD_HIGH, weave_one_flow)
     held = np.minimum(np.maximum(total, low), high)

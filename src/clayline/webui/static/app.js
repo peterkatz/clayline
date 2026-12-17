@@ -5537,6 +5537,92 @@ function suggestedProjectName() {
   );
 }
 
+// A studio can hold three independent projects. Compare the work itself, so
+// undoing back to a save is clean, even after history has been trimmed. Read
+// the live values only on open, save and close, never on every slider tick.
+const savedProjects = new Map();
+let projectSaving = null;
+
+function projectRevision(mode) {
+  if (mode === "weave") return window.claylineWeaveMode?.projectRevision?.();
+  if (mode === WALL_MODE) return window.claylineTessellations?.projectRevision?.();
+  if (!state.files.length) return null;
+  const settings = drawSettingsSnapshot();
+  // Opening a fresh canvas and drawing nothing leaves no pass on the bed.
+  settings.passes = settings.passes.filter((pass) =>
+    pass.reference || Lines.originOf(pass.svg) !== "drawn" || /<path\b/i.test(pass.svg));
+  if (!settings.passes.length) return null;
+  for (const pass of settings.passes) {
+    if (!pass.size_pinned) delete pass.size_mm; // Measured after the file lands.
+  }
+  return settings;
+}
+
+function unsavedProjects() {
+  const active = document.body.dataset.claylineMode;
+  const modes = [
+    ["draw", "Draw in Clay"], ["weave", "Mesh Mode"], [WALL_MODE, "Tessellations"],
+  ];
+  const changed = [];
+  for (const [mode, title] of modes) {
+    const revision = projectRevision(mode);
+    if (!revision || savedProjects.get(mode) === JSON.stringify(revision)) continue;
+    if (mode === active) changed.unshift({ mode, title });
+    else changed.push({ mode, title });
+  }
+  return changed;
+}
+
+function markProjectOpened(mode) {
+  savedProjects.set(mode, JSON.stringify(projectRevision(mode)));
+}
+
+// Only one native project panel at a time. A save belongs to the snapshot
+// that went into the archive, even if a different mode is showing by the
+// time WebKit finishes the download. The Mac confirms the final disk write.
+function beginProjectSave(mode, wallJob) {
+  if (projectSaving) return false;
+  const revision = projectRevision(mode);
+  // The pending automatic tile fit can still adjust this archive's counts.
+  if (wallJob && revision) revision.job = wallJob;
+  let finish;
+  const result = new Promise((resolve) => { finish = resolve; });
+  projectSaving = { mode, revision, result, finish };
+  return true;
+}
+
+function finishProjectSave(ok) {
+  const save = projectSaving;
+  if (!save) return null;
+  projectSaving = null;
+  if (ok) savedProjects.set(save.mode, JSON.stringify(save.revision));
+  save.finish(Boolean(ok));
+  return save.mode;
+}
+
+async function projectsBeforeClosing() {
+  window.claylineSurfaceEditor?.commit?.();
+  commitFocusedField();
+  if (projectSaving && !(await projectSaving.result)) return null;
+  return unsavedProjects();
+}
+
+function saveBeforeClosing(mode) {
+  if (projectSaving) return false;
+  // The wall borrows controls from Mesh Mode. Return them to the owner of
+  // this project before asking the normal Save command to read them.
+  const mesh = window.claylineWeaveMode;
+  const active = document.body.dataset.claylineMode;
+  if (mode !== (active === "tiles" ? "draw" : active)) {
+    if (mode === WALL_MODE) mesh.activateWall();
+    else if (mode === "weave") mesh.activate();
+    else if (mode === "draw") mesh.activateTiles();
+    else return false;
+  }
+  window.claylineDesktop.saveProject();
+  return projectSaving?.mode === mode ? projectSaving.result : false;
+}
+
 // The photos behind the passes, by the ids their placements already carry.  A
 // photo whose pixels are gone is skipped and its placement kept, so the pass
 // comes back exactly where it is, just without the thing it was traced over.
@@ -5560,6 +5646,7 @@ async function saveProject() {
   const codec = projectCodec();
   if (!codec || !state.files.length) return false;
   const settings = drawSettingsSnapshot();
+  if (!beginProjectSave("draw")) return false;
   let blob = null;
   try {
     blob = await codec.write({
@@ -5570,6 +5657,7 @@ async function saveProject() {
       savedWith: state.appVersion,
     });
   } catch (_error) {
+    finishProjectSave(false);
     setProjectStatus("Clayline couldn't make a project file from what's on the bed.");
     return false;
   }
@@ -5590,6 +5678,7 @@ async function saveProject() {
   link.href = url;
   link.download = downloadName;
   link.click();
+  if (!nativeShell()) finishProjectSave(true);
   window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
   return true;
 }
@@ -5669,7 +5758,7 @@ function openGalleryFromMenu() {
 }
 
 // Every way in — the buttons, a drop, the native menu, Finder — funnels here.
-async function openProjectFile(source, name) {
+async function openProjectFile(source, name, { protectChanges = false } = {}) {
   const codec = projectCodec();
   if (!codec) return false;
   setProjectStatus("");
@@ -5687,6 +5776,9 @@ async function openProjectFile(source, name) {
     );
     reportProjectOpened(name, false);
     return false;
+  }
+  if (protectChanges && unsavedProjects().some(item => item.mode === project.mode)) {
+    throw new Error("This would replace unsaved work. Save a copy first or use --replace.");
   }
   let opened = false;
   try {
@@ -5724,6 +5816,8 @@ async function openProjectFile(source, name) {
     setProjectStatus(wallRefusal ? error.message : codec.MESSAGES["not-a-project"]);
     opened = false;
   }
+  // Mesh Mode takes its own baseline before the asynchronous re-slice.
+  if (opened && project.mode !== "weave") markProjectOpened(project.mode);
   reportProjectOpened(name, opened);
   return opened;
 }
@@ -6042,6 +6136,11 @@ function bindEvents() {
     if (event.target instanceof Element && event.target.closest("button")) commitSoon();
   });
   window.addEventListener("beforeunload", preserveDrawingOnReload);
+  if (!nativeShell()) window.addEventListener("beforeunload", (event) => {
+    if (!window.claylineShapeMaker?.hasChanges?.() && !unsavedProjects().length) return;
+    event.preventDefault();
+    event.returnValue = true;
+  });
   window.addEventListener("pagehide", () => {
     revokeBlobUrls();
     state.files.forEach((file) => {
@@ -6122,6 +6221,7 @@ window.claylineUnits.onChange(() => {
 // The native macOS shell invokes these narrow actions for File → Open,
 // File → Export, and Finder document-open events. Browser behavior is unchanged.
 window.claylineDesktop = Object.freeze({
+  automation: (request) => window.claylineStudioAutomation(request),
   currentMode: () => {
     if (wallModeShowing()) return WALL_MODE;
     return document.body.dataset.claylineMode === "weave" ? "weave" : "tiles";
@@ -6167,26 +6267,29 @@ window.claylineDesktop = Object.freeze({
   },
   saveProject: () => {
     window.claylineSurfaceEditor?.commit?.();
+    commitFocusedField();
     if (wallModeShowing()) return Boolean(window.claylineTessellations?.saveProject());
     if (document.body.dataset.claylineMode === "weave") {
       return Boolean(window.claylineWeaveMode?.saveProject?.());
     }
     return saveProject();
   },
+  projectsBeforeClosing,
+  saveBeforeClosing,
   openProject: () => openProjectChooser(),
   openGallery: () => openGalleryFromMenu(),
   // The folder the Mac app's own panel was asked for, handed back to the wall.
   folderChosen: (payload) => window.claylineTessellations?.folderChosen(payload),
   importProject: (payload) => desktopImportProject(payload),
   projectSaveResult: (payload) => {
-    if (wallModeShowing() && typeof window.claylineTessellations?.projectSaveResult === "function") {
+    const mode = finishProjectSave(payload?.ok);
+    if (mode === WALL_MODE) {
       return window.claylineTessellations.projectSaveResult(payload);
     }
-    if (document.body.dataset.claylineMode === "weave"
-      && typeof window.claylineWeaveMode?.projectSaveResult === "function") {
+    if (mode === "weave") {
       return window.claylineWeaveMode.projectSaveResult(payload);
     }
-    return projectSaveResult(payload);
+    if (mode === "draw") return projectSaveResult(payload);
   },
 });
 
@@ -6194,6 +6297,9 @@ window.claylineDesktop = Object.freeze({
 // file belongs to whichever mode saved it, so both rails hand their files here
 // and this file routes by what is inside.
 window.claylineProjectFiles = Object.freeze({
+  markOpened: markProjectOpened,
+  beginSave: beginProjectSave,
+  finishSave: finishProjectSave,
   chooser: () => openProjectChooser(),
   open: (source, name) => openProjectFile(source, name),
   appVersion: () => state.appVersion,
