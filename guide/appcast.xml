@@ -6,6 +6,26 @@
     <description>New versions of Clayline.</description>
     <language>en</language>
     <item>
+      <title>Clayline 0.33.0</title>
+      <link>https://github.com/peterkatz/clayline/releases/tag/v0.33.0</link>
+      <sparkle:version>98</sparkle:version>
+      <sparkle:shortVersionString>0.33.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0.0</sparkle:minimumSystemVersion>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+      <sparkle:fullReleaseNotesLink>https://peterkatz.github.io/clayline/whats-new/</sparkle:fullReleaseNotesLink>
+      <pubDate>Thu, 17 Dec 2026 12:00:00 +0000</pubDate>
+      <description sparkle:format="markdown">## 0.33.0
+
+### Shape the foot and rim by hand
+
+In **Mesh Mode → Shape Maker**, click **Customize…** beside **Foot** or **Rim** to work on the outline you already have. Drag dots to reshape it and pull the green squares to bend the curves. Watch the pot change as you work.
+
+Try a triangular rim. Choose **Top** and pull the middle of one side inward a little. With **Repeat on all 3 sides** checked, all three sides curve together and the corners stay put. Uncheck it to shape one side at a time.
+
+Choose **Apply**, then **Done**, and save the project. **Customize…** reopens your points and handles. Earlier versions can open the mesh, but editing a custom outline requires Clayline 0.33.0 or later.</description>
+      <enclosure url="https://github.com/peterkatz/clayline/releases/download/v0.33.0/Clayline-0.33.0.zip" length="215731140" type="application/octet-stream" sparkle:edSignature="sfwfo2sqUS2oIB794o4BYCw5krFxEfVoHMBm5JUH0rS31UPU79UFdXoxs+7dwq6oJ4481+U+7GnTPb3s5RXYCw==" />
+    </item>
+    <item>
       <title>Clayline 0.32.0</title>
       <link>https://github.com/peterkatz/clayline/releases/tag/v0.32.0</link>
       <sparkle:version>97</sparkle:version>
