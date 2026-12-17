@@ -87,12 +87,70 @@ def test_an_extra_weave_keeps_its_own_rotation_through_undo_and_reload() -> None
     assert result["reopened"] == [[67, None], [63, True], [-45, None]]
 
 
+def test_band_spacing_belongs_to_one_turn_and_can_be_removed_without_retuning() -> None:
+    result = run_page(
+        _EDITOR
+        + """
+        const bands = () => api.patterns().entries.map(({settings}) => settings.band_spacing_mm);
+        api.edit([{fields: {shape: "sine", rotate_deg: 90, rotate_design: true}}]);
+        api.add();
+        api.edit([{fields: {shape: "pulse", rotate_deg: 63, rotate_design: true,
+                            wavelength: 7, twist: 0.105}}]);
+        out.original = api.patterns().entries;
+        api.edit([{fields: {band_spacing_mm: 14}}]);
+        out.extra = bands();
+        out.extraSchema = page.weaveSettingsSnapshot().schema;
+        weaveMode.undo(); await settle(500);
+        out.undone = bands();
+        weaveMode.redo(); await settle(500);
+        out.redone = bands();
+        api.edit([{index: 0, fields: {band_spacing_mm: 10}}]);
+        api.select(0);
+        const project = await codec.read(await codec.write({
+          mode: "weave", settings: page.weaveSettingsSnapshot(),
+          sources: [{name: "form.obj", bytes: new TextEncoder().encode("v 0 0 0")}],
+        }));
+        out.valid = page.validWeaveSettings(project.settings);
+        api.edit([{fields: {rotate_deg: 0}}]);
+        page.applyWeaveSettings(project.settings, {settle: false});
+        out.reopened = bands();
+        api.edit([{index: 1, fields: {band_spacing_mm: null}}]);
+        out.primarySchema = page.weaveSettingsSnapshot().schema;
+        api.edit([{index: 0, fields: {band_spacing_mm: null}}]);
+        out.restored = api.patterns().entries;
+        out.restoredSchema = page.weaveSettingsSnapshot().schema;
+        api.edit([{index: 0, fields: {band_spacing_mm: 10}},
+                  {index: 1, fields: {band_spacing_mm: 14}}]);
+        api.edit([{index: 0, fields: {rotate_design: false}}, {index: 1, fields: {rotate_deg: 0}}]);
+        api.select(1);
+        api.edit([{fields: {band_spacing_mm: 20}}]);  // Unturned, so ignore it.
+        api.edit([{index: 0, fields: {rotate_design: true}},
+                  {index: 1, fields: {rotate_deg: 63, rotate_design: true}}]);
+        out.reset = bands();
+        api.edit([{fields: {band_spacing_mm: 12}}, {fields: {amplitude: 1.3}}]);
+        out.live = bands();
+        api.edit([{fields: {band_spacing_mm: 0.05}}]);
+        out.invalid = bands();
+        """,
+        studio_controls=True,
+    )
+    assert result["valid"]
+    assert result["extra"] == result["redone"] == [None, 14]
+    assert result["undone"] == result["reset"] == result["invalid"] == [None, None]
+    assert result["live"] == [None, 12]
+    assert result["reopened"] == [10, 14]
+    assert result["extraSchema"] == result["primarySchema"] == "clayline.weave-settings.v5"
+    assert result["restoredSchema"] == "clayline.weave-settings.v2"
+    assert result["restored"] == result["original"]
+
+
 def test_copy_to_wall_preserves_each_weaves_rotation_and_keeps_edits_local() -> None:
     result = run_page(
         "window.claylineWallStudio = {};"
         + _EDITOR
         + """
-        api.edit([{fields: {shape: "sine", rotate_deg: 63, rotate_design: true}}]);
+        api.edit([{fields: {shape: "sine", rotate_deg: 63, rotate_design: true,
+                            band_spacing_mm: 12}}]);
         api.add();
         api.edit([{fields: {shape: "triangle", rotate_deg: -15}}]);
         page.S.file = new File(["v 0 0 0"], "form.obj");
@@ -100,9 +158,11 @@ def test_copy_to_wall_preserves_each_weaves_rotation_and_keeps_edits_local() -> 
         out.blank = turns();
         out.copied = weaveMode.copyMeshSurface();
         out.wall = savedTurns(weaveMode.wallPattern().pattern);
+        out.wallBands = weaveMode.wallPattern().pattern.settings.band_spacing_mm ?? null;
         api.edit([{fields: {rotate_deg: -30, rotate_design: true}}]);
         click("#weaveModeButton"); await settle(500);
         out.mesh = turns();
+        out.meshBands = api.patterns().entries[0].settings.band_spacing_mm;
         click("#tessellationsModeButton"); await settle(500);
         out.returned = turns();
         """,
@@ -112,6 +172,8 @@ def test_copy_to_wall_preserves_each_weaves_rotation_and_keeps_edits_local() -> 
     assert result["blank"] == [[None, None]]
     assert result["copied"]
     assert result["wall"] == result["mesh"] == [[63, True], [-15, None]]
+    assert result["wallBands"] is None
+    assert result["meshBands"] == 12
     assert result["returned"] == [[63, True], [-30, True]]
 
 

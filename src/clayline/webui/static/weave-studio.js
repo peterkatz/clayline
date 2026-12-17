@@ -247,6 +247,7 @@
   const inputMap = {
     depth: "amplitude",
     space: "wavelength",
+    bandSpacing: "band_spacing_mm",
     shift: "twist",
     turn: "rotate_deg",
     sharp: "wave_sharp",
@@ -297,6 +298,7 @@
       lean: s.wave_lean ?? 0,
       turn: s.rotate_deg ?? 0,
       rotateDesign: s.rotate_design === true,
+      bandSpacing: !wall && !model.tile ? s.band_spacing_mm : null,
       stretch: mode(s.stretch_mode),
       ratio: s.stretch_ratio ?? 2,
       wideN: s.stretch_repeats || 3,
@@ -887,7 +889,7 @@
         place +
         button("panel:shape", profile(w) + "<span>Choose shape</span>" + ic("next"), null, "profile") +
         '<p class="footer">Choose a wave to shape the relief. You can still vary clay flow on a flat surface.</p>' +
-        (w.trackFlat ? "" : spacingPanel(w) + countControl(w))
+        (w.trackFlat ? "" : spacingPanel(w) + (w.bandSpacing ? "" : countControl(w)))
       );
     return (
       place +
@@ -900,7 +902,7 @@
       infoRow("swell", "Vary depth", depthVariationLabel(w), w.swell) +
       infoRow("follow", "Follow the form", w.lobes || w.coves ? "On" : "Off", w.lobes || w.coves) +
       "</div>" +
-      spacingPanel(w) +
+      spacingPanel(w) + (w.bandSpacing ? "" :
       '<div class="section"><div class="between"><strong class="label">Base layer shift</strong>' +
       button("panel:shift", '<span id="layerShift">' + shiftText(w.shift) + "</span> " + ic("next"), null, "text") +
       '</div><div class="choices">' +
@@ -909,10 +911,33 @@
       infoRow("twirl", "Curve the ridges", variations[tw], tw) +
       infoRow("shift", "Rotate pattern", w.turn + "°", w.turn) +
       "</div>" +
-      countControl(w)
+      countControl(w))
     );
   }
+  function bandHint(w) {
+    const r = w.ratio;
+    if (!w.stretch || r === 1) return "Even spacing from bottom to top.";
+    // Local pitch is the average divided by the rate of stretch.
+    if (w.stretch === 3) {
+      const widest = w.bandSpacing * (1 + r) / 2;
+      return "Gaps vary between " + units.fmt(widest / r) + " and " + units.fmt(widest) + ".";
+    }
+    const first = w.bandSpacing * (w.stretch === 2 ? Math.log(r) / (r - 1) : 2 / (1 + r));
+    return "Bottom " + units.fmt(first) + " · Top " + units.fmt(first * r);
+  }
   function spacingPanel(w) {
+    const bands = !wall && !model.tile && w.rotateDesign && w.turn
+      ? '<label class="toggle"><input id="horizontalBands" type="checkbox"' +
+        (w.bandSpacing ? " checked" : "") + '>Horizontal bands</label>'
+      : "";
+    const vary = infoRow("stretch", "Vary spacing", w.stretch === 2 ? "Accelerating" : variations[w.stretch], w.stretch);
+    if (w.bandSpacing) {
+      return '<div class="section">' +
+        range("Band spacing", "bandSpacing", 0.1, max(30, dims.tall), 0.5, "mm") +
+        '<p id="bandHint" class="hint"></p>' + vary + bands +
+        '<p class="hint">Turn off to restore the original spacing, shift, curves and ' +
+        w.turn + "° rotation.</p></div>";
+    }
     const auto = button("auto", "Auto", w.auto, "autoSpacing", "Set the base wavelength to 3.5× coil thickness");
     const span = ranges.spacing(surfaceSize(), wall || model.tile);
     const pitch = wallPitch(w);
@@ -929,7 +954,7 @@
       ranges.range({ space: spacingShown(w) }, pitch != null && !keepAngle ? "Base wavelength" : "Spacing",
         "space", 0.1, span, 0.5, "mm", 1, auto) + hint +
       (wall ? '<p id="fineSpacing" class="hint" hidden></p>' : "") +
-      infoRow("stretch", "Vary spacing", w.stretch === 2 ? "Accelerating" : variations[w.stretch], w.stretch) +
+      vary + bands +
       "</div>"
     );
   }
@@ -1198,6 +1223,7 @@
   }
   function variationPanel(w, k) {
     const wall = state.wall,
+      turned = !wall && !model.tile && w.rotateDesign && w.turn,
       fade = k === "swell",
       bend = k === "twirl",
       cyclic = w[k] === 3;
@@ -1210,9 +1236,11 @@
       stretch: [
         "Vary spacing",
         "Stretch",
-        "Widen or narrow the waves " +
-          (wall ? "up the wall" : "around the pot") +
-          ". The average spacing stays the same.",
+        (w.bandSpacing
+          ? "Vary the gaps from the first active layer to the last."
+          : turned ? "Spacing follows the rotation. For level rings, turn on Horizontal bands."
+          : "Widen or narrow the waves " + (wall ? "up the wall." : "around the pot.")) +
+          " The average spacing stays the same.",
       ],
       twirl: [
         "Curve the ridges",
@@ -1309,17 +1337,19 @@
       else
         controls =
           range(
-            cyclic ? "Widest / narrowest" : "Last / first wave",
+            cyclic ? "Widest / narrowest" : w.bandSpacing ? "Top / bottom spacing" : "Last / first wave",
             "ratio",
             cyclic ? 1 : 0.25,
             4,
             0.01,
             "×",
           ) +
+          (w.bandSpacing ? '<p id="bandHint" class="hint"></p>' : "") +
           '<p class="hint">' +
           (cyclic
             ? "At 2×, the widest wave spans two narrow ones."
-            : "Below 1× the waves get shorter. On a pot the first and last waves meet at the seam.") +
+            : "Above 1× the waves get farther apart. Below 1× they get closer together." +
+              (!turned && !wall && !model.tile && noLoop() ? " The first and last waves meet at the seam." : "")) +
           "</p>";
       if (cyclic) controls += range(fade ? "Shallow bands" : "Repeats", fade ? "softN" : bend ? "bendN" : "wideN", 1, 12, 1);
     }
@@ -1381,7 +1411,9 @@
     $("compare").hidden = artwork ? active()?.placement !== "repeat" : !!(wall && !wall.blank) || (!wall && !model.slice);
     const layerCount = el("weaveStatLayers").textContent;
     const waves = el("weaveStatWaves").textContent;
-    const weaveNote = active()?.rotateDesign && active().turn
+    const weaveNote = active()?.bandSpacing
+      ? "Horizontal bands · " + lengthText(active().bandSpacing) + " · "
+      : active()?.rotateDesign && active().turn
       ? "Rotation " + active().turn + "° · "
       : model.trace && waves && waves !== "—" && !waves.endsWith("°") ? esc(waves) + " waves · " : "";
     const count = layers().filter((w) => issue(w)).length;
@@ -1434,6 +1466,7 @@
     }
     $("caption").innerHTML = "<span>" + top + "</span><small>" + sub + "</small>";
     if ($("layerShift")) $("layerShift").textContent = shiftText(active().shift);
+    if ($("bandHint")) $("bandHint").textContent = bandHint(active());
     if ($("fineSpacing")) {
       const fine = (wallPitch(active()) ?? active().space) < model.bead;
       $("fineSpacing").hidden = !fine;
@@ -2034,6 +2067,14 @@
       if (end) {
         plain = false;
         fields({ [target.dataset.art]: target.checked });
+        sync(true);
+      }
+      return;
+    }
+    if (target.id === "horizontalBands") {
+      if (end) {
+        plain = false;
+        fields({ band_spacing_mm: target.checked ? max(0.1, active().space) : null });
         sync(true);
       }
       return;

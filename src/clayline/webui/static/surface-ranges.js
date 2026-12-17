@@ -4,7 +4,7 @@
 // useful span for this piece. Only the number box defines what may be entered.
 window.claylineSurfaceRanges = (() => {
   const counts = new Set(["wideN", "softN", "bendN", "repeats"]);
-  const lengths = new Set(["space", "depth", "width_mm", "height_mm", "pattern_size_mm", "feather_mm"]);
+  const lengths = new Set(["space", "bandSpacing", "depth", "width_mm", "height_mm", "pattern_size_mm", "feather_mm"]);
   const offsets = new Set(["offset_height_mm", "offset_around_deg"]);
   const display = (n, mult) => Number((n * mult).toFixed(mult < 1 ? 3 : 4));
   const label = (v, unit) => unit ? v + " " + unit : String(v);
@@ -45,7 +45,7 @@ window.claylineSurfaceRanges = (() => {
   }
 
   function range(layer, name, key, lo, hi, step, unit = "", mult = 1, beside = "") {
-    const curved = (key === "space" && hi > 100) || (key === "depth" && hi > 15);
+    const curved = ((key === "space" || key === "bandSpacing") && hi > 100) || (key === "depth" && hi > 15);
     const inches = unit === "mm" && window.claylineUnits.label() === "in";
     if (inches) {
       unit = "in";

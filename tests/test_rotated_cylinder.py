@@ -143,3 +143,71 @@ def test_turned_cylinder_closes_each_weave_and_prints_one_continuous_spiral(prim
     )
     advance = [float(line.split(" E")[1].split()[0]) for line in lines]
     assert np.all(np.diff(advance) > 0)
+
+
+def test_horizontal_second_weave_varies_spacing_up_the_spiral():
+    cylinder = cl.load_mesh(CYLINDER).slice(
+        layer_height=1.5, first_layer_height=1.5, sample_spacing=1, bead_width=5
+    )
+    pulse = ExtraWeave(
+        wave=preset_pattern("pulse").wave,
+        amplitude=1.05,
+        wavelength=7,
+        twist=0.105,
+        rotate_deg=63,
+        rotate_design=True,
+        band_spacing_mm=14,
+        hold_wave_count=True,
+    )
+
+    def spiral(extra):
+        vase = replace(_pattern(True, True), extra_weaves=(extra,))
+        result = cylinder.modulate(vase, reproducible=True, prime_mm=0, end_early_mm=0)
+        assert result.emission.lint_report.ok
+        assert parse_weave_gcode(result.emission.gcode).pattern == vase
+        return result.zblend_path
+
+    original = spiral(replace(pulse, band_spacing_mm=None))
+    plain = spiral(pulse)
+    ratio = 2.19
+    varied = spiral(replace(pulse, stretch_mode="linear", stretch_ratio=ratio))
+    np.testing.assert_array_equal(
+        [p.wave_phase for p in varied.points], [p.wave_phase for p in plain.points]
+    )
+    np.testing.assert_array_equal(
+        [p.wave_phase for p in plain.points], [p.wave_phase for p in original.points]
+    )
+    for lower, upper in pairwise(varied.revolutions):
+        a, b = lower.points[-1], upper.points[0]
+        assert (a.x, a.y, a.z) == (b.x, b.y, b.z)
+        assert a.extra_weaves[0].wave_phase == b.extra_weaves[0].wave_phase
+
+    # The per-weave override keeps the original rotation and shift in the
+    # project but the pitch is now literal millimetres up the pot.
+    assert all(lap.extra_wave_counts == (0,) for lap in varied.revolutions)
+    last = len(cylinder.layers) - 1
+    rise = last * cylinder.layer_height / 14
+    t = np.minimum([p.layer_coordinate for p in varied.points], last) / last
+    np.testing.assert_allclose(
+        [p.extra_weaves[0].wave_phase for p in plain.points], rise * t, rtol=0, atol=1e-10
+    )
+    turns = (np.sqrt(1 + (ratio**2 - 1) * t) - 1) / (ratio - 1)
+    actual = [p.extra_weaves[0].wave_phase for p in varied.points]
+    np.testing.assert_allclose(actual, rise * turns, rtol=0, atol=1e-10)
+
+
+def test_band_sampling_uses_layer_height_and_the_shortest_spacing():
+    from clayline.weave_analysis import analyze_wave_sampling
+    from clayline.weave_models import FormWarningCode
+
+    cylinder = cl.load_mesh(CYLINDER).slice(layer_height=2, sample_spacing=1, bead_width=5)
+    settings = WeaveSettings(
+        amplitude=1, wavelength=18, rotate_deg=63, rotate_design=True, band_spacing_mm=7
+    )
+    plain = replace(preset_pattern("sine"), settings=settings)
+    assert analyze_wave_sampling(cylinder, plain) == ()
+    varied = replace(plain, settings=replace(settings, stretch_mode="linear", stretch_ratio=3))
+    (warning,) = analyze_wave_sampling(cylinder, varied)
+    assert warning.code is FormWarningCode.WAVE_UNDERSAMPLED
+    assert "3.5 mm" in warning.message
+    assert "two layers" in warning.message

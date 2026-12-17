@@ -101,6 +101,7 @@ _OPTIONAL_SETTINGS_KEYS = {
     # Rotate (requested 2026-12-07): written only when the weave is turned.
     "rotate_deg",
     "rotate_design",
+    "band_spacing_mm",
     # Sharpness (requested 2026-12-10): written only above 0.
     "wave_sharp",
     # Lean (requested 2026-12-10): written only when not 0.
@@ -154,6 +155,7 @@ _OPTIONAL_EXTRA_WEAVE_SETTINGS_KEYS = _EXTRA_WEAVE_SKIP_KEYS | {
     "hold_wave_count",
     "rotate_deg",
     "rotate_design",
+    "band_spacing_mm",
     "wave_sharp",
     "wave_lean",
     "stretch_mode",
@@ -538,6 +540,8 @@ def unheld_wave_count(ring: Ring, settings: WeaveSettings) -> int | float:
     weave; a weave turned by Rotate counts by :func:`turned_wave_count`.
     """
 
+    if settings.band_spacing_mm is not None and ring.wall is None:
+        return 0
     if settings.rotate_deg == 0.0:
         return ring_wave_count(ring, settings.wavelength)
     if settings.rotate_design and ring.wall is None:
@@ -750,6 +754,8 @@ def settings_wave_count(ring: Ring, settings: WeaveSettings) -> int | float:
             return float(np.ptp(y / wavelength + x * (settings.twist / wall.layer_mm)))
         across = wall.layer_offset if wall.layer_offset_each is None else wall.layer_offset_each
         return float(np.ptp(wall_turned_height(wall, across, settings.rotate_deg))) / wavelength
+    if settings.band_spacing_mm is not None:
+        return 0
     if not settings.hold_wave_count or not ring.closed:
         return unheld_wave_count(ring, settings)
     wavelength = settings.wavelength
@@ -829,6 +835,23 @@ def _design_frame(ring: Ring, settings: WeaveSettings, *, held: bool) -> _Design
 
 def design_phase(ring: Ring, settings: WeaveSettings, u: Any, layer: Any) -> FloatArray:
     """Turn the complete pattern about its centre, before the final crest lean."""
+
+    if settings.band_spacing_mm is not None:
+        # Horizontal bands count millimetres up the pot. Keep the first active
+        # layer anchored and spread Stretch over the active span, even when
+        # printing a range. A vase lap supplies a fractional source layer.
+        if ring.layer_mm <= 0:
+            raise ValueError("horizontal bands need the layer height of the sliced form")
+        start = settings.layer_skip_start if settings.layer_skip_enabled else 0
+        distance = np.asarray(layer, dtype=np.float64) - start
+        if settings.stretch_mode:
+            end = settings.layer_skip_end if settings.layer_skip_enabled else 0
+            span = max(1.0, twirl_layers(ring) - 1 - start - end)
+            t = np.clip(distance / span, 0.0, 1.0)
+            distance = distance + span * (stretch_fraction(settings, t) - t)
+        # A flat ring needs one phase per sample, just like a climbing lap.
+        phase = distance * (ring.layer_mm / settings.band_spacing_mm)
+        return np.asarray(phase + np.zeros_like(u, dtype=np.float64))
 
     frame = _design_frame(ring, settings, held=settings.hold_wave_count)
     dx = np.asarray(u, dtype=np.float64) - phase_offset(ring, settings) - 0.5
@@ -1164,7 +1187,7 @@ def shaped_phase(
     return np.asarray(phase, dtype=np.float64)
 
 
-def shortest_wavelength(settings: WeaveSettings) -> float:
+def shortest_wavelength(settings: WeaveSettings, *, wall: bool = False) -> float:
     """The shortest wave one weave makes, in millimetres.
 
     Wavelength for a weave neither leaned nor stretched.  A stretched weave's
@@ -1174,7 +1197,7 @@ def shortest_wavelength(settings: WeaveSettings) -> float:
     average.
     """
 
-    shortest = settings.wavelength
+    shortest = settings.wavelength if wall else settings.band_spacing_mm or settings.wavelength
     if settings.stretch_mode is not None:
         fine = np.linspace(0.0, 1.0, 2049)
         shortest = shortest / float(np.max(stretch_rate(settings, fine)))
@@ -1186,10 +1209,11 @@ def shortest_wavelength(settings: WeaveSettings) -> float:
 def longest_wavelength(settings: WeaveSettings) -> float:
     """The longest wave a stretched weave makes, in millimetres (Wavelength otherwise)."""
 
+    average = settings.band_spacing_mm or settings.wavelength
     if settings.stretch_mode is None:
-        return settings.wavelength
+        return average
     fine = np.linspace(0.0, 1.0, 2049)
-    return settings.wavelength / float(np.min(stretch_rate(settings, fine)))
+    return average / float(np.min(stretch_rate(settings, fine)))
 
 
 def wall_design_xy(
@@ -3399,6 +3423,8 @@ def _phase_shaping_payload(settings: Any) -> dict[str, Any]:
     payload: dict[str, Any] = {}
     if settings.rotate_design and settings.rotate_deg:
         payload["rotate_design"] = True
+    if settings.band_spacing_mm is not None:
+        payload["band_spacing_mm"] = settings.band_spacing_mm
     if settings.wave_lean != 0.0:
         payload["wave_lean"] = float(settings.wave_lean)
     if settings.stretch_mode is not None:
@@ -3423,6 +3449,10 @@ def _phase_shaping_from(settings: dict[str, Any], label: str) -> dict[str, Any]:
     found: dict[str, Any] = {}
     if "rotate_design" in settings:
         found["rotate_design"] = _strict_bool(settings["rotate_design"], f"{label}.rotate_design")
+    if "band_spacing_mm" in settings:
+        found["band_spacing_mm"] = _strict_number(
+            settings["band_spacing_mm"], f"{label}.band_spacing_mm"
+        )
     if "wave_lean" in settings:
         found["wave_lean"] = _strict_number(settings["wave_lean"], f"{label}.wave_lean")
     present = [key for key in _STRETCH_KEYS if key in settings]

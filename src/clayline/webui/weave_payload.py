@@ -763,6 +763,11 @@ def wavelength_readout(sliced: SlicedForm, pattern: Pattern) -> dict[str, Any]:
         # round the layer need not be Cyclic (requested 2026-12-10).
         readout = {**readout, "layers_open": True}
     if settings.rotate_design and settings.rotate_deg and all(ring.wall is None for ring in walls):
+        if settings.band_spacing_mm is not None:
+            return {
+                **readout,
+                "label": f"Horizontal bands · {settings.band_spacing_mm:g} mm average spacing",
+            }
         # The horizontal count is a signed projection. It can vanish while
         # ridges and depth bands still cross the form.
         return {

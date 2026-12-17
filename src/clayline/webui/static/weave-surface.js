@@ -112,16 +112,26 @@
     const spacing = coordinate(true, w.stretch === 3 ? w.wideN : 1);
     const curve = coordinate(false, w.twirl === 3 ? w.bendN : 1);
     const depth = coordinate(w.axis, w.swell === 3 ? w.softN : 0.5);
+    // Like design_phase, count from the first active layer and keep the
+    // same pitch through a taper. Depth variation still belongs to this weave.
+    const start = w.rhythm?.enabled ? w.rhythm.start : 0;
+    const span = max(1, rings - 1 - start - (w.rhythm?.enabled ? w.rhythm.end : 0));
     return (u, t) => {
       const x = u - 0.5, y = t - 0.5;
       let phase = 0.5 * (waves + shift) + x * count + y * rise;
-      if (w.stretch) {
-        const at = spacing(x, y);
-        phase += waves * (stretch(w, at) - at);
-      }
-      if (w.twirl) {
-        const at = frac(curve(x, y));
-        phase += rings * (bend(w, at) - mean * at);
+      if (w.bandSpacing) {
+        const distance = t * rings - start;
+        const at = clamp(distance / span, 0, 1);
+        phase = (distance + span * (stretch(w, at) - at)) * (height / rings / w.bandSpacing);
+      } else {
+        if (w.stretch) {
+          const at = spacing(x, y);
+          phase += waves * (stretch(w, at) - at);
+        }
+        if (w.twirl) {
+          const at = frac(curve(x, y));
+          phase += rings * (bend(w, at) - mean * at);
+        }
       }
       let scale = 1;
       if (w.swell) {

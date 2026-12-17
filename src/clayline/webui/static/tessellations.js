@@ -461,7 +461,7 @@
     "amplitude", "wavelength", "twist", "extrusion_phase_offset", "follow_lobes", "follow_coves",
     "layer_skip_enabled", "layer_skip_start", "layer_skip_on", "layer_skip_off", "layer_skip_end",
     "fade_in_layers", "fade_out_layers", "flow_lobes", "flow_coves", "wavelength_follows_nozzle",
-    "wave_on", "hold_wave_count", "rotate_deg", "rotate_design", "wave_sharp", "wave_lean",
+    "wave_on", "hold_wave_count", "rotate_deg", "rotate_design", "band_spacing_mm", "wave_sharp", "wave_lean",
     "stretch_mode", "stretch_ratio", "stretch_repeats",
     "swell_mode", "swell_axis", "swell_amount", "swell_repeats",
     "twirl_mode", "twirl_amount", "twirl_repeats",
@@ -12117,11 +12117,10 @@
           .filter((k) => !sameSurfaceValue(k, a[k], b[k]));
         const linked = kind === "images" ? ["name", "source_id", "data_base64"] : ["name", "wave", "seed"];
         if (keys.some((key) => linked.includes(key))) keys.push(...linked);
-        // A tile can differ in just the angle or just the rotation mode.
-        // Turning the wall replaces both halves of that one setting.
-        if (kind === "weaves" && (keys.includes("rotate_deg") || keys.includes("rotate_design"))) {
-          keys.push("rotate_deg", "rotate_design");
-        }
+        // Turning the wall replaces the entire rotation, including any
+        // pot-only spacing attached to that turn in a saved recipe.
+        const turn = ["rotate_deg", "rotate_design", "band_spacing_mm"];
+        if (kind === "weaves" && turn.some((key) => keys.includes(key))) keys.push(...turn);
         clearTileFields(kind, index, keys);
       });
     }

@@ -952,6 +952,9 @@ class WeaveSettings:
     rotate_deg: float = 0.0
     # Older designs turned only the base wave. New edits turn the whole motif.
     rotate_design: bool = False
+    # Optional spacing up a pot. Keep the original wavelength and turn so
+    # switching horizontal bands off restores this weave's design.
+    band_spacing_mm: float | None = field(default=None, kw_only=True)
     # Sharpness (requested 2026-12-10): 0 is the smooth curve through the
     # wave's points, 1 straight lines from point to point with a corner at
     # each, and between them a blend of the two (clayline.wave._curve).  Only
@@ -1023,6 +1026,8 @@ class WeaveSettings:
             "infill_angle_deg": self.infill_angle_deg,
             "nozzle_clearance_mm": self.nozzle_clearance_mm,
         }
+        if self.band_spacing_mm is not None:
+            numeric["band_spacing_mm"] = self.band_spacing_mm
         if any(isinstance(value, (bool, np.bool_)) for value in numeric.values()):
             raise ValueError("Weave numeric settings cannot be booleans")
         if not all(
@@ -1048,6 +1053,11 @@ class WeaveSettings:
             raise ValueError("wave_on must be a boolean")
         if not isinstance(self.rotate_design, bool):
             raise ValueError("rotate_design must be a boolean")
+        if self.band_spacing_mm is not None:
+            if not self.rotate_design or self.rotate_deg == 0:
+                raise ValueError("band_spacing_mm requires rotate_design and a nonzero rotate_deg")
+            if self.band_spacing_mm < 0.1:
+                raise ValueError("band_spacing_mm must be at least 0.1 mm")
         if not isinstance(self.hold_wave_count, bool):
             raise ValueError("hold_wave_count must be a boolean")
         if isinstance(self.bottom_layers, bool) or not isinstance(self.bottom_layers, int):
@@ -1145,6 +1155,8 @@ class WeaveSettings:
         # Any finite turn is kept as typed: 270 and -90 lay the same crests,
         # and wrapping it would rewrite what the potter set.
         object.__setattr__(self, "rotate_deg", float(self.rotate_deg))
+        if self.band_spacing_mm is not None:
+            object.__setattr__(self, "band_spacing_mm", float(self.band_spacing_mm))
         object.__setattr__(self, "wave_sharp", float(self.wave_sharp))
         object.__setattr__(self, "wave_lean", float(self.wave_lean))
         object.__setattr__(self, "stretch_ratio", float(self.stretch_ratio))
@@ -1387,6 +1399,7 @@ class ExtraWeave:
     rotate_deg: float = 0.0
     # Older designs turned only the base wave. New edits turn the whole motif.
     rotate_design: bool = False
+    band_spacing_mm: float | None = field(default=None, kw_only=True)
     # Sharpness, this weave's own (requested 2026-12-10); zero writes nothing.
     wave_sharp: float = 0.0
     # Lean and Stretch, this weave's own (requested 2026-12-10).
@@ -1428,6 +1441,7 @@ class ExtraWeave:
             "wavelength",
             "twist",
             "rotate_deg",
+            "band_spacing_mm",
             "wave_sharp",
             "wave_lean",
             "stretch_ratio",
@@ -1454,6 +1468,7 @@ class ExtraWeave:
                 twist=self.twist,
                 rotate_deg=self.rotate_deg,
                 rotate_design=self.rotate_design,
+                band_spacing_mm=self.band_spacing_mm,
                 wave_sharp=self.wave_sharp,
                 wave_lean=self.wave_lean,
                 stretch_mode=self.stretch_mode,

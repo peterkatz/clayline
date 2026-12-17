@@ -388,9 +388,24 @@ def _shaped_sampling_warning(
     line's points and the coil must draw.
     """
 
-    shortest = shortest_wavelength(settings)
+    wall = settings.band_spacing_mm is not None and any(
+        ring.wall is not None for layer in sliced.layers for ring in layer.rings
+    )
+    shortest = shortest_wavelength(settings, wall=wall)
     said = f"{shortest:.1f}".removesuffix(".0")
-    if shortest < sampling_floor:
+    if settings.band_spacing_mm is not None and not wall:
+        # A horizontal band is sampled once per layer, not at every XY point.
+        if shortest < 2 * sliced.layer_height:
+            return FormWarning(
+                code=FormWarningCode.WAVE_UNDERSAMPLED,
+                severity=Severity.WARNING,
+                message=(
+                    f"The tightest bands ({said} mm) span less than two layers at "
+                    f"{sliced.layer_height:g} mm per layer. Increase Band spacing "
+                    "or reduce the layer height."
+                ),
+            )
+    elif shortest < sampling_floor:
         return FormWarning(
             code=FormWarningCode.WAVE_UNDERSAMPLED,
             severity=Severity.WARNING,

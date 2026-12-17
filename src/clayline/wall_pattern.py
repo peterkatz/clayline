@@ -874,7 +874,7 @@ def _swing_terms(
         nonlinear = (
             own.wave_lean != 0.0 or own.stretch_mode is not None or own.twirl_mode is not None
         )
-        wavelength = float(shortest_wavelength(own))
+        wavelength = float(shortest_wavelength(own, wall=True))
         if own.rotate_deg == 0.0:
             alpha, beta, gamma = 1.0 / wavelength, own.twist / layer_mm, 0.0
         elif own.rotate_design:

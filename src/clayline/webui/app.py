@@ -2585,10 +2585,12 @@ def _safe_offer(
 # the fourth, with or without supports, which 0.25.4 and every Clayline before
 # it refuses as newer rather than opening the job smooth (its page reads a
 # saved pattern's settings itself and passes over keys it does not know).
+# Band spacing on any weave requires the fifth version for the same reason.
 WEAVE_SETTINGS_SCHEMA_V1 = "clayline.weave-settings.v1"
 WEAVE_SETTINGS_SCHEMA_V2 = "clayline.weave-settings.v2"
 WEAVE_SETTINGS_SCHEMA_V3 = "clayline.weave-settings.v3"
 WEAVE_SETTINGS_SCHEMA_V4 = "clayline.weave-settings.v4"
+WEAVE_SETTINGS_SCHEMA_V5 = "clayline.weave-settings.v5"
 
 
 def needs_weave_settings_v4(pattern: Any) -> bool:
@@ -2608,13 +2610,16 @@ def needs_weave_settings_v4(pattern: Any) -> bool:
     )
 
 
-def weave_settings_schema(pattern: Any) -> str:
-    """v2 when the pattern carries extra weaves, Weave 1 is off, holds its count or is turned.
+def weave_settings_schema(pattern: Any, *, has_supports: bool = False) -> str:
+    """Choose the oldest settings version that preserves the whole pattern."""
 
-    With extra weaves it is v2 already, so Weave 1's own Keep the same number
-    of waves and its Rotate are the ones left to ask.
-    """
-
+    weaves = (pattern.settings, *pattern.extra_weaves)
+    if any(weave.band_spacing_mm is not None for weave in weaves):
+        return WEAVE_SETTINGS_SCHEMA_V5
+    if needs_weave_settings_v4(pattern):
+        return WEAVE_SETTINGS_SCHEMA_V4
+    if has_supports:
+        return WEAVE_SETTINGS_SCHEMA_V3
     if (
         pattern.extra_weaves
         or not pattern.settings.wave_on
@@ -2644,13 +2649,7 @@ def _weave_settings_snapshot(prepared_result: Any, payload: dict[str, Any]) -> d
     supports = prepared_result.support_settings
     has_support_intent = supports is not None and supports != SupportSettings()
     return {
-        "schema": (
-            WEAVE_SETTINGS_SCHEMA_V4
-            if needs_weave_settings_v4(prepared_result.pattern)
-            else WEAVE_SETTINGS_SCHEMA_V3
-            if has_support_intent
-            else weave_settings_schema(prepared_result.pattern)
-        ),
+        "schema": weave_settings_schema(prepared_result.pattern, has_supports=has_support_intent),
         **({"support_settings": supports.to_dict()} if has_support_intent else {}),
         "pattern_json": pattern_to_json(prepared_result.pattern),
         "placement": {

@@ -7,11 +7,11 @@
 <p class="cl-promise">A free Mac app for 3D printing with clay.</p>
 
 <div class="cl-hero-actions" markdown>
-[Download for Mac](https://github.com/peterkatz/clayline/releases/download/v0.33.0/Clayline-0.33.0.zip){ .md-button .md-button--primary }
+[Download for Mac](https://github.com/peterkatz/clayline/releases/download/v0.34.0/Clayline-0.34.0.zip){ .md-button .md-button--primary }
 [How to install](install.md){ .cl-quiet }
 </div>
 
-<p class="cl-fineprint">Version 0.33.0 · Apple silicon · macOS 14 or later</p>
+<p class="cl-fineprint">Version 0.34.0 · Apple silicon · macOS 14 or later</p>
 
 </div>
 
@@ -153,7 +153,7 @@ Try [curving the three sides of that triangular rim](weave.md#customize-a-foot-o
 
 You can also [shape the curve of a bottle](weave.md#make-a-longer-curve) and [turn it on the bed](weave.md#open-and-place-a-model), [wrap a picture around a pot](weave.md#05-images) or [draw your own tile](tiles.md#drawing-inside-clayline). Save a project and come back to it later.
 
-[Switch to a darker studio](install.md#appearance) · [Control Clayline from Terminal](automation.md) · [See what’s new](whats-new.md) · [Download the offline guide](https://github.com/peterkatz/clayline/releases/download/v0.33.0/Clayline-Guide-0.33.0.zip)
+[Switch to a darker studio](install.md#appearance) · [Control Clayline from Terminal](automation.md) · [See what’s new](whats-new.md) · [Download the offline guide](https://github.com/peterkatz/clayline/releases/download/v0.34.0/Clayline-Guide-0.34.0.zip)
 
 Clayline is open source and runs entirely on your Mac. There’s no account, and the only time it goes online is to look for a newer version of itself, which it asks you about first. Nothing ever prints from the app: it writes a file, you look the file over, and you take it to the printer.
 

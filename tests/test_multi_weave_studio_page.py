@@ -944,8 +944,8 @@ def test_project_files_write_v1_for_one_weave_and_v2_for_extra_weaves() -> None:
     return codec.read(rewritten).then(() => "opened", (error) => error.code);
   }};
   out.read = {{
-    // v4 is a sharpened weave's (requested 2026-12-10); v5 is newer than this release.
-    v5: await manifest("clayline.weave-settings.v5"),
+    // v5 carries band spacing. v6 is newer than this release.
+    v6: await manifest("clayline.weave-settings.v6"),
     v3MissingSupports: await manifest("clayline.weave-settings.v3"),
     v0: await manifest("clayline.weave-settings.v0"),
   }};
@@ -983,7 +983,7 @@ def test_project_files_write_v1_for_one_weave_and_v2_for_extra_weaves() -> None:
     assert out["one"] == {"schema": "clayline.weave-settings.v1", "same": True, "extra": False}
     assert out["mismatch"] == [True, True]
     assert out["read"] == {
-        "v5": "newer-version",
+        "v6": "newer-version",
         "v3MissingSupports": "not-a-project",
         "v0": "not-a-project",
     }

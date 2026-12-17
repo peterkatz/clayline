@@ -384,6 +384,7 @@
     // Weave 1's rotation mode. An angle alone belongs to the original
     // rotation, even after opening a project and editing another control.
     rotateDesign: false,
+    bandSpacingMm: null,
     layerRatio: 0.3,
     rangeTotal: null,
     pendingRange: null,
@@ -863,6 +864,7 @@
     setControlValue("#weaveTwist", root.twist);
     setControlValue("#weaveWaveRotate", root.rotate_deg ?? 0);
     S.rotateDesign = root.rotate_design === true;
+    S.bandSpacingMm = root.band_spacing_mm ?? null;
     setControlValue("#weaveExtrusionPhase", root.extrusion_phase_offset);
     setControlValue("#weaveBottomLayers", root.bottom_layers);
     $("#weaveBottomAlternate").checked = root.bottom_alternate === true;
@@ -1079,6 +1081,7 @@
       applyInteriorSettings(pattern.settings);
       applyStackSettings(pattern.settings);
       applyWeaveOneSwitch(pattern.settings);
+      writeBandSpacing(pattern.settings, S.bandSpacingMm);
       return withExtraWeaves(pattern, includeImages);
     }
     // Weave 1's own controls are read where they are: on screen, or as they
@@ -1130,7 +1133,7 @@
     applyWeaveOneSwitch(settings);
     // Rotate (requested 2026-12-07) is written only when Weave 1 is turned, so
     // every unturned pattern sends the bytes it always did.
-    writeRotation(settings, weaveOneNumber("#weaveWaveRotate", 0), S.rotateDesign);
+    writeRotation(settings, weaveOneNumber("#weaveWaveRotate", 0), S.rotateDesign, S.bandSpacingMm);
     // Sharpness (requested 2026-12-10), likewise only above smooth.
     const sharp = weaveOneNumber("#weaveWaveSharp", 0);
     if (sharp !== 0) settings.wave_sharp = sharp;
@@ -1436,15 +1439,15 @@
   // so only a version they do not know makes them refuse the job rather than
   // open it smooth.
   const WEAVE_SETTINGS_SCHEMA_V4 = "clayline.weave-settings.v4";
+  // Older studios would silently print a rotated design instead of bands.
+  const WEAVE_SETTINGS_SCHEMA_V5 = "clayline.weave-settings.v5";
   const WEAVE_SETTINGS_SCHEMAS = Object.freeze([
     WEAVE_SETTINGS_SCHEMA, WEAVE_SETTINGS_SCHEMA_V2, WEAVE_SETTINGS_SCHEMA_V3,
-    WEAVE_SETTINGS_SCHEMA_V4,
+    WEAVE_SETTINGS_SCHEMA_V4, WEAVE_SETTINGS_SCHEMA_V5,
   ]);
 
-  // Whether any weave of a pattern uses a setting only v4 carries:
-  // Sharpness, Lean or Stretch (requested 2026-12-10).
-  function patternNeedsV4(pattern) {
-    const weaves = [pattern, ...(Array.isArray(pattern?.extra_weaves) ? pattern.extra_weaves : [])];
+  // Sharpness, Lean and Stretch require at least v4.
+  function patternNeedsV4(weaves) {
     return weaves.some((weave) => ["wave_sharp", ...PHASE_SHAPING_KEYS].some((key) => {
       const value = weave?.settings?.[key];
       return value !== undefined && value !== null && value !== 0;
@@ -1454,26 +1457,23 @@
   // v2 exactly when the pattern carries something Clayline 0.8.3 cannot read:
   // extra weaves, Weave 1's own switch turned off, any weave keeping the same
   // number of waves, or Weave 1 turned by Rotate (with extra weaves it is v2
-  // already, so Weave 1's own settings are the ones left to ask). Any weave
-  // sharpened is v4, asked of every weave first; supports otherwise are v3.
+  // already, so Weave 1's own settings are the ones left to ask).
   function weaveSettingsSchemaFor(patternJson, supports = null) {
+    let pattern;
     try {
-      if (patternNeedsV4(JSON.parse(patternJson))) return WEAVE_SETTINGS_SCHEMA_V4;
+      pattern = JSON.parse(patternJson);
     } catch (_error) {
-      // An unreadable pattern is judged below as it always was.
+      // An unreadable pattern contributes no weave settings.
     }
+    const weaves = [pattern, ...(Array.isArray(pattern?.extra_weaves) ? pattern.extra_weaves : [])];
+    if (weaves.some((weave) => weave?.settings?.band_spacing_mm != null)) return WEAVE_SETTINGS_SCHEMA_V5;
+    if (patternNeedsV4(weaves)) return WEAVE_SETTINGS_SCHEMA_V4;
     if (supports && typeof supports === "object") return WEAVE_SETTINGS_SCHEMA_V3;
-    try {
-      const pattern = JSON.parse(patternJson);
-      const weaves = pattern?.extra_weaves;
-      return (Array.isArray(weaves) && weaves.length) || pattern?.settings?.wave_on === false
-        || pattern?.settings?.hold_wave_count === true
-        || (Number(pattern?.settings?.rotate_deg) || 0) !== 0
-        ? WEAVE_SETTINGS_SCHEMA_V2
-        : WEAVE_SETTINGS_SCHEMA;
-    } catch (_error) {
-      return WEAVE_SETTINGS_SCHEMA;
-    }
+    return weaves.length > 1 || pattern?.settings?.wave_on === false
+      || pattern?.settings?.hold_wave_count === true
+      || (Number(pattern?.settings?.rotate_deg) || 0) !== 0
+      ? WEAVE_SETTINGS_SCHEMA_V2
+      : WEAVE_SETTINGS_SCHEMA;
   }
 
   function weaveSettingsSnapshot() {
@@ -4154,8 +4154,9 @@
     // A turned design can have zero net cycles around a ring yet still
     // have very visible ridges. Show the actual control in that frame.
     const angle = pattern.settings?.rotate_design && pattern.settings.rotate_deg;
-    $("#weaveStatWaveLabel").textContent = angle ? "Rotation" : "Waves";
-    $("#weaveStatWaves").textContent = angle ? angle + "°"
+    const bands = S.activeMode !== "tessellations" && !modelIsWallTile() && pattern.settings?.band_spacing_mm;
+    $("#weaveStatWaveLabel").textContent = bands ? "Bands" : angle ? "Rotation" : "Waves";
+    $("#weaveStatWaves").textContent = bands ? window.claylineUnits.fmt(bands, 2) : angle ? angle + "°"
       : Number.isFinite(widestWaves) ? String(Math.round(widestWaves * 10) / 10) : "—";
     $("#weaveTwistOutput").textContent = `${Number(view.settings?.twist_cycles_per_layer ?? numberValue("#weaveTwist", 0)).toFixed(2)} cycles · ${Number(view.settings?.twist_degrees_per_layer ?? numberValue("#weaveTwist", 0) * 360).toFixed(0)}°`;
     renderCombinedSwing(pattern);
@@ -4237,6 +4238,7 @@
     wavelength: ["Wavelength", "length"],
     twist: ["Twist", "number"],
     rotate_deg: ["Rotate", "degrees"],
+    band_spacing_mm: ["Band spacing", "length"],
     wave_sharp: ["Sharpness", "number"],
     wave_lean: ["Wave skew", "percent"],
     stretch_mode: ["Stretch", "word"],
@@ -4776,7 +4778,7 @@
     "amplitude", "wavelength", "twist", "extrusion_phase_offset", "follow_lobes", "follow_coves",
     "flow_lobes", "flow_coves",
     ...WEAVE_RHYTHM_KEYS, "wavelength_follows_nozzle", "wave_on", "hold_wave_count", "rotate_deg",
-    "rotate_design", "wave_sharp", "wave_lean", "stretch_mode", "stretch_ratio", "stretch_repeats",
+    "rotate_design", "band_spacing_mm", "wave_sharp", "wave_lean", "stretch_mode", "stretch_ratio", "stretch_repeats",
     "swell_mode", "swell_axis", "swell_amount", "swell_repeats",
     "twirl_mode", "twirl_amount", "twirl_repeats",
   ]);
@@ -4837,7 +4839,8 @@
     }
     if (!$("#weaveUseWeave").checked) settings.wave_on = false;
     if ($("#weaveHoldWaveCount").checked) settings.hold_wave_count = true;
-    writeRotation(settings, numberValue("#weaveWaveRotate", 0), record.entry.settings.rotate_design);
+    writeRotation(settings, numberValue("#weaveWaveRotate", 0),
+      record.entry.settings.rotate_design, record.entry.settings.band_spacing_mm);
     const sharp = numberValue("#weaveWaveSharp", 0);
     if (sharp !== 0) settings.wave_sharp = sharp;
     applyPhaseShaping(settings, numberValue, (id) => $(id).value);
@@ -5076,20 +5079,31 @@
     if ($("#weaveHoldWaveCount").checked) settings.hold_wave_count = true;
   }
 
-  // The rotation slider holds only degrees. Keep the separate opt-in on
-  // the weave itself, just like Auto spacing, including while another
-  // weave is on screen. An unturned weave needs neither key.
-  function writeRotation(settings, degrees, wholeDesign) {
+  // The rotation slider holds only degrees. Keep whole-design rotation
+  // and the optional band spacing on the weave itself, like Auto spacing.
+  function writeRotation(settings, degrees, wholeDesign, bandSpacingMm) {
     if (!degrees) return;
     settings.rotate_deg = degrees;
     if (wholeDesign === true) settings.rotate_design = true;
+    writeBandSpacing(settings, bandSpacingMm);
+  }
+
+  function writeBandSpacing(settings, mm, degrees = settings.rotate_deg) {
+    if (settings.rotate_design === true && degrees && Number.isFinite(mm) && mm >= 0.1) {
+      settings.band_spacing_mm = mm;
+    } else delete settings.band_spacing_mm;
   }
 
   function setSelectedRotateDesign(wholeDesign) {
     const record = chosenExtraWeave();
-    if (!record) S.rotateDesign = wholeDesign;
-    else if (wholeDesign) record.entry.settings.rotate_design = true;
-    else delete record.entry.settings.rotate_design;
+    if (!record) {
+      S.rotateDesign = wholeDesign;
+      if (!wholeDesign) S.bandSpacingMm = null;
+    } else if (wholeDesign) record.entry.settings.rotate_design = true;
+    else {
+      delete record.entry.settings.rotate_design;
+      delete record.entry.settings.band_spacing_mm;
+    }
   }
 
   // --- Auto spacing, weave by weave (§1): each weave keeps its own switch.
@@ -5316,7 +5330,7 @@
       [
         "amplitude", "wavelength", "twist", "extrusion_phase_offset", "follow_lobes",
         "follow_coves", "flow_lobes", "flow_coves", "wavelength_follows_nozzle", "wave_on",
-        "hold_wave_count", "rotate_deg", "rotate_design", "wave_sharp",
+        "hold_wave_count", "rotate_deg", "rotate_design", "band_spacing_mm", "wave_sharp",
         ...PHASE_SHAPING_KEYS, ...WEAVE_RHYTHM_KEYS,
       ].forEach((key) => { if (key in settings) kept[key] = settings[key]; });
       return JSON.stringify([pattern?.name, pattern?.seed, pattern?.wave, pattern?.extrusion, kept]);
@@ -5459,7 +5473,7 @@
     // so the texture leaves it as the potter set it.
     if (kept.hold_wave_count === true) settings.hold_wave_count = true;
     // Rotate lays the weave on the wall, so a texture leaves it as set too.
-    writeRotation(settings, Number(kept.rotate_deg), kept.rotate_design);
+    writeRotation(settings, Number(kept.rotate_deg), kept.rotate_design, kept.band_spacing_mm);
     // Stretch spaces the waves along the wall, so it stays too; Lean is part
     // of the wave's shape, which the texture brings (requested 2026-12-10).
     if (STRETCH_MODES.includes(kept.stretch_mode)) {
@@ -7890,6 +7904,7 @@
       S.wavelengthFollows = settings.wavelength_follows_nozzle;
     }
     S.rotateDesign = settings.rotate_design === true;
+    S.bandSpacingMm = settings.band_spacing_mm ?? null;
     setControlValue("#weaveAmplitude", settings.amplitude);
     setControlValue("#weaveFollowLobes", (settings.follow_lobes ?? 1) - 1);
     setControlValue("#weaveFollowCoves", (settings.follow_coves ?? 1) - 1);
@@ -9385,6 +9400,7 @@
   function withFormSurface(snapshot) {
     if (!formSurface) return snapshot;
     snapshot.pattern_json = JSON.stringify(formSurface.pattern);
+    snapshot.schema = weaveSettingsSchemaFor(snapshot.pattern_json, snapshot.support_settings);
     snapshot.slice.wavelength_follows_nozzle = formSurface.follows;
     return snapshot;
   }
@@ -9960,7 +9976,7 @@
     "amplitude", "wavelength", "twist", "extrusion_phase_offset", "follow_lobes", "follow_coves",
     "layer_skip_enabled", "layer_skip_start", "layer_skip_on", "layer_skip_off", "layer_skip_end",
     "fade_in_layers", "fade_out_layers", "flow_lobes", "flow_coves", "wavelength_follows_nozzle",
-    "wave_on", "hold_wave_count", "rotate_deg", "rotate_design", "wave_sharp", "wave_lean",
+    "wave_on", "hold_wave_count", "rotate_deg", "rotate_design", "band_spacing_mm", "wave_sharp", "wave_lean",
     "stretch_mode", "stretch_ratio", "stretch_repeats",
     "swell_mode", "swell_axis", "swell_amount", "swell_repeats",
     "twirl_mode", "twirl_amount", "twirl_repeats",
@@ -12681,6 +12697,15 @@
         setControlValue("#weaveStretchAmount", amount);
       }
     }
+    // Band spacing is independent of the rotation, twist and wavelength.
+    // Overlay it directly so toggling preserves a loaded pattern's precision.
+    if ("band_spacing_mm" in fields) {
+      forgetWeaveView(S.selectedWeave);
+      const record = chosenExtraWeave();
+      if (!record) S.bandSpacingMm = S.rotateDesign ? fields.band_spacing_mm : null;
+      else writeBandSpacing(record.entry.settings, fields.band_spacing_mm,
+        record.live ? numberValue("#weaveWaveRotate", 0) : undefined);
+    }
     if (on !== undefined) $("#weaveUseWeave").checked = Boolean(on);
     if (hold !== undefined) $("#weaveHoldWaveCount").checked = Boolean(hold);
     if ("layer_skip_enabled" in fields) $("#weaveLayerSkipEnabled").checked = Boolean(fields.layer_skip_enabled);
@@ -13149,7 +13174,11 @@
     meshSurfaceName,
     copyMeshSurface() {
       if (!meshSurfaceName() || S.activeMode !== "tessellations") return false;
-      showSurface({ ...formSurface, scope: null });
+      // Band spacing measures height up a pot. The wall uses the saved
+      // angle and wavelength, leaving the original mesh recipe intact.
+      const pattern = cloneJson(formSurface.pattern);
+      for (const weave of [pattern, ...(pattern.extra_weaves || [])]) delete weave.settings.band_spacing_mm;
+      showSurface({ ...formSurface, pattern, scope: null });
       return true;
     },
     clearWallSurface() {

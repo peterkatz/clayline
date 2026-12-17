@@ -6,13 +6,13 @@ You need an **Apple silicon Mac** (M1 or newer) with **macOS 14 or later**, and 
 
 ## Get it running
 
-1. [Download Clayline 0.33.0 for Mac](https://github.com/peterkatz/clayline/releases/download/v0.33.0/Clayline-0.33.0.zip).
+1. [Download Clayline 0.34.0 for Mac](https://github.com/peterkatz/clayline/releases/download/v0.34.0/Clayline-0.34.0.zip).
 2. Double-click the zip in **Downloads**.
 3. Open **Clayline** and choose **Move to Applications**. You can also drag the app into **Applications** yourself.
 
 If you already have a copy in Applications, **Move to Applications** puts the old app in the Trash. Your saved projects stay where you put them. macOS may ask whether Clayline can access Downloads; it only wants to remove the extra copy there, so you can decline and delete that copy yourself.
 
-[Download the offline guide for 0.33.0](https://github.com/peterkatz/clayline/releases/download/v0.33.0/Clayline-Guide-0.33.0.zip), unzip it and open **index.html**. The [three Shape Maker projects](weave.md#shape-the-wall-and-rim) are included.
+[Download the offline guide for 0.34.0](https://github.com/peterkatz/clayline/releases/download/v0.34.0/Clayline-Guide-0.34.0.zip), unzip it and open **index.html**. The [three Shape Maker projects](weave.md#shape-the-wall-and-rim) are included.
 
 ## Try an example first
 

@@ -9,20 +9,20 @@ while a soft clay coil falls into place.
 
 ![Clayline shaping a vase with a star foot and triangular rim, decorating a wall tile and drawing a flower](docs/assets/clayline-demo.gif)
 
-[Download Clayline 0.33.0 for Mac](https://github.com/peterkatz/clayline/releases/download/v0.33.0/Clayline-0.33.0.zip)
+[Download Clayline 0.34.0 for Mac](https://github.com/peterkatz/clayline/releases/download/v0.34.0/Clayline-0.34.0.zip)
 for Apple silicon Macs running macOS 14 or later. Unzip it, then drag Clayline
 into your Applications folder. Read the [user guide](https://peterkatz.github.io/clayline/)
-online or [download the offline guide](https://github.com/peterkatz/clayline/releases/download/v0.33.0/Clayline-Guide-0.33.0.zip)
+online or [download the offline guide](https://github.com/peterkatz/clayline/releases/download/v0.34.0/Clayline-Guide-0.34.0.zip)
 and open `index.html` after unzipping.
 
 **Questions:** ask under [Q&A in Discussions](https://github.com/peterkatz/clayline/discussions/categories/q-a). A file that
 won't slice or a print that went wrong belongs under [Issues](https://github.com/peterkatz/clayline/issues), with the
 drawing or model and the settings you used.
 
-Release `0.33.0` (build 98) adds **Customize…** beside **Foot** and **Rim**
-in Shape Maker. Try [curving the sides of a triangular rim](guide/weave.md#customize-a-foot-or-rim)
-while keeping its corners in place. Save the project to keep your points
-and curve handles. See the [changelog](CHANGELOG.md).
+Release `0.34.0` (build 99) adds [**Horizontal bands**](guide/weave.md#04-pattern)
+to rotated weaves in Mesh Mode. Set the distance between rings up the pot
+or let the gaps grow wider toward the rim. The other weaves keep their
+settings. See the [changelog](CHANGELOG.md).
 Draw in Clay tiles and Mesh Mode vessels have been printed on the
 PotterBot. Verification of the new features is software-only. The package
 is not on PyPI.

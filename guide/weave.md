@@ -266,13 +266,18 @@ In **Wave → Edit shape & points**, drag the points to draw one repeat or try *
 | **Vary depth** | Make ridges shallower in bands or around a layer. |
 | **Follow the form** | Change depth separately on outward and inward curves. |
 | **Spacing** | Set the distance between repeats. **Auto** sets it to 3.5 times the coil width. |
-| **Vary spacing** | Stretch or compress part of the pattern around each layer. |
+| **Vary spacing** | Make the gaps grow or shrink while keeping the same average spacing. |
+| **Horizontal bands** | On a rotated weave, make level rings and set their spacing up the pot. |
 | **Keep wave count through tapers** | Hold the same number of ridges all the way up, so they stack and draw closer together at a narrow neck. Without it, the count changes in steps where the form narrows. |
 | **Base layer shift** | Slide each layer by a fraction of a repeat. Zero stacks the ridges into ribs, half a cycle staggers them, and a small value turns them into a spiral. |
 | **Curve the ridges** | Vary the shift as the wall rises. |
 | **Rotate pattern** | Turn the design about the centre of the unwrapped surface. The shift, bends, spacing variations and depth bands turn together. A closed form fits whole repeats around the piece. |
 
 Click the value beside **Base layer shift** or **Rotate pattern** to open **Shift & rotation**. Both lead to the same controls. Choose **Sway** and try **90°** in **Unwrapped** to see the bends turn with the ridges. Older projects keep their original ridge angle until you change **Rotate pattern**.
+
+For level rings in **Mesh Mode**, select the rotated weave and turn on **Horizontal bands** below **Vary spacing**. Set **Band spacing** to the distance up the pot between repeats. Try **14 mm** with **Vary spacing → Gradual** at **3×**. The spacing grows from about 7 mm at the first active layer to 21 mm at the last. Choose **Off** under **Vary spacing** for even gaps.
+
+Turn off **Horizontal bands** to restore that weave’s spacing, shift, curves and rotation. The other weaves keep their own settings. Projects saved with horizontal bands need Clayline 0.34.0 or later.
 
 **Ripple** has three bands where the ridges get 85% shallower. The preset drops from 2.35 mm to about 0.35 mm in those bands, which can look like a blurred print if you weren’t expecting it. For even ridges, choose **Wave → Vary depth → Off**. To keep the bands, adjust **Shallow bands** and **Depth reduction**.
 

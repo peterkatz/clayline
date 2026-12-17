@@ -2,6 +2,16 @@
 
 What changed in each release of Clayline, newest first. Dates are release dates.
 
+## 0.34.0 — 2026-12-17
+
+### Space horizontal bands up a pot
+
+In **Mesh Mode → Edit Weaves…**, select a rotated weave and turn on **Horizontal bands** below **Vary spacing**. Set **Band spacing** to move the rings farther apart or closer together. They stay level, and the other weaves keep their settings.
+
+Try **14 mm** with **Vary spacing → Gradual** at **3×**. The gaps grow from about 7 mm at the first active layer to 21 mm at the last. Choose **Off** under **Vary spacing** for even gaps.
+
+Turn off **Horizontal bands** to bring back the weave’s original spacing, layer shift, curves and rotation. Projects saved with bands turned on require Clayline 0.34.0 or later.
+
 ## 0.33.0 — 2026-12-17
 
 ### Shape the foot and rim by hand
